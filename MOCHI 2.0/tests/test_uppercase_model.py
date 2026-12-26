@@ -61,7 +61,7 @@ class UppercaseModelTrainingIntegrationTests(unittest.TestCase):
             self.assertTrue(checkpoint_path.with_suffix(".json").is_file())
             self.assertEqual(metadata["steps"], 1)
             self.assertEqual(metadata["corpus_sha256"], __import__("hashlib").sha256(
-                corpus_path.read_bytes()
+                corpus_path.read_bytes().replace(b"\r\n", b"\n")  # hashed without Windows line endings
             ).hexdigest())
 
             adapter = LocalModelAdapter(checkpoint_path)

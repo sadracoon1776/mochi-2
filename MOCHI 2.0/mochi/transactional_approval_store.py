@@ -6,6 +6,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+class _ClosingConnection(sqlite3.Connection):
+    """Close at the end of a with-block; Windows can't delete or move an open database."""
+    def __exit__(self, *exc_info):
+        try:
+            return super().__exit__(*exc_info)
+        finally:
+            self.close()
+
 class TransactionalApprovalStore:
     """Atomically consume approval nonces and stage pending lessons."""
     def __init__(self, path: Path) -> None:
@@ -21,7 +29,7 @@ class TransactionalApprovalStore:
                     db.execute(f"ALTER TABLE pending_lessons ADD COLUMN {name} {declaration}")
 
     def _connect(self):
-        db = sqlite3.connect(str(self.path), timeout=15, isolation_level=None)
+        db = sqlite3.connect(str(self.path), timeout=15, isolation_level=None, factory=_ClosingConnection)
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys = ON")
         return db
