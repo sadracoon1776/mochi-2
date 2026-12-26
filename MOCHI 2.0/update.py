@@ -1,48 +1,67 @@
-"""Install the newest MOCHI zip from Downloads, backing up replaced files."""
+"""Download the newest MOCHI from GitHub, backing up any file it replaces."""
+import io
+import urllib.request
 import zipfile
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 HERE = Path(__file__).resolve().parent
-DOWNLOADS = Path.home() / "Downloads"
+SOURCE = "https://github.com/sadracoon1776/mochi-2/archive/refs/heads/main.zip"
+FOLDER = "MOCHI 2.0"
 
 
 def wanted(name):
     """Only program files. Training text, notes and models are never replaced."""
-    path = Path(name)
-    if name.endswith("/") or ".." in path.parts or path.is_absolute() or ":" in name:
+    path = PurePosixPath(name)
+    if not name or name.endswith("/") or ".." in path.parts or path.is_absolute() or ":" in name or "\\" in name:
         return False
     if path.parts[0] in ("mochi", "mochi_model"):
+        if "build" in path.parts or "data" in path.parts:
+            return False
         keep_yours = path.suffix == ".txt" and (HERE / path).exists()
         return path.suffix in (".py", ".json", ".html", ".js", ".txt") and not keep_yours
-    return name in ("run.py", "MOCHI.bat")
+    return name in ("run.py", "update.py", "MOCHI.bat")
+
+
+def newer_files(data):
+    """Return {name: new contents} for program files that differ from yours."""
+    changed = {}
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        for entry in archive.namelist():
+            parts = entry.split("/", 2)  # mochi-2-main / MOCHI 2.0 / file
+            if len(parts) != 3 or parts[1] != FOLDER or not wanted(parts[2]):
+                continue
+            new, target = archive.read(entry), HERE / parts[2]
+            # Windows and GitHub end lines differently; that alone is not a change
+            if not target.exists() or target.read_bytes().replace(b"\r\n", b"\n") != new.replace(b"\r\n", b"\n"):
+                changed[parts[2]] = new
+    return changed
 
 
 def main():
-    zips = [p for p in DOWNLOADS.glob("*.zip") if p.name.lower().startswith(("mochi_", "mochi wired"))]
-    if not zips:
-        print(f"No MOCHI zip found in {DOWNLOADS}")
+    print("Checking GitHub for a newer MOCHI...")
+    try:
+        with urllib.request.urlopen(SOURCE, timeout=60) as response:
+            changed = newer_files(response.read())
+    except (OSError, zipfile.BadZipFile) as error:
+        print(f"Couldn't download the update: {error}")
         return
-    newest = max(zips, key=lambda p: p.stat().st_mtime)
-    with zipfile.ZipFile(newest) as archive:
-        changed = [n for n in archive.namelist() if wanted(n)
-                   and (not (HERE / n).exists() or (HERE / n).read_bytes() != archive.read(n))]
-        if not changed:
-            print(f"{newest.name}: you are already up to date.")
-            return
-        print(f"Found {newest.name}. These files will change:")
-        print("\n".join("  " + n for n in changed))
-        if input("Close MOCHI first. Install? (y/n) ").strip().lower() != "y":
-            print("Nothing changed.")
-            return
-        backup = HERE / "backups" / datetime.now().strftime("%Y%m%d-%H%M%S")
-        for name in changed:
-            target = HERE / name
-            if target.exists():
-                (backup / name).parent.mkdir(parents=True, exist_ok=True)
-                (backup / name).write_bytes(target.read_bytes())
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(archive.read(name))
+    if not changed:
+        print("You are already up to date.")
+        return
+    print("These files will change to match GitHub:")
+    print("\n".join("  " + name for name in changed))
+    if input("Close MOCHI first. Install? (y/n) ").strip().lower() != "y":
+        print("Nothing changed.")
+        return
+    backup = HERE / "backups" / datetime.now().strftime("%Y%m%d-%H%M%S")
+    for name, new in changed.items():
+        target = HERE / name
+        if target.exists():
+            (backup / name).parent.mkdir(parents=True, exist_ok=True)
+            (backup / name).write_bytes(target.read_bytes())
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(new)
     print("Updated. Old files are in the backups folder.")
 
 
