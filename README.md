@@ -69,7 +69,7 @@ your objective, mood, unfinished plan and anything waiting for a decision.
 ### Plans
 
 Say `help me plan a vegetable garden` and MOCHI drafts the steps (this needs Ollama). Nothing is kept until
-you say `save plan`. Then `done 1`, `blocked 2: reason`, `next step`, `drop plan` and `resume plan` keep track.
+you say `save plan`. Then `done 1`, `blocked 2: reason`, `next step`, `drop plan` and `resume plan` keep track. Commands act on the newest plan; add `in` and part of its name to pick another, as in `done 1 in herb`, or `drop plan herb`.
 
 ### Talking out loud
 

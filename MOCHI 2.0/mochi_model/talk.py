@@ -33,7 +33,12 @@ DRAFT = re.compile(r"(?:(?:can|could) you |please )?(?:help me plan(?: out)?|"
 def _steps(reply):
     """The numbered or bulleted lines of a drafted plan."""
     found = re.findall(r"^\s*(?:\d{1,2}[.)]|[-*\u2022])\s+(.+)$", reply, re.M)
-    return [" ".join(step.replace("**", "").split())[:200] for step in found][:10]
+    steps = []
+    for step in found[:10]:
+        step = " ".join(step.replace("**", "").split())
+        # Keep the first sentence; small models like to explain every step.
+        steps.append(re.split(r"(?<![ei]\.[ge]\.)(?<=[.!?])\s+(?=[A-Z])", step)[0].rstrip(".")[:200])
+    return steps
 
 
 def _draft_plan(application, agent_id, goal, session_id):
@@ -43,7 +48,7 @@ def _draft_plan(application, agent_id, goal, session_id):
         return {"session_id": session_id, "text": "Drafting plans needs the bigger model. You can write one "
                 "yourself: Plan: title = first step; second step"}
     result = application.chat(
-        agent_id, f"Draft a plan for this goal: {goal}\nReply with only a numbered list of 3 to 7 short steps.",
+        agent_id, f"Draft a plan for this goal: {goal}\nReply with only a numbered list of 3 to 7 steps, each under 12 words.",
         session_id=session_id)
     STATE["modelled"] = True
     steps = _steps(result["text"])

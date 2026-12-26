@@ -135,6 +135,23 @@ class ChatFeatureTests(unittest.TestCase):
         out = json.loads((self.data / "outbox" / "mochi_share.json").read_text(encoding="utf-8"))
         self.assertEqual(out["memories"], ["MOCHI likes puzzles"])
 
+    def test_plan_commands_can_name_an_older_plan(self):
+        self.say("Plan: Herb garden = buy pots; add soil")
+        self.say("Plan: Bike repair = order chain; fit chain")
+        self.assertIn("Herb garden is done", self.say("done 1 in herb"))
+        self.assertIn("add soil", self.say("next step in herb garden"))
+        self.say("blocked 2 in herb: no soil")
+        self.assertIn("stuck: no soil", self.say("show plans"))
+        self.assertIn("order chain", self.say("next step"))
+        self.assertIn("no unfinished plan", self.say("done 1 in boat"))
+        self.say("drop plan herb")
+        self.say("drop plan bike")
+        self.assertIn("Back to Herb garden", self.say("resume plan herb"))
+
+    def test_drafted_steps_keep_only_their_first_sentence(self):
+        reply = "1. **Pick pots**: use ones with holes. They drain better.\n2. Add herbs, e.g. Basil. Water them."
+        self.assertEqual(talk._steps(reply), ["Pick pots: use ones with holes", "Add herbs, e.g. Basil"])
+
 
 if __name__ == "__main__":
     unittest.main()

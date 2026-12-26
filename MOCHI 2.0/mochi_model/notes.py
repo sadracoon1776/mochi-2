@@ -51,12 +51,13 @@ def _tools(command):
 
 def _plans(application, agent_id, text, command):
     plan = re.match(r"plan:\s*([^=]+?)\s*=\s*(.+)", text, re.I | re.S)
-    done = re.fullmatch(r"done (\d+)", command)
-    upcoming = command in ("next step", "whats next", "what is next", "what's next",
-                           "what is the next step")
-    aside = command in ("drop plan", "pause plan")
-    resume = command == "resume plan"
-    stuck = re.fullmatch(r"(?:step )?blocked (\d+)(?:\s*:\s*|\s+because\s+|\s+)?(.*)", text.rstrip(".?! "), re.I | re.S)
+    done = re.fullmatch(r"done (\d+)(?: (?:in|on) (.+))?", command)
+    upcoming = re.fullmatch(r"(?:next step|whats next|what's next|what is next|what is the next step)"
+                            r"(?: (?:in|on|for) (.+))?", command)
+    aside = re.fullmatch(r"(?:drop|pause) plan(?: (.+))?", command)
+    resume = re.fullmatch(r"resume plan(?: (.+))?", command)
+    stuck = re.fullmatch(r"(?:step )?blocked (\d+)(?: (?:in|on) ([^:]+?)(?=\s*:))?"
+                         r"(?:\s*:\s*|\s+because\s+|\s+)?(.*)", text.rstrip(".?! "), re.I | re.S)
     if not (plan or done or stuck or upcoming or aside or resume or command == "show plans"):
         return None
     if plan:
@@ -67,26 +68,52 @@ def _plans(application, agent_id, text, command):
         return "Plan saved."
     planner = application.runtime.task_planning_access(agent_id, adapter=application._adapters[agent_id])
     everything = planner.list_plans()  # newest first
+    open_plans = [p for p in everything if p["status"] not in ("completed", "paused")]
+    named = (done and done.group(2)) or (stuck and stuck.group(2)) or (upcoming and upcoming.group(1)) \
+        or (aside and aside.group(1)) or (resume and resume.group(1))
+    unnamed = False
+    if stuck and not named:  # "blocked 1 in garden" without a reason still names a plan
+        tail = re.fullmatch(r"(?:in|on) (.+)", stuck.group(3).strip(), re.I)
+        if tail and any(tail.group(1).lower() in p["title"].lower() for p in open_plans):
+            named, unnamed = tail.group(1), True
+    if named:  # "done 1 in garden" picks a plan by part of its title
+        pool = [p for p in everything if p["status"] == "paused"] if resume else open_plans
+        wanted = named.strip().lower()
+        matches = [p for p in pool if p["title"].lower() == wanted] \
+            or [p for p in pool if wanted in p["title"].lower()]
+        if not matches:
+            return f"I found no {'set-aside' if resume else 'unfinished'} plan matching '{named}'."
+        if len(matches) > 1:
+            return "That matches more than one plan: " + ", ".join(p["title"] for p in matches[:5])
+        if resume:
+            everything = matches
+        else:
+            open_plans = matches
     if resume:
         paused = [p for p in everything if p["status"] == "paused"]
         if not paused:
             return "No plan is set aside."
         planner.set_plan_status(paused[0]["plan_id"], "active")
         return f"Back to {paused[0]['title']}. Say 'show plans' to see it."
-    open_plans = [p for p in everything if p["status"] not in ("completed", "paused")]
     if not open_plans:
         return "You have no unfinished plans."
     if aside:
         planner.set_plan_status(open_plans[0]["plan_id"], "paused")
         return f"I set {open_plans[0]['title']} aside. Say 'resume plan' to bring it back."
     if upcoming:
-        title, step = application.next_step(agent_id)
+        current = open_plans[0]
+        pending = next((s for s in current["steps"] if s["status"] != "completed"), None)
+        if not pending:
+            return f"{current['title']} has no steps left."
+        title, step = current["title"], pending["title"]
+        if pending["status"] == "blocked":
+            step += f" (stuck: {pending['note'] or 'no reason given'})"
         return f"Next for {title}: {step}. Say 'done' and its number when it's finished."
     if stuck:
         current, number = open_plans[0], int(stuck.group(1))
         if not 1 <= number <= len(current["steps"]):
             return "That plan has no step with that number."
-        reason = stuck.group(2).strip()[:500]
+        reason = (stuck.group(3) if not unnamed else "").strip()[:500]
         planner.update_step(current["plan_id"], current["steps"][number - 1]["step_id"], "blocked", note=reason)
         return f"Step {number} of {current['title']} is marked as stuck." + (f" Reason: {reason}" if reason else "")
     if done:
@@ -103,6 +130,8 @@ def _plans(application, agent_id, text, command):
             mark = {"completed": "x", "blocked": "!"}.get(step["status"], " ")
             why = f" (stuck: {step['note']})" if step["status"] == "blocked" and step["note"] else ""
             lines.append(f"  [{mark}] {number}. {step['title']}{why}")
+    if len(open_plans) > 1:
+        lines.append(f"Commands use the top plan. To pick another: done 1 in {open_plans[1]['title']}")
     return "\n".join(lines)
 
 
