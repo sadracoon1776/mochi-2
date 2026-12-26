@@ -5,6 +5,7 @@ explicitly saved in the existing owner-scoped MemoryStore.
 """
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 from collections import Counter
@@ -57,10 +58,39 @@ class MochiApplication:
             self.knowledge_reconciliation, self.knowledge_ledger, self.evidence_reviews
         )
         self.supervisor = MochiSupervisor(runtime)
-        self._sessions: dict[str, dict[str, Any]] = {}
+        self._session_path = data_dir / "sessions.json"
+        self._sessions: dict[str, dict[str, Any]] = self._load_sessions()
         self._adapters: dict[str, Any] = {}
         # Callables (agent_id, message) -> list of reference lines for that agent's turn
         self.context_sources: list[Any] = []
+
+    def _load_sessions(self) -> dict[str, dict[str, Any]]:
+        """Conversations saved by earlier runs. A damaged file just means starting fresh."""
+        try:
+            saved = json.loads(self._session_path.read_text(encoding="utf-8"))
+            return {
+                key: {"agent_id": str(item["agent_id"]), "messages": [
+                    {"role": str(m["role"]), "content": str(m["content"])}
+                    for m in item["messages"][-MAX_HISTORY_MESSAGES:]]}
+                for key, item in list(saved.items())[-MAX_SESSIONS:]
+            }
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return {}
+
+    def _save_sessions(self) -> None:
+        temporary = self._session_path.with_name(self._session_path.name + ".tmp")
+        try:
+            temporary.parent.mkdir(parents=True, exist_ok=True)
+            temporary.write_text(json.dumps(self._sessions, ensure_ascii=False), encoding="utf-8")
+            temporary.replace(self._session_path)
+        except OSError as error:  # the reply still matters more than the history
+            print(f"Couldn't save the conversation: {error}")
+
+    def forget_session(self, agent_id: str, session_id: str) -> None:
+        """Delete one of this agent's conversations, including the saved copy."""
+        key, _ = self._session(agent_id, session_id)
+        del self._sessions[key]
+        self._save_sessions()
 
     def record_turn(self, agent_id: str, session_id: str, message: str, reply: str,
                     replace: bool = False) -> None:
@@ -73,6 +103,7 @@ class MochiApplication:
             history.extend([{"role": "user", "content": message},
                             {"role": "assistant", "content": reply}])
         session["messages"] = history[-MAX_HISTORY_MESSAGES:]
+        self._save_sessions()
 
     def connect_agent(
         self,
@@ -402,6 +433,7 @@ class MochiApplication:
             {"role": "assistant", "content": result["response"]},
         ])
         session["messages"] = session["messages"][-MAX_HISTORY_MESSAGES:]
+        self._save_sessions()
         return {
             "session_id": key,
             "request_id": result["request_id"],

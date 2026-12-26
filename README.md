@@ -59,4 +59,10 @@ stops, the tiny model answers instead. Say `mood playful` (or `curious`, `calm`,
 2. `Show sources`, then `Show source 1` to check it and `Trust source 1` if it is good.
 3. `Fact from 1 = ...` states the fact in your own words.
 4. `Facts` lists what MOCHI holds and where it came from. `Retire fact 1` stops using one.
+
+### Saved conversations
+
+Recent messages are saved as plain text in `data/sessions.json` on your computer, so MOCHI
+remembers them after a restart. The Clear button, or `forget our conversation`, deletes
+the current one.
 Expect slow replies without a graphics card. To turn it off, set `MOCHI_BRAIN=off`.

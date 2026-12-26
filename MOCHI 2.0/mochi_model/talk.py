@@ -331,6 +331,11 @@ def respond(application, agent_id, prompt, session_id=None):
     if not isinstance(prompt, str):
         return application.chat(agent_id, prompt, session_id=session_id)
     session_id = session_id or f"session-{uuid4().hex}"
+    if _plain(prompt) == "forget our conversation":
+        application.forget_session(agent_id, session_id)
+        STATES.pop((agent_id, session_id), None)
+        return {"session_id": session_id, "agent_id": agent_id, "status": "completed",
+                "text": "I forgot this conversation. Your notes and lessons are still saved."}
     _use(agent_id, session_id)
     STATE["modelled"] = False
     result = _respond(application, agent_id, prompt, session_id)

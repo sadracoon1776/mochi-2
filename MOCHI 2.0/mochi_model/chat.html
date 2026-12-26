@@ -90,11 +90,18 @@ $("form").addEventListener("submit", (event) => {
   say(text);
 });
 document.querySelectorAll("[data-say]").forEach((b) => b.addEventListener("click", () => say(b.dataset.say)));
-$("clear").addEventListener("click", () => {
+$("clear").addEventListener("click", async () => {
   if (busy) return;
+  busy = true;
+  let failed = false;
+  if (state.session) {
+    try { await ask("forget our conversation", true); } catch { failed = true; }
+  }
   state = { session: null, messages: [] };
   save();
   $("log").textContent = "";
+  if (failed) show("mochi", "I cleared the screen, but couldn't delete the saved copy. Is the MOCHI window still open?");
+  busy = false;
 });
 state.messages.forEach((m) => show(m.who, m.text));
 if (!state.messages.length) show("mochi", "Hi! Type a message, or press Help to see what I can do.");

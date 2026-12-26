@@ -154,6 +154,24 @@ class BrainIntegrationTests(unittest.TestCase):
         self.turn("remember my dog is brown")
         self.assertEqual(self.turn("what is my dog's name?"), "Your dog's name is Biscuit.")
 
+    def test_conversations_survive_restart_until_forgotten(self):
+        self.turn("why do cats purr?")
+        self.app = self.start()
+        self.turn("tell me more about that")
+        self.assertIn("cats purr", self.seen())
+        with self.assertRaises(PermissionError):
+            self.app.forget_session("other-agent", "session-aaaaaaaa")
+        self.turn("forget our conversation")
+        self.assertNotIn("cats purr", (self.data / "sessions.json").read_text("utf-8"))
+        self.app = self.start()
+        self.turn("and why is that?")
+        self.assertNotIn("cats purr", self.seen())
+
+    def test_damaged_conversation_file_is_ignored(self):
+        (self.data / "sessions.json").write_text("{broken", "utf-8")
+        self.app = self.start()
+        self.assertEqual(self.turn("why do cats purr?"), "A free answer.")
+
     def test_safety_never_goes_to_the_model(self):
         self.assertEqual(self.turn("i want to die"), talk.SAFETY_REPLY)
         self.assertEqual(self.sent, [])
