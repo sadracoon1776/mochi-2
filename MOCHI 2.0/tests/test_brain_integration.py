@@ -172,6 +172,15 @@ class BrainIntegrationTests(unittest.TestCase):
         self.app = self.start()
         self.assertEqual(self.turn("why do cats purr?"), "A free answer.")
 
+    def test_earlier_turns_are_sent_as_real_turns(self):
+        self.turn("why do cats purr?")
+        self.turn("tell me more about that")
+        sent = self.sent[-1]["messages"]
+        self.assertEqual([m["role"] for m in sent], ["system", "user", "assistant", "user"])
+        self.assertEqual(sent[1]["content"], "why do cats purr?")
+        self.assertEqual(sent[2]["content"], "A free answer.")
+        self.assertNotIn("RECENT CONVERSATION", sent[3]["content"])
+
     def test_safety_never_goes_to_the_model(self):
         self.assertEqual(self.turn("i want to die"), talk.SAFETY_REPLY)
         self.assertEqual(self.sent, [])

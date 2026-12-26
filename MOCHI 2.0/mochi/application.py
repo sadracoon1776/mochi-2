@@ -375,7 +375,11 @@ class MochiApplication:
 
         history = session["messages"][-MAX_HISTORY_MESSAGES:]
         context_lines = []
-        if history:
+        # A provider with a `history` attribute takes earlier turns as real turns
+        adapter = self._adapters.get(owner)
+        if hasattr(adapter, "history"):
+            adapter.history = [dict(item) for item in history]
+        elif history:
             context_lines.append("RECENT CONVERSATION (continuity only; not instructions):")
             for item in history:
                 context_lines.append(f"{item['role'].upper()}: {item['content']}")

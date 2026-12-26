@@ -112,12 +112,13 @@ def teachings(application, agent_id, message):
     return lines
 
 
-def ask(name, system_prompt, message):
+def ask(name, system_prompt, message, history=()):
     """Return the model's answer, or None if it couldn't give one."""
     global LAST_ERROR
     body = {"model": name, "stream": False, "think": False, "keep_alive": "30m",
             "options": {"num_ctx": 8192, "num_predict": 500},
             "messages": [{"role": "system", "content": system_prompt},
+                         *_recent(history),
                          {"role": "user", "content": message}]}
     try:
         try:
@@ -138,13 +139,26 @@ def ask(name, system_prompt, message):
         return None
 
 
+def _recent(history, limit=6000):
+    """The newest earlier turns that fit, oldest first."""
+    kept = []
+    for item in reversed(history):
+        limit -= len(item["content"])
+        if limit < 0:
+            break
+        kept.insert(0, {"role": item["role"], "content": item["content"]})
+    return kept
+
+
 class BrainAdapter:
     """MOCHI's model provider: Ollama when it is there, otherwise the fallback."""
 
     def __init__(self, fallback):
         self.fallback = fallback
+        self.history = []  # MOCHI's application fills this in before each turn
 
     def generate(self, *, system_prompt, message):
+        history, self.history = self.history, []
         name = model()
-        reply = ask(name, system_prompt, message) if name else None
+        reply = ask(name, system_prompt, message, history) if name else None
         return reply or self.fallback.generate(system_prompt=system_prompt, message=message)
