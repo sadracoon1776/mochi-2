@@ -16,6 +16,14 @@ from mochi.emotions import EMOTIONS
 from . import brain, collective, knowledge, notes, rehab
 
 UNKNOWN = "I don't know that yet."
+# Things MOCHI has no way to do. Answered here so no model can suggest otherwise.
+OUTSIDE = re.compile(
+    r"(?:(?:did|can|could|will) you (?:just |please |already )?|please )?"
+    r"(?:send(?: \w+){0,3} (?:email|text|message)s?\b|(?:email|text) (?:him|her|them|my \w+)\b|"
+    r"(?:buy|pay|book|purchase)\b|post (?:it |this |that )?(?:on|to)\b)")
+CANT = ("I can't do that. I can only talk here and keep the notes, lessons and pages you give me. "
+        "I can't send messages, spend money or use your other apps. I can help you write it, though.")
+
 STATES = {}  # one per (agent, conversation), so games and questions never cross over
 STATE = {}   # the current one; the server handles one message at a time
 
@@ -396,6 +404,8 @@ def chat(application, agent_id, prompt, session_id=None):
         name = brain.model()
         return say(f"I'm using {name} through Ollama on this computer." if name
                    else "I'm using my own tiny model. Install Ollama for freer answers.")
+    if OUTSIDE.match(q):
+        return say(CANT)
     if q == "status":
         return say(_status(application, agent_id))
     mood = re.fullmatch(r"(?:set )?mood (\w+)", q)

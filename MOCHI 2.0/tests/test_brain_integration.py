@@ -197,6 +197,14 @@ class BrainIntegrationTests(unittest.TestCase):
         self.answer = "Which cat do you mean?"
         self.assertEqual(self.turn("why is mine loud?"), "Which cat do you mean?")
 
+    def test_actions_it_cannot_take_are_answered_by_mochi_itself(self):
+        for text in ("did you just send that email for me?", "Can you email my boss?",
+                     "please send a text message to Sam", "can you buy it"):
+            self.assertEqual(self.turn(text), talk.CANT, text)
+        self.assertEqual(self.sent, [])
+        for text in ("why do people send emails?", "can you help me write an email?"):
+            self.assertEqual(self.turn(text), "A free answer.", text)
+
     def test_safety_never_goes_to_the_model(self):
         self.assertEqual(self.turn("i want to die"), talk.SAFETY_REPLY)
         self.assertEqual(self.sent, [])
