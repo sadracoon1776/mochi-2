@@ -147,6 +147,13 @@ class BrainIntegrationTests(unittest.TestCase):
         with patch.dict("os.environ", {"MOCHI_BRAIN": "off"}):
             self.assertIn("turned off", self.turn("status"))
 
+    def test_name_question_uses_a_plain_note_without_guessing(self):
+        self.turn("remember my dog is Rex")
+        self.assertEqual(self.turn("what is my dog's name?"), "You told me your dog is Rex.")
+        self.turn("remember my dog's name is Biscuit")
+        self.turn("remember my dog is brown")
+        self.assertEqual(self.turn("what is my dog's name?"), "Your dog's name is Biscuit.")
+
     def test_safety_never_goes_to_the_model(self):
         self.assertEqual(self.turn("i want to die"), talk.SAFETY_REPLY)
         self.assertEqual(self.sent, [])

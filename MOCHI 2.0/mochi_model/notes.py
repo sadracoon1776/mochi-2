@@ -153,6 +153,7 @@ def _from_notes(store, agent_id, question):
     if not asked:
         return None
     thing, wants_name = asked
+    unnamed = None  # "my dog is Rex" may or may not be giving a name
     for fact in facts:
         if thing == "name":
             called = re.fullmatch(r"(?:call me|i am called|i'm called) (.+)", fact, re.I)
@@ -163,10 +164,11 @@ def _from_notes(store, agent_id, question):
             continue
         named = bool(found.group(2) or found.group(4))
         if wants_name and not named:
+            unnamed = unnamed or f"You told me your {thing} {found.group(3).lower()} {found.group(5)}."
             continue
         label = f"{thing}'s name" if named else thing
         return f"Your {label} {found.group(3).lower()} {found.group(5)}."
-    return None
+    return unnamed
 
 
 def handle(application, agent_id, prompt):
