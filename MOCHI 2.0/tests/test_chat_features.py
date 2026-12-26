@@ -86,6 +86,23 @@ class ChatFeatureTests(unittest.TestCase):
         self.say("import bot.json")
         self.assertIn("0 new memories and 0 new lessons", self.say("import bot.json"))
 
+    def test_rehab_case_from_a_request_for_help(self):
+        talk.STATE.update(asked=None, missed=None, game=None)
+        self.package(problems=["I forget my own name after restarting"])
+        self.say("import bot.json")
+        self.assertIn("forget my own name", self.say("case 1"))
+        self.assertIn("first", self.say("step 1: save the name"))
+        self.say("start 1")
+        self.say("step 1: save the name to a file")
+        self.assertIn("1. save the name to a file", self.say("case 1"))
+        self.assertIn("unchanged", self.say("check 1"))
+        self.say("report 1")
+        self.assertTrue((self.data / "outbox" / "case_1_report.txt").is_file())
+
+    def test_no_case_for_a_stranger(self):
+        self.assertIn("haven't met", self.say("open case Zed: broken"))
+        self.assertEqual(self.say("cases"), "No cases yet.")
+
     def test_bad_package_is_refused(self):
         self.package(agent="../../x")
         self.assertIn("didn't import", self.say("import bot.json"))

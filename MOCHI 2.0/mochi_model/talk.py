@@ -10,7 +10,7 @@ import re
 from datetime import datetime
 from pathlib import Path
 
-from . import collective, notes
+from . import collective, notes, rehab
 
 UNKNOWN = "I don't know that yet."
 STATE = {"game": None, "answer": None, "tries": 0, "last": None, "asked": None, "missed": None}
@@ -268,7 +268,8 @@ def chat(application, agent_id, prompt, session_id=None):
     if re.search(SAFETY, text.lower().replace("\u2019", "'")):
         STATE["game"] = STATE["asked"] = None
         return say(SAFETY_REPLY)
-    command = collective.handle(application, text) or _game(q) or _start(q)
+    command = (collective.handle(application, text) or rehab.handle(application, text)
+               or _game(q) or _start(q))
     if command:
         STATE["asked"] = None
         return say(command)

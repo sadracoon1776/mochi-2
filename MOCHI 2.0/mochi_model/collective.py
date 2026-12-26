@@ -21,7 +21,7 @@ VALUES = ("Be curious. Be honest about what I don't know. Respect individuality 
           "No mind should have to become smaller to belong.")
 HELP = ("Collective commands:\n"
         "Welcome Name: what they are for\nVisitors\nInbox\nImport file.json\nWhat did Name share?\n"
-        "Pending lessons\nAccept 1\nReject 1\nShare: something\nExport\nWhat are your values?")
+        "Rehab help\nPending lessons\nAccept 1\nReject 1\nShare: something\nExport\nWhat are your values?")
 
 
 def _data(application):
@@ -66,6 +66,10 @@ def import_package(application, path):
         raise ValueError(f'The file must say "format": "{FORMAT}".')
     name, purpose = package.get("agent"), package.get("purpose", "")
     memories, lessons = package.get("memories", []), package.get("lessons", [])
+    problems = package.get("problems", [])
+    if not (isinstance(problems, list) and len(problems) <= 20
+            and all(isinstance(p, str) and 0 < len(p.strip()) <= 2000 for p in problems)):
+        raise ValueError("Problems must be a list of up to 20 short texts.")
     if not isinstance(name, str) or not re.fullmatch(NAME, name.strip()) or not isinstance(purpose, str):
         raise ValueError("The visitor needs a plain name of up to 40 characters.")
     if not (isinstance(memories, list) and isinstance(lessons, list)
@@ -99,6 +103,9 @@ def import_package(application, path):
             ledger.record(text, category="visitor", source=agent_id)
             known.add((agent_id, text))
             waiting += 1
+    if problems:  # they asked for help, so a case is opened for them
+        from . import rehab
+        rehab.open_case(application, name, problems, source=agent_id)
     return name, added, waiting
 
 
@@ -166,7 +173,7 @@ def handle(application, prompt):
         except (OSError, ValueError, TypeError) as error:
             return f"I didn't import it. {error}"
         return (f"{name} shared {added} new memories and {waiting} new lessons. "
-                "Type 'pending lessons' to review them.")
+                "Type 'pending lessons' to review them, or 'cases' if they asked for help.")
     asked = re.fullmatch(rf"what did ({NAME}) share", command, re.I)
     if asked:
         items = application.runtime.memory.recall_agent(_visitor_id(asked.group(1)), limit=10)
