@@ -1,6 +1,6 @@
 """Loopback-only host: uppercase MOCHI model inside lowercase MOCHI framework."""
 from __future__ import annotations
-import json, os, re, sys
+import json, os, re, sys, webbrowser
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -12,7 +12,7 @@ from run import build_runtime
 from mochi.application import MochiApplication
 from mochi.emotions import EmotionStore
 from .model.provider import LocalModelAdapter
-from . import notes
+from . import notes, talk
 from mochi.model_provider import OpenAICompatibleAdapter
 
 HOST, DEFAULT_PORT, MAX_BODY_BYTES = "127.0.0.1", 8000, 24_000
@@ -51,6 +51,8 @@ class MochiHandler(BaseHTTPRequestHandler):
     def _origin(self):
         origin = self.headers.get("Origin", "")
         if not origin: return None
+        # The built-in chat page is served by this server, so its own address is allowed.
+        if origin == f"http://{self.headers.get('Host', '')}": return None
         match = re.fullmatch(r"chrome-extension://([a-p]{32})", origin)
         if not match or (self.extension_id and match.group(1) != self.extension_id): return ""
         return origin
@@ -68,6 +70,12 @@ class MochiHandler(BaseHTTPRequestHandler):
         if self._origin() == "":
             self._send_json(403, {"error": "origin_not_allowed"}); return False
         return True
+    def _send_page(self):
+        page = (Path(__file__).resolve().parent / "chat.html").read_bytes()
+        self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(page))); self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Frame-Options", "DENY")
+        self.end_headers(); self.wfile.write(page)
     def do_OPTIONS(self):
         if not self._request_allowed(): return
         origin = self._origin()
@@ -79,6 +87,7 @@ class MochiHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self._request_allowed(): return
         path = urlsplit(self.path).path
+        if path == "/": return self._send_page()
         if path == "/health":
             return self._send_json(200, {"status": "ready", "agent": AGENT_ID,
                 "model": self.application.model_info["model"], "provider": self.application.model_info["provider"], "protocol": "MOCHI/1.0"})
@@ -104,7 +113,7 @@ class MochiHandler(BaseHTTPRequestHandler):
                 if not set(body).issubset({"prompt", "session_id"}) or "prompt" not in body: return self._send_json(400, {"error": "expected_prompt_and_optional_session_id"})
                 reply = notes.handle(self.application, AGENT_ID, body["prompt"])
                 if reply: result = {"text": reply, "session_id": body.get("session_id")}
-                else: result = self.application.chat(AGENT_ID, body["prompt"], session_id=body.get("session_id"))
+                else: result = talk.chat(self.application, AGENT_ID, body["prompt"], session_id=body.get("session_id"))
             elif path == "/memory":
                 if not set(body).issubset({"content", "category", "tags"}) or "content" not in body: return self._send_json(400, {"error": "expected_content_and_optional_category_tags"})
                 result = self.application.remember(AGENT_ID, body["content"], category=body.get("category", "general"), source="browser_extension_explicit_save", tags=body.get("tags", []))
@@ -132,6 +141,7 @@ def main():
     server = HTTPServer((HOST, port), MochiHandler)
     print(f"MOCHI listening at http://{HOST}:{port}")
     print(f"Model: {application.model_info['model']} ({application.model_info['provider']})")
+    if not os.environ.get("MOCHI_NO_BROWSER"): webbrowser.open(f"http://{HOST}:{port}")
     try: server.serve_forever()
     except KeyboardInterrupt: print("\nStopping MOCHI.")
     finally:

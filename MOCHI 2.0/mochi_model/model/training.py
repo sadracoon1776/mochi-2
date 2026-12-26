@@ -14,7 +14,7 @@ def train(corpus_path: Path = PACKAGE_ROOT / "build" / "corpus.txt",
         raise ValueError("steps must be an integer between 1 and 1,000,000.")
     if not corpus_path.is_file():
         prepare_corpus(output_path=corpus_path)
-    corpus_bytes = corpus_path.read_bytes()
+    corpus_bytes = corpus_path.read_bytes().replace(b"\r\n", b"\n")
     text = corpus_bytes.decode("utf-8")
     if len(text) <= BLOCK_SIZE + 1:
         raise ValueError("Corpus is too short for the configured context window.")

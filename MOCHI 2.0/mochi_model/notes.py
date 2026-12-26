@@ -104,6 +104,68 @@ def _web(application, text, command):
     return None
 
 
+def _plain(text):
+    """Make small differences in typing and spelling not matter."""
+    text = text.strip().lower().replace("\u2019", "'").rstrip(".?! ")
+    text = re.sub(r"\b(what|who|where)'?s\b", r"\1 is", text)
+    return text.replace("favourite", "favorite").replace("colour", "color")
+
+
+def _asked(question):
+    """Return (thing, wants_a_name) for a question about "my ...", else None."""
+    q = re.sub(r"^(hey |hi )?(mochi,? )?(can you |could you |please )?", "", _plain(question))
+    q = re.sub(r"^(do you (know|remember)|tell me)( again)? ", "", q)
+    if q in ("who am i", "what am i called", "what do you call me", "my name"):
+        return "name", False
+    for pattern, wants_name in (
+        (r"(?:what|who) is my (.+?)(?:'s name| called| named)", True),
+        (r"(?:what|who) my (.+?)(?:'s name is| is called| is named)", True),
+        (r"(?:what|who) is my (.+?)s name", True),
+        (r"my (.+?)'s name", True),
+        (r"(?:what|who|where) (?:is|are) my (.+)", False),
+        (r"(?:what|who|where) my (.+?) (?:is|are)", False),
+        (r"my (.+)", False),
+    ):
+        found = re.fullmatch(pattern, q)
+        if found:
+            return found.group(1), wants_name
+    return None
+
+
+def _from_notes(store, agent_id, question):
+    """Answer a question about the user from saved notes. The newest note wins."""
+    facts = [item["content"].strip().rstrip(".! ")
+             for item in store.recall_agent(agent_id, limit=1000, category="note")]
+    q = _plain(question)
+    if re.fullmatch(r"(?:do you know )?where (?:do i live|i live)", q):
+        for fact in facts:
+            found = re.fullmatch(r"i live (in|at|on|near) (.+)", fact, re.I)
+            if found:
+                return f"You live {found.group(1).lower()} {found.group(2)}."
+        return None
+    if re.fullmatch(r"(?:do you know )?what (?:do i like|i like)", q):
+        likes = [m.group(2) for m in (re.fullmatch(r"i (like|love) (.+)", f, re.I) for f in facts) if m]
+        return "You like: " + ", ".join(reversed(likes)) + "." if likes else None
+    asked = _asked(question)
+    if not asked:
+        return None
+    thing, wants_name = asked
+    for fact in facts:
+        if thing == "name":
+            called = re.fullmatch(r"(?:call me|i am called|i'm called) (.+)", fact, re.I)
+            if called:
+                return f"Your name is {called.group(1)}."
+        found = re.fullmatch(r"my (.+?)('s name|s name)? (is|are)( called| named)? (.+)", fact, re.I)
+        if not found or _plain(found.group(1)) != thing:
+            continue
+        named = bool(found.group(2) or found.group(4))
+        if wants_name and not named:
+            continue
+        label = f"{thing}'s name" if named else thing
+        return f"Your {label} {found.group(3).lower()} {found.group(5)}."
+    return None
+
+
 def handle(application, agent_id, prompt):
     """Return a reply if the prompt is a memory command, otherwise None."""
     if not isinstance(prompt, str):
@@ -142,7 +204,7 @@ def handle(application, agent_id, prompt):
         return ("Remember that ...\nWhat do you remember?\nForget that\n"
                 "Teach: question = answer\nWhat did I teach you?\nForget lesson: question\n"
                 "Plan: title = step; step\nShow plans\nDone 1\nRead: https://...\nShow sources\nFind: word\n"
-                "What is 12 x 8?\nWhat time is it?\nWhat is the date?")
+                "What is 12 x 8?\nWhat time is it?\nWhat is the date?\nWhat can you do?\nWhat don't you know?")
     lessons = store.recall_agent(agent_id, limit=1000, category="lesson")
     if command == "what did i teach you":
         newest = {}
@@ -167,4 +229,4 @@ def handle(application, agent_id, prompt):
         question, answer = item["content"].split(" = ", 1)
         taught.setdefault(_clean(question), answer)  # the newest lesson wins
     match = difflib.get_close_matches(_clean(text), list(taught), n=1, cutoff=0.85)
-    return taught[match[0]] if match else None
+    return taught[match[0]] if match else _from_notes(store, agent_id, text)
