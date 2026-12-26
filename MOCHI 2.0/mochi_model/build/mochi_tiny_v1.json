@@ -1,0 +1,9 @@
+{
+  "format": "mochi-tiny-character-gpt",
+  "format_version": 1,
+  "checkpoint": "mochi_tiny_v1.pt",
+  "corpus_sha256": "5982c3f09098bf373e5ace50ccbe71d3c196036f5a9649e79bd6cd4409c8b0b1",
+  "steps": 3000,
+  "vocabulary_size": 65,
+  "device": "cpu"
+}

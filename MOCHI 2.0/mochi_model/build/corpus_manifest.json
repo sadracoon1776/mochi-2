@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "corpus_file": "corpus.txt",
+  "corpus_sha256": "c15ad35a5517795a33abe5cbb1ce41d21fb0a0181bd2a07e96ff86aec208a23a",
+  "corpus_characters": 19029,
+  "unique_paragraphs": 201,
+  "sources": [
+    {
+      "name": "input.txt",
+      "sha256": "9054d5a6596edca3c24fade1c150c56718e24a2d9a2c2c90fe00d9a1287a82f0",
+      "bytes": 23960,
+      "characters": 23958
+    },
+    {
+      "name": "grammar.txt",
+      "sha256": "ea4c970482d62368221d9c2fabb3368511081a463a9f86fdae75bb4313cea657",
+      "bytes": 3309,
+      "characters": 3307
+    },
+    {
+      "name": "mochi_chat.txt",
+      "sha256": "ce5cd0c5e6f89e8ed2b075b277cf5f663435ab6188a7028b8f8a29a80afefdcd",
+      "bytes": 14033,
+      "characters": 14031
+    },
+    {
+      "name": "mochi_qa.txt",
+      "sha256": "8f8ed77959a7456a1fff155f07b6d1ec2ef5595b5dd25e40ae60223902f4470f",
+      "bytes": 1820,
+      "characters": 1819
+    }
+  ],
+  "missing_sources": [],
+  "notes": [
+    "Source files were not modified.",
+    "Paragraph-level exact deduplication after whitespace normalization.",
+    "Raw language-model corpus, not curated instruction data; source permissions and attribution must be reviewed."
+  ]
+}
