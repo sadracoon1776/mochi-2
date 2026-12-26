@@ -187,6 +187,12 @@ class BrainIntegrationTests(unittest.TestCase):
         self.assertEqual(self.turn("tell me more about that"), "Sure.")
         self.assertNotIn("Tell me a joke", self.seen())
 
+    def test_tacked_on_questions_are_trimmed_but_needed_ones_stay(self):
+        self.answer = "Cats purr for several reasons.\n\nDo you have a cat?"
+        self.assertEqual(self.turn("why do cats purr?"), "Cats purr for several reasons.")
+        self.answer = "Which cat do you mean?"
+        self.assertEqual(self.turn("why is mine loud?"), "Which cat do you mean?")
+
     def test_safety_never_goes_to_the_model(self):
         self.assertEqual(self.turn("i want to die"), talk.SAFETY_REPLY)
         self.assertEqual(self.sent, [])

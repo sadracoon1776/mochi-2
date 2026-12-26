@@ -162,6 +162,13 @@ STYLE = """HOW TO REPLY
 - No emoji."""
 
 
+def _trim_closer(text):
+    """Drop a closing "Do you ...?" paragraph added after the answer was already given."""
+    body, gap, last = text.rpartition("\n\n")
+    asks = re.fullmatch(r"(?:Do|Does|Did|Is|Are|Would|Have|Can|Could|What|How)\b[^\n]*\byou\b[^\n]*\?", last.strip())
+    return body.rstrip() if gap and asks else text
+
+
 class BrainAdapter:
     """MOCHI's model provider: Ollama when it is there, otherwise the fallback."""
 
@@ -181,4 +188,6 @@ class BrainAdapter:
             # Last, so it isn't lost among everything above
             system_prompt = f"{system_prompt}\n\n{STYLE}"
             reply = ask(name, system_prompt, said if marker else message, history)
+        if reply:
+            reply = _trim_closer(reply)
         return reply or self.fallback.generate(system_prompt=system_prompt, message=message)
