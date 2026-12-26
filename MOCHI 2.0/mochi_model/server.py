@@ -142,7 +142,7 @@ def main():
     server = HTTPServer((HOST, port), MochiHandler)
     print(f"MOCHI listening at http://{HOST}:{port}")
     print(f"Model: {application.model_info['model']} ({application.model_info['provider']})")
-    print(f"Brain: {brain.model() or 'own tiny model (Ollama not found)'}")
+    print(brain.status())
     if not os.environ.get("MOCHI_NO_BROWSER"): webbrowser.open(f"http://{HOST}:{port}")
     try: server.serve_forever()
     except KeyboardInterrupt: print("\nStopping MOCHI.")

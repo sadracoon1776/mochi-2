@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from mochi.emotions import EMOTIONS
 
-from . import brain, collective, notes, rehab
+from . import brain, collective, knowledge, notes, rehab
 
 UNKNOWN = "I don't know that yet."
 STATES = {}  # one per (agent, conversation), so games and questions never cross over
@@ -275,6 +275,14 @@ def _take_answer(application, agent_id, text, q):
     return f"Noted: {about} {answer}. (To undo: forget that)"
 
 
+def _status(application, agent_id):
+    """What is running and what is stored, to make problems easy to report."""
+    count = lambda category: len(application.runtime.memory.recall_agent(agent_id, limit=1000, category=category))
+    return (f"{brain.status()}\n"
+            f"Notes: {count('note')}. Lessons: {count('lesson')}. Sourced facts: {len(knowledge.facts(application))}.\n"
+            f"Data folder: {Path(application.runtime.registry_path).parent}")
+
+
 def _set_mood(application, agent_id, mood):
     """A tone you choose. MOCHI records it as your setting, not as a feeling it detected."""
     if mood != "clear" and mood not in EMOTIONS:
@@ -383,6 +391,8 @@ def chat(application, agent_id, prompt, session_id=None):
         name = brain.model()
         return say(f"I'm using {name} through Ollama on this computer." if name
                    else "I'm using my own tiny model. Install Ollama for freer answers.")
+    if q == "status":
+        return say(_status(application, agent_id))
     mood = re.fullmatch(r"(?:set )?mood (\w+)", q)
     if mood:
         return say(_set_mood(application, agent_id, mood.group(1)))

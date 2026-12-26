@@ -27,19 +27,40 @@ def _call(path, body=None, timeout=2):
         return json.loads(response.read(2_000_000).decode("utf-8"))
 
 
-def model():
-    """The Ollama model to use, or None if there isn't one."""
+LAST_ERROR = None  # why the bigger model last failed, for "status"
+
+
+def _choose():
+    """Return (model name, None), or (None, why there is no model)."""
     if os.environ.get("MOCHI_BRAIN", "").lower() == "off":
-        return None
+        return None, "it is turned off by MOCHI_BRAIN=off"
     try:
         names = [m["name"] for m in _call("/api/tags")["models"] if "embed" not in m["name"]]
     except (OSError, ValueError, KeyError, TypeError):
-        return None
+        return None, "Ollama isn't answering. Is it installed and running?"
     wanted = os.environ.get("MOCHI_OLLAMA_MODEL")
     if wanted:
-        return wanted if wanted in names else None
+        found = next((n for n in (wanted, wanted + ":latest") if n in names), None)
+        return found, None if found else f"Ollama doesn't have {wanted}. Run: ollama pull {wanted}"
     local = [n for n in names if not n.endswith("cloud")]  # cloud models leave your PC
-    return PREFERRED if PREFERRED in local else (local[0] if local else None)
+    if not local:
+        return None, f"Ollama has no model yet. Run: ollama pull {PREFERRED}"
+    return (PREFERRED if PREFERRED in local else local[0]), None
+
+
+def model():
+    """The Ollama model to use, or None if there isn't one."""
+    return _choose()[0]
+
+
+def status():
+    """Which model answers, and what went wrong if it isn't the bigger one."""
+    name, why = _choose()
+    if not name:
+        return f"Brain: my own tiny model, because {why}"
+    if LAST_ERROR:
+        return f"Brain: {name}, but its last reply failed ({LAST_ERROR}), so the tiny model answered."
+    return f"Brain: {name} through Ollama on this computer."
 
 
 def _words(text):
@@ -93,6 +114,7 @@ def teachings(application, agent_id, message):
 
 def ask(name, system_prompt, message):
     """Return the model's answer, or None if it couldn't give one."""
+    global LAST_ERROR
     body = {"model": name, "stream": False, "think": False, "keep_alive": "30m",
             "options": {"num_ctx": 8192, "num_predict": 500},
             "messages": [{"role": "system", "content": system_prompt},
@@ -105,9 +127,14 @@ def ask(name, system_prompt, message):
                 raise
             del body["think"]  # some models don't accept the setting
             result = _call("/api/chat", body, timeout=300)
-        text = result["message"]["content"]
-        return re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip() or None
-    except (OSError, ValueError, KeyError, TypeError):
+        text = re.sub(r"<think>.*?</think>", "", result["message"]["content"], flags=re.S).strip()
+        if not text:
+            raise ValueError("empty reply")
+        LAST_ERROR = None
+        return text
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        LAST_ERROR = f"{type(error).__name__}: {error}"[:200]
+        print(f"Bigger model failed: {LAST_ERROR}")
         return None
 
 

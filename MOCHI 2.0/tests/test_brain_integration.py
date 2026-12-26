@@ -26,6 +26,7 @@ class BrainIntegrationTests(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
         talk.STATES.clear()
+        brain.LAST_ERROR = None
         self.app = self.start()
 
     def fake(self, path, body=None, timeout=2):
@@ -135,6 +136,16 @@ class BrainIntegrationTests(unittest.TestCase):
         self.assertIn("trust source 2", self.turn("fact from 2 = Bad."))
         self.assertIn("couldn't", self.turn("trust source 2"))
         self.assertIn("no source", self.turn("show source 9"))
+
+    def test_status_says_why_the_bigger_model_is_not_answering(self):
+        self.assertIn(f"{brain.PREFERRED} through Ollama", self.turn("status"))
+        self.answer = ""
+        self.turn("why do cats purr?")
+        self.assertIn("empty reply", self.turn("status"))
+        self.models = []
+        self.assertIn("isn't answering", self.turn("status"))
+        with patch.dict("os.environ", {"MOCHI_BRAIN": "off"}):
+            self.assertIn("turned off", self.turn("status"))
 
     def test_safety_never_goes_to_the_model(self):
         self.assertEqual(self.turn("i want to die"), talk.SAFETY_REPLY)
