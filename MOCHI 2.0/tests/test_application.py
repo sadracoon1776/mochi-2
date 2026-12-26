@@ -326,7 +326,7 @@ class MochiApplicationTests(unittest.TestCase):
     def test_chat_history_is_not_persisted_as_durable_memory(self):
         self.app.chat("mochi-test", "This should remain only in this session.")
         self.assertEqual(self.runtime.memory.recall_agent("mochi-test"), [])
-        self.assertEqual(self.app.status()["conversation_persistence"], "memory_only")
+        self.assertEqual(self.app.status()["conversation_persistence"], "saved_locally")
 
 
 if __name__ == "__main__":

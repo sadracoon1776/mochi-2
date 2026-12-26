@@ -15,7 +15,7 @@ from uuid import uuid4
 
 from mochi.emotions import EMOTIONS
 
-from . import brain, collective, documents, knowledge, notes, rehab, voice
+from . import brain, collective, documents, intentions, knowledge, notes, rehab, voice
 
 UNKNOWN = "I don't know that yet."
 # Things MOCHI has no way to do. Answered here so no model can suggest otherwise.
@@ -318,14 +318,36 @@ def _set_mood(application, agent_id, mood):
     return "Mood cleared." if mood == "clear" else f"Mood set to {mood}. It shapes my tone when I use a bigger model."
 
 
+def _mood(application, agent_id):
+    levels = application.emotions.read(agent_id)["intensities"]
+    chosen = ", ".join(sorted(name for name, value in levels.items() if value))
+    if chosen:
+        return f"You set my mood to {chosen}. It's a tone setting, not a feeling I detected."
+    return "No mood is set. You can say mood curious, mood calm or mood playful."
+
+
 def _reflect(application, agent_id):
-    """An honest count of what MOCHI holds. No claims about feelings."""
+    """Where things stand, counted from what is stored. No claims about feelings."""
     store = application.runtime.memory
     count = lambda category: len(store.recall_agent(agent_id, limit=1000, category=category))
     missed = len(_missed(application))
-    return (f"So far I hold this much. Notes from you: {count('note')}. Lessons you taught me: {count('lesson')}. "
-            f"Questions I still can't answer: {missed}."
-            + ("\nSay 'ask me' and help me with one." if missed else ""))
+    current = application.runtime.objectives.current(agent_id)
+    lines = [f"So far I hold this much. Notes from you: {count('note')}. Lessons you taught me: {count('lesson')}. "
+             f"Sourced facts: {len(knowledge.facts(application))}. Documents: {len(documents.saved(application))}.",
+             "Objective: " + (current["objective"] if current else "none accepted."),
+             _mood(application, agent_id)]
+    for plan in application.list_plans(agent_id):
+        if plan["status"] != "completed":
+            step = next(s["title"] for s in plan["steps"] if s["status"] != "completed")
+            lines.append(f"Unfinished plan: {plan['title']}. Next step: {step}")
+            break
+    waiting = [(sum(p["status"] == "pending_agent_decision"
+                    for p in application.list_objective_proposals(agent_id)), "objective proposals", "objectives"),
+               (len(collective._lessons(application, "pending_review")), "visitor lessons", "pending lessons"),
+               (len(intentions.suggestions(application, agent_id)), "lesson suggestions", "suggestions")]
+    lines += [f"Waiting: {number} {label}. Type '{command}'." for number, label, command in waiting if number]
+    lines.append(f"Questions I still can't answer: {missed}." + (" Say 'ask me' and help me with one." if missed else ""))
+    return "\n".join(lines)
 
 
 def _memory_talk(application, agent_id, q):
@@ -404,7 +426,8 @@ def chat(application, agent_id, prompt, session_id=None):
         return say(command)
     if q in ("ask me", "ask me something", "ask me a question", "what are you curious about"):
         return say(_ask(application, agent_id))
-    if q in ("reflect", "what have you learned", "what did you learn"):
+    if q in ("reflect", "what have you learned", "what did you learn", "where were we",
+             "what were we doing"):
         STATE["asked"] = None
         return say(_reflect(application, agent_id))
     taught = re.fullmatch(r"the answer is:?\s+(.+)", text, re.I | re.S)
@@ -419,7 +442,7 @@ def chat(application, agent_id, prompt, session_id=None):
         name = brain.model()
         return say(f"I'm using {name} through Ollama on this computer." if name
                    else "I'm using my own tiny model. Install Ollama for freer answers.")
-    reply = documents.handle(application, prompt)
+    reply = intentions.handle(application, agent_id, prompt) or documents.handle(application, prompt)
     if reply:
         return say(reply)
     if q in ("set up voice", "set up pdf"):
@@ -428,6 +451,8 @@ def chat(application, agent_id, prompt, session_id=None):
         return say(CANT)
     if q == "status":
         return say(_status(application, agent_id))
+    if q in ("what is your mood", "whats your mood", "mood"):
+        return say(_mood(application, agent_id))
     mood = re.fullmatch(r"(?:set )?mood (\w+)", q)
     if mood:
         return say(_set_mood(application, agent_id, mood.group(1)))

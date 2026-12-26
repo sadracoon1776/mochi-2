@@ -261,13 +261,25 @@ class MochiApplication:
             raise PermissionError("Task planning requires this application's connected agent.")
         return self.runtime.task_planning_access(agent_id, adapter=adapter).list_plans()
 
-    def propose_objective(self, agent_id: str, objective: str, *, rationale: str) -> dict[str, Any]:
+    def propose_objective(self, agent_id: str, objective: str, *, rationale: str,
+                          proposed_by: str | None = None) -> dict[str, Any]:
         adapter = self._adapters.get(agent_id)
         if adapter is None:
             raise PermissionError("Objective access requires this application's connected agent.")
-        return self.runtime.objective_access(agent_id, adapter=adapter).propose(
-            objective, rationale=rationale
-        )
+        access = self.runtime.objective_access(agent_id, adapter=adapter)
+        if proposed_by is None:
+            return access.propose(objective, rationale=rationale)
+        return self.runtime.objectives.propose(
+            agent_id, objective, proposed_by=proposed_by, rationale=rationale)
+
+    def decide_objective(self, agent_id: str, proposal_id: str, *, accept: bool,
+                         note: str = "") -> dict[str, Any]:
+        """Record the subject agent's decision through its own scoped capability."""
+        adapter = self._adapters.get(agent_id)
+        if adapter is None:
+            raise PermissionError("Objective access requires this application's connected agent.")
+        return self.runtime.objective_access(agent_id, adapter=adapter).decide(
+            proposal_id, accept=accept, note=note)
 
     def list_objective_proposals(self, agent_id: str) -> list[dict[str, Any]]:
         adapter = self._adapters.get(agent_id)
@@ -416,6 +428,12 @@ class MochiApplication:
                 )
             )
 
+        # Only an accepted objective; proposals stay out until someone decides
+        objective = self.runtime.objectives.current(owner)
+        if objective:
+            context_lines.append("ACCEPTED OBJECTIVE (a purpose, not permission to act): "
+                                 + " ".join(objective["objective"].split())[:500])
+
         bounded_context = "\n".join(context_lines)
         # The runtime enforces a 20k task limit. Preserve the current user
         # message first, then fit the newest context into the remaining budget.
@@ -496,7 +514,7 @@ class MochiApplication:
                 "emotion_records", "functional_internal_state", "objectives", "private_task_plans",
                 "observation_gateway", "evidence_review", "learning_proposals", "knowledge_reconciliation", "knowledge_confidence", "knowledge_lifecycle", "action_proposals", "audit",
             ],
-            "conversation_persistence": "memory_only",
+            "conversation_persistence": "saved_locally",
             "durable_memory": "explicit_owner_scoped",
             "actions": "proposal_and_operator_review_only",
         }

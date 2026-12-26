@@ -60,6 +60,12 @@ stops, the tiny model answers instead. Say `mood playful` (or `curious`, `calm`,
 3. `Fact from 1 = ...` states the fact in your own words.
 4. `Facts` lists what MOCHI holds and where it came from. `Retire fact 1` stops using one.
 
+### Objectives and where you left off
+
+`Objective: help me learn gardening because spring is coming` records a proposal. It counts only after
+`Accept objective 1`. It shapes replies and never allows MOCHI to act on its own. `Where were we` summarises
+your objective, mood, unfinished plan and anything waiting for a decision.
+
 ### Talking out loud
 
 Type `set up voice` once. It installs the Vosk speech recognizer and downloads an English

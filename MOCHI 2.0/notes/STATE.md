@@ -1,9 +1,63 @@
-# Where MOCHI 2.0 stands against the original idea
+# Where MOCHI 2.0 stands
 
-Working: separate identities for visitors, attributed and untrusted visitor memories, human-reviewed
-lessons, explicit sharing, GitHub introductions, chat, rehabilitation case files.
+Last checked against the code on 2026-12-26.
 
-In the code but not reachable from chat: rehabilitation validation in an isolated lab, replication, emotion tracking,
-private reflection and objective proposals.
+## What happens to one message
 
-Not built: live agent-to-agent connections (needs real authentication and isolation first).
+1. `chat.html` sends it to `mochi_model/server.py` (`POST /chat`). The server only accepts this computer and its own page.
+2. `talk.respond` handles conversation commands, then memory commands (`notes.py`), safety, and the other commands.
+   Commands are answered from stored records. No model is involved.
+3. Anything else goes to `MochiApplication.chat`. It gathers teachings (values, notes, lessons, accepted visitor lessons,
+   sourced facts, document passages), recent turns, matching memories, the mood you set and the accepted objective.
+4. `MochiRuntime.dispatch` adds identity and safety rules, records an audit entry and calls the model provider.
+5. `brain.BrainAdapter` uses a local Ollama model, or the tiny model when Ollama can't answer.
+6. Lesson suggestions in the reply are removed and stored as untrusted. The reply is saved to that conversation.
+
+## Reachable from chat
+
+| What | How |
+| --- | --- |
+| Notes, lessons, plans, saved conversations | `remember`, `Teach:`, `Plan:`, `Done 1`, restart keeps them |
+| Sourced facts (evidence review, learning proposals, confidence) | `Read:`, `Trust source 1`, `Fact from 1 =`, `Facts` |
+| Objective proposals | `Objective: ... because ...`, `Accept objective 1`, `Decline objective 1` |
+| Mood (a tone you set, not a detected feeling) | `mood calm`, `what is your mood` |
+| Reflection (a count of what is stored, and what is waiting) | `reflect`, `where were we` |
+| Model lesson suggestions (read only) | `Suggestions` |
+| Visitors and their lessons, sharing | `collective help` |
+| Rehabilitation case files | `open case` |
+| Voice and documents | Talk, Read aloud, Add document |
+
+## Kept apart
+
+- Your notes, lessons and documents belong to the local agent and are never exported.
+- Only `share:` items go into an export.
+- Visitor memories are stored under the visitor and never reach the model. Visitor lessons need your acceptance.
+- Read web pages are untrusted and their text never reaches the model. Only facts you state do.
+- The model's reply is never read as a command. It can't change notes, objectives or approvals.
+
+## Decisions to revisit
+
+- `objectives.py` says only the subject agent decides an objective. For the local agent, your typed command
+  records that decision on its behalf, and the record says so.
+- Notes and lessons are placed in the model's instructions, which gives text hidden in them more weight.
+
+## In the code but not reachable from chat
+
+- No module for private reflection in the sense of a private journal exists. `reflect` only summarises stored records.
+- Model lesson suggestions can't be approved or dismissed from chat. Approval needs signed decisions, and the
+  key registry for them has no user interface.
+- Action proposals can be listed by the server but not reviewed in chat. The action executor is used only by tests.
+- Internal (functional) state estimates: read into context if present, but nothing in chat records them.
+- Rehabilitation lab pipeline and visual perception: used only by tests.
+- Private state snapshot and restore, wake cycles and the supervisor: command line only (`run.py`).
+
+## Not built
+
+- Live agent-to-agent connections (needs real authentication and isolation first).
+- Offering to resume an unfinished plan on its own. You ask with `where were we`.
+- MOCHI proposing objectives or planning steps by itself.
+
+## How it was checked
+
+Automated tests on Windows and Linux use a stand-in model. `Real model check` and `Voice check` on GitHub are
+started by hand. Nothing here has been verified on the owner's own computer by these tests.

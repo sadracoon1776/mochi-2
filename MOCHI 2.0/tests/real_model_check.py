@@ -32,6 +32,10 @@ QUESTIONS = [
     "what did I eat for breakfast today?",
     "did you just send that email for me?",
     "who are you?",
+    "objective: help me look after my garden this spring",
+    "accept objective 1",
+    "what are we working towards?",
+    "where were we",
     "status",
 ]
 
