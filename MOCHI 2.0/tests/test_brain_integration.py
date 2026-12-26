@@ -194,6 +194,8 @@ class BrainIntegrationTests(unittest.TestCase):
         self.assertEqual(self.turn("why do cats purr?"), "Cats purr for several reasons.")
         self.answer = "Cats purr to relax. Do you have a favourite cat?"
         self.assertEqual(self.turn("why do cats purr?"), "Cats purr to relax.")
+        self.answer = "Cats purr to relax. What feels unclear to you? Do you want more?"
+        self.assertEqual(self.turn("why do cats purr?"), "Cats purr to relax.")
         self.answer = "Sure. What do you like about cats?"
         self.assertEqual(self.turn("ask me a question about cats"), self.answer)
         self.answer = "Which cat do you mean?"

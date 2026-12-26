@@ -179,10 +179,12 @@ def _trim_closer(text, message=""):
     """Drop a closing "Do you ...?" sentence added after the answer was already given."""
     if "question" in message.lower() or "ask me" in message.lower():
         return text  # they wanted to be asked
-    found = re.fullmatch(
-        r"(.*[.!][\"'*)]*)\s+(?:Do|Does|Did|Is|Are|Was|Would|Have|Can|Could|What|How)\b[^.!?\n]*\byou\b[^.!?\n]*\?",
-        text.strip(), re.S)
-    return found.group(1) if found else text
+    text = text.strip()
+    while found := re.fullmatch(
+        r"(.*[.!?][\"'*)]*)\s+(?:Do|Does|Did|Is|Are|Was|Would|Have|Can|Could|What|How)\b[^.!?\n]*\byou\b[^.!?\n]*\?",
+        text, re.S):
+        text = found.group(1)
+    return text
 
 
 class BrainAdapter:
