@@ -190,6 +190,10 @@ class BrainIntegrationTests(unittest.TestCase):
     def test_tacked_on_questions_are_trimmed_but_needed_ones_stay(self):
         self.answer = "Cats purr for several reasons.\n\nDo you have a cat?"
         self.assertEqual(self.turn("why do cats purr?"), "Cats purr for several reasons.")
+        self.answer = "Cats purr to relax. Do you have a favourite cat?"
+        self.assertEqual(self.turn("why do cats purr?"), "Cats purr to relax.")
+        self.answer = "Sure. What do you like about cats?"
+        self.assertEqual(self.turn("ask me a question about cats"), self.answer)
         self.answer = "Which cat do you mean?"
         self.assertEqual(self.turn("why is mine loud?"), "Which cat do you mean?")
 

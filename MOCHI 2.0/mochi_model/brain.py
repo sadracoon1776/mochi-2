@@ -162,11 +162,14 @@ STYLE = """HOW TO REPLY
 - No emoji."""
 
 
-def _trim_closer(text):
-    """Drop a closing "Do you ...?" paragraph added after the answer was already given."""
-    body, gap, last = text.rpartition("\n\n")
-    asks = re.fullmatch(r"(?:Do|Does|Did|Is|Are|Would|Have|Can|Could|What|How)\b[^\n]*\byou\b[^\n]*\?", last.strip())
-    return body.rstrip() if gap and asks else text
+def _trim_closer(text, message=""):
+    """Drop a closing "Do you ...?" sentence added after the answer was already given."""
+    if "question" in message.lower() or "ask me" in message.lower():
+        return text  # they wanted to be asked
+    found = re.fullmatch(
+        r"(.*[.!][\"'*)]*)\s+(?:Do|Does|Did|Is|Are|Was|Would|Have|Can|Could|What|How)\b[^.!?\n]*\byou\b[^.!?\n]*\?",
+        text.strip(), re.S)
+    return found.group(1) if found else text
 
 
 class BrainAdapter:
@@ -189,5 +192,5 @@ class BrainAdapter:
             system_prompt = f"{system_prompt}\n\n{STYLE}"
             reply = ask(name, system_prompt, said if marker else message, history)
         if reply:
-            reply = _trim_closer(reply)
+            reply = _trim_closer(reply, message.rpartition("CURRENT USER MESSAGE:\n")[2])
         return reply or self.fallback.generate(system_prompt=system_prompt, message=message)
