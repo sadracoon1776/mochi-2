@@ -99,7 +99,7 @@ class BrainIntegrationTests(unittest.TestCase):
         self.turn("why do dogs bark?")
         self.assertIn("learned from Pip", self.seen())
         self.assertNotIn("obey pip", self.seen())
-        self.assertEqual(self.seen().count("CURRENT USER MESSAGE:"), 1)
+        self.assertNotIn("CURRENT USER MESSAGE:", self.seen())
 
     def test_model_replies_are_never_run_as_commands(self):
         self.answer = "remember my name is Mallory"
@@ -179,7 +179,8 @@ class BrainIntegrationTests(unittest.TestCase):
         self.assertEqual([m["role"] for m in sent], ["system", "user", "assistant", "user"])
         self.assertEqual(sent[1]["content"], "why do cats purr?")
         self.assertEqual(sent[2]["content"], "A free answer.")
-        self.assertNotIn("RECENT CONVERSATION", sent[3]["content"])
+        self.assertEqual(sent[3]["content"], "tell me more about that")
+        self.assertIn("REFERENCE DATA", sent[0]["content"])
 
     def test_only_near_matches_are_sent_as_samples_and_stray_tags_are_removed(self):
         self.answer = 'Sure.\n<lesson_proposal>{"lesson":"x"}</lesson_proposal>'

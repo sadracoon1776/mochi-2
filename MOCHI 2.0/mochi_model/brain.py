@@ -164,5 +164,11 @@ class BrainAdapter:
     def generate(self, *, system_prompt, message):
         history, self.history = self.history, []
         name = model()
-        reply = ask(name, system_prompt, message, history) if name else None
+        reply = None
+        if name:
+            # The user's words stand alone, so "that" means the last turn, not the notes
+            context, marker, said = message.partition("\n\nCURRENT USER MESSAGE:\n")
+            if marker:
+                system_prompt = f"{system_prompt}\n\nCONTEXT FOR THIS TURN:\n{context}"
+            reply = ask(name, system_prompt, said if marker else message, history)
         return reply or self.fallback.generate(system_prompt=system_prompt, message=message)
