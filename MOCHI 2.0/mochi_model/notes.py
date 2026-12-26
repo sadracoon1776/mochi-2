@@ -52,7 +52,11 @@ def _tools(command):
 def _plans(application, agent_id, text, command):
     plan = re.match(r"plan:\s*([^=]+?)\s*=\s*(.+)", text, re.I | re.S)
     done = re.fullmatch(r"done (\d+)", command)
-    if not (plan or done or command == "show plans"):
+    upcoming = command in ("next step", "whats next", "what is next", "what's next",
+                           "what is the next step")
+    aside = command in ("drop plan", "pause plan")
+    resume = command == "resume plan"
+    if not (plan or done or upcoming or aside or resume or command == "show plans"):
         return None
     if plan:
         steps = [step.strip() for step in plan.group(2).split(";") if step.strip()]
@@ -61,9 +65,22 @@ def _plans(application, agent_id, text, command):
         application.create_plan(agent_id, plan.group(1), steps)
         return "Plan saved."
     planner = application.runtime.task_planning_access(agent_id, adapter=application._adapters[agent_id])
-    open_plans = [p for p in planner.list_plans() if p["status"] != "completed"]  # newest first
+    everything = planner.list_plans()  # newest first
+    if resume:
+        paused = [p for p in everything if p["status"] == "paused"]
+        if not paused:
+            return "No plan is set aside."
+        planner.set_plan_status(paused[0]["plan_id"], "active")
+        return f"Back to {paused[0]['title']}. Say 'show plans' to see it."
+    open_plans = [p for p in everything if p["status"] not in ("completed", "paused")]
     if not open_plans:
         return "You have no unfinished plans."
+    if aside:
+        planner.set_plan_status(open_plans[0]["plan_id"], "paused")
+        return f"I set {open_plans[0]['title']} aside. Say 'resume plan' to bring it back."
+    if upcoming:
+        title, step = application.next_step(agent_id)
+        return f"Next for {title}: {step}. Say 'done' and its number when it's finished."
     if done:
         current, number = open_plans[0], int(done.group(1))
         if not 1 <= number <= len(current["steps"]):
@@ -209,7 +226,7 @@ def handle(application, agent_id, prompt):
     if command == "help":
         return ("Remember that ...\nWhat do you remember?\nForget that\nForget our conversation\n"
                 "Teach: question = answer\nWhat did I teach you?\nForget lesson: question\n"
-                "Plan: title = step; step\nShow plans\nDone 1\nRead: https://...\nShow sources\nTrust source 1\nFact from 1 = ...\nFacts\nFind: word\n"
+                "Plan: title = step; step\nShow plans\nDone 1\nNext step\nDrop plan\nResume plan\nRead: https://...\nShow sources\nTrust source 1\nFact from 1 = ...\nFacts\nFind: word\n"
                 "What is 12 x 8?\nWhat time is it?\nWhat is the date?\nWhat can you do?\nWhat don't you know?\nStatus\nWhere were we?\nObjective: ... because ...\nObjectives\nSuggestions\nDocuments\nRemove document 1\nSearch documents: word\nSet up voice\nCollective help")
     lessons = store.recall_agent(agent_id, limit=1000, category="lesson")
     if command == "what did i teach you":

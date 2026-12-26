@@ -85,6 +85,18 @@ class EndToEndTests(unittest.TestCase):
         self.assertIn("Gardens need patience", exported)
         self.assertNotIn("kumquat", exported)
 
+    def test_unfinished_work_is_brought_back(self):
+        self.turn("plan: build a shed = buy wood; cut wood")
+        self.app = self.start()
+        self.assertIn("We left off on build a shed. Next: buy wood.", self.turn("hello"))
+        self.assertIn("UNFINISHED PLAN", self.prompt())
+        self.assertIn("Next for build a shed: buy wood", self.turn("what's next?"))
+        self.assertIn("aside", self.turn("drop plan"))
+        self.assertNotIn("We left off", self.turn("hello"))
+        self.assertNotIn("UNFINISHED PLAN", self.prompt())
+        self.assertIn("Back to build a shed", self.turn("resume plan"))
+        self.assertIn("buy wood", self.turn("next step"))
+
     def test_where_were_we_survives_a_restart(self):
         self.turn("plan: build a shed = buy wood; cut wood")
         self.turn("done 1")

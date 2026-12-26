@@ -76,6 +76,8 @@ class BrainIntegrationTests(unittest.TestCase):
         self.app = self.start()
         self.models = ["another-model"]
         self.assertEqual(self.turn("why do cats purr?"), "A free answer.")
+        self.assertNotIn("Grow together", "\n".join(brain.teachings(self.app, "mochi-local", "why do cats purr?")))
+        self.assertEqual(self.turn("why does our motto matter?"), "A free answer.")
         self.assertEqual(self.sent[-1]["model"], "another-model")
         self.assertIn("my name is Sam", self.seen())
         self.assertIn("Grow together", self.seen())

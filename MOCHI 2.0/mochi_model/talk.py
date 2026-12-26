@@ -336,11 +336,9 @@ def _reflect(application, agent_id):
              f"Sourced facts: {len(knowledge.facts(application))}. Documents: {len(documents.saved(application))}.",
              "Objective: " + (current["objective"] if current else "none accepted."),
              _mood(application, agent_id)]
-    for plan in application.list_plans(agent_id):
-        if plan["status"] != "completed":
-            step = next(s["title"] for s in plan["steps"] if s["status"] != "completed")
-            lines.append(f"Unfinished plan: {plan['title']}. Next step: {step}")
-            break
+    unfinished = application.next_step(agent_id)
+    if unfinished:
+        lines.append(f"Unfinished plan: {unfinished[0]}. Next step: {unfinished[1]}")
     waiting = [(sum(p["status"] == "pending_agent_decision"
                     for p in application.list_objective_proposals(agent_id)), "objective proposals", "objectives"),
                (len(collective._lessons(application, "pending_review")), "visitor lessons", "pending lessons"),
@@ -384,6 +382,11 @@ def respond(application, agent_id, prompt, session_id=None):
     _use(agent_id, session_id)
     STATE["modelled"] = False
     result = _respond(application, agent_id, prompt, session_id)
+    # A greeting is a good moment to pick up where things were left
+    if _plain(prompt) in ("hi", "hello", "hey", "good morning", "good afternoon", "good evening"):
+        unfinished = application.next_step(agent_id)
+        if unfinished and result.get("text"):
+            result = {**result, "text": f"{result['text']}\nWe left off on {unfinished[0]}. Next: {unfinished[1]}."}
     if result.get("text") and prompt.strip():
         application.record_turn(agent_id, session_id, prompt.strip(), result["text"],
                                 replace=STATE["modelled"])

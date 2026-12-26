@@ -92,9 +92,11 @@ def teachings(application, agent_id, message):
     """What this agent has been taught, as context lines for one turn."""
     store = application.runtime.memory
     recall = lambda category: [i["content"] for i in store.recall_agent(agent_id, limit=30, category=category)]
+    about = documents._words(message)  # an unrelated lesson only tempts the model to quote it
     groups = [
         ("The user asked you to remember", recall("note")),
-        ("Answers the user taught you", recall("lesson")),
+        ("Answers the user taught you",
+         [item for item in recall("lesson") if about & documents._words(item)]),
         ("Visitor lessons the user accepted", [
             f"{q}: {a} (learned from {collective._name(application, i['source'])})"
             for i, q, a in collective._lessons(application, "accepted")[-20:]]),

@@ -7,8 +7,9 @@ Last checked against the code on 2026-12-26.
 1. `chat.html` sends it to `mochi_model/server.py` (`POST /chat`). The server only accepts this computer and its own page.
 2. `talk.respond` handles conversation commands, then memory commands (`notes.py`), safety, and the other commands.
    Commands are answered from stored records. No model is involved.
-3. Anything else goes to `MochiApplication.chat`. It gathers teachings (values, notes, lessons, accepted visitor lessons,
-   sourced facts, document passages), recent turns, matching memories, the mood you set and the accepted objective.
+3. Anything else goes to `MochiApplication.chat`. It gathers teachings (values, notes, related lessons, accepted visitor
+   lessons, sourced facts, document passages), recent turns, matching memories, the mood you set, the accepted objective
+   and the next step of an unfinished plan.
 4. `MochiRuntime.dispatch` adds identity and safety rules, records an audit entry and calls the model provider.
 5. `brain.BrainAdapter` uses a local Ollama model, or the tiny model when Ollama can't answer.
 6. Lesson suggestions in the reply are removed and stored as untrusted. The reply is saved to that conversation.
@@ -17,7 +18,8 @@ Last checked against the code on 2026-12-26.
 
 | What | How |
 | --- | --- |
-| Notes, lessons, plans, saved conversations | `remember`, `Teach:`, `Plan:`, `Done 1`, restart keeps them |
+| Notes, lessons, saved conversations | `remember`, `Teach:`, restart keeps them |
+| Unfinished work | `Plan:`, `Done 1`, `Next step`, `Drop plan`, `Resume plan`; a greeting mentions the next step |
 | Sourced facts (evidence review, learning proposals, confidence) | `Read:`, `Trust source 1`, `Fact from 1 =`, `Facts` |
 | Objective proposals | `Objective: ... because ...`, `Accept objective 1`, `Decline objective 1` |
 | Mood (a tone you set, not a detected feeling) | `mood calm`, `what is your mood` |
@@ -54,7 +56,7 @@ Last checked against the code on 2026-12-26.
 ## Not built
 
 - Live agent-to-agent connections (needs real authentication and isolation first).
-- Offering to resume an unfinished plan on its own. You ask with `where were we`.
+- Choosing between several open plans: commands act on the newest one.
 - MOCHI proposing objectives or planning steps by itself.
 
 ## How it was checked

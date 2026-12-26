@@ -36,6 +36,9 @@ QUESTIONS = [
     "accept objective 1",
     "what are we working towards?",
     "where were we",
+    "plan: spring garden = clear the weeds; plant tomatoes; water daily",
+    "hello",
+    "any tips for the step I am on in my garden?",
     "status",
 ]
 

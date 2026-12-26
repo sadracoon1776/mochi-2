@@ -261,6 +261,15 @@ class MochiApplication:
             raise PermissionError("Task planning requires this application's connected agent.")
         return self.runtime.task_planning_access(agent_id, adapter=adapter).list_plans()
 
+    def next_step(self, agent_id: str) -> tuple[str, str] | None:
+        """(plan title, next step) for the newest plan that isn't finished or set aside."""
+        for plan in self.list_plans(agent_id):
+            if plan["status"] not in ("completed", "paused"):
+                for step in plan["steps"]:
+                    if step["status"] != "completed":
+                        return plan["title"], step["title"]
+        return None
+
     def propose_objective(self, agent_id: str, objective: str, *, rationale: str,
                           proposed_by: str | None = None) -> dict[str, Any]:
         adapter = self._adapters.get(agent_id)
@@ -433,6 +442,11 @@ class MochiApplication:
         if objective:
             context_lines.append("ACCEPTED OBJECTIVE (a purpose, not permission to act): "
                                  + " ".join(objective["objective"].split())[:500])
+
+        unfinished = self.next_step(owner)
+        if unfinished:
+            context_lines.append("UNFINISHED PLAN, relevant only if the message is about it: "
+                                 + " ".join(f"{unfinished[0]}. Next step: {unfinished[1]}".split())[:400])
 
         bounded_context = "\n".join(context_lines)
         # The runtime enforces a 20k task limit. Preserve the current user
