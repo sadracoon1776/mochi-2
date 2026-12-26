@@ -7,6 +7,8 @@ from datetime import datetime
 
 from mochi.ingestion import SourceScanner
 
+from . import knowledge
+
 
 def _clean(text):
     return re.sub(r"[^a-z0-9 ]", "", text.lower()).strip()
@@ -87,7 +89,8 @@ def _web(application, text, command):
             return f"I couldn't read that page. {error}"
         if result["duplicate"]:
             return "I already saved that version of the page."
-        return f"Saved {result['characters_extracted']:,} characters for you to review."
+        return (f"Saved {result['characters_extracted']:,} characters for you to review. "
+                "Type 'show sources'.")
     find = re.fullmatch(r"find:\s*(.+)", text, re.I)
     if find:
         word = find.group(1).strip().casefold()
@@ -101,10 +104,7 @@ def _web(application, text, command):
                     start = max(0, line.casefold().find(word) - 60)
                     hits.append(f"- {line[start:start + 160].strip()}\n  (from {source})")
         return "\n".join(hits[:5]) if hits else "I found nothing saved about that."
-    if command == "show sources":
-        saved = application.knowledge_ledger.list_observations()
-        return "\n".join(f"- {item['source_url']}" for item in saved[-10:]) or "No pages saved yet."
-    return None
+    return knowledge.handle(application, text)
 
 
 def _plain(text):
@@ -206,7 +206,7 @@ def handle(application, agent_id, prompt):
     if command == "help":
         return ("Remember that ...\nWhat do you remember?\nForget that\n"
                 "Teach: question = answer\nWhat did I teach you?\nForget lesson: question\n"
-                "Plan: title = step; step\nShow plans\nDone 1\nRead: https://...\nShow sources\nFind: word\n"
+                "Plan: title = step; step\nShow plans\nDone 1\nRead: https://...\nShow sources\nTrust source 1\nFact from 1 = ...\nFacts\nFind: word\n"
                 "What is 12 x 8?\nWhat time is it?\nWhat is the date?\nWhat can you do?\nWhat don't you know?\nCollective help")
     lessons = store.recall_agent(agent_id, limit=1000, category="lesson")
     if command == "what did i teach you":

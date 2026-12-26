@@ -12,7 +12,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from . import collective
+from . import collective, knowledge
 
 URL = "http://127.0.0.1:11434"  # this computer only; nothing is sent elsewhere
 PREFERRED = "qwen3.5:4b"
@@ -76,9 +76,9 @@ def teachings(application, agent_id, message):
         ("Visitor lessons the user accepted", [
             f"{q}: {a} (learned from {collective._name(application, i['source'])})"
             for i, q, a in collective._lessons(application, "accepted")[-20:]]),
-        ("Reviewed knowledge, with how well it is supported", [
-            f"{c['statement']} [{c['confidence_status']}; independent sources: {c['independent_source_count']}]"
-            for c in application.assess_all_knowledge_confidence()[-10:]]),
+        ("Facts with their sources. Name the source when you use one", [
+            f"{f['statement']} [{f['support']}; {', '.join(f['sources'])}]"
+            for f in knowledge.facts(application)[-10:]]),
         ("How you were taught to answer", [f"Q: {q} A: {a}" for q, a in _examples(message)]),
     ]
     lines = ["Your values: " + collective.VALUES,

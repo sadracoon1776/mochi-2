@@ -51,4 +51,11 @@ It runs on your computer. MOCHI stays in charge: it builds the identity, memory,
 conversation context for each turn, and the bigger model only writes the reply. If Ollama
 stops, the tiny model answers instead. Say `mood playful` (or `curious`, `calm`,
 `mood clear`) to set its tone.
+
+### Facts with sources
+
+1. `Read: https://...` saves a page. It starts out untrusted.
+2. `Show sources`, then `Show source 1` to check it and `Trust source 1` if it is good.
+3. `Fact from 1 = ...` states the fact in your own words.
+4. `Facts` lists what MOCHI holds and where it came from. `Retire fact 1` stops using one.
 Expect slow replies without a graphics card. To turn it off, set `MOCHI_BRAIN=off`.
