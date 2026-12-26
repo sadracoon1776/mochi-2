@@ -8,7 +8,7 @@
 :root { color-scheme: light dark; --mochi:#8882; --you:#6a4fd8; }
 * { box-sizing: border-box; }
 body { margin:0 auto; max-width:720px; height:100vh; display:flex; flex-direction:column; padding:0 16px; font:16px/1.45 system-ui,sans-serif; }
-header { display:flex; gap:8px; align-items:center; padding:12px 0; }
+header { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:12px 0; }
 h1 { font-size:20px; margin:0 auto 0 0; }
 #log { flex:1; overflow-y:auto; display:flex; flex-direction:column; gap:8px; padding:8px 0; }
 .msg { max-width:85%; padding:9px 13px; border-radius:14px; white-space:pre-wrap; overflow-wrap:anywhere; }
@@ -25,6 +25,7 @@ button { cursor:pointer; }
   <h1>MOCHI</h1>
   <button type="button" data-say="help">Help</button>
   <button type="button" data-say="what do you remember">Memory</button>
+  <button type="button" data-say="collective help">Collective</button>
   <button type="button" id="clear">Clear</button>
 </header>
 <div id="log" aria-live="polite"></div>

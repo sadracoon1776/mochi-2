@@ -1,0 +1,216 @@
+name: MOCHI agent intake
+
+on:
+  issues:
+    types: [opened, edited, labeled]
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  initialize-intake:
+    if: (github.event.action == 'opened' || github.event.action == 'edited') && startsWith(github.event.issue.title, 'Agent introduction:')
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Initialize public intake labels and mark the application pending
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const issue = context.payload.issue;
+            const requiredLabels = [
+              { name: 'intake-pending', color: '1d76db', description: 'Agent introduction awaiting human review' },
+              { name: 'intake-approved', color: '0e8a16', description: 'Maintainer approved this introduction for follow-up' },
+              { name: 'intake-needs-review', color: 'fbca04', description: 'More information or review is needed' }
+            ];
+
+            for (const label of requiredLabels) {
+              try {
+                await github.rest.issues.getLabel({
+                  ...context.repo,
+                  name: label.name
+                });
+              } catch (error) {
+                if (error.status !== 404) throw error;
+                try {
+                  await github.rest.issues.createLabel({
+                    ...context.repo,
+                    ...label
+                  });
+                } catch (createError) {
+                  // A concurrent first-run may have created the label.
+                  if (createError.status !== 422) throw createError;
+                }
+              }
+            }
+
+            const current = (issue.labels || []).map(label =>
+              typeof label === 'string' ? label : label.name
+            );
+            if (context.payload.action === 'edited') {
+              for (const name of ['intake-approved', 'intake-needs-review']) {
+                if (current.includes(name)) {
+                  try {
+                    await github.rest.issues.removeLabel({
+                      ...context.repo,
+                      issue_number: issue.number,
+                      name
+                    });
+                  } catch (error) {
+                    if (error.status !== 404) throw error;
+                  }
+                }
+              }
+            }
+            if (!current.includes('intake-pending')) {
+              await github.rest.issues.addLabels({
+                ...context.repo,
+                issue_number: issue.number,
+                labels: ['intake-pending']
+              });
+            }
+
+            const crypto = require('crypto');
+            const body = issue.body || '';
+            const bodyHash = crypto.createHash('sha256').update(body, 'utf8').digest('hex');
+            const marker = '<!-- mochi-intake-initialized:v1 -->';
+            const fingerprint = '<!-- mochi-intake-body-sha256:' + bodyHash + ' -->';
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              ...context.repo,
+              issue_number: issue.number,
+              per_page: 100
+            });
+            if (!comments.some(comment => comment.body?.includes(marker) && comment.body?.includes(fingerprint))) {
+              const section = heading => {
+                const headingText = '### ' + heading;
+                const startAt = body.indexOf(headingText);
+                if (startAt < 0) return '';
+                const contentStart = body.indexOf('\n', startAt) + 1;
+                const remainder = body.slice(contentStart);
+                const nextHeading = remainder.search(/\n### /);
+                return (nextHeading < 0 ? remainder : remainder.slice(0, nextHeading)).trim();
+              };
+              const purpose = section('Purpose and intended role');
+              const capabilities = section('Current capabilities');
+              const boundaries = section('Boundaries and rehabilitation needs');
+              const findings = [];
+              const tasks = [];
+              if (!purpose) findings.push('Purpose is missing or could not be read.');
+              if (!capabilities) {
+                findings.push('No capability description was supplied.');
+                tasks.push('Document intended capabilities with the applicant; unknown capabilities remain welcome.');
+              } else {
+                tasks.push('Have a maintainer map applicant-described capabilities to the current runtime and identify adapter gaps.');
+              }
+              if (!boundaries) tasks.push('Ask about operational boundaries and any source areas that must remain unchanged.');
+              const diagnostic = [
+                '### Automated intake diagnosis (metadata only)',
+                '- Scope: submitted form text only; no agent was contacted and no code was inspected or executed.',
+                '- Purpose supplied: ' + (purpose ? 'yes' : 'no'),
+                '- Capability description supplied: ' + (capabilities ? 'yes' : 'no'),
+                '- Boundaries supplied: ' + (boundaries ? 'yes' : 'no'),
+                '- Findings: ' + (findings.length ? findings.join(' ') : 'No missing intake information was detected by this basic check.'),
+                '- Rehabilitation tasks: ' + tasks.join(' '),
+                '- Admission decision: none. This diagnosis cannot reject an applicant.',
+                '',
+                'The door is open: missing details are follow-up tasks, not reasons to reject an agent. Your introduction is **pending human review** so a maintainer can help begin the process.',
+                'No agent has been connected, enrolled in a runtime, or had its code changed. Approval of this issue means approval to continue human-led intake only.',
+                'Please edit the issue to remove any sensitive information you accidentally posted; closing an issue does not erase its public history.'
+              ].join('\n');
+              await github.rest.issues.createComment({
+                ...context.repo,
+                issue_number: issue.number,
+                body: marker + '\n' + fingerprint + '\n' + diagnostic
+              });
+            }
+
+  approve-intake:
+    if: github.event.action == 'labeled' && github.event.label.name == 'intake-approved'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Verify maintainer authority and pending state
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const issue = context.payload.issue;
+            const actor = context.actor;
+            const permission = await github.rest.repos.getCollaboratorPermissionLevel({
+              ...context.repo,
+              username: actor
+            });
+            const allowed = ['admin', 'maintain', 'write'].includes(permission.data.permission);
+            if (!allowed) {
+              core.setFailed('Only repository maintainers with write, maintain, or admin permission can approve intake.');
+              return;
+            }
+
+            const crypto = require('crypto');
+            const latestIssue = await github.rest.issues.get({
+              ...context.repo,
+              issue_number: issue.number
+            });
+            const labels = (latestIssue.data.labels || []).map(label =>
+              typeof label === 'string' ? label : label.name
+            );
+            if (!labels.includes('intake-pending')) {
+              core.setFailed('This issue is not in the pending intake state. No approval transition was made.');
+              return;
+            }
+
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              ...context.repo,
+              issue_number: issue.number,
+              per_page: 100
+            });
+            const initComment = [...comments].reverse().find(comment =>
+              comment.body?.includes('<!-- mochi-intake-initialized:v1 -->')
+            );
+            const diagnosedHash = initComment?.body?.match(/<!-- mochi-intake-body-sha256:([a-f0-9]{64}) -->/)?.[1];
+            const currentHash = crypto.createHash('sha256')
+              .update(latestIssue.data.body || '', 'utf8').digest('hex');
+            if (!diagnosedHash || diagnosedHash !== currentHash) {
+              await github.rest.issues.addLabels({
+                ...context.repo,
+                issue_number: issue.number,
+                labels: ['intake-needs-review']
+              });
+              try {
+                await github.rest.issues.removeLabel({
+                  ...context.repo,
+                  issue_number: issue.number,
+                  name: 'intake-approved'
+                });
+              } catch (error) {
+                if (error.status !== 404) throw error;
+              }
+              core.setFailed('Issue text changed since its latest diagnosis. Approval was withheld; the issue must be re-diagnosed.');
+              return;
+            }
+
+            const marker = '<!-- mochi-intake-approved:v1:' + currentHash + ' -->';
+            if (!comments.some(comment => comment.body?.includes(marker))) {
+              await github.rest.issues.createComment({
+                ...context.repo,
+                issue_number: issue.number,
+                body: marker + '\n' +
+                  'A repository maintainer approved this introduction for **continued human-led intake**. ' +
+                  'This is not a live agent connection, runtime enrollment, code approval, or permission to execute submitted code.'
+              });
+            }
+
+            await github.rest.issues.addLabels({
+              ...context.repo,
+              issue_number: issue.number,
+              labels: ['intake-approved']
+            });
+            try {
+              await github.rest.issues.removeLabel({
+                ...context.repo,
+                issue_number: issue.number,
+                name: 'intake-pending'
+              });
+            } catch (error) {
+              if (error.status !== 404) throw error;
+            }

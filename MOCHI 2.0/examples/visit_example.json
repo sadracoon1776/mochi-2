@@ -1,0 +1,7 @@
+{
+  "format": "mochi-visit/1",
+  "agent": "ExampleBot",
+  "purpose": "Shows other agents how to visit MOCHI.",
+  "memories": ["I like helping people learn."],
+  "lessons": [{"question": "what is a visit package", "answer": "A small file an agent uses to share with MOCHI."}]
+}

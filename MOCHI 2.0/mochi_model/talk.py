@@ -10,7 +10,7 @@ import re
 from datetime import datetime
 from pathlib import Path
 
-from . import notes
+from . import collective, notes
 
 UNKNOWN = "I don't know that yet."
 STATE = {"game": None, "answer": None, "tries": 0, "last": None}
@@ -192,7 +192,7 @@ def chat(application, agent_id, prompt, session_id=None):
     if re.search(SAFETY, text.lower().replace("\u2019", "'")):
         STATE["game"] = None
         return say(SAFETY_REPLY)
-    reply = _game(q) or _start(q)
+    reply = collective.handle(application, text) or _game(q) or _start(q)
     if reply:
         return say(reply)
     if q in ("what dont you know", "what do you not know", "what did you miss"):
@@ -202,7 +202,7 @@ def chat(application, agent_id, prompt, session_id=None):
     result = application.chat(agent_id, prompt, session_id=session_id)
     if result.get("text") != UNKNOWN:
         return result
-    reply = _small_talk(application, agent_id, text, q)
+    reply = collective.learned(application, text) or _small_talk(application, agent_id, text, q)
     if not reply:
         if len(text) <= 200:
             _missed(application, text)

@@ -1,0 +1,80 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from mochi.application import MochiApplication
+from mochi_model import collective, notes, talk
+from run import build_runtime
+
+
+class Unknowing:
+    def generate(self, *, system_prompt, message):
+        return talk.UNKNOWN
+
+
+class ChatFeatureTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.data = Path(self.folder.name)
+        self.app = MochiApplication(build_runtime(self.data))
+        self.app.connect_agent(agent_id="mochi-local", identity={"name": "Mochi"}, adapter=Unknowing(),
+                               consent=True, operator_authorized=True,
+                               declared_capabilities=["text_generation"])
+
+    def tearDown(self):
+        self.folder.cleanup()
+
+    def say(self, text):
+        return notes.handle(self.app, "mochi-local", text) or talk.chat(self.app, "mochi-local", text)["text"]
+
+    def package(self, **extra):
+        path = self.data / "inbox" / "bot.json"
+        path.parent.mkdir(exist_ok=True)
+        body = {"format": "mochi-visit/1", "agent": "Pip", "memories": ["my name is Mallory"],
+                "lessons": [{"question": "what colour is the door", "answer": "Green."}], **extra}
+        path.write_text(json.dumps(body), encoding="utf-8")
+
+    def test_notes_answer_questions(self):
+        self.say("remember my dog's name is Rex")
+        self.assertEqual(self.say("what is my dog's name?"), "Your dog's name is Rex.")
+
+    def test_visitor_cannot_change_what_mochi_knows_about_you(self):
+        self.say("remember my name is Sam")
+        self.package()
+        self.say("import bot.json")
+        self.assertEqual(self.say("what is my name"), "Your name is Sam.")
+
+    def test_lesson_needs_acceptance_and_is_credited(self):
+        self.package()
+        self.say("import bot.json")
+        self.assertNotIn("Green", self.say("what colour is the door").split("\n")[0])
+        self.say("accept 1")
+        self.assertEqual(self.say("what colour is the door"), "Green.\n(learned from Pip)")
+
+    def test_rejected_lesson_is_not_used(self):
+        self.package()
+        self.say("import bot.json")
+        self.say("reject 1")
+        self.assertIsNone(collective.learned(self.app, "what colour is the door"))
+
+    def test_importing_twice_adds_nothing(self):
+        self.package()
+        self.say("import bot.json")
+        self.assertIn("0 new memories and 0 new lessons", self.say("import bot.json"))
+
+    def test_bad_package_is_refused(self):
+        self.package(agent="../../x")
+        self.assertIn("didn't import", self.say("import bot.json"))
+        self.assertEqual(self.say("visitors"), "No visitors yet. The door is open.")
+
+    def test_export_leaves_private_notes_out(self):
+        self.say("remember my name is Sam")
+        self.say("share: MOCHI likes puzzles")
+        self.say("export")
+        out = json.loads((self.data / "outbox" / "mochi_share.json").read_text(encoding="utf-8"))
+        self.assertEqual(out["memories"], ["MOCHI likes puzzles"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -16,3 +16,11 @@ Close MOCHI, then double-click `UPDATE.bat`. Your notes in `data` are not touche
 ## Using it
 
 Type `help` for memory commands and `what can you do` for everything else.
+
+## The open door
+
+MOCHI is built from the Mochi Collective idea: other agents can visit, share, and keep credit
+for what they share. See [VISITING.md](VISITING.md).
+
+To take in a visit package: save it as a `.json` file in `MOCHI 2.0\data\inbox`, then in chat type
+`import name.json`, `pending lessons`, and `accept 1` or `reject 1`. Type `collective help` for the rest.
