@@ -73,6 +73,15 @@ CHAT = [
     (r"(thanks|thank you|thx|ty)( so much| mochi)?", ["You're welcome{name}.", "Any time."]),
     (r"(sorry|my bad)", ["No worries."]),
     (r"(ok|okay|cool|nice|great|awesome|sweet|lol|haha)", ["Glad to hear it. What next?"]),
+    (r"(yes|yeah|yep|no|nope|nah|maybe)", ["Okay. Want a joke, a game, or should you 'ask me' something?"]),
+    (r"(why|what|huh|how come)", ["I may not have been clear, and I can't always explain. Could you ask it another way?"]),
+    (r"(i am|im) (good|great|fine|ok|okay|doing (good|well))( thanks| thank you)?", ["Glad to hear it{name}."]),
+    (r"(you are|youre) welcome", ["Thank you{name}."]),
+    (r"(are you (there|awake|still there)|you there|test|testing)", ["I'm here{name}."]),
+    (r"(do you (like|love) .+|what is your favorite .+|do you have a favorite .+)",
+     ["I'm a program, so I don't really have favorites. What's yours?"]),
+    (r"(how old are you|what is your age|when is your birthday)", ["I don't have an age the way you do."]),
+    (r"where (do you live|are you)", ["I run from a folder on your computer."]),
     (r"(good (job|work|bot)|well done|you rock)", ["Thanks{name}!"]),
     (r"(you are|youre|you) (dumb|stupid|bad|useless)",
      ["I'm still small. Teach me with: Teach: question = answer"]),
@@ -95,7 +104,9 @@ def _plain(text):
     text = text.lower().replace("\u2019", "'")
     text = re.sub(r"\b(what|who|how|that|it)'s\b", r"\1 is", text).replace("i'm", "i am")
     text = re.sub(r"[^a-z0-9 ]", "", text)
-    return re.sub(r"\s+", " ", text).strip()
+    text = re.sub(r"\s+", " ", text).strip()
+    text = re.sub(r"^(can|could|will|would) (you|we) (please )?", "", text)
+    return re.sub(r"^please | please$", "", text)
 
 
 def _game(q):
@@ -131,7 +142,7 @@ def _start(q):
     if re.fullmatch(r"(tell me )?(a )?joke|make me laugh", q):
         STATE["last"] = "joke"
         return random.choice(JOKES)
-    if re.fullmatch(r"(tell me )?(a |a fun )?(fun )?fact", q):
+    if re.fullmatch(r"(tell me )?(a |a fun )?(fun )?fact|tell me something( cool| fun| interesting)?", q):
         STATE["last"] = "fact"
         return random.choice(FACTS)
     if re.fullmatch(r"((tell|ask) me )?(a )?riddle", q):
@@ -162,8 +173,16 @@ def _small_talk(application, agent_id, text, q):
     named = re.fullmatch(r"(?:my name is|call me) ([a-zA-Z][a-zA-Z' -]{0,30})[.!]*", text.strip(), re.I)
     if named:
         name = named.group(1).strip()
+        name = name.title() if name.islower() else name
         application.remember(agent_id, f"my name is {name}", category="note", source="chat_command")
         return f"Nice to meet you, {name}. I'll remember your name."
+    fact = re.fullmatch(
+        r"(my (?:name|birthday|job|hobby|car|favou?rite \w+|(?:dog|cat|pet|friend)(?:'s name)?) is [^?]{1,60}"
+        r"|i (?:like|love) (?!you\b|it\b|that\b|this\b)[^?]{1,40}"
+        r"|i live (?:in|at|on|near) [^?]{1,60})", text.rstrip(".! "), re.I)
+    if fact:
+        application.remember(agent_id, fact.group(1), category="note", source="chat_command")
+        return "Got it, I'll remember that. (To undo: forget that)"
     known = notes._from_notes(store, agent_id, "what is my name")
     name = ", " + known[len("Your name is "):-1] if known else ""
     hour = datetime.now().hour
@@ -247,8 +266,37 @@ def _reflect(application, agent_id):
             + ("\nSay 'ask me' and help me with one." if missed else ""))
 
 
+def _memory_talk(application, agent_id, q):
+    """Looser ways of asking about or removing notes."""
+    store = application.runtime.memory
+    saved = store.recall_agent(agent_id, limit=1000, category="note")  # newest first
+    drop = re.fullmatch(r"forget my (.+)", q)
+    if drop:
+        start = re.compile(rf"my {re.escape(drop.group(1))}(s name)? (is|are) ", re.I)
+        found = [i for i in saved if start.match(i["content"].replace("'", ""))]
+        for item in found:
+            store.forget(item["memory_id"], agent_id=agent_id)
+        return f"I forgot your {drop.group(1)}." if found else "I didn't have that saved."
+    if q in ("what do i need to buy", "what should i buy", "what is on my shopping list", "shopping list"):
+        items = [m.group(1) for m in (re.match(r"(?:i need )?to buy (.+)", i["content"], re.I)
+                                      for i in reversed(saved)) if m]
+        return "To buy: " + ", ".join(items) if items else "Nothing on your list."
+    if q in ("what did i just say", "what did i say"):
+        return f'You said: "{STATE["previous"]}"' if STATE.get("previous") else "You haven't said anything yet."
+    return None
+
+
 def respond(application, agent_id, prompt, session_id=None):
     """One chat turn: memory commands first, then everything else."""
+    if not isinstance(prompt, str):
+        return chat(application, agent_id, prompt, session_id=session_id)
+    # "can you remember that ..." and "help me remember to ..." mean "remember ..."
+    prompt = re.sub(r"^\s*(?:(?:can|could|will) you |please |help me )+(?=remember\b)", "", prompt, flags=re.I)
+    extra = _memory_talk(application, agent_id, _plain(prompt))
+    STATE["previous"] = prompt.strip()[:200]
+    if extra:
+        STATE["asked"] = None
+        return {"text": extra, "session_id": session_id}
     reply = notes.handle(application, agent_id, prompt)
     if reply:
         STATE["asked"] = None

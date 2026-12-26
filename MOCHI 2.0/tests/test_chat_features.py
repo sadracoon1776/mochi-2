@@ -103,6 +103,22 @@ class ChatFeatureTests(unittest.TestCase):
         self.assertIn("haven't met", self.say("open case Zed: broken"))
         self.assertEqual(self.say("cases"), "No cases yet.")
 
+    def test_everyday_wording(self):
+        talk.STATE.update(asked=None, missed=None, game=None)
+        self.assertEqual(self.turn("what's 5 plus 7"), "12")
+        self.assertEqual(self.turn("what is 10 divided by 4?"), "2.5")
+        self.turn("can you remember that i like pizza")
+        self.assertIn("pizza", self.turn("what do i like"))
+        self.turn("my dog is Rex")
+        self.assertEqual(self.turn("what is my dog"), "Your dog is Rex.")
+        self.turn("forget my dog")
+        self.assertIn("don't know", self.turn("what is my dog"))
+        self.turn("help me remember to buy milk")
+        self.assertIn("milk", self.turn("what do i need to buy?"))
+        self.assertNotIn("don't know", self.turn("tell me a joke please"))
+        self.turn("my day is awful")
+        self.assertNotIn("awful", self.turn("what do you remember"))
+
     def test_bad_package_is_refused(self):
         self.package(agent="../../x")
         self.assertIn("didn't import", self.say("import bot.json"))

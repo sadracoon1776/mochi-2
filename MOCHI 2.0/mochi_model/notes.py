@@ -33,6 +33,9 @@ def _tools(command):
     if command in ("what is the date", "what is todays date", "whats todays date", "whats the date", "what day is it"):
         return datetime.now().strftime("Today is %A, %B %d, %Y.")
     sum_text = re.sub(r"^(what is|whats|calculate)\s+", "", command)
+    for words, sign in (("plus", "+"), ("minus", "-"), ("times", "*"),
+                        ("multiplied by", "*"), ("divided by", "/")):
+        sum_text = re.sub(rf"(?<=\d)\s*\b{words}\b\s*(?=\d)", f" {sign} ", sum_text)
     if len(sum_text) <= 100 and re.fullmatch(r"[\d\s.+\-*/()x]+", sum_text) and re.search(r"\d\s*[+\-*/x]", sum_text):
         try:
             result = _calculate(ast.parse(sum_text.replace("x", "*").strip(), mode="eval").body)
