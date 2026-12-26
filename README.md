@@ -66,6 +66,11 @@ stops, the tiny model answers instead. Say `mood playful` (or `curious`, `calm`,
 `Accept objective 1`. It shapes replies and never allows MOCHI to act on its own. `Where were we` summarises
 your objective, mood, unfinished plan and anything waiting for a decision.
 
+### Plans
+
+Say `help me plan a vegetable garden` and MOCHI drafts the steps (this needs Ollama). Nothing is kept until
+you say `save plan`. Then `done 1`, `blocked 2: reason`, `next step`, `drop plan` and `resume plan` keep track.
+
 ### Talking out loud
 
 Type `set up voice` once. It installs the Vosk speech recognizer and downloads an English

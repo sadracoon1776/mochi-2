@@ -267,7 +267,10 @@ class MochiApplication:
             if plan["status"] not in ("completed", "paused"):
                 for step in plan["steps"]:
                     if step["status"] != "completed":
-                        return plan["title"], step["title"]
+                        title = step["title"]
+                        if step["status"] == "blocked":
+                            title += f" (stuck: {step['note'] or 'no reason given'})"
+                        return plan["title"], title
         return None
 
     def propose_objective(self, agent_id: str, objective: str, *, rationale: str,

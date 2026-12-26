@@ -26,6 +26,34 @@ OUTSIDE = re.compile(
 CANT = ("I can't do that. I can only talk here and keep the notes, lessons and pages you give me. "
         "I can't send messages, spend money or use your other apps. I can help you write it, though.")
 
+DRAFT = re.compile(r"(?:(?:can|could) you |please )?(?:help me plan(?: out)?|"
+                   r"(?:make|draft|write|create)(?: me)? a plan (?:to|for))\s+(.+)", re.I)
+
+
+def _steps(reply):
+    """The numbered or bulleted lines of a drafted plan."""
+    found = re.findall(r"^\s*(?:\d{1,2}[.)]|[-*\u2022])\s+(.+)$", reply, re.M)
+    return [" ".join(step.replace("**", "").split())[:200] for step in found][:10]
+
+
+def _draft_plan(application, agent_id, goal, session_id):
+    """Ask the model for steps. They are only a suggestion until the user saves them."""
+    goal = " ".join(goal.split())[:200]
+    if not brain.model():
+        return {"session_id": session_id, "text": "Drafting plans needs the bigger model. You can write one "
+                "yourself: Plan: title = first step; second step"}
+    result = application.chat(
+        agent_id, f"Draft a plan for this goal: {goal}\nReply with only a numbered list of 3 to 7 short steps.",
+        session_id=session_id)
+    STATE["modelled"] = True
+    steps = _steps(result["text"])
+    if len(steps) < 2:
+        return {**result, "text": "I couldn't draft a clear list of steps. Try saying the goal another way."}
+    STATE["draft"] = (goal, steps)
+    listing = "\n".join(f"{n}. {step}" for n, step in enumerate(steps, 1))
+    return {**result, "text": f"Draft plan for {goal}:\n{listing}\nSay 'save plan' to keep it, or 'discard plan'."}
+
+
 STATES = {}  # one per (agent, conversation), so games and questions never cross over
 STATE = {}   # the current one; the server handles one message at a time
 
@@ -36,7 +64,7 @@ def _use(agent_id, session_id):
         STATES.pop(next(iter(STATES)))
     STATE = STATES.setdefault((agent_id, session_id), {
         "game": None, "answer": None, "tries": 0, "last": None,
-        "asked": None, "missed": None, "previous": None})
+        "asked": None, "missed": None, "previous": None, "draft": None})
 
 
 # Things MOCHI is curious about you: (question, start of the note it saves)
@@ -433,6 +461,17 @@ def chat(application, agent_id, prompt, session_id=None):
              "what were we doing"):
         STATE["asked"] = None
         return say(_reflect(application, agent_id))
+    wanted = DRAFT.fullmatch(text.rstrip(".?! "))
+    if wanted:
+        return _draft_plan(application, agent_id, wanted.group(1), session_id)
+    if q in ("save plan", "save the plan", "discard plan"):
+        draft, STATE["draft"] = STATE["draft"], None
+        if not draft:
+            return say("I have no draft plan. Try: help me plan a vegetable garden")
+        if q == "discard plan":
+            return say("Discarded. Nothing was saved.")
+        application.create_plan(agent_id, draft[0], draft[1], rationale="Drafted by the model, approved by the user.")
+        return say(f"Saved. First step: {draft[1][0]}")
     taught = re.fullmatch(r"the answer is:?\s+(.+)", text, re.I | re.S)
     if taught and STATE["missed"]:
         question, STATE["missed"], STATE["asked"] = STATE["missed"], None, None

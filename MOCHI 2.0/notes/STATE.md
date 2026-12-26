@@ -19,7 +19,7 @@ Last checked against the code on 2026-12-26.
 | What | How |
 | --- | --- |
 | Notes, lessons, saved conversations | `remember`, `Teach:`, restart keeps them |
-| Unfinished work | `Plan:`, `Done 1`, `Next step`, `Drop plan`, `Resume plan`; a greeting mentions the next step |
+| Unfinished work | `Plan:`, `Help me plan ...` then `Save plan`, `Done 1`, `Blocked 2: reason`, `Next step`, `Drop plan`, `Resume plan`; a greeting mentions the next step |
 | Sourced facts (evidence review, learning proposals, confidence) | `Read:`, `Trust source 1`, `Fact from 1 =`, `Facts` |
 | Objective proposals | `Objective: ... because ...`, `Accept objective 1`, `Decline objective 1` |
 | Mood (a tone you set, not a detected feeling) | `mood calm`, `what is your mood` |
@@ -57,7 +57,8 @@ Last checked against the code on 2026-12-26.
 
 - Live agent-to-agent connections (needs real authentication and isolation first).
 - Choosing between several open plans: commands act on the newest one.
-- MOCHI proposing objectives or planning steps by itself.
+- MOCHI proposing objectives, or starting a plan, without being asked. It drafts plans only on request.
+- Carrying out any step. Plans are a record you update.
 
 ## How it was checked
 

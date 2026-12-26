@@ -97,6 +97,31 @@ class EndToEndTests(unittest.TestCase):
         self.assertIn("Back to build a shed", self.turn("resume plan"))
         self.assertIn("buy wood", self.turn("next step"))
 
+    def test_a_drafted_plan_is_saved_only_when_the_user_says(self):
+        self.answer = "1. **Clear** the bed\n2. Plant seeds\n3. save plan"
+        draft = self.turn("help me plan a vegetable bed")
+        self.assertIn("1. Clear the bed", draft)
+        self.assertIn("save plan", draft)
+        self.assertEqual(self.app.list_plans("mochi-local"), [])
+        self.assertIn("First step: Clear the bed", self.turn("save plan"))
+        self.assertEqual(len(self.app.list_plans("mochi-local")), 1)
+        self.assertIn("no draft", self.turn("save plan"))
+        self.answer = "I would love to help."
+        self.assertIn("couldn't draft", self.turn("make a plan for a party"))
+        self.answer = "- one\n- two"
+        self.turn("draft a plan for a shed")
+        self.assertIn("Nothing was saved", self.turn("discard plan"))
+        self.assertEqual(len(self.app.list_plans("mochi-local")), 1)
+
+    def test_a_stuck_step_is_remembered_with_its_reason(self):
+        self.turn("plan: build a shed = buy wood; cut wood")
+        self.assertIn("Reason: shop is closed", self.turn("blocked 1: shop is closed"))
+        self.app = self.start()
+        self.assertIn("[!] 1. buy wood (stuck: shop is closed)", self.turn("show plans"))
+        self.assertIn("stuck: shop is closed", self.turn("where were we"))
+        self.turn("done 1")
+        self.assertIn("Next for build a shed: cut wood", self.turn("next step"))
+
     def test_where_were_we_survives_a_restart(self):
         self.turn("plan: build a shed = buy wood; cut wood")
         self.turn("done 1")

@@ -56,7 +56,8 @@ def _plans(application, agent_id, text, command):
                            "what is the next step")
     aside = command in ("drop plan", "pause plan")
     resume = command == "resume plan"
-    if not (plan or done or upcoming or aside or resume or command == "show plans"):
+    stuck = re.fullmatch(r"(?:step )?blocked (\d+)(?:\s*:\s*|\s+because\s+|\s+)?(.*)", text.rstrip(".?! "), re.I | re.S)
+    if not (plan or done or stuck or upcoming or aside or resume or command == "show plans"):
         return None
     if plan:
         steps = [step.strip() for step in plan.group(2).split(";") if step.strip()]
@@ -81,6 +82,13 @@ def _plans(application, agent_id, text, command):
     if upcoming:
         title, step = application.next_step(agent_id)
         return f"Next for {title}: {step}. Say 'done' and its number when it's finished."
+    if stuck:
+        current, number = open_plans[0], int(stuck.group(1))
+        if not 1 <= number <= len(current["steps"]):
+            return "That plan has no step with that number."
+        reason = stuck.group(2).strip()[:500]
+        planner.update_step(current["plan_id"], current["steps"][number - 1]["step_id"], "blocked", note=reason)
+        return f"Step {number} of {current['title']} is marked as stuck." + (f" Reason: {reason}" if reason else "")
     if done:
         current, number = open_plans[0], int(done.group(1))
         if not 1 <= number <= len(current["steps"]):
@@ -92,8 +100,9 @@ def _plans(application, agent_id, text, command):
     for item in open_plans[:5]:
         lines.append(item["title"])
         for number, step in enumerate(item["steps"], 1):
-            mark = "x" if step["status"] == "completed" else " "
-            lines.append(f"  [{mark}] {number}. {step['title']}")
+            mark = {"completed": "x", "blocked": "!"}.get(step["status"], " ")
+            why = f" (stuck: {step['note']})" if step["status"] == "blocked" and step["note"] else ""
+            lines.append(f"  [{mark}] {number}. {step['title']}{why}")
     return "\n".join(lines)
 
 
@@ -226,7 +235,7 @@ def handle(application, agent_id, prompt):
     if command == "help":
         return ("Remember that ...\nWhat do you remember?\nForget that\nForget our conversation\n"
                 "Teach: question = answer\nWhat did I teach you?\nForget lesson: question\n"
-                "Plan: title = step; step\nShow plans\nDone 1\nNext step\nDrop plan\nResume plan\nRead: https://...\nShow sources\nTrust source 1\nFact from 1 = ...\nFacts\nFind: word\n"
+                "Plan: title = step; step\nShow plans\nDone 1\nNext step\nBlocked 2: reason\nHelp me plan ...\nSave plan\nDrop plan\nResume plan\nRead: https://...\nShow sources\nTrust source 1\nFact from 1 = ...\nFacts\nFind: word\n"
                 "What is 12 x 8?\nWhat time is it?\nWhat is the date?\nWhat can you do?\nWhat don't you know?\nStatus\nWhere were we?\nObjective: ... because ...\nObjectives\nSuggestions\nDocuments\nRemove document 1\nSearch documents: word\nSet up voice\nCollective help")
     lessons = store.recall_agent(agent_id, limit=1000, category="lesson")
     if command == "what did i teach you":
