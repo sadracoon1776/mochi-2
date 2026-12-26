@@ -39,6 +39,29 @@ class ChatFeatureTests(unittest.TestCase):
         self.say("remember my dog's name is Rex")
         self.assertEqual(self.say("what is my dog's name?"), "Your dog's name is Rex.")
 
+    def turn(self, text):
+        return talk.respond(self.app, "mochi-local", text)["text"]
+
+    def test_learns_from_the_answer_is(self):
+        talk.STATE.update(asked=None, missed=None, game=None)
+        self.turn("what is the best snack")
+        self.turn("the answer is popcorn")
+        self.assertEqual(self.turn("what is the best snack"), "popcorn")
+        self.assertIn("answer: 0.", self.turn("reflect"))
+
+    def test_asks_and_saves_the_reply(self):
+        talk.STATE.update(asked=None, missed=None, game=None)
+        self.assertIn("call you", self.turn("ask me"))
+        self.turn("call me Sam")
+        self.assertEqual(self.turn("what is my name"), "Your name is Sam.")
+
+    def test_a_command_is_not_taken_as_an_answer(self):
+        talk.STATE.update(asked=None, missed=None, game=None)
+        self.turn("ask me")
+        self.turn("what do you remember")
+        self.turn("banana")
+        self.assertIn("no notes", self.turn("what do you remember"))
+
     def test_visitor_cannot_change_what_mochi_knows_about_you(self):
         self.say("remember my name is Sam")
         self.package()

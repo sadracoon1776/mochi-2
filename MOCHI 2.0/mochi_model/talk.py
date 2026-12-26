@@ -13,7 +13,16 @@ from pathlib import Path
 from . import collective, notes
 
 UNKNOWN = "I don't know that yet."
-STATE = {"game": None, "answer": None, "tries": 0, "last": None}
+STATE = {"game": None, "answer": None, "tries": 0, "last": None, "asked": None, "missed": None}
+
+# Things MOCHI is curious about you: (question, start of the note it saves)
+GET_TO_KNOW = [
+    ("What should I call you?", "my name is"),
+    ("What's your favorite color?", "my favorite color is"),
+    ("What's your favorite food?", "my favorite food is"),
+    ("What's your favorite music?", "my favorite music is"),
+    ("What's your favorite game?", "my favorite game is"),
+]
 
 SAFETY = (r"\b(kill(ing)? myself|suicid\w*|want to die|wanna die|end my life|hurt(ing)? myself|"
           r"self.?harm\w*|don'?t want to (be here|be alive|live))\b")
@@ -117,7 +126,8 @@ def _start(q):
         q = STATE["last"] or q
     if re.fullmatch(r"(what can you do|what can i (say|ask)|games|play a game)", q):
         return ("I can chat, remember things, make plans and do simple math. Try: joke, fact, riddle, "
-                "guess the number, rock paper scissors, flip a coin, roll a die. Type help for memory commands.")
+                "guess the number, rock paper scissors, flip a coin, roll a die, ask me, reflect. "
+                "Type help for memory commands.")
     if re.fullmatch(r"(tell me )?(a )?joke|make me laugh", q):
         STATE["last"] = "joke"
         return random.choice(JOKES)
@@ -180,6 +190,72 @@ def _missed(application, text=None):
     return items
 
 
+def _forget_missed(application, question):
+    path = Path(application.runtime.registry_path).parent / "unknown.json"
+    items = [m for m in _missed(application) if m != question]
+    if path.is_file():
+        path.write_text(json.dumps(items, indent=2), encoding="utf-8")
+
+
+def _learn(application, agent_id, question, answer):
+    application.remember(agent_id, f"{question.rstrip('?. ')} = {answer}",
+                         category="lesson", source="chat_command")
+    _forget_missed(application, question)
+
+
+def _ask(application, agent_id):
+    """Pick something to be curious about: a question it missed, else one about you."""
+    missed = [m for m in _missed(application) if "=" not in m]
+    if missed:
+        STATE["asked"] = ("lesson", missed[-1])
+        return f"I couldn't answer this earlier: \"{missed[-1]}\"\nWhat should I say? (or 'skip')"
+    store = application.runtime.memory
+    for question, start in GET_TO_KNOW:
+        thing = start[len("my "):-len(" is")]
+        if not notes._from_notes(store, agent_id, f"what is my {thing}"):
+            STATE["asked"] = ("note", start)
+            return f"{question} (or 'skip')"
+    return "I've run out of questions for now. Ask me one instead."
+
+
+def _take_answer(application, agent_id, text, q):
+    """Use this message as the answer to MOCHI's question, unless it is something else."""
+    asked, STATE["asked"] = STATE["asked"], None
+    if not asked:
+        return None
+    if q in ("skip", "no", "stop", "never mind", "nevermind", "pass"):
+        return "Okay, skipped."
+    if text.endswith("?") or len(text) > 500 or any(re.fullmatch(p, q) for p, _ in CHAT):
+        return None
+    kind, about = asked
+    answer = text.rstrip(".! ")
+    if kind == "lesson":
+        _learn(application, agent_id, about, answer)
+        return f"Thank you, I learned that. (To undo: forget lesson: {about.rstrip('?. ')})"
+    answer = re.sub(rf"^({re.escape(about)}|it'?s|it is|call me|i am|i'm) ", "", answer, flags=re.I)
+    application.remember(agent_id, f"{about} {answer}", category="note", source="chat_command")
+    return f"Noted: {about} {answer}. (To undo: forget that)"
+
+
+def _reflect(application, agent_id):
+    """An honest count of what MOCHI holds. No claims about feelings."""
+    store = application.runtime.memory
+    count = lambda category: len(store.recall_agent(agent_id, limit=1000, category=category))
+    missed = len(_missed(application))
+    return (f"So far I hold this much. Notes from you: {count('note')}. Lessons you taught me: {count('lesson')}. "
+            f"Questions I still can't answer: {missed}."
+            + ("\nSay 'ask me' and help me with one." if missed else ""))
+
+
+def respond(application, agent_id, prompt, session_id=None):
+    """One chat turn: memory commands first, then everything else."""
+    reply = notes.handle(application, agent_id, prompt)
+    if reply:
+        STATE["asked"] = None
+        return {"text": reply, "session_id": session_id}
+    return chat(application, agent_id, prompt, session_id=session_id)
+
+
 def chat(application, agent_id, prompt, session_id=None):
     """Answer a message that wasn't a memory command."""
     if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 8000:
@@ -190,15 +266,30 @@ def chat(application, agent_id, prompt, session_id=None):
         return {"text": reply, "session_id": session_id}
 
     if re.search(SAFETY, text.lower().replace("\u2019", "'")):
-        STATE["game"] = None
+        STATE["game"] = STATE["asked"] = None
         return say(SAFETY_REPLY)
-    reply = collective.handle(application, text) or _game(q) or _start(q)
+    command = collective.handle(application, text) or _game(q) or _start(q)
+    if command:
+        STATE["asked"] = None
+        return say(command)
+    if q in ("ask me", "ask me something", "ask me a question", "what are you curious about"):
+        return say(_ask(application, agent_id))
+    if q in ("reflect", "what have you learned", "what did you learn"):
+        STATE["asked"] = None
+        return say(_reflect(application, agent_id))
+    taught = re.fullmatch(r"the answer is:?\s+(.+)", text, re.I | re.S)
+    if taught and STATE["missed"]:
+        question, STATE["missed"], STATE["asked"] = STATE["missed"], None, None
+        _learn(application, agent_id, question, taught.group(1).rstrip(".! "))
+        return say(f"Got it. Next time you ask \"{question}\", I'll know.")
+    reply = _take_answer(application, agent_id, text, q)
     if reply:
         return say(reply)
     if q in ("what dont you know", "what do you not know", "what did you miss"):
         missed = _missed(application)
         return say("I couldn't answer these:\n" + "\n".join(f"- {m}" for m in missed[-10:])
                    + "\nTeach me with: Teach: question = answer" if missed else "Nothing so far.")
+    STATE["missed"] = None
     result = application.chat(agent_id, prompt, session_id=session_id)
     if result.get("text") != UNKNOWN:
         return result
@@ -206,5 +297,6 @@ def chat(application, agent_id, prompt, session_id=None):
     if not reply:
         if len(text) <= 200:
             _missed(application, text)
-        reply = f"{UNKNOWN} You can teach me:\nTeach: {text[:100].rstrip('?. ')} = your answer"
+            STATE["missed"] = text
+        reply = f"{UNKNOWN} If you know, reply:\nThe answer is ..."
     return {**result, "text": reply}

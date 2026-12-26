@@ -12,7 +12,7 @@ from run import build_runtime
 from mochi.application import MochiApplication
 from mochi.emotions import EmotionStore
 from .model.provider import LocalModelAdapter
-from . import notes, talk
+from . import talk
 from mochi.model_provider import OpenAICompatibleAdapter
 
 HOST, DEFAULT_PORT, MAX_BODY_BYTES = "127.0.0.1", 8000, 24_000
@@ -111,9 +111,7 @@ class MochiHandler(BaseHTTPRequestHandler):
         try:
             if path == "/chat":
                 if not set(body).issubset({"prompt", "session_id"}) or "prompt" not in body: return self._send_json(400, {"error": "expected_prompt_and_optional_session_id"})
-                reply = notes.handle(self.application, AGENT_ID, body["prompt"])
-                if reply: result = {"text": reply, "session_id": body.get("session_id")}
-                else: result = talk.chat(self.application, AGENT_ID, body["prompt"], session_id=body.get("session_id"))
+                result = talk.respond(self.application, AGENT_ID, body["prompt"], session_id=body.get("session_id"))
             elif path == "/memory":
                 if not set(body).issubset({"content", "category", "tags"}) or "content" not in body: return self._send_json(400, {"error": "expected_content_and_optional_category_tags"})
                 result = self.application.remember(AGENT_ID, body["content"], category=body.get("category", "general"), source="browser_extension_explicit_save", tags=body.get("tags", []))
