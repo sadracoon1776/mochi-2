@@ -7,13 +7,15 @@ To add your own replies, add a line to CHAT: (pattern, [replies]).
 import json
 import random
 import re
+import subprocess
+import zipfile
 from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
 
 from mochi.emotions import EMOTIONS
 
-from . import brain, collective, knowledge, notes, rehab
+from . import brain, collective, documents, knowledge, notes, rehab, voice
 
 UNKNOWN = "I don't know that yet."
 # Things MOCHI has no way to do. Answered here so no model can suggest otherwise.
@@ -291,6 +293,18 @@ def _status(application, agent_id):
             f"Data folder: {Path(application.runtime.registry_path).parent}")
 
 
+def _set_up(application, what):
+    """Install an add-on, only because the user typed the command."""
+    try:
+        if what == "set up pdf":
+            documents.install_pdf()
+            return "PDF reading is ready."
+        voice.setup(Path(application.runtime.registry_path).parent / "voice")
+        return "Voice is ready. Press Talk, speak, then press Stop."
+    except (OSError, subprocess.CalledProcessError, ValueError, zipfile.BadZipFile) as error:
+        return f"Setup didn't finish: {error}. The MOCHI window may say more."
+
+
 def _set_mood(application, agent_id, mood):
     """A tone you choose. MOCHI records it as your setting, not as a feeling it detected."""
     if mood != "clear" and mood not in EMOTIONS:
@@ -404,6 +418,11 @@ def chat(application, agent_id, prompt, session_id=None):
         name = brain.model()
         return say(f"I'm using {name} through Ollama on this computer." if name
                    else "I'm using my own tiny model. Install Ollama for freer answers.")
+    reply = documents.handle(application, prompt)
+    if reply:
+        return say(reply)
+    if q in ("set up voice", "set up pdf"):
+        return say(_set_up(application, q))
     if OUTSIDE.match(q):
         return say(CANT)
     if q == "status":
@@ -424,6 +443,10 @@ def chat(application, agent_id, prompt, session_id=None):
     if result.get("text") != UNKNOWN:
         return result
     reply = _small_talk(application, agent_id, text, q)
+    if not reply and not brain.model():
+        hit = documents.passages(application, text, limit=1)
+        if hit:  # without a bigger model, show the passage instead of guessing
+            reply = f"This part of {hit[0][0]} looks closest:\n{hit[0][1]}"
     if not reply:
         if len(text) <= 200:
             _missed(application, text)

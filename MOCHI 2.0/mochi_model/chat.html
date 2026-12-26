@@ -27,10 +27,14 @@ button { cursor:pointer; }
   <button type="button" data-say="what do you remember">Memory</button>
   <button type="button" data-say="ask me">Ask me</button>
   <button type="button" data-say="collective help">Collective</button>
+  <button type="button" id="file-button">Add document</button>
+  <button type="button" id="aloud" aria-pressed="false">Read aloud: off</button>
   <button type="button" id="clear">Clear</button>
+  <input type="file" id="file" accept=".txt,.md,.csv,.log,.docx,.pdf" hidden>
 </header>
 <div id="log" aria-live="polite"></div>
 <form id="form">
+  <button type="button" id="talk">Talk</button>
   <input id="box" autocomplete="off" placeholder="Say something to MOCHI" autofocus>
   <button id="send">Send</button>
 </form>
@@ -76,7 +80,7 @@ async function say(prompt) {
   waiting.textContent = "Thinking...";
   $("log").append(waiting);
   $("log").scrollTop = $("log").scrollHeight;
-  try { add("mochi", await ask(prompt)); }
+  try { const reply = await ask(prompt); add("mochi", reply); speak(reply); }
   catch (error) { add("mochi", "I couldn't answer (" + error.message + "). Is the MOCHI window still open?"); }
   waiting.remove();
   busy = false;
@@ -103,6 +107,99 @@ $("clear").addEventListener("click", async () => {
   if (failed) show("mochi", "I cleared the screen, but couldn't delete the saved copy. Is the MOCHI window still open?");
   busy = false;
 });
+// Reading aloud uses only voices that run on this computer.
+let aloud = false;
+try { aloud = localStorage.getItem("mochi_aloud") === "on"; } catch {}
+function hush() { if (window.speechSynthesis) speechSynthesis.cancel(); }
+function speak(text) {
+  if (!aloud || !window.speechSynthesis) return;
+  const voices = speechSynthesis.getVoices().filter((v) => v.localService);
+  const voice = voices.find((v) => v.lang.startsWith("en")) || voices[0];
+  if (!voice) return;
+  hush();
+  const words = new SpeechSynthesisUtterance(text.replace(/https?:\/\/\S+/g, "link").replace(/[*#`_]/g, ""));
+  words.voice = voice;
+  speechSynthesis.speak(words);
+}
+function labelAloud() {
+  $("aloud").textContent = "Read aloud: " + (aloud ? "on" : "off");
+  $("aloud").setAttribute("aria-pressed", String(aloud));
+}
+$("aloud").addEventListener("click", () => {
+  aloud = !aloud;
+  try { localStorage.setItem("mochi_aloud", aloud ? "on" : "off"); } catch {}
+  if (!aloud) hush();
+  labelAloud();
+});
+labelAloud();
+
+async function send(path, body, headers) {
+  const res = await fetch(path, { method: "POST", headers, body });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || res.status);
+  return data.text;
+}
+
+$("file-button").addEventListener("click", () => $("file").click());
+$("file").addEventListener("change", async () => {
+  const file = $("file").files[0];
+  $("file").value = "";
+  if (!file) return;
+  try {
+    add("mochi", await send("/document", file,
+      { "Content-Type": "application/octet-stream", "X-Filename": encodeURIComponent(file.name) }));
+  } catch (error) { add("mochi", error.message); }
+});
+
+// The recording is turned into a plain 16 kHz WAV here, then read by MOCHI on this computer.
+function wav(samples, rate) {
+  const view = new DataView(new ArrayBuffer(44 + samples.length * 2));
+  const text = (at, s) => [...s].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
+  text(0, "RIFF"); view.setUint32(4, 36 + samples.length * 2, true); text(8, "WAVE");
+  text(12, "fmt "); view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+  view.setUint32(24, rate, true); view.setUint32(28, rate * 2, true); view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true); text(36, "data"); view.setUint32(40, samples.length * 2, true);
+  samples.forEach((s, i) => view.setInt16(44 + i * 2, Math.max(-1, Math.min(1, s)) * 32767, true));
+  return new Blob([view], { type: "audio/wav" });
+}
+async function toWav(blob) {
+  const context = new AudioContext();
+  const sound = await context.decodeAudioData(await blob.arrayBuffer());
+  context.close();
+  const small = new OfflineAudioContext(1, Math.ceil(sound.duration * 16000), 16000);
+  const source = small.createBufferSource();
+  source.buffer = sound;
+  source.connect(small.destination);
+  source.start();
+  return wav((await small.startRendering()).getChannelData(0), 16000);
+}
+let recorder = null;
+$("talk").addEventListener("click", async () => {
+  if (recorder) return recorder.stop();
+  if (busy) return;
+  hush();
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+  catch { return add("mochi", "I couldn't use the microphone. Allow it for this page and check one is plugged in."); }
+  const pieces = [];
+  recorder = new MediaRecorder(stream);
+  const stop = setTimeout(() => recorder && recorder.stop(), 60000);
+  recorder.ondataavailable = (event) => pieces.push(event.data);
+  recorder.onstop = async () => {
+    clearTimeout(stop);
+    stream.getTracks().forEach((t) => t.stop());
+    recorder = null;
+    $("talk").textContent = "Talk";
+    try {
+      const heard = await send("/listen", await toWav(new Blob(pieces)), { "Content-Type": "audio/wav" });
+      if (heard) await say(heard);
+      else add("mochi", "I didn't catch any words. Try again, a bit closer to the microphone.");
+    } catch (error) { add("mochi", error.message); }
+  };
+  recorder.start();
+  $("talk").textContent = "Stop";
+});
+
 state.messages.forEach((m) => show(m.who, m.text));
 if (!state.messages.length) show("mochi", "Hi! Type a message, or press Help to see what I can do.");
 </script>

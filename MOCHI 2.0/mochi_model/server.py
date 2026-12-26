@@ -3,7 +3,7 @@ from __future__ import annotations
 import json, os, re, sys, webbrowser
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
@@ -12,10 +12,11 @@ from run import build_runtime
 from mochi.application import MochiApplication
 from mochi.emotions import EmotionStore
 from .model.provider import LocalModelAdapter
-from . import brain, talk
+from . import brain, documents, talk, voice
 from mochi.model_provider import OpenAICompatibleAdapter
 
 HOST, DEFAULT_PORT, MAX_BODY_BYTES = "127.0.0.1", 8000, 24_000
+MAX_AUDIO_BYTES = 2_500_000  # a little over a minute of speech
 AGENT_ID = "mochi-local"
 
 def build_application() -> MochiApplication:
@@ -102,6 +103,7 @@ class MochiHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self._request_allowed(): return
         path = urlsplit(self.path).path
+        if path in {"/listen", "/document"}: return self._receive_file(path)
         if path not in {"/chat", "/memory", "/plans", "/objectives", "/actions"}: return self._send_json(404, {"error": "not_found"})
         if self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/json":
             return self._send_json(415, {"error": "content_type_must_be_application_json"})
@@ -131,6 +133,24 @@ class MochiHandler(BaseHTTPRequestHandler):
         except (ValueError, PermissionError, TypeError) as exc: return self._send_json(400, {"error": str(exc)})
         except Exception: return self._send_json(503, {"error": "application_request_failed"})
         return self._send_json(200, result)
+    def _receive_file(self, path):
+        """A voice recording or a document, sent as raw bytes by the chat page."""
+        expected = "audio/wav" if path == "/listen" else "application/octet-stream"
+        if self.headers.get("Content-Type", "").strip().lower() != expected:
+            return self._send_json(415, {"error": "content_type_must_be_" + expected})
+        limit = MAX_AUDIO_BYTES if path == "/listen" else documents.MAX_FILE_BYTES
+        try: size = int(self.headers.get("Content-Length", "0"))
+        except ValueError: return self._send_json(400, {"error": "invalid_content_length"})
+        if size < 1 or size > limit: return self._send_json(413, {"error": "That is too large or empty."})
+        raw = self.rfile.read(size)
+        try:
+            if path == "/listen":
+                data = Path(self.application.runtime.registry_path).parent / "voice"
+                return self._send_json(200, {"text": voice.transcribe(data, raw)})
+            name = unquote(self.headers.get("X-Filename", ""))
+            return self._send_json(200, {"text": documents.add(self.application, name, raw)})
+        except ValueError as exc: return self._send_json(400, {"error": str(exc)})
+        except Exception: return self._send_json(503, {"error": "application_request_failed"})
     def log_message(self, fmt, *args): return
 
 def main():

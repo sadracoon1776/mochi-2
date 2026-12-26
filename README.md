@@ -60,6 +60,20 @@ stops, the tiny model answers instead. Say `mood playful` (or `curious`, `calm`,
 3. `Fact from 1 = ...` states the fact in your own words.
 4. `Facts` lists what MOCHI holds and where it came from. `Retire fact 1` stops using one.
 
+### Talking out loud
+
+Type `set up voice` once. It installs the Vosk speech recognizer and downloads an English
+model of about 40 MB from alphacephei.com. After that, press **Talk**, speak, and press
+**Stop**. Your speech is turned into text on your own computer. Press **Read aloud** to hear
+replies in a Windows voice.
+
+### Documents
+
+Press **Add document** and pick a `.txt`, `.md`, `.csv`, `.docx` or `.pdf` file (type
+`set up pdf` once for PDFs). Then ask about it. `Documents` lists them and
+`Remove document 1` deletes MOCHI's copy. Answers in your own words need Ollama; without it,
+MOCHI shows the closest passage. Only parts of a long document are read for each question.
+
 ### Saved conversations
 
 Recent messages are saved as plain text in `data/sessions.json` on your computer, so MOCHI
