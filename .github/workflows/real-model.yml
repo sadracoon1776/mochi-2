@@ -1,0 +1,35 @@
+name: Real model check
+
+# Started by hand only: it downloads about 4 GB
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: Ollama model to test
+        default: qwen3.5:4b
+
+permissions:
+  contents: read
+
+jobs:
+  ask:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install -r "MOCHI 2.0/requirements.txt" torch
+      - name: Install Ollama
+        run: curl -fsSL https://ollama.com/install.sh | sh
+      - name: Download the model
+        env:
+          MODEL: ${{ inputs.model }}
+        run: |
+          timeout 60 sh -c 'until ollama list >/dev/null 2>&1; do sleep 2; done'
+          ollama pull "$MODEL"
+      - name: Ask it questions through MOCHI
+        env:
+          MOCHI_OLLAMA_MODEL: ${{ inputs.model }}
+        run: python "MOCHI 2.0/tests/real_model_check.py"
