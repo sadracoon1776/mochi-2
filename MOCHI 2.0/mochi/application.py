@@ -25,6 +25,7 @@ MAX_SESSIONS = 200
 MAX_HISTORY_MESSAGES = 20
 MAX_CONTEXT_CHARS = 8_000
 MAX_SESSION_ID_CHARS = 80
+MAX_TEACHING_CHARS = 5_000
 
 
 class MochiApplication:
@@ -58,6 +59,20 @@ class MochiApplication:
         self.supervisor = MochiSupervisor(runtime)
         self._sessions: dict[str, dict[str, Any]] = {}
         self._adapters: dict[str, Any] = {}
+        # Callables (agent_id, message) -> list of reference lines for that agent's turn
+        self.context_sources: list[Any] = []
+
+    def record_turn(self, agent_id: str, session_id: str, message: str, reply: str,
+                    replace: bool = False) -> None:
+        """Remember a turn answered outside the model, in this agent's session only."""
+        _, session = self._session(agent_id, session_id)
+        history = session["messages"]
+        if replace and history:
+            history[-1] = {"role": "assistant", "content": reply}  # shown instead of the model's
+        else:
+            history.extend([{"role": "user", "content": message},
+                            {"role": "assistant", "content": reply}])
+        session["messages"] = history[-MAX_HISTORY_MESSAGES:]
 
     def connect_agent(
         self,
@@ -370,8 +385,13 @@ class MochiApplication:
         # The runtime enforces a 20k task limit. Preserve the current user
         # message first, then fit the newest context into the remaining budget.
         context_budget = max(0, min(MAX_CONTEXT_CHARS, 19_900 - len(prompt)))
+        # Teachings have their own share, so a long conversation can't push them out
+        taught = "\n".join(line for source in self.context_sources for line in source(owner, prompt))
+        taught = taught[:min(MAX_TEACHING_CHARS, context_budget)]
+        context_budget = max(0, context_budget - len(taught) - 1)
         if len(bounded_context) > context_budget:
             bounded_context = bounded_context[-context_budget:] if context_budget else ""
+        bounded_context = "\n".join(part for part in (taught, bounded_context) if part)
         task = (
             f"{bounded_context}\n\nCURRENT USER MESSAGE:\n{prompt}"
             if bounded_context else prompt

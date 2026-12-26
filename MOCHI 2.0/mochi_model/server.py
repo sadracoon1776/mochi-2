@@ -25,7 +25,10 @@ def build_application() -> MochiApplication:
     application = MochiApplication(runtime, emotions=emotions)
     provider_name = os.environ.get("MOCHI_MODEL_PROVIDER", "local").strip().lower()
     if provider_name == "local":
-        adapter = LocalModelAdapter(checkpoint)
+        adapter = brain.BrainAdapter(LocalModelAdapter(checkpoint))
+        # Teachings include private notes, so only the on-computer provider gets them
+        application.context_sources.append(
+            lambda agent_id, message: brain.teachings(application, agent_id, message) if brain.model() else [])
         model_label = "MOCHI-local-experimental"
     elif provider_name == "remote":
         adapter = OpenAICompatibleAdapter.from_environment()

@@ -47,5 +47,8 @@ MOCHI's own model is tiny and can only repeat what it was taught. For free-form 
 2. In a Command Prompt run `ollama pull qwen3.5:4b` (about 4 GB).
 3. Restart MOCHI. The window should say `Brain: qwen3.5:4b`.
 
-It runs on your computer and MOCHI gives it your notes and lessons with each message.
+It runs on your computer. MOCHI stays in charge: it builds the identity, memory, safety and
+conversation context for each turn, and the bigger model only writes the reply. If Ollama
+stops, the tiny model answers instead. Say `mood playful` (or `curious`, `calm`,
+`mood clear`) to set its tone.
 Expect slow replies without a graphics card. To turn it off, set `MOCHI_BRAIN=off`.

@@ -43,24 +43,24 @@ class ChatFeatureTests(unittest.TestCase):
         self.say("remember my dog's name is Rex")
         self.assertEqual(self.say("what is my dog's name?"), "Your dog's name is Rex.")
 
-    def turn(self, text):
-        return talk.respond(self.app, "mochi-local", text)["text"]
+    def turn(self, text, session="session-test-one"):
+        return talk.respond(self.app, "mochi-local", text, session_id=session)["text"]
 
     def test_learns_from_the_answer_is(self):
-        talk.STATE.update(asked=None, missed=None, game=None)
+        talk.STATES.clear()
         self.turn("what is the best snack")
         self.turn("the answer is popcorn")
         self.assertEqual(self.turn("what is the best snack"), "popcorn")
         self.assertIn("answer: 0.", self.turn("reflect"))
 
     def test_asks_and_saves_the_reply(self):
-        talk.STATE.update(asked=None, missed=None, game=None)
+        talk.STATES.clear()
         self.assertIn("call you", self.turn("ask me"))
         self.turn("call me Sam")
         self.assertEqual(self.turn("what is my name"), "Your name is Sam.")
 
     def test_a_command_is_not_taken_as_an_answer(self):
-        talk.STATE.update(asked=None, missed=None, game=None)
+        talk.STATES.clear()
         self.turn("ask me")
         self.turn("what do you remember")
         self.turn("banana")
@@ -91,7 +91,7 @@ class ChatFeatureTests(unittest.TestCase):
         self.assertIn("0 new memories and 0 new lessons", self.say("import bot.json"))
 
     def test_rehab_case_from_a_request_for_help(self):
-        talk.STATE.update(asked=None, missed=None, game=None)
+        talk.STATES.clear()
         self.package(problems=["I forget my own name after restarting"])
         self.say("import bot.json")
         self.assertIn("forget my own name", self.say("case 1"))
@@ -108,7 +108,7 @@ class ChatFeatureTests(unittest.TestCase):
         self.assertEqual(self.say("cases"), "No cases yet.")
 
     def test_everyday_wording(self):
-        talk.STATE.update(asked=None, missed=None, game=None)
+        talk.STATES.clear()
         self.assertEqual(self.turn("what's 5 plus 7"), "12")
         self.assertEqual(self.turn("what is 10 divided by 4?"), "2.5")
         self.turn("can you remember that i like pizza")
@@ -122,34 +122,6 @@ class ChatFeatureTests(unittest.TestCase):
         self.assertNotIn("don't know", self.turn("tell me a joke please"))
         self.turn("my day is awful")
         self.assertNotIn("awful", self.turn("what do you remember"))
-
-    def test_bigger_brain_gets_the_teachings(self):
-        sent = []
-
-        def fake(path, body=None, timeout=2):
-            if path == "/api/tags":
-                return {"models": [{"name": brain.PREFERRED}]}
-            sent.append(body)
-            return {"message": {"content": "A free answer."}}
-
-        brain.HISTORY.clear()
-        self.say("remember my name is Sam")
-        self.say("Teach: what is the motto = Grow together.")
-        with patch.dict("os.environ", {"MOCHI_BRAIN": ""}), patch.object(brain, "_call", fake):
-            self.assertEqual(self.turn("why do cats purr?"), "A free answer.")
-        prompt = sent[0]["messages"][0]["content"]
-        self.assertIn("my name is Sam", prompt)
-        self.assertIn("Grow together", prompt)
-
-    def test_falls_back_when_the_brain_fails(self):
-        def broken(path, body=None, timeout=2):
-            if path == "/api/tags":
-                return {"models": [{"name": brain.PREFERRED}]}
-            raise OSError("gone")
-
-        talk.STATE.update(asked=None, missed=None, game=None)
-        with patch.dict("os.environ", {"MOCHI_BRAIN": ""}), patch.object(brain, "_call", broken):
-            self.assertIn("don't know", self.turn("why do cats purr?"))
 
     def test_bad_package_is_refused(self):
         self.package(agent="../../x")

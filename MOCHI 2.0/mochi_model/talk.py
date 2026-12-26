@@ -9,11 +9,25 @@ import random
 import re
 from datetime import datetime
 from pathlib import Path
+from uuid import uuid4
+
+from mochi.emotions import EMOTIONS
 
 from . import brain, collective, notes, rehab
 
 UNKNOWN = "I don't know that yet."
-STATE = {"game": None, "answer": None, "tries": 0, "last": None, "asked": None, "missed": None}
+STATES = {}  # one per (agent, conversation), so games and questions never cross over
+STATE = {}   # the current one; the server handles one message at a time
+
+
+def _use(agent_id, session_id):
+    global STATE
+    if len(STATES) >= 200:
+        STATES.pop(next(iter(STATES)))
+    STATE = STATES.setdefault((agent_id, session_id), {
+        "game": None, "answer": None, "tries": 0, "last": None,
+        "asked": None, "missed": None, "previous": None})
+
 
 # Things MOCHI is curious about you: (question, start of the note it saves)
 GET_TO_KNOW = [
@@ -261,6 +275,19 @@ def _take_answer(application, agent_id, text, q):
     return f"Noted: {about} {answer}. (To undo: forget that)"
 
 
+def _set_mood(application, agent_id, mood):
+    """A tone you choose. MOCHI records it as your setting, not as a feeling it detected."""
+    if mood != "clear" and mood not in EMOTIONS:
+        return "Try mood curious, calm, playful, hopeful or content, or mood clear."
+    current = application.emotions.read(agent_id)["intensities"]
+    levels = {name: 0.0 for name, value in current.items() if value}
+    if mood != "clear":
+        levels[mood] = 0.7
+    if levels:
+        application.emotions.update(agent_id, levels, source="owner_chat", rationale="Set by the user in chat.")
+    return "Mood cleared." if mood == "clear" else f"Mood set to {mood}. It shapes my tone when I use a bigger model."
+
+
 def _reflect(application, agent_id):
     """An honest count of what MOCHI holds. No claims about feelings."""
     store = application.runtime.memory
@@ -294,7 +321,19 @@ def _memory_talk(application, agent_id, q):
 def respond(application, agent_id, prompt, session_id=None):
     """One chat turn: memory commands first, then everything else."""
     if not isinstance(prompt, str):
-        return chat(application, agent_id, prompt, session_id=session_id)
+        return application.chat(agent_id, prompt, session_id=session_id)
+    session_id = session_id or f"session-{uuid4().hex}"
+    _use(agent_id, session_id)
+    STATE["modelled"] = False
+    result = _respond(application, agent_id, prompt, session_id)
+    if result.get("text") and prompt.strip():
+        application.record_turn(agent_id, session_id, prompt.strip(), result["text"],
+                                replace=STATE["modelled"])
+    return result
+
+
+def _respond(application, agent_id, prompt, session_id):
+    _use(agent_id, session_id)
     # "can you remember that ..." and "help me remember to ..." mean "remember ..."
     prompt = re.sub(r"^\s*(?:(?:can|could|will) you |please |help me )+(?=remember\b)", "", prompt, flags=re.I)
     extra = _memory_talk(application, agent_id, _plain(prompt))
@@ -311,6 +350,7 @@ def respond(application, agent_id, prompt, session_id=None):
 
 def chat(application, agent_id, prompt, session_id=None):
     """Answer a message that wasn't a memory command."""
+    _use(agent_id, session_id)
     if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 8000:
         return application.chat(agent_id, prompt, session_id=session_id)
     text, q = prompt.strip(), _plain(prompt)
@@ -343,6 +383,9 @@ def chat(application, agent_id, prompt, session_id=None):
         name = brain.model()
         return say(f"I'm using {name} through Ollama on this computer." if name
                    else "I'm using my own tiny model. Install Ollama for freer answers.")
+    mood = re.fullmatch(r"(?:set )?mood (\w+)", q)
+    if mood:
+        return say(_set_mood(application, agent_id, mood.group(1)))
     if q in ("what dont you know", "what do you not know", "what did you miss"):
         missed = _missed(application)
         return say("I couldn't answer these:\n" + "\n".join(f"- {m}" for m in missed[-10:])
@@ -351,12 +394,8 @@ def chat(application, agent_id, prompt, session_id=None):
     reply = _save_statement(application, agent_id, text) or collective.learned(application, text)
     if reply:
         return say(reply)
-    name = brain.model()
-    if name:  # a bigger local model is available: let it answer freely
-        reply = brain.reply(application, agent_id, text, name)
-        if reply:
-            return say(reply)
     result = application.chat(agent_id, prompt, session_id=session_id)
+    STATE["modelled"] = True
     if result.get("text") != UNKNOWN:
         return result
     reply = _small_talk(application, agent_id, text, q)
