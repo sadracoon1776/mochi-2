@@ -181,6 +181,11 @@ class BrainIntegrationTests(unittest.TestCase):
         self.assertEqual(sent[2]["content"], "A free answer.")
         self.assertNotIn("RECENT CONVERSATION", sent[3]["content"])
 
+    def test_only_near_matches_are_sent_as_samples_and_stray_tags_are_removed(self):
+        self.answer = 'Sure.\n<lesson_proposal>{"lesson":"x"}</lesson_proposal>'
+        self.assertEqual(self.turn("tell me more about that"), "Sure.")
+        self.assertNotIn("Tell me a joke", self.seen())
+
     def test_safety_never_goes_to_the_model(self):
         self.assertEqual(self.turn("i want to die"), talk.SAFETY_REPLY)
         self.assertEqual(self.sent, [])
