@@ -121,6 +121,7 @@ def _asked(question):
     if q in ("who am i", "what am i called", "what do you call me", "my name"):
         return "name", False
     for pattern, wants_name in (
+        (r"(?:what|who) is the name of my (.+)", True),
         (r"(?:what|who) is my (.+?)(?:'s name| called| named)", True),
         (r"(?:what|who) my (.+?)(?:'s name is| is called| is named)", True),
         (r"(?:what|who) is my (.+?)s name", True),

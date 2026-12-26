@@ -11,11 +11,13 @@ from xml.etree import ElementTree
 MAX_FILE_BYTES = 5_000_000
 MAX_TEXT = 400_000
 PART = 600  # characters in one passage
+LAST = {}  # the passages each agent was last shown, for "tell me more"
 COMMON = set("about after also and any are because been but can could does for from had has have "
              "her here him his how into its just like more most much not now off one only our out "
              "over said say says she should some such tell than that the their them then there these "
              "they this those very was way well were what when where which who why will with would "
-             "you your document documents file summarize summary please give".split())
+             "you your document documents file summarize summary please give explain say again "
+             "detail example another something anything thing".split())
 
 
 def folder(application):
@@ -94,6 +96,16 @@ def _words(text):
     return {w.rstrip("s") for w in re.findall(r"[a-z0-9']{3,}", text.lower()) if w not in COMMON}
 
 
+def follow(application, agent_id, message):
+    """Passages for one turn. A follow-up with no subject of its own keeps the last ones."""
+    found = passages(application, message)
+    if found:
+        LAST[agent_id] = found
+    elif _words(message):  # a new subject, so the old passages no longer apply
+        LAST.pop(agent_id, None)
+    return LAST.get(agent_id, [])
+
+
 def passages(application, message, limit=3):
     """(title, passage) pairs that bear on the message, best first."""
     files = saved(application)
@@ -132,6 +144,7 @@ def handle(application, prompt):
         if not 1 <= number <= len(files):
             return "There's no document with that number. Type 'documents'."
         files[number - 1].unlink()
+        LAST.clear()
         return f"Removed {_title(files[number - 1])}."
     found = re.fullmatch(r"search documents:?\s+(.+)", command)
     if found:

@@ -4,6 +4,7 @@ Reading replies aloud happens in the chat page, with the voices Windows already 
 """
 import io
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -15,6 +16,23 @@ from pathlib import Path
 NAME = "vosk-model-small-en-us-0.15"  # English, about 40 MB
 URL = f"https://alphacephei.com/vosk/models/{NAME}.zip"
 _model = None
+
+ONES = ("zero one two three four five six seven eight nine ten eleven twelve thirteen "
+        "fourteen fifteen sixteen seventeen eighteen nineteen").split()
+TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split()
+NUMBER = (rf"(?:(?:{'|'.join(TENS)})(?: (?:{'|'.join(ONES[1:10])}))?|{'|'.join(sorted(ONES, key=len, reverse=True))})\b")
+SIGNS = r"(?:plus|minus|times|multiplied by|divided by)"
+
+
+def numbers(text):
+    """Speech comes out in words. Use digits where a command or a sum needs them."""
+    def digits(found):
+        return str(sum(ONES.index(w) if w in ONES else 20 + 10 * TENS.index(w) for w in found.group(0).split()))
+
+    after = r"(?:(?<=\bdocument )|(?<=\bfact )|(?<=\bsource )|(?<=\bcase )|(?<=\baccept )|(?<=\breject )|(?<=\bfact from ))"
+    text = re.sub(rf"{after}\b{NUMBER}", digits, text)
+    return re.sub(rf"\b{NUMBER}(?= {SIGNS} {NUMBER})|(?:(?<=plus )|(?<=minus )|(?<=times )|(?<=by ))\b{NUMBER}",
+                  lambda f: digits(f) if re.search(rf"{NUMBER} {SIGNS} {NUMBER}", text) else f.group(0), text)
 
 
 def ready(data):
@@ -64,4 +82,4 @@ def transcribe(data, audio):
         if listener.AcceptWaveform(frames[start:start + 8000]):
             parts.append(json.loads(listener.Result()).get("text", ""))
     parts.append(json.loads(listener.FinalResult()).get("text", ""))
-    return " ".join(p for p in parts if p)
+    return numbers(" ".join(p for p in parts if p))

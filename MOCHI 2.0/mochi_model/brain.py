@@ -103,7 +103,7 @@ def teachings(application, agent_id, message):
             for f in knowledge.facts(application)[-10:]]),
         ("How you were taught to answer", [f"Q: {q} A: {a}" for q, a in _examples(message)]),
     ]
-    found = documents.passages(application, message, limit=3)
+    found = documents.follow(application, agent_id, message)
     lines = ["Your values: " + collective.VALUES,
              "Use your general knowledge for general questions. You can only talk, so never "
              "claim you did something. You are not a person.",
