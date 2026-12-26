@@ -10,7 +10,7 @@ import re
 from datetime import datetime
 from pathlib import Path
 
-from . import collective, notes, rehab
+from . import brain, collective, notes, rehab
 
 UNKNOWN = "I don't know that yet."
 STATE = {"game": None, "answer": None, "tries": 0, "last": None, "asked": None, "missed": None}
@@ -168,8 +168,8 @@ def _start(q):
     return None
 
 
-def _small_talk(application, agent_id, text, q):
-    store = application.runtime.memory
+def _save_statement(application, agent_id, text):
+    """Save plain facts such as 'my name is Sam' or 'I like tea'."""
     named = re.fullmatch(r"(?:my name is|call me) ([a-zA-Z][a-zA-Z' -]{0,30})[.!]*", text.strip(), re.I)
     if named:
         name = named.group(1).strip()
@@ -183,6 +183,11 @@ def _small_talk(application, agent_id, text, q):
     if fact:
         application.remember(agent_id, fact.group(1), category="note", source="chat_command")
         return "Got it, I'll remember that. (To undo: forget that)"
+    return None
+
+
+def _small_talk(application, agent_id, text, q):
+    store = application.runtime.memory
     known = notes._from_notes(store, agent_id, "what is my name")
     name = ", " + known[len("Your name is "):-1] if known else ""
     hour = datetime.now().hour
@@ -334,15 +339,27 @@ def chat(application, agent_id, prompt, session_id=None):
     reply = _take_answer(application, agent_id, text, q)
     if reply:
         return say(reply)
+    if q in ("what model are you", "what brain are you using", "brain"):
+        name = brain.model()
+        return say(f"I'm using {name} through Ollama on this computer." if name
+                   else "I'm using my own tiny model. Install Ollama for freer answers.")
     if q in ("what dont you know", "what do you not know", "what did you miss"):
         missed = _missed(application)
         return say("I couldn't answer these:\n" + "\n".join(f"- {m}" for m in missed[-10:])
                    + "\nTeach me with: Teach: question = answer" if missed else "Nothing so far.")
     STATE["missed"] = None
+    reply = _save_statement(application, agent_id, text) or collective.learned(application, text)
+    if reply:
+        return say(reply)
+    name = brain.model()
+    if name:  # a bigger local model is available: let it answer freely
+        reply = brain.reply(application, agent_id, text, name)
+        if reply:
+            return say(reply)
     result = application.chat(agent_id, prompt, session_id=session_id)
     if result.get("text") != UNKNOWN:
         return result
-    reply = collective.learned(application, text) or _small_talk(application, agent_id, text, q)
+    reply = _small_talk(application, agent_id, text, q)
     if not reply:
         if len(text) <= 200:
             _missed(application, text)

@@ -38,3 +38,14 @@ To update later, close MOCHI and double-click `UPDATE.bat`. Your notes in `data`
 
 Save their package as a `.json` file in `MOCHI 2.0\data\inbox`. In chat type `import name.json`,
 `pending lessons`, then `accept 1` or `reject 1`. Type `collective help` for the rest.
+
+## Freer answers (optional)
+
+MOCHI's own model is tiny and can only repeat what it was taught. For free-form answers:
+
+1. Install Ollama from https://ollama.com/download
+2. In a Command Prompt run `ollama pull qwen3.5:4b` (about 4 GB).
+3. Restart MOCHI. The window should say `Brain: qwen3.5:4b`.
+
+It runs on your computer and MOCHI gives it your notes and lessons with each message.
+Expect slow replies without a graphics card. To turn it off, set `MOCHI_BRAIN=off`.

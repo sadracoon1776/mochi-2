@@ -12,7 +12,7 @@ from run import build_runtime
 from mochi.application import MochiApplication
 from mochi.emotions import EmotionStore
 from .model.provider import LocalModelAdapter
-from . import talk
+from . import brain, talk
 from mochi.model_provider import OpenAICompatibleAdapter
 
 HOST, DEFAULT_PORT, MAX_BODY_BYTES = "127.0.0.1", 8000, 24_000
@@ -139,6 +139,7 @@ def main():
     server = HTTPServer((HOST, port), MochiHandler)
     print(f"MOCHI listening at http://{HOST}:{port}")
     print(f"Model: {application.model_info['model']} ({application.model_info['provider']})")
+    print(f"Brain: {brain.model() or 'own tiny model (Ollama not found)'}")
     if not os.environ.get("MOCHI_NO_BROWSER"): webbrowser.open(f"http://{HOST}:{port}")
     try: server.serve_forever()
     except KeyboardInterrupt: print("\nStopping MOCHI.")

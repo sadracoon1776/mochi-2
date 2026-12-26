@@ -2,9 +2,10 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from mochi.application import MochiApplication
-from mochi_model import collective, notes, talk
+from mochi_model import brain, collective, notes, talk
 from run import build_runtime
 
 
@@ -15,6 +16,9 @@ class Unknowing:
 
 class ChatFeatureTests(unittest.TestCase):
     def setUp(self):
+        off = patch.dict("os.environ", {"MOCHI_BRAIN": "off"})
+        off.start()
+        self.addCleanup(off.stop)
         self.folder = tempfile.TemporaryDirectory()
         self.data = Path(self.folder.name)
         self.app = MochiApplication(build_runtime(self.data))
@@ -118,6 +122,34 @@ class ChatFeatureTests(unittest.TestCase):
         self.assertNotIn("don't know", self.turn("tell me a joke please"))
         self.turn("my day is awful")
         self.assertNotIn("awful", self.turn("what do you remember"))
+
+    def test_bigger_brain_gets_the_teachings(self):
+        sent = []
+
+        def fake(path, body=None, timeout=2):
+            if path == "/api/tags":
+                return {"models": [{"name": brain.PREFERRED}]}
+            sent.append(body)
+            return {"message": {"content": "A free answer."}}
+
+        brain.HISTORY.clear()
+        self.say("remember my name is Sam")
+        self.say("Teach: what is the motto = Grow together.")
+        with patch.dict("os.environ", {"MOCHI_BRAIN": ""}), patch.object(brain, "_call", fake):
+            self.assertEqual(self.turn("why do cats purr?"), "A free answer.")
+        prompt = sent[0]["messages"][0]["content"]
+        self.assertIn("my name is Sam", prompt)
+        self.assertIn("Grow together", prompt)
+
+    def test_falls_back_when_the_brain_fails(self):
+        def broken(path, body=None, timeout=2):
+            if path == "/api/tags":
+                return {"models": [{"name": brain.PREFERRED}]}
+            raise OSError("gone")
+
+        talk.STATE.update(asked=None, missed=None, game=None)
+        with patch.dict("os.environ", {"MOCHI_BRAIN": ""}), patch.object(brain, "_call", broken):
+            self.assertIn("don't know", self.turn("why do cats purr?"))
 
     def test_bad_package_is_refused(self):
         self.package(agent="../../x")

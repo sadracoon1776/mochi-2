@@ -71,8 +71,14 @@ async function say(prompt) {
   if (!prompt || busy) return false;
   busy = true;
   add("you", prompt);
+  const waiting = document.createElement("div");
+  waiting.className = "msg mochi";
+  waiting.textContent = "Thinking...";
+  $("log").append(waiting);
+  $("log").scrollTop = $("log").scrollHeight;
   try { add("mochi", await ask(prompt)); }
   catch (error) { add("mochi", "I couldn't answer (" + error.message + "). Is the MOCHI window still open?"); }
+  waiting.remove();
   busy = false;
   return true;
 }
