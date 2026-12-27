@@ -163,6 +163,28 @@ class PrivateStateApprovalTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.gateway.stage_lesson_for_review(payload, signature, now=self.now)
 
+    def test_non_string_signed_fields_are_rejected_before_verification(self):
+        payload, _ = self.signed()
+        payload["issued_at"] = []
+        with self.assertRaisesRegex(ValueError, "fields must be strings"):
+            self.gateway.stage_lesson_for_review(payload, "invalid", now=self.now)
+
+    def test_decision_rejects_non_string_signed_fields(self):
+        staged = self.gateway.stage_lesson_for_review(*self.signed(), now=self.now)
+        payload, _ = self.signed_decision(staged["lesson_id"])
+        payload["expires_at"] = {"unexpected": "object"}
+        with self.assertRaisesRegex(ValueError, "fields must be strings"):
+            self.gateway.review_lesson(payload, "invalid", now=self.now)
+
+    def test_gateway_rejects_non_datetime_clock_override(self):
+        payload, signature = self.signed()
+        with self.assertRaisesRegex(ValueError, "timezone-aware datetime"):
+            self.gateway.stage_lesson_for_review(payload, signature, now="not-a-datetime")
+        staged = self.gateway.stage_lesson_for_review(*self.signed(), now=self.now)
+        decision, decision_signature = self.signed_decision(staged["lesson_id"])
+        with self.assertRaisesRegex(ValueError, "timezone-aware datetime"):
+            self.gateway.review_lesson(decision, decision_signature, now="not-a-datetime")
+
 
 if __name__ == "__main__":
     unittest.main()

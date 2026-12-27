@@ -18,15 +18,35 @@ ACTION = "quarantine.lesson.stage_for_review"
 MAX_CLOCK_SKEW = timedelta(minutes=5)
 
 
+MAX_SIGNED_PAYLOAD_BYTES = 16_384
+
+
+def _canonical_signed_payload(
+    payload: dict[str, Any], *, required: set[str], label: str
+) -> bytes:
+    """Validate bounded scalar fields before producing signature input."""
+    if not isinstance(payload, dict) or set(payload) != required:
+        raise ValueError(f"{label} payload has an invalid shape.")
+    if any(not isinstance(value, str) for value in payload.values()):
+        raise ValueError(f"{label} payload fields must be strings.")
+    try:
+        encoded = json.dumps(
+            payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        ).encode("utf-8")
+    except (TypeError, ValueError, UnicodeEncodeError) as exc:
+        raise ValueError(f"{label} payload cannot be canonicalized.") from exc
+    if len(encoded) > MAX_SIGNED_PAYLOAD_BYTES:
+        raise ValueError(f"{label} payload exceeds its size limit.")
+    return encoded
+
+
 def canonical_approval_payload(payload: dict[str, Any]) -> bytes:
     """Return canonical bytes to sign; payload must contain only documented fields."""
     required = {
         "reviewer_id", "quarantine_id", "action", "nonce",
         "issued_at", "expires_at", "note", "candidate_sha256",
     }
-    if not isinstance(payload, dict) or set(payload) != required:
-        raise ValueError("Approval payload has an invalid shape.")
-    return json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return _canonical_signed_payload(payload, required=required, label="Approval")
 
 
 def _decode_b64(value: str, *, expected_length: int) -> bytes:
@@ -109,9 +129,9 @@ class PrivateStateApprovalGateway:
         now: datetime | None = None,
     ) -> dict[str, Any]:
         """Authenticate approval; atomically consume it and stage a pending lesson."""
-        current = now or datetime.now(timezone.utc)
-        if current.tzinfo is None:
-            raise ValueError("Current time must include a timezone.")
+        current = datetime.now(timezone.utc) if now is None else now
+        if not isinstance(current, datetime) or current.tzinfo is None:
+            raise ValueError("Current time must be a timezone-aware datetime.")
         nonce = self._verify(payload, signature, current)
         matches = [item for item in self.quarantine.list() if item.get("quarantine_id") == payload["quarantine_id"]]
         if len(matches) != 1:
@@ -146,8 +166,9 @@ class PrivateStateApprovalGateway:
         required = {"reviewer_id", "lesson_id", "action", "nonce", "issued_at", "expires_at", "note", "lesson_sha256"}
         if not isinstance(payload, dict) or set(payload) != required:
             raise ValueError("Decision payload has an invalid shape.")
-        current = now or datetime.now(timezone.utc)
-        if current.tzinfo is None: raise ValueError("Current time must include a timezone.")
+        current = datetime.now(timezone.utc) if now is None else now
+        if not isinstance(current, datetime) or current.tzinfo is None:
+            raise ValueError("Current time must be a timezone-aware datetime.")
         actions = {"quarantine.lesson.accept": "accepted", "quarantine.lesson.reject": "rejected"}
         action = payload["action"]
         if not isinstance(action, str):
@@ -180,7 +201,7 @@ class PrivateStateApprovalGateway:
         if encoded_key is None: raise PermissionError("Decision reviewer is not authorized.")
         key_bytes = _decode_b64(encoded_key, expected_length=32)
         signature_bytes = _decode_b64(signature, expected_length=64)
-        canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        canonical = _canonical_signed_payload(payload, required=required, label="Decision")
         try:
             Ed25519PublicKey.from_public_bytes(key_bytes).verify(signature_bytes, canonical)
         except (InvalidSignature, ValueError) as exc:
