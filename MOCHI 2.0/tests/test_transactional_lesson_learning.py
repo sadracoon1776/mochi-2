@@ -166,6 +166,30 @@ class TransactionalLessonLearningTests(unittest.TestCase):
         self.assertEqual(len(restored.list()), 1)
         self.assertEqual(restored.list()[0]["lesson"], "Original candidate.")
 
+
+    def test_malformed_store_arguments_are_rejected_without_type_errors(self):
+        with self.assertRaisesRegex(ValueError, "evidence must be text"):
+            self.store.stage_once(
+                nonce="stage-invalid-evidence", reviewer_id="operator-1",
+                quarantine_id="candidate-invalid-evidence", lesson="Candidate",
+                evidence=["not", "text"],
+            )
+
+        staged = self.store.stage_once(
+            nonce="stage-invalid-decision", reviewer_id="operator-1",
+            quarantine_id="candidate-invalid-decision", lesson="Candidate",
+            evidence="Evidence.",
+        )
+        with self.assertRaisesRegex(ValueError, "decision must be accepted or rejected"):
+            self.store.review_once(
+                nonce="decision-invalid", reviewer_id="operator-1",
+                lesson_id=staged["lesson_id"], decision=["accepted"], note="No decision.",
+            )
+
+        with self.assertRaisesRegex(ValueError, "Unsupported lesson status"):
+            self.store.list(status=["accepted"])
+        self.assertEqual(self.store.list(status="pending_review")[0]["lesson"], "Candidate")
+
     def test_legacy_boolean_approvals_are_not_injected_into_prompts(self):
         legacy = self.legacy.record("Legacy approved guidance.")
         self.legacy.review(legacy["lesson_id"], accept=True, operator_authorized=True)

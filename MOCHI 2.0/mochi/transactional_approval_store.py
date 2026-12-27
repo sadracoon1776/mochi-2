@@ -37,6 +37,8 @@ class TransactionalApprovalStore:
     def stage_once(self, *, nonce: str, reviewer_id: str, quarantine_id: str, lesson: str, evidence: str) -> dict[str, Any]:
         if not all(isinstance(v, str) and v.strip() for v in (nonce, reviewer_id, quarantine_id, lesson)):
             raise ValueError("Approval staging fields must be non-empty strings.")
+        if not isinstance(evidence, str):
+            raise ValueError("Approval staging evidence must be text.")
         if len(lesson) > 20000 or len(evidence) > 5000:
             raise ValueError("Approval staging content exceeds its limit.")
         source = "private_state_quarantine:" + quarantine_id
@@ -95,7 +97,7 @@ class TransactionalApprovalStore:
         return {"lesson_id": lesson_id, "lesson": lesson.strip(), "category": category.strip(), "source": source, "evidence": evidence.strip(), "status": "pending_review", "created_at": created_at, "reviewed_at": None, "origin": "agent_proposal", "proposed_by": proposed_by.strip(), "trust": "untrusted"}
     def review_once(self, *, nonce: str, reviewer_id: str, lesson_id: str, decision: str, note: str) -> dict[str, Any]:
         """Atomically consume a decision nonce and record one final human decision."""
-        if decision not in {"accepted", "rejected"}:
+        if not isinstance(decision, str) or decision not in {"accepted", "rejected"}:
             raise ValueError("Lesson decision must be accepted or rejected.")
         if not all(isinstance(v, str) and v.strip() for v in (nonce, reviewer_id, lesson_id)):
             raise ValueError("Decision fields must be non-empty strings.")
@@ -125,7 +127,10 @@ class TransactionalApprovalStore:
         return {"lesson_id": lesson_id, "status": decision, "reviewer_id": reviewer_id, "note": note, "decided_at": decided_at}
 
     def list(self, *, status: str | None = None) -> list[dict[str, Any]]:
-        if status not in {None, "pending_review", "accepted", "rejected"}:
+        if status is not None and (
+            not isinstance(status, str)
+            or status not in {"pending_review", "accepted", "rejected"}
+        ):
             raise ValueError("Unsupported lesson status.")
         with self._connect() as db:
             rows = db.execute("""SELECT p.*, COALESCE(d.decision, 'pending_review') AS effective_status,
