@@ -64,6 +64,17 @@ class PrivateStateReviewTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             review_quarantined_record(candidate(), [evidence("ev", "maybe")])
 
+    def test_unhashable_record_type_and_evidence_stance_are_rejected_cleanly(self):
+        item = candidate()
+        item["record_type"] = ["lesson"]
+        with self.assertRaisesRegex(ValueError, "Unsupported quarantine record type"):
+            review_quarantined_record(item, [])
+
+        item = evidence("ev-invalid-stance", "support")
+        item["stance"] = ["support"]
+        with self.assertRaisesRegex(ValueError, "Evidence stance"):
+            review_quarantined_record(candidate(), [item])
+
     def test_evidence_count_and_text_are_bounded(self):
         with self.assertRaises(ValueError):
             review_quarantined_record(

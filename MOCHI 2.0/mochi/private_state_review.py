@@ -27,7 +27,8 @@ def review_quarantined_record(
         raise ValueError("Only quarantined candidates can be reviewed.")
     if candidate.get("trust") != "untrusted":
         raise ValueError("Candidate must remain untrusted.")
-    if candidate.get("record_type") not in {"lesson", "objective"}:
+    record_type = candidate.get("record_type")
+    if not isinstance(record_type, str) or record_type not in {"lesson", "objective"}:
         raise ValueError("Unsupported quarantine record type.")
     quarantine_id = candidate.get("quarantine_id")
     if not isinstance(quarantine_id, str) or not quarantine_id.strip():
@@ -55,7 +56,7 @@ def review_quarantined_record(
         if evidence_id in seen:
             raise ValueError("Evidence IDs must be unique.")
         seen.add(evidence_id)
-        if stance not in {"support", "contradict"}:
+        if not isinstance(stance, str) or stance not in {"support", "contradict"}:
             raise ValueError("Evidence stance must be support or contradict.")
         (support if stance == "support" else contradict).append(evidence_id)
 
