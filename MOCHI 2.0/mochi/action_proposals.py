@@ -174,6 +174,7 @@ class ActionProposalStore:
                     raise ValueError("Only pending action proposals can be withdrawn.")
                 item["status"] = "withdrawn"
                 item["reviewed_at"] = utc_now()
+                item["review_reason"] = "Withdrawn by the proposing agent."
                 atomic_json_write(self.path, records)
                 return True
         return False

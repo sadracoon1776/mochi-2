@@ -51,6 +51,9 @@ class ActionProposalTests(unittest.TestCase):
         self.store.review("agent-a", rejected["proposal_id"], accept=False, reason="Not in scope.", operator_authorized=True)
         withdrawn = self.store.propose("agent-a", "read_workspace_document", "Read notes", "Need context.", ["workspace.read"])
         self.assertTrue(self.store.withdraw("agent-a", withdrawn["proposal_id"]))
+        persisted = self.store.list_for_agent("agent-a")[-1]
+        self.assertEqual(persisted["status"], "withdrawn")
+        self.assertEqual(persisted["review_reason"], "Withdrawn by the proposing agent.")
         self.assertFalse(self.store.withdraw("agent-b", withdrawn["proposal_id"]))
         with self.assertRaises(ValueError):
             self.store.propose("agent-a", "run_shell", "Run command", "Need it.", [], {})
