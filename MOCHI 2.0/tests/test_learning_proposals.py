@@ -117,6 +117,17 @@ class LearningProposalStoreTests(unittest.TestCase):
                 reason="Evidence changed.", operator_authorized=True,
             )
 
+    def test_malformed_audit_records_fail_with_validation_error(self):
+        for malformed in (None, [], "not-an-event", 42):
+            with self.subTest(malformed=malformed):
+                self.store.path.write_text(json.dumps({"schema_version": 1, "events": [malformed]}), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "audit record"):
+                    self.store.list_proposals()
+
+    def test_boolean_sequence_is_rejected(self):
+        self.store.path.write_text(json.dumps({"schema_version": 1, "events": [{"sequence": True, "previous_hash": "0" * 64, "hash": "0" * 64}]}), encoding="utf-8")
+        with self.assertRaises(ValueError):
+            self.store.list_proposals()
     def test_audit_tampering_blocks_proposal_reads(self):
         self._accept_evidence()
         self.store.create(

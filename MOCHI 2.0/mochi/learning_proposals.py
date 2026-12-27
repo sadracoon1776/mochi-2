@@ -70,20 +70,30 @@ class LearningProposalStore:
 
     @staticmethod
     def verify(data: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(data, dict) or not isinstance(data.get("events"), list):
+            raise ValueError("Learning proposal log has an invalid event list.")
+        if len(data["events"]) > 10000:
+            raise ValueError("Learning proposal log exceeds its event limit.")
         previous = "0" * 64
         for index, event in enumerate(data["events"]):
+            if not isinstance(event, dict):
+                raise ValueError(f"Learning proposal audit record {index} is not an object; writes are blocked.")
+            sequence = event.get("sequence")
+            previous_hash = event.get("previous_hash")
+            record_hash = event.get("hash")
+            if (isinstance(sequence, bool) or not isinstance(sequence, int) or sequence != index + 1
+                    or not isinstance(previous_hash, str) or previous_hash != previous
+                    or not isinstance(record_hash, str) or len(record_hash) != 64):
+                raise ValueError(f"Learning proposal audit integrity failed at event {index}; writes are blocked.")
             body = {key: value for key, value in event.items() if key != "hash"}
-            if (
-                event.get("sequence") != index + 1
-                or event.get("previous_hash") != previous
-                or event.get("hash") != _hash(_canonical(body))
-            ):
-                raise ValueError(
-                    f"Learning proposal audit integrity failed at event {index}; writes are blocked."
-                )
-            previous = event["hash"]
+            try:
+                expected_hash = _hash(_canonical(body))
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ValueError(f"Learning proposal audit record {index} is not valid JSON data; writes are blocked.") from exc
+            if record_hash != expected_hash:
+                raise ValueError(f"Learning proposal audit integrity failed at event {index}; writes are blocked.")
+            previous = record_hash
         return {"valid": True, "events": len(data["events"]), "head_hash": previous}
-
     @staticmethod
     def _append(data: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
         body["sequence"] = len(data["events"]) + 1
