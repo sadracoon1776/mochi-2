@@ -214,6 +214,51 @@ class TransactionalApprovalStoreTests(unittest.TestCase):
         self.assertEqual(remaining[0]["lesson"], "Original content.")
         self.assertFalse(any(item["lesson"] == fresh["lesson"] for item in remaining))
 
+    def test_approval_state_survives_store_reopen(self):
+        staged = self.stage(
+            nonce="reopen-stage-nonce",
+            quarantine_id="reopen-candidate",
+        )
+        proposal = self.store.propose_lesson(
+            proposal_id="reopen-proposal",
+            proposed_by="mochi",
+            lesson="A proposal must remain untrusted after restart.",
+            category="continuity",
+            evidence="Restart regression test.",
+        )
+        self.store.review_once(
+            nonce="reopen-decision-nonce",
+            reviewer_id="operator-1",
+            lesson_id=staged["lesson_id"],
+            decision="accepted",
+            note="Approved before restart.",
+        )
+
+        reopened = TransactionalApprovalStore(self.store.path)
+
+        self.assertTrue(reopened.has_nonce("reopen-stage-nonce"))
+        self.assertTrue(reopened.has_nonce("reopen-decision-nonce"))
+        self.assertEqual(reopened.get(staged["lesson_id"])["status"], "accepted")
+        self.assertEqual(
+            reopened.get(staged["lesson_id"])["decision_note"],
+            "Approved before restart.",
+        )
+        restored_proposal = reopened.get(proposal["lesson_id"])
+        self.assertEqual(restored_proposal["status"], "pending_review")
+        self.assertEqual(restored_proposal["trust"], "untrusted")
+        self.assertEqual(
+            reopened.export_pending_proposals()[0]["proposal_id"],
+            "reopen-proposal",
+        )
+        with self.assertRaises(PermissionError):
+            reopened.stage_once(
+                nonce="reopen-stage-nonce",
+                reviewer_id="operator-1",
+                quarantine_id="another-candidate",
+                lesson="Replay must remain blocked.",
+                evidence="After reopening.",
+            )
+
     def test_proposal_export_rejects_non_text_persisted_fields(self):
         self.store.propose_lesson(
             proposal_id="corrupt-evidence",
