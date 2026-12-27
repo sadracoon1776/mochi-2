@@ -176,11 +176,11 @@ class EndToEndLearningTests(unittest.TestCase):
     def test_contradictory_memories_are_linked_for_review_not_auto_resolved(self):
         store = self.app.runtime.memory
         positive = store.remember(
-            "The town market opens at sunrise.",
+            "The town market is open at sunrise.",
             category="note", agent_id=self.owner, source="owner",
         )
         negative = store.remember(
-            "The town market does not open at sunrise.",
+            "The town market is not open at sunrise.",
             category="note", agent_id=self.owner, source="owner correction",
         )
 
