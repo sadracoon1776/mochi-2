@@ -41,11 +41,24 @@ def _utc_datetime(value: str) -> datetime:
         raise PrivateStateError("Invalid private-state timestamp.")
     try:
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
+        if parsed.tzinfo is None:
+            raise PrivateStateError("Private-state timestamps must include a timezone.")
+        return parsed.astimezone(timezone.utc)
+    except (ValueError, OverflowError):
         raise PrivateStateError("Invalid private-state timestamp.") from None
-    if parsed.tzinfo is None:
-        raise PrivateStateError("Private-state timestamps must include a timezone.")
-    return parsed.astimezone(timezone.utc)
+
+
+def _current_utc(value: datetime | None) -> datetime:
+    if value is None:
+        return datetime.now(timezone.utc)
+    if not isinstance(value, datetime):
+        raise PrivateStateError("Current time must be a timezone-aware datetime.")
+    try:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise PrivateStateError("Current time must be a timezone-aware datetime.")
+        return value.astimezone(timezone.utc)
+    except (ValueError, OverflowError):
+        raise PrivateStateError("Current time must be a valid timezone-aware datetime.") from None
 
 
 def _validate_records(
@@ -146,7 +159,7 @@ def encrypt_state(
     if not isinstance(key_id, str) or not KEY_ID_PATTERN.fullmatch(key_id):
         raise PrivateStateError("Invalid encryption key identifier.")
     clean = validate_state(state)
-    timestamp = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    timestamp = _current_utc(now)
     created_at = timestamp.isoformat()
     plaintext = json.dumps(clean, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     if len(plaintext) > MAX_PLAINTEXT_BYTES:
@@ -197,7 +210,7 @@ def decrypt_state(
     if envelope["key_id"] != expected_key_id:
         raise PrivateStateError("Private-state key identifier mismatch.")
     created = _utc_datetime(envelope["created_at"])
-    current = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    current = _current_utc(now)
     if created > current + timedelta(minutes=5) or current - created > MAX_AGE:
         raise PrivateStateError("Private-state envelope is outside the allowed age window.")
     try:

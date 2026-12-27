@@ -116,6 +116,21 @@ class PrivateStateTests(unittest.TestCase):
         with self.assertRaises(PrivateStateError):
             self.encode(invalid)
 
+    def test_rejects_invalid_clock_overrides(self):
+        encoded = self.encode()
+        for invalid_now in ("not-a-datetime", datetime(2026, 12, 15)):
+            with self.subTest(invalid_now=invalid_now):
+                with self.assertRaises(PrivateStateError):
+                    encrypt_state(sample_state(), key=KEY, key_id="test-key", now=invalid_now)
+                with self.assertRaises(PrivateStateError):
+                    decrypt_state(encoded, key=KEY, expected_key_id="test-key", now=invalid_now)
+
+    def test_rejects_out_of_range_timestamp_without_leaking_overflow(self):
+        state = sample_state()
+        state["memories"][0]["created_at"] = "0001-01-01T00:00:00+23:59"
+        with self.assertRaises(PrivateStateError):
+            self.encode(state)
+
     def test_rejects_invalid_key_and_envelope_size(self):
         with self.assertRaises(PrivateStateError):
             encrypt_state(sample_state(), key=b"short", key_id="test-key", now=NOW)
