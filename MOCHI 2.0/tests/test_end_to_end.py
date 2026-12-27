@@ -157,6 +157,28 @@ class EndToEndTests(unittest.TestCase):
             self.assertIn("isn't answering", self.turn("status"))
         self.assertIn("A free answer", self.turn("why is the sky blue?"))
 
+    def test_blank_or_symbol_input_never_breaks_later_turns(self):
+        for text in ("teach: = x", "teach: q =", "plan: = x", "remember that", "?", "the answer is 5"):
+            self.turn(text)
+            self.assertIn("A free answer", self.turn("why is the sky blue?"), text)
+        self.assertIn("No lessons yet", self.turn("what did i teach you"))
+        self.assertIn("no notes", self.turn("forget that"))
+
+    def test_a_broken_lesson_from_an_older_version_is_skipped(self):
+        for content in ("= x", "q ="):
+            self.app.remember("mochi-local", content, category="lesson", source="chat_command")
+        self.assertIn("A free answer", self.turn("why is the sky blue?"))
+
+    def test_lessons_in_other_scripts_do_not_answer_each_other(self):
+        self.turn("teach: こんにちは = hello there")
+        self.assertEqual(self.turn("こんにちは"), "hello there")
+        self.assertIn("A free answer", self.turn("ありがとうございます"))
+
+    def test_done_step_and_two_plans_with_one_name(self):
+        self.turn("plan: shed = buy wood; cut wood")
+        self.turn("plan: shed = buy nails; hammer")
+        self.assertIn("Step 1 of shed is done", self.turn("done step 1 in shed"))
+
 
 if __name__ == "__main__":
     unittest.main()

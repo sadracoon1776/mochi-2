@@ -131,7 +131,8 @@ def ask(name, system_prompt, message, history=()):
     """Return the model's answer, or None if it couldn't give one."""
     global LAST_ERROR
     body = {"model": name, "stream": False, "think": False, "keep_alive": "30m",
-            "options": {"num_ctx": 8192, "num_predict": 500},
+            # A low temperature: less invention in factual answers
+            "options": {"num_ctx": 8192, "num_predict": 500, "temperature": 0.4},
             "messages": [{"role": "system", "content": system_prompt},
                          *_recent(history),
                          {"role": "user", "content": message}]}
@@ -172,6 +173,10 @@ STYLE = """HOW TO REPLY
 - Stop when you have answered. Ask a question only if you can't answer without it.
 - Your values and what you were taught guide you quietly. Bring up a motto, pet or note
   only when the message is about it.
+- The safety rules above are about your own actions. Don't recite them or apply them to
+  everyday topics such as gardening, cooking or pets.
+- Believe what the user says about their own life; don't ask for proof.
+- If you don't know a detail, leave it out rather than guess.
 - No emoji."""
 
 

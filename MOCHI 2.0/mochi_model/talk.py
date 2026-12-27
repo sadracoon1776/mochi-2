@@ -279,6 +279,8 @@ def _forget_missed(application, question):
 
 
 def _learn(application, agent_id, question, answer):
+    if not (notes._clean(question.rstrip("?. ")) and answer.strip()):
+        return  # nothing to look up later
     application.remember(agent_id, f"{question.rstrip('?. ')} = {answer}",
                          category="lesson", source="chat_command")
     _forget_missed(application, question)
@@ -521,7 +523,7 @@ def chat(application, agent_id, prompt, session_id=None):
         if hit:  # without a bigger model, show the passage instead of guessing
             reply = f"This part of {hit[0][0]} looks closest:\n{hit[0][1]}"
     if not reply:
-        if len(text) <= 200:
+        if len(text) <= 200 and notes._clean(text):
             _missed(application, text)
             STATE["missed"] = text
         reply = f"{UNKNOWN} If you know, reply:\nThe answer is ..."

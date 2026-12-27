@@ -11,7 +11,7 @@ from . import knowledge
 
 
 def _clean(text):
-    return re.sub(r"[^a-z0-9 ]", "", text.lower()).strip()
+    return re.sub(r"[^\w ]|_", "", text.lower()).strip()  # letters and digits of any language
 
 
 OPS = {ast.Add: operator.add, ast.Sub: operator.sub,
@@ -76,7 +76,7 @@ def _stuck_target(rest, titles):
 
 def _plans(application, agent_id, text, command):
     plan = re.match(r"plan:\s*([^=]+?)\s*=\s*(.+)", text, re.I | re.S)
-    done = re.fullmatch(r"done (\d+)(?: (?:in|on) (.+))?", command)
+    done = re.fullmatch(r"(?:step )?done (?:step )?(\d+)(?: (?:in|on) (.+))?", command)
     upcoming = re.fullmatch(r"(?:next step|whats next|what's next|what is next|what is the next step)"
                             r"(?: (?:in|on|for) (.+))?", command)
     aside = re.fullmatch(r"(?:drop|pause) plan(?: (.+))?", command)
@@ -86,6 +86,8 @@ def _plans(application, agent_id, text, command):
         return None
     if plan:
         steps = [step.strip() for step in plan.group(2).split(";") if step.strip()]
+        if not plan.group(1).strip():
+            return "A plan needs a name: Plan: title = first step; second step"
         if not 1 <= len(steps) <= 50 or len(plan.group(1)) > 200 or any(len(x) > 200 for x in steps):
             return "Use 1 to 50 steps, each under 200 characters, separated by ;"
         application.create_plan(agent_id, plan.group(1), steps)
@@ -108,8 +110,9 @@ def _plans(application, agent_id, text, command):
             or [p for p in pool if wanted in p["title"].lower()]
         if not matches:
             return f"I found no {'set-aside' if resume else 'unfinished'} plan matching '{named}'."
-        if len(matches) > 1:
+        if len({p["title"].lower() for p in matches}) > 1:  # same name twice: take the newest
             return "That matches more than one plan: " + ", ".join(p["title"] for p in matches[:5])
+        matches = matches[:1]
         if resume:
             everything = matches
         else:
@@ -268,6 +271,8 @@ def handle(application, agent_id, prompt):
 
     save = re.match(r"remember(?: that)?[:,]?\s+(.+)", text, re.I | re.S)
     if save:
+        if _clean(save.group(1)) in ("", "that"):
+            return "Tell me what to remember: Remember that ..."
         application.remember(agent_id, save.group(1), category="note", source="chat_command")
         return "Okay, I will remember that."
     if command == "what do you remember":
@@ -306,13 +311,16 @@ def handle(application, agent_id, prompt):
 
     # Teaching: "Teach: question = answer" works at once, with no retraining
     lesson = re.match(r"teach:\s*([^=]+?)\s*=\s*(.+)", text, re.I | re.S)
+    if text.lower().startswith("teach:") and not (lesson and _clean(lesson.group(1)) and lesson.group(2).strip()):
+        return "A lesson needs both parts: Teach: question = answer"
     if lesson:
         application.remember(agent_id, f"{lesson.group(1)} = {lesson.group(2)}",
                              category="lesson", source="chat_command")
         return "Thanks, I learned that."
     taught = {}
     for item in store.recall_agent(agent_id, limit=1000, category="lesson"):
-        question, answer = item["content"].split(" = ", 1)
-        taught.setdefault(_clean(question), answer)  # the newest lesson wins
-    match = difflib.get_close_matches(_clean(text), list(taught), n=1, cutoff=0.85)
+        question, separator, answer = item["content"].partition(" = ")
+        if separator and _clean(question):  # skip a half-empty lesson saved by an older version
+            taught.setdefault(_clean(question), answer)  # the newest lesson wins
+    match = difflib.get_close_matches(_clean(text), list(taught), n=1, cutoff=0.85) if _clean(text) else []
     return taught[match[0]] if match else _from_notes(store, agent_id, text)

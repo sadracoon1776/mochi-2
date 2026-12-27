@@ -1,5 +1,6 @@
 """Experimental local transformer architecture owned by uppercase MOCHI."""
 from __future__ import annotations
+import warnings
 
 BLOCK_SIZE = 128
 EMBED_DIM = 128
@@ -7,6 +8,8 @@ HEADS = 4
 LAYERS = 4
 
 def require_torch():
+    # MOCHI doesn't use NumPy, so PyTorch's notice that it is missing only worries people
+    warnings.filterwarnings("ignore", message="Failed to initialize NumPy")
     try:
         import torch
         import torch.nn as nn
