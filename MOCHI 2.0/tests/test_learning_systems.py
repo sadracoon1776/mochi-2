@@ -42,6 +42,32 @@ class LearningSystemsTests(unittest.TestCase):
         self.assertEqual(links.find_contradictions(self.store, "a"), 0)
         self.assertEqual(len(self.store.recall_agent("a")), 2)
 
+    def test_link_context_keeps_provenance_and_drops_superseded_endpoints(self):
+        a = self.store.remember("My GPU is Intel UHD 620.", category="note",
+                                agent_id="a", source="owner correction")
+        b = self.store.remember("The game is demanding.", category="note",
+                                agent_id="a", source="benchmark")
+        item = links.add(self.store, "a", a["memory_id"], b["memory_id"],
+                         "related_to", by="mochi", why="same performance topic")
+        Registry(self.store).set_status("a", item["id"], "approved")
+        context = links.context(self.store, "a", "Intel GPU performance")
+        self.assertEqual(len(context), 1)
+        self.assertIn("owner correction", context[0])
+        self.assertIn("benchmark", context[0])
+        self.assertIn("not proof", context[0])
+        from mochi import retrieval
+        replacement = self.store.remember("GPU changed.", category="note", agent_id="a")
+        retrieval.supersede(self.store, a, replacement)
+        self.assertEqual(links.active(self.store, "a"), [])
+        self.assertEqual(links.context(self.store, "a", "Intel GPU performance"), [])
+
+    def test_contradiction_normalizes_common_contractions_and_no_longer(self):
+        self.note("my dog isn't friendly")
+        self.note("my dog is friendly")
+        self.note("the old rule is no longer active")
+        self.note("the old rule is active")
+        self.assertEqual(links.find_contradictions(self.store, "a"), 2)
+
     def test_skill_lifecycle(self):
         self.assertEqual(skills.from_plans(self.store, "a", [plan(1)]), 0)
         self.assertEqual(skills.from_plans(self.store, "a", [plan(1), plan(2)]), 1)
