@@ -39,6 +39,14 @@ To update later, close MOCHI and double-click `UPDATE.bat`. Your notes in `data`
 Save their package as a `.json` file in `MOCHI 2.0\data\inbox`. In chat type `import name.json`,
 `pending lessons`, then `accept 1` or `reject 1`. Type `collective help` for the rest.
 
+## Knowledge packs
+
+A knowledge pack is a `.zip` holding `manifest.json`, `knowledge.jsonl` and `speech_chunks.jsonl`. Add it with
+**Add document**. Every entry keeps its source and a status such as the author's own account or unchecked
+science, and entries marked `review` are never used. Say `packs`, `tell me about <title>`, `next part`,
+`pack review` or `remove pack <title>`. Packs stay in `data` on your computer. The format is checked in
+`mochi_model/packs.py`.
+
 ## Freer answers (optional)
 
 MOCHI's own model is tiny and can only repeat what it was taught. For free-form answers:

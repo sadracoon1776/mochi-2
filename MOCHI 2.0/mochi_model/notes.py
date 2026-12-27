@@ -295,7 +295,7 @@ def handle(application, agent_id, prompt):
         return ("Remember that ...\nWhat do you remember?\nForget that\nForget our conversation\n"
                 "Teach: question = answer\nWhat did I teach you?\nForget lesson: question\n"
                 "Plan: title = step; step\nShow plans\nDone 1\nNext step\nBlocked 2: reason\nHelp me plan ...\nSave plan\nDrop plan\nResume plan\nRead: https://...\nShow sources\nTrust source 1\nFact from 1 = ...\nFacts\nFind: word\n"
-                "What is 12 x 8?\nWhat time is it?\nWhat is the date?\nWhat can you do?\nWhat don't you know?\nStatus\nWhere were we?\nObjective: ... because ...\nObjectives\nSuggestions\nDocuments\nRemove document 1\nSearch documents: word\nSet up voice\nCollective help")
+                "What is 12 x 8?\nWhat time is it?\nWhat is the date?\nWhat can you do?\nWhat don't you know?\nStatus\nWhere were we?\nObjective: ... because ...\nObjectives\nSuggestions\nDocuments\nRemove document 1\nPacks\nPack review\nRemove pack 1\nTell me about ...\nNext part\nSearch documents: word\nSet up voice\nCollective help")
     lessons = store.recall_agent(agent_id, limit=1000, category="lesson")
     if command == "what did i teach you":
         newest = {}

@@ -13,7 +13,7 @@ from mochi.core import DATA_DIR
 from mochi.application import MochiApplication
 from mochi.emotions import EmotionStore
 from .model.provider import LocalModelAdapter
-from . import brain, datacheck, documents, talk, voice
+from . import brain, datacheck, documents, packs, talk, voice
 from mochi.model_provider import OpenAICompatibleAdapter
 
 HOST, DEFAULT_PORT, MAX_BODY_BYTES = "127.0.0.1", 8000, 24_000
@@ -149,6 +149,8 @@ class MochiHandler(BaseHTTPRequestHandler):
                 data = Path(self.application.runtime.registry_path).parent / "voice"
                 return self._send_json(200, {"text": voice.transcribe(data, raw)})
             name = unquote(self.headers.get("X-Filename", ""))
+            if name.lower().endswith(".zip"):
+                return self._send_json(200, {"text": packs.install(self.application, raw)})
             return self._send_json(200, {"text": documents.add(self.application, name, raw)})
         except ValueError as exc: return self._send_json(400, {"error": str(exc)})
         except Exception: return self._send_json(503, {"error": "application_request_failed"})

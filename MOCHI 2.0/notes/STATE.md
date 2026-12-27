@@ -27,6 +27,7 @@ Last checked against the code on 2026-12-26.
 | Model lesson suggestions (read only) | `Suggestions` |
 | Visitors and their lessons, sharing | `collective help` |
 | Rehabilitation case files | `open case` |
+| Knowledge packs | Add a pack `.zip` with Add document; `Packs`, `Tell me about ...`, `Next part`, `Pack review`, `Remove pack` |
 | Voice and documents | Talk, Read aloud, Add document |
 
 ## Kept apart

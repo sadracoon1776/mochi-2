@@ -15,7 +15,7 @@ from uuid import uuid4
 
 from mochi.emotions import EMOTIONS
 
-from . import brain, collective, documents, intentions, knowledge, notes, rehab, voice
+from . import brain, collective, documents, intentions, knowledge, notes, packs, rehab, voice
 
 UNKNOWN = "I don't know that yet."
 # Things MOCHI has no way to do. Answered here so no model can suggest otherwise.
@@ -491,7 +491,8 @@ def chat(application, agent_id, prompt, session_id=None):
         name = brain.model()
         return say(f"I'm using {name} through Ollama on this computer." if name
                    else "I'm using my own tiny model. Install Ollama for freer answers.")
-    reply = intentions.handle(application, agent_id, prompt) or documents.handle(application, prompt)
+    reply = (intentions.handle(application, agent_id, prompt) or documents.handle(application, prompt)
+             or packs.handle(application, agent_id, prompt))
     if reply:
         return say(reply)
     if q in ("set up voice", "set up pdf"):
@@ -522,6 +523,8 @@ def chat(application, agent_id, prompt, session_id=None):
         hit = documents.passages(application, text, limit=1)
         if hit:  # without a bigger model, show the passage instead of guessing
             reply = f"This part of {hit[0][0]} looks closest:\n{hit[0][1]}"
+        elif found := packs.search(application, text, limit=1):
+            reply = packs.describe(*found[0])
     if not reply:
         if len(text) <= 200 and notes._clean(text):
             _missed(application, text)

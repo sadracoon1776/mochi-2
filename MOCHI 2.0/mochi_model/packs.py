@@ -1,0 +1,183 @@
+"""Knowledge packs: labelled facts MOCHI can look up and read out.
+
+A pack is a .zip holding manifest.json, knowledge.jsonl and speech_chunks.jsonl.
+It is reference data only. Nothing in it changes MOCHI's identity or values, gives
+it instructions, or counts as proven: every entry keeps its source and status, and
+entries marked for review are never used in answers.
+"""
+import io
+import json
+import re
+import zipfile
+from pathlib import Path
+
+from . import documents
+
+FORMAT = "mochi-knowledge-pack/1"
+MAX_PACK_BYTES = 5_000_000
+MAX_FILE_BYTES = 2_000_000
+MAX_ENTRIES = 2000
+LABELS = {
+    "author_account": "the author's own experience, not proof",
+    "project_statement": "what the author says about the project",
+    "unchecked_science": "background science from the pack, not independently checked",
+    "recipe_record": "the author's recipe as recorded, not lab tested",
+    "safety_note": "a safety note from the pack",
+}
+SPOKEN = {}  # where each agent's narration has reached: (pack id, position)
+
+
+def folder(application):
+    return Path(application.runtime.registry_path).parent / "packs"
+
+
+def saved(application):
+    """Installed packs, oldest first. An unreadable one is skipped."""
+    found = []
+    for path in sorted(folder(application).glob("*.json"), key=lambda p: p.stat().st_mtime):
+        try:
+            pack = json.loads(path.read_text(encoding="utf-8"))
+            found.append((path, {"id": str(pack["id"]), "title": str(pack["title"]),
+                                 "knowledge": list(pack["knowledge"]), "speech": list(pack["speech"])}))
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return found
+
+
+def _lines(bundle, name):
+    info = bundle.getinfo(name)
+    if info.file_size > MAX_FILE_BYTES:
+        raise ValueError(f"{name} is too big.")
+    rows = [json.loads(line) for line in bundle.read(name).decode("utf-8-sig").splitlines() if line.strip()]
+    if not 1 <= len(rows) <= MAX_ENTRIES or not all(isinstance(r, dict) for r in rows):
+        raise ValueError(f"{name} needs 1 to {MAX_ENTRIES} entries, one per line.")
+    return rows
+
+
+def _text(row, key, limit):
+    value = row.get(key)
+    if not isinstance(value, str) or not value.strip() or len(value) > limit:
+        raise ValueError(f"An entry needs '{key}' of up to {limit} characters.")
+    return " ".join(value.split())
+
+
+def _keys(row):
+    value = row.get("keywords", [])
+    if not isinstance(value, list) or len(value) > 40 or not all(isinstance(k, str) and len(k) <= 60 for k in value):
+        raise ValueError("Keywords must be a short list of words.")
+    return value
+
+
+def install(application, raw):
+    """Check a pack and keep a clean copy of it. Returns what to tell the user."""
+    if not raw or len(raw) > MAX_PACK_BYTES:
+        raise ValueError("A knowledge pack must be under 5 MB and not empty.")
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw)) as bundle:
+            info = bundle.getinfo("manifest.json")
+            if info.file_size > MAX_FILE_BYTES:
+                raise ValueError("manifest.json is too big.")
+            manifest = json.loads(bundle.read("manifest.json").decode("utf-8-sig"))
+            if not isinstance(manifest, dict) or manifest.get("format") != FORMAT:
+                raise ValueError(f'The manifest must say "format": "{FORMAT}".')
+            pack_id = manifest.get("id")
+            if not isinstance(pack_id, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}", pack_id):
+                raise ValueError("The pack id must be a short name with letters, digits and dashes.")
+            title = _text(manifest, "title", 80)
+            knowledge = [{"topic": _text(r, "topic", 80), "status": _text(r, "status", 30),
+                          "text": _text(r, "text", 2000), "source": _text(r, "source", 120),
+                          "keywords": _keys(r), "review": r.get("review") is not False and "review" in r}
+                         for r in _lines(bundle, "knowledge.jsonl")]
+            speech = [{"title": _text(r, "title", 80), "text": _text(r, "text", 1500), "keywords": _keys(r)}
+                      for r in _lines(bundle, "speech_chunks.jsonl")]
+    except (zipfile.BadZipFile, KeyError, UnicodeDecodeError, RecursionError, RuntimeError, NotImplementedError):
+        raise ValueError("I couldn't read that as a knowledge pack.")
+    if any(k["status"] not in LABELS for k in knowledge):
+        raise ValueError("Each entry's status must be one of: " + ", ".join(LABELS))
+    folder(application).mkdir(parents=True, exist_ok=True)
+    (folder(application) / f"{pack_id}.json").write_text(json.dumps(
+        {"id": pack_id, "title": title, "knowledge": knowledge, "speech": speech},
+        ensure_ascii=False, indent=1), encoding="utf-8")
+    held = sum(k["review"] for k in knowledge)
+    return (f"I added the knowledge pack {title}: {len(knowledge) - held} entries I can use"
+            + (f", {held} held back for review" if held else "")
+            + f". Say 'tell me about {title}' to hear about it.")
+
+
+# Too everyday to mean someone is asking about a book
+EVERYDAY = {"cook", "cooking", "food", "eat", "eating", "make", "dinner", "meal", "today", "time"}
+CURE = re.compile(r"\b(cure[sd]?|treat(s|ment|ed)?|heal(s|ed|ing)?)\b", re.I)
+
+
+def search(application, message, limit=3):
+    """(pack title, entry) pairs that bear on the message, best first. Never review entries."""
+    wanted = documents._words(message) - EVERYDAY
+    if not wanted:
+        return []
+    scored = []
+    for _, pack in saved(application):
+        for entry in pack["knowledge"]:
+            if entry["review"]:
+                continue
+            keys = documents._words(" ".join(entry["keywords"] + [entry["topic"]]))
+            score = 2 * len(wanted & keys) + len(wanted & documents._words(entry["text"]))
+            if score >= 2:  # one passing word is not enough to bring a book into the talk
+                scored.append((score, pack["title"], entry))
+    scored.sort(key=lambda item: item[0], reverse=True)
+    if scored and CURE.search(message):
+        # A question about curing something gets the author's own "what it did and didn't do" first
+        scored = [(0, pack["title"], e) for _, pack in saved(application) for e in pack["knowledge"]
+                  if e["status"] == "author_account" and not e["review"] and re.search(r"\bcure\b", e["text"])
+                  and pack["title"] == scored[0][1]][-1:] + scored
+    return [(title, entry) for _, title, entry in scored[:limit]]
+
+
+def describe(title, entry):
+    return f"[{title}, {entry['source']}; {LABELS[entry['status']]}] {entry['text']}"
+
+
+def handle(application, agent_id, prompt):
+    """Return a reply if this is a pack command or a request to hear a pack, otherwise None."""
+    command = " ".join(prompt.strip().lower().split()).rstrip(".?! ")
+    packs = saved(application)
+    if command in ("packs", "knowledge packs", "show packs"):
+        return "\n".join(f"{n}. {p['title']}" for n, (_, p) in enumerate(packs, 1)) \
+            or "No knowledge packs yet. Use the Add document button and choose a pack's .zip file."
+    found = re.fullmatch(r"remove pack (.+)", command)
+    if found:
+        for number, (path, pack) in enumerate(packs, 1):
+            if found.group(1) in (str(number), pack["id"], pack["title"].lower()):
+                path.unlink()
+                SPOKEN.clear()
+                return f"Removed {pack['title']}."
+        return "There's no pack with that name. Type 'packs'."
+    found = re.fullmatch(r"(?:pack review|review pack)(?: (.+))?", command)
+    if found:
+        held = [f"- {e['source']}: {e['text']}" for _, p in packs for e in p["knowledge"]
+                if e["review"] and found.group(1) in (None, p["id"], p["title"].lower())]
+        return "Held back, never used in answers:\n" + "\n".join(held) if held else "Nothing is held back."
+    if command in ("next part", "keep reading", "continue reading") and agent_id in SPOKEN:
+        pack_id, position = SPOKEN[agent_id]
+        for _, pack in packs:
+            if pack["id"] == pack_id and position + 1 < len(pack["speech"]):
+                return _speak(agent_id, pack, position + 1)
+        SPOKEN.pop(agent_id, None)
+        return "That was the last part."
+    found = re.fullmatch(r"(?:(?:can|could) you |please )?(?:tell me about|explain|narrate|read me)"
+                         r"(?: the| my)? (.+?)", command)
+    if found:
+        asked = found.group(1)
+        plain = lambda name: re.sub(r"^(?:the|my) ", "", name.lower())
+        for _, pack in packs:
+            if asked in (pack["title"].lower(), pack["id"]):
+                return _speak(agent_id, pack, 0)
+            for position, chunk in enumerate(pack["speech"]):
+                if asked in [plain(n) for n in [chunk["title"]] + chunk["keywords"]]:
+                    return _speak(agent_id, pack, position)
+    return None
+
+
+def _speak(agent_id, pack, position):
+    SPOKEN[agent_id] = (pack["id"], position)
+    more = "\n(Say 'next part' to go on.)" if position + 1 < len(pack["speech"]) else ""
+    return pack["speech"][position]["text"] + more

@@ -13,7 +13,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from . import collective, documents, knowledge
+from . import collective, documents, knowledge, packs
 
 URL = "http://127.0.0.1:11434"  # this computer only; nothing is sent elsewhere
 PREFERRED = "qwen3.5:4b"
@@ -121,6 +121,11 @@ def teachings(application, agent_id, message):
                 break
             budget -= len(entry)
             lines.append(entry)
+    known = packs.search(application, message)
+    if known:
+        lines.append("From knowledge packs. Say whose account it is, keep its cautions, and never "
+                     "present it as proven medical fact:")
+        lines += [f"- {_data(packs.describe(title, entry), 1400)}" for title, entry in known]
     for title, items in groups:
         if items:
             lines += [f"{title}:"] + [f"- {_data(item)}" for item in items]
