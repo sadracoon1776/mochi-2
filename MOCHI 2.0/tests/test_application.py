@@ -119,6 +119,44 @@ class MochiApplicationTests(unittest.TestCase):
         self.assertEqual(proposal["status"], "pending_agent_decision")
         self.assertEqual(len(self.app.list_objective_proposals("mochi-test")), 1)
 
+    def test_recovery_handoff_survives_restart_without_reconnecting_agent(self):
+        plan = self.app.create_plan(
+            "mochi-test", "Restore project continuity", ["Inspect state", "Confirm next action"]
+        )
+        first, second = plan["steps"]
+        planner = self.runtime.task_planning_access("mochi-test", adapter=self.adapter)
+        planner.update_step(plan["plan_id"], first["step_id"], "completed", note="Verified saved files.")
+        planner.update_step(plan["plan_id"], second["step_id"], "blocked", note="Waiting for owner confirmation.")
+        self.app.propose_objective(
+            "mochi-test", "Preserve safe recovery", rationale="Resume only after review."
+        )
+        self.app.propose_action(
+            "mochi-test", action_type="inspect_repository",
+            summary="Inspect repository state", rationale="Recovery check only.",
+            requested_permissions=["repository.read"],
+        )
+        self.runtime.disconnect_agent("mochi-test")
+        root = Path(self.temp.name)
+        restarted_runtime = MochiRuntime(
+            personality=PersonalityEngine(), lessons=LessonLedger(root / "lessons.json"),
+            memory=MemoryStore(root / "memory.json"), audit_path=root / "audit.json",
+            registry_path=root / "agents.json", rehabilitation_path=root / "rehabilitation.json",
+            objective_path=root / "objectives.json", workspace_path=root / "workspaces.json",
+            action_proposal_path=root / "action_proposals.json",
+            internal_state_path=root / "internal_state.json",
+        )
+        restarted_app = MochiApplication(restarted_runtime)
+        from mochi.continuity import handoff
+        snapshot = handoff(restarted_app, "mochi-test")
+        self.assertEqual(snapshot["tasks"][0]["completed"], ["Inspect state"])
+        self.assertEqual(snapshot["tasks"][0]["next"]["title"], "Confirm next action")
+        self.assertEqual(snapshot["tasks"][0]["blockers"][0]["reason"], "Waiting for owner confirmation.")
+        self.assertEqual(snapshot["pending_approvals"], {"learning": 0, "objectives": 1, "actions": 1})
+        self.assertEqual(snapshot["recovery_policy"], "read_only_confirm_before_resuming")
+        self.assertEqual(restarted_app.recovery_plans("mochi-test")[0]["steps"][1]["status"], "blocked")
+        with self.assertRaises(PermissionError):
+            restarted_app.list_plans("mochi-test")
+
     def test_action_proposals_require_review_and_are_not_executed(self):
         proposal = self.app.propose_action(
             "mochi-test",

@@ -262,6 +262,14 @@ class MochiApplication:
             raise PermissionError("Task planning requires this application's connected agent.")
         return self.runtime.task_planning_access(agent_id, adapter=adapter).list_plans()
 
+    def recovery_plans(self, agent_id: str) -> list[dict[str, Any]]:
+        """Read one owner's saved plans for host recovery, without reconnecting an agent."""
+        owner = self._validate_text(agent_id, "agent_id", 128)
+        from .task_planning import AgentTaskPlanner
+        from .workspace import AgentWorkspace
+        # Host-only reader; never passed to an agent or model.
+        return AgentTaskPlanner(AgentWorkspace(self.runtime.workspace, owner)).list_plans()
+
     def said(self, agent_id: str, *, limit: int = 100) -> list[str]:
         """This agent's user messages from saved conversations, oldest first."""
         return [item["content"] for session in self._sessions.values() if session["agent_id"] == agent_id

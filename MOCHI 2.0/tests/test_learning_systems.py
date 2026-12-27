@@ -121,6 +121,35 @@ class LearningSystemsTests(unittest.TestCase):
         now[0] = 3600
         self.assertEqual(state.read("a"), {})
 
+    def test_handoff_exposes_recent_corrections_and_outcomes_without_execution(self):
+        from mochi import continuity
+        class RecoveryApp:
+            def __init__(self, store):
+                self.runtime = SimpleNamespace(
+                    memory=store,
+                    objectives=SimpleNamespace(
+                        current=lambda owner: {"objective": "Improve reliability", "version": 2},
+                        proposals_for=lambda owner: [],
+                    ),
+                    action_proposals=SimpleNamespace(list_for_agent=lambda owner: []),
+                )
+            def recovery_plans(self, owner):
+                item = plan(9, "active")
+                item["steps"][0]["outcome_history"] = [{
+                    "from": "in_progress", "to": "blocked", "note": "test failed",
+                    "at": "2026-12-27T10:00:00Z",
+                }]
+                item["steps"][0]["revision_history"] = [{
+                    "before": {"title": "inspect", "details": ""},
+                    "after": {"title": "inspect logs", "details": "read-only"},
+                    "at": "2026-12-27T11:00:00Z",
+                }]
+                return [item]
+        snapshot = continuity.handoff(RecoveryApp(self.store), "a")
+        self.assertEqual(snapshot["objective_version"], 2)
+        self.assertEqual({event["kind"] for event in snapshot["recent_events"]}, {"outcome", "correction"})
+        self.assertEqual(snapshot["recovery_policy"], "read_only_confirm_before_resuming")
+
     def test_handoff_reports_blockers(self):
         app = SimpleNamespace(
             runtime=SimpleNamespace(memory=self.store, objectives=SimpleNamespace(current=lambda owner: None)),
