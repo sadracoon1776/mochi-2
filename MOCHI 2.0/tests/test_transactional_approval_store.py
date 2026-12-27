@@ -214,6 +214,43 @@ class TransactionalApprovalStoreTests(unittest.TestCase):
         self.assertEqual(remaining[0]["lesson"], "Original content.")
         self.assertFalse(any(item["lesson"] == fresh["lesson"] for item in remaining))
 
+    def test_proposal_export_rejects_non_text_persisted_fields(self):
+        self.store.propose_lesson(
+            proposal_id="corrupt-evidence",
+            proposed_by="mochi",
+            lesson="A valid proposal.",
+            evidence="Valid evidence.",
+        )
+        db = self.store._connect()
+        try:
+            db.execute(
+                "UPDATE pending_lessons SET evidence = ? WHERE source = ?",
+                (sqlite3.Binary(b"not text"), "agent_proposal:mochi:corrupt-evidence"),
+            )
+        finally:
+            db.close()
+
+        with self.assertRaisesRegex(ValueError, "fields must be text"):
+            self.store.export_pending_proposals()
+
+    def test_proposal_export_rejects_invalid_persisted_timestamp(self):
+        self.store.propose_lesson(
+            proposal_id="corrupt-time",
+            proposed_by="mochi",
+            lesson="A valid proposal.",
+        )
+        db = self.store._connect()
+        try:
+            db.execute(
+                "UPDATE pending_lessons SET created_at = ? WHERE source = ?",
+                ("not-a-timestamp", "agent_proposal:mochi:corrupt-time"),
+            )
+        finally:
+            db.close()
+
+        with self.assertRaisesRegex(ValueError, "timestamp is invalid"):
+            self.store.export_pending_proposals()
+
     def test_proposal_restore_rejects_changed_creation_timestamp(self):
         self.store.propose_lesson(
             proposal_id="timestamp-conflict",
