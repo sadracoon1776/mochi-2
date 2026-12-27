@@ -261,8 +261,7 @@ class TransactionalApprovalStoreTests(unittest.TestCase):
 
 
     def test_proposal_export_rejects_tampered_trust_and_review_state(self):
-        for column, value in (("trust", "trusted"), ("origin", "operator_approval"),
-                              ("status", "accepted")):
+        for column, value in (("trust", "trusted"), ("origin", "operator_approval")):
             with self.subTest(column=column):
                 store = TransactionalApprovalStore(Path(self.temp.name) / (column + ".sqlite3"))
                 store.propose_lesson(
@@ -280,6 +279,24 @@ class TransactionalApprovalStoreTests(unittest.TestCase):
                     db.close()
                 with self.assertRaisesRegex(ValueError, "trust or review state"):
                     store.export_pending_proposals()
+
+        reviewed = TransactionalApprovalStore(Path(self.temp.name) / "reviewed.sqlite3")
+        proposal = reviewed.propose_lesson(
+            proposal_id="reviewed-proposal",
+            proposed_by="mochi",
+            lesson="A reviewed proposal must not be exported.",
+        )
+        db = reviewed._connect()
+        try:
+            db.execute(
+                "INSERT INTO lesson_decisions(lesson_id, decision, reviewer_id, note, decided_at) "
+                "VALUES (?, 'accepted', 'operator-1', 'Reviewed.', '2026-12-27T00:00:00+00:00')",
+                (proposal["lesson_id"],),
+            )
+        finally:
+            db.close()
+        with self.assertRaisesRegex(ValueError, "trust or review state"):
+            reviewed.export_pending_proposals()
 
     def test_proposal_export_rejects_non_text_persisted_fields(self):
         self.store.propose_lesson(
