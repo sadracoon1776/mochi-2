@@ -58,10 +58,47 @@ class Registry:
         state = self._read()
         for item in state["items"]:
             if item["id"] == item_id and item["owner"] == owner:
-                previous, item["status"] = item["status"], status
+                previous = item["status"]
+                allowed = (
+                    previous == "proposed"
+                    or (previous == "approved" and status == "retired")
+                )
+                if not allowed:
+                    raise ValueError(
+                        "Rejected and retired items are terminal; approved items may only be retired. "
+                        "Use the explicit skill rollback path to restore an earlier approved skill."
+                    )
+                item["status"] = status
                 self._log(state, item, f"{previous} -> {status}", "owner")
                 return item
         raise KeyError(item_id)
+
+    def restore_retired_skill(self, owner: str, item_id: str) -> dict:
+        """Explicit rollback for a skill version that was approved before retirement."""
+        state = self._read()
+        target = next((item for item in state["items"]
+                       if item.get("id") == item_id and item.get("owner") == owner), None)
+        if target is None:
+            raise KeyError(item_id)
+        if target.get("kind") != "skill" or target.get("status") != "retired":
+            raise ValueError("Only a retired skill version can be restored.")
+        previously_approved = any(
+            event.get("owner") == owner and event.get("item") == item_id
+            and event.get("change", "").endswith("-> approved")
+            for event in state["history"]
+        )
+        if not previously_approved:
+            raise ValueError("A skill must have been approved before it can be restored.")
+        name = str(target.get("data", {}).get("name", "")).casefold()
+        for item in state["items"]:
+            if (item.get("owner") == owner and item.get("kind") == "skill"
+                    and str(item.get("data", {}).get("name", "")).casefold() == name
+                    and item.get("status") == "approved"):
+                item["status"] = "retired"
+                self._log(state, item, "approved -> retired", "owner_rollback")
+        target["status"] = "approved"
+        self._log(state, target, "retired -> approved", "owner_rollback")
+        return target
 
     def _log(self, state: dict, item: dict, change: str, by: str) -> None:
         state["history"].append({"owner": item["owner"], "item": item["id"], "kind": item["kind"],

@@ -118,7 +118,9 @@ def rollback(store: Any, owner: str, name: str) -> dict | None:
     used = {h["item"] for h in Registry(store).history(owner) if h["change"].endswith("-> approved")}
     earlier = [i for i in found if i["status"] == "retired" and i["id"] in used
                and (current is None or i["data"]["version"] < current["data"]["version"])]
-    return approve(store, owner, max(earlier, key=lambda i: i["data"]["version"])["id"]) if earlier else None
+    return Registry(store).restore_retired_skill(
+        owner, max(earlier, key=lambda i: i["data"]["version"])["id"]
+    ) if earlier else None
 
 
 def relevant(store: Any, owner: str, message: str) -> list[dict]:

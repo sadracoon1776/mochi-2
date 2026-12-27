@@ -109,6 +109,8 @@ class LearningSystemsTests(unittest.TestCase):
         item = skills.propose(self.store, "a", "X", ["1", "2"], by="mochi", why="")
         Registry(self.store).set_status("a", item["id"], "rejected")
         self.assertIsNone(skills.propose(self.store, "a", "x", ["1", "2"], by="mochi", why=""))
+        with self.assertRaises(ValueError):
+            Registry(self.store).set_status("a", item["id"], "approved")
         with self.assertRaises(KeyError):
             Registry(self.store).set_status("b", item["id"], "approved")
 
