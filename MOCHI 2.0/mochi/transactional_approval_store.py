@@ -174,8 +174,22 @@ class TransactionalApprovalStore:
         exported = []
         prefix = "agent_proposal:"
         for row in rows:
+            fields = ("lesson", "category", "source", "evidence", "created_at", "proposed_by")
+            if not all(isinstance(row[field], str) for field in fields):
+                raise ValueError("Persisted pending proposal fields must be text.")
+            if (not row["lesson"].strip() or not row["category"].strip()
+                    or not row["proposed_by"].strip()
+                    or len(row["lesson"]) > 20000 or len(row["category"]) > 80
+                    or len(row["evidence"]) > 5000 or len(row["created_at"]) > 40):
+                raise ValueError("Persisted pending proposal fields are invalid.")
+            try:
+                created = datetime.fromisoformat(row["created_at"].replace("Z", "+00:00"))
+            except ValueError:
+                raise ValueError("Persisted pending proposal timestamp is invalid.") from None
+            if created.tzinfo is None:
+                raise ValueError("Persisted pending proposal timestamp must include a timezone.")
             source = row["source"]
-            if not isinstance(source, str) or not source.startswith(prefix):
+            if not source.startswith(prefix):
                 raise ValueError("Pending proposal provenance is invalid.")
             proposed_by, separator, proposal_id = source[len(prefix):].rpartition(":")
             if not separator or not proposed_by or not proposal_id or proposed_by != row["proposed_by"]:
