@@ -34,19 +34,63 @@ def propose(store: Any, owner: str, name: str, steps: list[str], *, by: str, why
 
 
 def from_plans(store: Any, owner: str, plans: list[dict]) -> int:
-    """Two or more finished plans with mostly the same steps suggest a procedure."""
-    done = [(p, {_key(s["title"]) for s in p["steps"]}) for p in reversed(plans) if p["status"] == "completed"]
+    """Suggest a skill from repeated successful plans, retaining observed failures and revisions."""
+    done = [(p, {_key(s["title"]) for s in p.get("steps", [])})
+            for p in reversed(plans) if p.get("status") == "completed"]
     added, used = 0, set()
     for plan, steps in done:
-        if plan["plan_id"] in used:
+        if plan.get("plan_id") in used or not steps:
             continue
-        alike = [p for p, other in done if len(steps & other) / len(steps | other) >= 0.6]
-        used.update(p["plan_id"] for p in alike)
+        alike = [p for p, other in done if other and len(steps & other) / len(steps | other) >= 0.6]
+        used.update(p.get("plan_id") for p in alike)
         if len(alike) < 2 or versions(store, owner, plan["title"]):
             continue
-        added += bool(propose(store, owner, plan["title"], [s["title"] for s in plan["steps"]], by="mochi",
-                              why=f"{len(alike)} finished plans used these steps.",
-                              evidence=[p["plan_id"] for p in alike]))
+
+        related = []
+        for candidate in plans:
+            candidate_steps = {_key(s.get("title", "")) for s in candidate.get("steps", [])}
+            overlap = len(steps & candidate_steps) / max(1, len(steps | candidate_steps))
+            if _key(candidate.get("title", "")) == _key(plan["title"]) or overlap >= 0.4:
+                related.append(candidate)
+
+        failures, corrections, evidence_details = [], [], []
+        for observed in alike:
+            evidence_details.append({
+                "plan_id": str(observed.get("plan_id", "")),
+                "status": "completed",
+                "created_at": str(observed.get("created_at", ""))[:40],
+                "updated_at": str(observed.get("updated_at", ""))[:40],
+            })
+        for observed in related:
+            for step in observed.get("steps", []):
+                for event in step.get("outcome_history", [])[-30:]:
+                    if event.get("to") == "blocked" and event.get("note"):
+                        failures.append(f"{str(step.get('title', 'Step'))[:200]}: {str(event['note'])[:300]}")
+                for event in step.get("revision_history", [])[-30:]:
+                    before, after = event.get("before", {}), event.get("after", {})
+                    if before != after:
+                        corrections.append({
+                            "step": str(step.get("title", ""))[:200],
+                            "before": str(before.get("title", ""))[:200],
+                            "after": str(after.get("title", ""))[:200],
+                            "at": str(event.get("at", ""))[:40],
+                        })
+                if step.get("status") == "blocked" and step.get("note"):
+                    failures.append(f"{str(step.get('title', 'Step'))[:200]}: {str(step['note'])[:300]}")
+
+        proposal = propose(
+            store, owner, plan["title"], [s["title"] for s in plan["steps"]],
+            by="mochi", why=f"{len(alike)} completed plans used a substantially similar sequence.",
+            evidence=[str(p.get("plan_id", "")) for p in alike],
+            failures=list(dict.fromkeys(failures))[:20],
+        )
+        if proposal:
+            Registry(store).enrich_proposal(
+                owner, proposal["id"],
+                evidence_details=evidence_details[:10],
+                corrections=corrections[:20],
+            )
+            added += 1
     return added
 
 

@@ -82,6 +82,29 @@ class LearningSystemsTests(unittest.TestCase):
         self.assertEqual(skills.context(self.store, "a", "repo fix"), [])
         self.assertEqual(skills.from_plans(self.store, "a", [plan(1), plan(2)]), 0)
 
+    def test_skill_proposal_carries_failures_corrections_and_evidence_without_permissions(self):
+        good1, good2 = plan(1), plan(2)
+        for item in (good1, good2):
+            item["created_at"] = "2026-01-01T00:00:00Z"
+            item["steps"][0]["revision_history"] = [{
+                "before": {"title": "inspect", "details": ""},
+                "after": {"title": "inspect safely", "details": "read-only first"},
+                "at": "2026-01-01T00:00:00Z",
+            }]
+        failed = plan(3, "active")
+        failed["steps"][0]["outcome_history"] = [{
+            "from": "in_progress", "to": "blocked", "note": "missing credentials",
+            "at": "2026-01-02T00:00:00Z",
+        }]
+        self.assertEqual(skills.from_plans(self.store, "a", [good1, good2, failed]), 1)
+        item = Registry(self.store).items("a", "skill", "proposed")[0]
+        data = item["data"]
+        self.assertEqual(data["permissions"], [])
+        self.assertIn("missing credentials", data["failures"][0])
+        self.assertEqual(len(data["evidence_details"]), 2)
+        self.assertTrue(data["corrections"])
+        self.assertEqual(data["confidence"], "low")
+
     def test_rejected_stays_rejected(self):
         item = skills.propose(self.store, "a", "X", ["1", "2"], by="mochi", why="")
         Registry(self.store).set_status("a", item["id"], "rejected")

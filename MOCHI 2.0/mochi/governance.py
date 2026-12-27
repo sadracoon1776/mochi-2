@@ -38,6 +38,19 @@ class Registry:
         self._log(state, item, "proposed", by)
         return item
 
+    def enrich_proposal(self, owner: str, item_id: str, **fields: Any) -> dict:
+        """Attach inert evidence metadata to a pending proposal; never change its status."""
+        allowed = {"evidence_details", "corrections", "failures"}
+        if not fields or set(fields) - allowed:
+            raise ValueError("Only evidence metadata may be added to a pending proposal.")
+        state = self._read()
+        for item in state["items"]:
+            if item["id"] == item_id and item["owner"] == owner and item["status"] == "proposed":
+                item["data"].update(fields)
+                atomic_json_write(self.path, state)
+                return item
+        raise KeyError(item_id)
+
     def set_status(self, owner: str, item_id: str, status: str) -> dict:
         """Only owner commands call this; model output never does."""
         if status not in {"approved", "rejected", "retired"}:

@@ -67,7 +67,8 @@ class AgentTaskPlanner:
             "rationale": rationale,
             "status": "draft",
             "steps": [
-                {"step_id": uuid4().hex, "title": item, "details": "", "status": "pending", "note": ""}
+                {"step_id": uuid4().hex, "title": item, "details": "", "status": "pending", "note": "",
+                 "outcome_history": [], "revision_history": []}
                 for item in cleaned
             ],
             "created_at": now,
@@ -95,9 +96,17 @@ class AgentTaskPlanner:
         step = next((item for item in plan["steps"] if item["step_id"] == step_id), None)
         if step is None:
             raise KeyError(f"Unknown step: {step_id}")
+        previous_status, previous_note = step.get("status", "pending"), step.get("note", "")
+        if previous_status != status or previous_note != note:
+            history = step.setdefault("outcome_history", [])
+            history.append({
+                "from": previous_status, "to": status, "note": note,
+                "at": datetime.now(timezone.utc).isoformat(),
+            })
+            step["outcome_history"] = history[-30:]
         step["status"] = status
         step["note"] = note
-        plan["updated_at"] = __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()
+        plan["updated_at"] = datetime.now(timezone.utc).isoformat()
         if all(item["status"] == "completed" for item in plan["steps"]):
             plan["status"] = "completed"
         elif plan["status"] == "completed":
@@ -111,11 +120,18 @@ class AgentTaskPlanner:
         step = next((item for item in plan["steps"] if item["step_id"] == step_id), None)
         if step is None:
             raise KeyError(f"Unknown step: {step_id}")
-        if title is not None:
-            step["title"] = _text(title, "Step title", MAX_TITLE_CHARS)
-        if details is not None:
-            step["details"] = _text(details, "Step details", MAX_DETAILS_CHARS, allow_empty=True)
-        plan["updated_at"] = __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()
+        previous = {"title": step.get("title", ""), "details": step.get("details", "")}
+        next_title = _text(title, "Step title", MAX_TITLE_CHARS) if title is not None else previous["title"]
+        next_details = _text(details, "Step details", MAX_DETAILS_CHARS, allow_empty=True) if details is not None else previous["details"]
+        if previous != {"title": next_title, "details": next_details}:
+            history = step.setdefault("revision_history", [])
+            history.append({
+                "before": previous, "after": {"title": next_title, "details": next_details},
+                "at": datetime.now(timezone.utc).isoformat(),
+            })
+            step["revision_history"] = history[-30:]
+        step["title"], step["details"] = next_title, next_details
+        plan["updated_at"] = datetime.now(timezone.utc).isoformat()
         return self._save(plan)
 
     def reorder_steps(self, plan_id: str, step_ids: list[str]) -> dict[str, Any]:

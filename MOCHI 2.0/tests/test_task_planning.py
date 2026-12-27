@@ -37,6 +37,23 @@ class AgentTaskPlanningTests(unittest.TestCase):
         self.assertEqual(updated["steps"][0]["status"], "in_progress")
         self.assertEqual(updated["steps"][0]["note"], "Working on this.")
 
+    def test_outcome_and_revision_history_are_preserved_for_learning(self) -> None:
+        plan = self.planner.create_plan("Learn from work", ["Inspect", "Fix"])
+        first = plan["steps"][0]
+        blocked = self.planner.update_step(plan["plan_id"], first["step_id"], "blocked", note="Missing test fixture.")
+        self.assertEqual(blocked["steps"][0]["outcome_history"][-1]["note"], "Missing test fixture.")
+        revised = self.planner.revise_step(
+            plan["plan_id"], first["step_id"], title="Create test fixture",
+            details="Prepare a deterministic fixture first.",
+        )
+        revision = revised["steps"][0]["revision_history"][-1]
+        self.assertEqual(revision["before"]["title"], "Inspect")
+        self.assertEqual(revision["after"]["title"], "Create test fixture")
+        restarted = AgentTaskPlanner(AgentWorkspace(AgentWorkspaceStore(self.path), "agent-a"))
+        persisted = restarted.get_plan(plan["plan_id"])["steps"][0]
+        self.assertEqual(len(persisted["outcome_history"]), 1)
+        self.assertEqual(len(persisted["revision_history"]), 1)
+
     def test_plan_completes_only_when_all_steps_complete(self) -> None:
         plan = self.planner.create_plan("Finish work", ["One", "Two"])
         with self.assertRaises(ValueError):
