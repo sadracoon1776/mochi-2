@@ -1,0 +1,56 @@
+"""Short-lived tone hints. Kept apart from identity, permissions and the mood you set."""
+from __future__ import annotations
+
+import re
+import time
+from pathlib import Path
+from typing import Any
+
+from .core import atomic_json_write, read_json
+
+HALF_LIFE = 600.0  # seconds
+CUES = {
+    "frustration": r"\b(frustrat\w*|annoy\w*|ugh|still (broken|failing)|not working|doesn't work)\b",
+    "uncertainty": r"\b(confus\w*|not sure|unclear|don't understand|what do you mean)\b",
+    "confidence": r"\b(it works|that worked|fixed it|solved|perfect)\b",
+    "curiosity": r"\b(wonder\w*|curious|what if|how does|why does)\b",
+    "excitement": r"\b(excited|awesome|amazing|can't wait)\b",
+    "concentration": r"\b(debug\w*|traceback|exception|stack trace|error)\b",
+}
+TONE = {"frustration": "be calm and considerate", "uncertainty": "check what is meant",
+        "confidence": "carry on steadily", "curiosity": "explore with interest",
+        "excitement": "share the energy", "concentration": "be careful and precise"}
+
+
+class TemporaryState:
+    def __init__(self, memory_store: Any, clock=time.time) -> None:
+        self.path = Path(memory_store.path).with_name("temporary_state.json")
+        self.clock = clock
+
+    def read(self, owner: str) -> dict[str, float]:
+        entry = read_json(self.path, {}).get(owner)
+        if not entry:
+            return {}
+        fade = 0.5 ** (max(0.0, self.clock() - entry["at"]) / HALF_LIFE)
+        return {k: v * fade for k, v in entry["values"].items() if v * fade >= 0.1}
+
+    def observe(self, owner: str, message: str) -> dict[str, float]:
+        values = self.read(owner)
+        text = message.casefold().replace("’", "'")
+        for name, cue in CUES.items():
+            if re.search(cue, text):
+                values[name] = min(1.0, values.get(name, 0.0) + 0.5)
+        self._save(owner, values)
+        return values
+
+    def clear(self, owner: str) -> None:
+        self._save(owner, {})
+
+    def _save(self, owner: str, values: dict[str, float]) -> None:
+        data = read_json(self.path, {})
+        data[owner] = {"at": self.clock(), "values": values}
+        atomic_json_write(self.path, data)
+
+    def hint(self, owner: str) -> str:
+        values = self.read(owner)
+        return TONE[max(values, key=values.get)] if values else ""

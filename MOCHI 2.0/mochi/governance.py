@@ -1,0 +1,56 @@
+"""One place for proposals, owner decisions and history (links and skills)."""
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+from .core import atomic_json_write, read_json, utc_now
+
+
+class Registry:
+    """Items and their history, saved together so one can't be written without the other."""
+
+    def __init__(self, memory_store: Any) -> None:
+        self.path = Path(memory_store.path).with_name("learning.json")
+
+    def _read(self) -> dict[str, list]:
+        return read_json(self.path, {"items": [], "history": []})
+
+    def items(self, owner: str, kind: str | None = None, status: str | None = None) -> list[dict]:
+        return [i for i in self._read()["items"] if i["owner"] == owner
+                and kind in (None, i["kind"]) and status in (None, i["status"])]
+
+    def history(self, owner: str) -> list[dict]:
+        return [h for h in self._read()["history"] if h["owner"] == owner]
+
+    def propose(self, owner: str, kind: str, data: dict, *, by: str, why: str, key: Any) -> dict | None:
+        """None if the same thing is already waiting, in use, rejected or retired."""
+        state = self._read()
+        fingerprint = hashlib.sha256(json.dumps([kind, key], sort_keys=True).encode()).hexdigest()
+        if any(i["owner"] == owner and i["fingerprint"] == fingerprint for i in state["items"]):
+            return None
+        item = {"id": uuid4().hex[:12], "owner": owner, "kind": kind, "status": "proposed",
+                "fingerprint": fingerprint, "data": data, "by": by, "why": why, "created": utc_now()}
+        state["items"].append(item)
+        self._log(state, item, "proposed", by)
+        return item
+
+    def set_status(self, owner: str, item_id: str, status: str) -> dict:
+        """Only owner commands call this; model output never does."""
+        if status not in {"approved", "rejected", "retired"}:
+            raise ValueError("Unknown status.")
+        state = self._read()
+        for item in state["items"]:
+            if item["id"] == item_id and item["owner"] == owner:
+                previous, item["status"] = item["status"], status
+                self._log(state, item, f"{previous} -> {status}", "owner")
+                return item
+        raise KeyError(item_id)
+
+    def _log(self, state: dict, item: dict, change: str, by: str) -> None:
+        state["history"].append({"owner": item["owner"], "item": item["id"], "kind": item["kind"],
+                                 "change": change, "by": by, "why": item["why"], "at": utc_now()})
+        atomic_json_write(self.path, state)

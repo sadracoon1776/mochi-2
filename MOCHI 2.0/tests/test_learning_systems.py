@@ -1,0 +1,81 @@
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+from mochi import continuity, links, skills
+from mochi.core import MemoryStore
+from mochi.governance import Registry
+from mochi.temporary_state import TemporaryState
+
+
+def plan(number, status="completed", steps=("inspect", "fix", "test")):
+    return {"plan_id": str(number), "title": "Repo fix", "status": status,
+            "steps": [{"title": s, "status": "completed" if status == "completed" else "blocked",
+                       "note": "no access"} for s in steps]}
+
+
+class LearningSystemsTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.store = MemoryStore(Path(folder.name) / "memory.json")
+
+    def note(self, text, owner="a"):
+        return self.store.remember(text, category="note", agent_id=owner)["memory_id"]
+
+    def test_links_need_approval_stay_owned_and_vanish_with_their_memory(self):
+        a, b, other = self.note("uses UHD 620"), self.note("game is demanding"), self.note("x", "b")
+        with self.assertRaises(ValueError):
+            links.add(self.store, "a", a, other, "supports", by="owner", why="")
+        item = links.add(self.store, "a", a, b, "related_to", by="mochi", why="test")
+        self.assertEqual(links.active(self.store, "a"), [])
+        Registry(self.store).set_status("a", item["id"], "approved")
+        self.assertEqual(len(links.neighbours(self.store, "a", a)), 1)
+        self.store.forget(b, agent_id="a")
+        self.assertEqual(links.active(self.store, "a"), [])
+
+    def test_contradiction_is_proposed_and_both_notes_kept(self):
+        self.note("my dog is friendly")
+        self.note("my dog is not friendly")
+        self.assertEqual(links.find_contradictions(self.store, "a"), 1)
+        self.assertEqual(links.find_contradictions(self.store, "a"), 0)
+        self.assertEqual(len(self.store.recall_agent("a")), 2)
+
+    def test_skill_lifecycle(self):
+        self.assertEqual(skills.from_plans(self.store, "a", [plan(1)]), 0)
+        self.assertEqual(skills.from_plans(self.store, "a", [plan(1), plan(2)]), 1)
+        first = Registry(self.store).items("a", "skill")[0]
+        self.assertEqual(first["data"]["permissions"], [])
+        self.assertEqual(skills.context(self.store, "a", "repo fix"), [])
+        skills.approve(self.store, "a", first["id"])
+        second = skills.propose(self.store, "a", "Repo fix", ["inspect", "test"], by="owner", why="shorter")
+        skills.approve(self.store, "a", second["id"])
+        self.assertEqual(skills.rollback(self.store, "a", "repo fix")["data"]["version"], 1)
+        self.assertTrue(skills.retire(self.store, "a", "Repo fix"))
+        self.assertEqual(skills.context(self.store, "a", "repo fix"), [])
+        self.assertEqual(skills.from_plans(self.store, "a", [plan(1), plan(2)]), 0)
+
+    def test_rejected_stays_rejected(self):
+        item = skills.propose(self.store, "a", "X", ["1", "2"], by="mochi", why="")
+        Registry(self.store).set_status("a", item["id"], "rejected")
+        self.assertIsNone(skills.propose(self.store, "a", "x", ["1", "2"], by="mochi", why=""))
+        with self.assertRaises(KeyError):
+            Registry(self.store).set_status("b", item["id"], "approved")
+
+    def test_temporary_state_fades(self):
+        now = [0.0]
+        state = TemporaryState(self.store, clock=lambda: now[0])
+        state.observe("a", "ugh, still broken")
+        self.assertEqual(state.hint("a"), "be calm and considerate")
+        self.assertEqual(state.read("b"), {})
+        now[0] = 3600
+        self.assertEqual(state.read("a"), {})
+
+    def test_handoff_reports_blockers(self):
+        app = SimpleNamespace(
+            runtime=SimpleNamespace(memory=self.store, objectives=SimpleNamespace(current=lambda owner: None)),
+            list_plans=lambda owner: [plan(1, "active"), plan(2)])
+        record = continuity.handoff(app, "a")
+        self.assertEqual(len(record["tasks"]), 1)
+        self.assertIn("no access", record["tasks"][0]["blockers"][0])
