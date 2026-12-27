@@ -78,7 +78,8 @@ class PrivateStateReviewHistory:
             "record_hash": _digest(previous, event),
         }
         updated = records + [envelope]
-        encoded = _canonical({"records": updated})
+        # Match atomic_json_write's on-disk formatting, including its final newline.
+        encoded = json.dumps(updated, indent=2, ensure_ascii=False).encode("utf-8") + b"\n"
         if len(encoded) > MAX_HISTORY_BYTES:
             raise ValueError("Review history size limit exceeded.")
         atomic_json_write(self.path, updated)
