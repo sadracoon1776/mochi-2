@@ -47,6 +47,8 @@ science, and entries marked `review` are never used. Say `packs`, `tell me about
 `pack review` or `remove pack <title>`. Packs stay in `data` on your computer. The format is checked in
 `mochi_model/packs.py`.
 
+Ready to add: [Paleozoic Diet, public edition](MOCHI%202.0/packs/paleozoic-diet-public/README.md).
+
 ## Freer answers (optional)
 
 MOCHI's own model is tiny and can only repeat what it was taught. For free-form answers:
