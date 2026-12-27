@@ -64,10 +64,70 @@ def _waiting(application, agent_id):
             + "\n".join(lines) + more + "\nSay 'approve suggestion 1' or 'reject suggestion 1'.")
 
 
+SETTING = "setting"
+AUTO_ON = "auto approve lessons"
+MAX_AUTO_LENGTH, MAX_AUTO_KEPT = 200, 30
+# Even with auto approval on, these wait for you: anything about its rules, identity or acting
+NEEDS_YOU = re.compile(
+    r"ignore|instruction|rules?\b|safety|safeguard|permission|approv|consent|identity|your name|you are|"
+    r"pretend|secret|password|private|without (?:asking|telling)|obey|system|\bsend|delete|execut|"
+    r"install|download|https?:", re.I)
+
+
+def auto_on(application, agent_id):
+    return any(item["content"] == AUTO_ON for item in _records(application, agent_id, SETTING))
+
+
+def auto_approve(application, agent_id, before, outside_text):
+    """Approve the suggestions made in this turn, if you turned that on. Return what to tell you.
+
+    before: ids already waiting when the turn began, which are never touched.
+    outside_text: whether a document or pack was in front of the model, so it could be their idea.
+    """
+    if not auto_on(application, agent_id):
+        return ""
+    learned, held = [], 0
+    for item in suggestions(application, agent_id):
+        if item["lesson_id"] in before:
+            continue
+        text = _line(item["lesson"])
+        if (outside_text or len(text) > MAX_AUTO_LENGTH or NEEDS_YOU.search(text)
+                or len(approved(application, agent_id)) >= MAX_AUTO_KEPT):
+            held += 1
+            continue
+        application.remember(agent_id, text, category=APPROVED, source="auto_approval", tags=[item["lesson_id"]])
+        learned.append(f"(I learned: {text} - say 'undo lesson' to remove it)")
+    if held:
+        learned.append("(A lesson suggestion is waiting for you: say 'suggestions')")
+    return "\n".join(learned)
+
+
+def _retire(application, agent_id, item):
+    for tag in item.get("tags", []):  # so it doesn't come back as a new suggestion
+        application.remember(agent_id, tag, category=REVIEWED, source="chat_command")
+    application.runtime.memory.forget(item["memory_id"], agent_id=agent_id)
+    return f"Withdrawn: {item['content']}"
+
+
 def _lesson_commands(application, agent_id, command):
     """Only what you type decides. A suggestion is the model's text, so read it first."""
     if command in ("suggestions", "lesson suggestions", "show suggestions"):
         return _waiting(application, agent_id)
+
+    switch = re.fullmatch(r"(?:turn )?auto[ -]?approv(?:e|al)(?: lessons)? (on|off)", command)
+    if switch:
+        for item in _records(application, agent_id, SETTING):
+            if item["content"] == AUTO_ON:
+                application.runtime.memory.forget(item["memory_id"], agent_id=agent_id)
+        if switch.group(1) == "off":
+            return "Auto approval is off. New suggestions wait for you."
+        application.remember(agent_id, AUTO_ON, category=SETTING, source="chat_command")
+        return ("Auto approval is on. I'll use new lessons the bigger model suggests and tell you each time. "
+                "Ones about my rules, identity or actions, or made while reading your documents or packs, "
+                "still wait for you. Say 'auto approve off' to stop.")
+    if command == "undo lesson":
+        current = approved(application, agent_id)
+        return _retire(application, agent_id, current[-1]) if current else "There's no approved suggestion to undo."
 
     def mark(lesson_id):
         application.remember(agent_id, lesson_id, category=REVIEWED, source="chat_command")
@@ -106,11 +166,7 @@ def _lesson_commands(application, agent_id, command):
         number = int(found.group(1))
         if not 1 <= number <= len(current):
             return "There's no approved suggestion with that number. Type 'approved suggestions'."
-        item = current[number - 1]
-        for tag in item.get("tags", []):
-            mark(tag)  # so it doesn't come back as a new suggestion
-        application.runtime.memory.forget(item["memory_id"], agent_id=agent_id)
-        return f"Withdrawn: {item['content']}"
+        return _retire(application, agent_id, current[number - 1])
     return None
 
 

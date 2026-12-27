@@ -27,7 +27,7 @@ Last checked against the code on 2026-12-26.
 | Visitors and their lessons, sharing | `collective help` |
 | Rehabilitation case files | `open case` |
 | Keeping memory right | `What do you remember` (numbered), `Correct note 2: ...`, `Forget note 2`, `My dog is not Max`, `What did we talk about`; a new name, birthday, job, car, favourite or home replaces the old one |
-| Lesson suggestions | `Suggestions`, `Approve suggestion 1`, `Reject suggestion 1`, `Approved suggestions`, `Retire suggestion 1`; only the owner's typed command decides, and it applies to the local agent only |
+| Lesson suggestions | `Suggestions`, `Approve suggestion 1`, `Reject suggestion 1`, `Approved suggestions`, `Retire suggestion 1`; `Auto approve on/off`, `Undo lesson`; off unless the owner types it on; applies to the local agent only |
 | Sources | `Where did that come from`, `Pack info 1`; packs may record author, origin, date, who checked, version and confidence |
 | Knowledge packs | Add a pack `.zip` with Add document; `Packs`, `Tell me about ...`, `Next part`, `Pack review`, `Remove pack` |
 | Voice and documents | Talk, Read aloud, Add document |
@@ -45,6 +45,8 @@ Last checked against the code on 2026-12-26.
 - `objectives.py` says only the subject agent decides an objective. For the local agent, your typed command
   records that decision on its behalf, and the record says so.
 - Notes and lessons are placed in the model's instructions, which gives text hidden in them more weight.
+- With auto approval on, the model's own text can enter its instructions without review. A word filter and
+  the document and pack check reduce this; they don't prevent it.
 
 ## In the code but not reachable from chat
 

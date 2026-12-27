@@ -426,6 +426,7 @@ def respond(application, agent_id, prompt, session_id=None):
     STATE["modelled"] = False
     if not re.search(r"source|come from|how do you know", prompt, re.I):
         packs.USED.pop(agent_id, None)  # only the last question's look-ups can be asked about
+    waiting = {item["lesson_id"] for item in intentions.suggestions(application, agent_id)}
     result = _respond(application, agent_id, prompt, session_id)
     # A greeting is a good moment to pick up where things were left
     if _plain(prompt) in ("hi", "hello", "hey", "good morning", "good afternoon", "good evening"):
@@ -435,6 +436,11 @@ def respond(application, agent_id, prompt, session_id=None):
     if result.get("text") and prompt.strip():
         application.record_turn(agent_id, session_id, prompt.strip(), result["text"],
                                 replace=STATE["modelled"])
+    # Added after the turn is saved, so the model doesn't learn to write these lines itself
+    outside = bool(documents.LAST.get(agent_id) or packs.USED.get(agent_id))
+    notice = intentions.auto_approve(application, agent_id, waiting, outside)
+    if notice:
+        result = {**result, "text": f"{result.get('text', '')}\n{notice}"}
     return result
 
 

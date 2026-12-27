@@ -61,7 +61,11 @@ A new name, birthday, job, car, favourite or home replaces the old one.
 
 With Ollama, the model may suggest a lesson. Nothing uses it until you approve it: `suggestions`, then
 `approve suggestion 1` or `reject suggestion 1`. An approved one applies at once, to your own MOCHI only. `approved suggestions`
-and `retire suggestion 1` take it back. The Paleozoic Diet pack is in
+and `retire suggestion 1` take it back.
+
+`auto approve on` lets MOCHI use new suggestions without asking; it shows each one and `undo lesson`
+removes the latest. Suggestions about its rules, identity or actions, or made while a document or pack
+was in use, still wait. `auto approve off` stops it. The Paleozoic Diet pack is in
 `MOCHI 2.0/packs/paleozoic-diet.zip`; `UPDATE.bat` downloads it
 into your `packs` folder, ready to add.
 
