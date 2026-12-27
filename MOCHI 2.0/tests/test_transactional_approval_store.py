@@ -27,7 +27,8 @@ class TransactionalApprovalStoreTests(unittest.TestCase):
 
     def test_legacy_schema_migrates_without_losing_pending_lessons(self):
         path = Path(self.temp.name) / "legacy.sqlite3"
-        with sqlite3.connect(path) as db:
+        db = sqlite3.connect(path)
+        try:
             db.execute("""CREATE TABLE pending_lessons (
                 lesson_id TEXT PRIMARY KEY, lesson TEXT NOT NULL, category TEXT NOT NULL,
                 source TEXT NOT NULL UNIQUE, evidence TEXT NOT NULL,
@@ -40,6 +41,9 @@ class TransactionalApprovalStoreTests(unittest.TestCase):
                 VALUES (?, ?, ?, ?, ?, 'pending_review', ?, NULL)""",
                 ("legacy-lesson", "Keep this lesson.", "general", "legacy:source", "legacy evidence", "2026-01-01T00:00:00+00:00"),
             )
+            db.commit()
+        finally:
+            db.close()
 
         migrated = TransactionalApprovalStore(path)
         lesson = migrated.get("legacy-lesson")
