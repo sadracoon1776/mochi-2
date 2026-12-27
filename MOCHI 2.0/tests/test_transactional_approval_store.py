@@ -142,6 +142,33 @@ class TransactionalApprovalStoreTests(unittest.TestCase):
         self.assertEqual(restored[0]["origin"], "agent_proposal")
         self.assertEqual(restored[0]["trust"], "untrusted")
 
+    def test_proposal_import_rolls_back_earlier_rows_on_conflict(self):
+        self.store.propose_lesson(
+            proposal_id="already-here",
+            proposed_by="mochi",
+            lesson="Original content.",
+            category="general",
+            evidence="Original evidence.",
+        )
+        conflict = self.store.export_pending_proposals()[0]
+        conflict["lesson"] = "Tampered content."
+        fresh = {
+            "proposal_id": "must-rollback",
+            "proposed_by": "mochi",
+            "lesson": "This must not remain imported.",
+            "category": "reasoning",
+            "evidence": "Fresh evidence.",
+            "created_at": "2026-12-27T00:00:00+00:00",
+        }
+
+        with self.assertRaisesRegex(ValueError, "conflicting content or provenance"):
+            self.store.restore_pending_proposals([fresh, conflict])
+
+        remaining = self.store.list(status="pending_review")
+        self.assertEqual(len(remaining), 1)
+        self.assertEqual(remaining[0]["lesson"], "Original content.")
+        self.assertFalse(any(item["lesson"] == fresh["lesson"] for item in remaining))
+
     def test_proposal_restore_rejects_changed_creation_timestamp(self):
         self.store.propose_lesson(
             proposal_id="timestamp-conflict",
