@@ -151,6 +151,48 @@ class TransactionalApprovalStore:
             db.close()
         items = []
         for row in rows:
+            text_fields = (
+                "lesson_id", "lesson", "category", "source", "evidence",
+                "status", "created_at", "origin", "proposed_by", "trust",
+            )
+            if not all(isinstance(row[field], str) for field in text_fields):
+                raise ValueError("Persisted approval lesson fields must be text.")
+            if (not row["lesson_id"].strip() or not row["lesson"].strip()
+                    or not row["category"].strip() or not row["source"].strip()
+                    or not row["proposed_by"].strip()):
+                raise ValueError("Persisted approval lesson identity and content are invalid.")
+            if (len(row["lesson_id"]) > 128 or len(row["lesson"]) > 20000
+                    or len(row["category"]) > 80 or len(row["source"]) > 512
+                    or len(row["evidence"]) > 5000 or len(row["created_at"]) > 40
+                    or len(row["proposed_by"]) > 128):
+                raise ValueError("Persisted approval lesson fields exceed their limits.")
+            if row["status"] != "pending_review" or row["trust"] != "untrusted":
+                raise ValueError("Persisted approval lesson state is invalid.")
+            if row["origin"] not in {"operator_approval", "agent_proposal"}:
+                raise ValueError("Persisted approval lesson provenance is invalid.")
+            try:
+                created = datetime.fromisoformat(row["created_at"].replace("Z", "+00:00"))
+            except ValueError:
+                raise ValueError("Persisted approval lesson timestamp is invalid.") from None
+            if created.tzinfo is None:
+                raise ValueError("Persisted approval lesson timestamp must include a timezone.")
+            effective_status = row["effective_status"]
+            if effective_status not in {"pending_review", "accepted", "rejected"}:
+                raise ValueError("Persisted approval decision is invalid.")
+            if effective_status == "pending_review":
+                if any(row[field] is not None for field in ("decision_reviewer", "decision_note", "reviewed_at")):
+                    raise ValueError("Pending approval lesson contains decision metadata.")
+            else:
+                if not all(isinstance(row[field], str) for field in ("decision_reviewer", "decision_note", "reviewed_at")):
+                    raise ValueError("Persisted approval decision metadata is invalid.")
+                if not row["decision_reviewer"].strip() or len(row["decision_note"]) > 4000:
+                    raise ValueError("Persisted approval decision metadata is invalid.")
+                try:
+                    decided = datetime.fromisoformat(row["reviewed_at"].replace("Z", "+00:00"))
+                except ValueError:
+                    raise ValueError("Persisted approval decision timestamp is invalid.") from None
+                if decided.tzinfo is None:
+                    raise ValueError("Persisted approval decision timestamp must include a timezone.")
             item = dict(row)
             item["status"] = item.pop("effective_status")
             item["reviewer_id"] = item.pop("decision_reviewer")
