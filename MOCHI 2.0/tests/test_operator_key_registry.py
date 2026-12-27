@@ -107,6 +107,12 @@ class OperatorKeyRegistryTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             self.registry.verify(payload, self.signed(payload))
 
+    def test_non_string_operator_status_is_rejected_cleanly(self):
+        payload = copy.deepcopy(self.payload)
+        payload["operators"][0]["status"] = ["active"]
+        with self.assertRaisesRegex(ValueError, "status"):
+            self.registry.verify(payload, self.signed(payload))
+
 
 if __name__ == "__main__":
     unittest.main()

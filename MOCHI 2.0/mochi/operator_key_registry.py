@@ -82,7 +82,7 @@ class OperatorKeyRegistry:
             seen_keys.add(fingerprint)
             status = entry["status"]
             grants = entry["permissions"]
-            if status not in {"active", "revoked"}:
+            if not isinstance(status, str) or status not in {"active", "revoked"}:
                 raise ValueError("Operator registry status is invalid.")
             if not isinstance(grants, list) or any(not isinstance(item, str) for item in grants):
                 raise ValueError("Operator permissions must be a list of strings.")

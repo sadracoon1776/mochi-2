@@ -81,6 +81,25 @@ class PrivateStateReviewHistoryTests(unittest.TestCase):
         self.assertEqual(item["status"], "untrusted_quarantined")
         self.assertEqual(item["trust"], "untrusted")
 
+    def test_malformed_hash_fields_are_rejected_as_validation_errors(self):
+        self.history.append_review(candidate(), evidence())
+        import json
+        records = json.loads(self.path.read_text(encoding="utf-8"))
+        records[0]["previous_hash"] = []
+        self.path.write_text(json.dumps(records), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "hash chain"):
+            self.history.list()
+
+    def test_oversized_persisted_history_is_rejected_before_parsing(self):
+        from mochi.private_state_review_history import MAX_HISTORY_BYTES
+        self.path.write_bytes(b" " * (MAX_HISTORY_BYTES + 1))
+        with self.assertRaisesRegex(ValueError, "size limit"):
+            self.history.list()
+
+    def test_non_string_decision_is_rejected_cleanly(self):
+        with self.assertRaisesRegex(ValueError, "decision"):
+            self.history.append_human_decision("q-1", ["defer"], reviewer_id="operator")
+
 
 if __name__ == "__main__":
     unittest.main()

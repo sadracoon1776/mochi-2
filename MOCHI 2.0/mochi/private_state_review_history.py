@@ -37,6 +37,8 @@ class PrivateStateReviewHistory:
         self.path = path or Path("data/private_state_review_history.json")
 
     def list(self, *, quarantine_id: str | None = None) -> list[dict[str, Any]]:
+        if self.path.exists() and self.path.stat().st_size > MAX_HISTORY_BYTES:
+            raise ValueError("Review history exceeds its size limit.")
         records = read_json(self.path, [])
         if not isinstance(records, list) or len(records) > MAX_HISTORY_RECORDS:
             raise ValueError("Review history is invalid or exceeds its record limit.")
@@ -44,7 +46,18 @@ class PrivateStateReviewHistory:
         for record in records:
             if not isinstance(record, dict) or set(record) != {"event", "previous_hash", "record_hash"}:
                 raise ValueError("Review history record has an invalid shape.")
-            if record["previous_hash"] != previous or not isinstance(record["event"], dict):
+            previous_hash = record["previous_hash"]
+            record_hash = record["record_hash"]
+            if (
+                not isinstance(previous_hash, str)
+                or len(previous_hash) != 64
+                or any(char not in "0123456789abcdef" for char in previous_hash)
+                or not isinstance(record_hash, str)
+                or len(record_hash) != 64
+                or any(char not in "0123456789abcdef" for char in record_hash)
+                or previous_hash != previous
+                or not isinstance(record["event"], dict)
+            ):
                 raise ValueError("Review history hash chain is invalid.")
             expected = _digest(previous, record["event"])
             if record["record_hash"] != expected:
@@ -113,7 +126,7 @@ class PrivateStateReviewHistory:
     ) -> dict[str, Any]:
         if not isinstance(quarantine_id, str) or not quarantine_id.strip() or len(quarantine_id) > 256:
             raise ValueError("Quarantine ID must be a non-empty bounded string.")
-        if decision not in {"agree_keep", "agree_reject", "disagree", "defer"}:
+        if not isinstance(decision, str) or decision not in {"agree_keep", "agree_reject", "disagree", "defer"}:
             raise ValueError("Unsupported human review decision.")
         if not isinstance(reviewer_id, str) or not reviewer_id.strip() or len(reviewer_id) > 128:
             raise ValueError("Reviewer ID must be a non-empty bounded string.")
