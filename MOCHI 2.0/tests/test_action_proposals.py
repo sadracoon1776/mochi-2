@@ -1,6 +1,7 @@
 """Tests for bounded, reviewed agent action proposals."""
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -57,6 +58,51 @@ class ActionProposalTests(unittest.TestCase):
             self.store.propose("agent-a", "inspect_repository", "Read repo", "Need it.", ["host.root"])
         with self.assertRaises(ValueError):
             self.store.propose("agent-a", "inspect_repository", "Read repo", "Need it.", [], {"bad": float("nan")})
+
+
+    def test_malformed_persisted_records_fail_closed(self) -> None:
+        invalid_records = [
+            [{"proposal_id": "bad", "agent_id": []}],
+            [{
+                "proposal_id": "bad", "agent_id": "agent-a",
+                "action_type": "inspect_repository", "summary": "Read repo",
+                "rationale": "Need context.", "requested_permissions": ["repository.read"],
+                "payload": {}, "status": "pending_review", "created_at": "now",
+                "reviewed_at": None, "review_reason": None,
+            }] * 2,
+            [{
+                "proposal_id": "bad", "agent_id": "agent-a",
+                "action_type": "inspect_repository", "summary": "Read repo",
+                "rationale": "Need context.", "requested_permissions": ["repository.read"],
+                "payload": {"bad": float("nan")}, "status": "pending_review", "created_at": "now",
+                "reviewed_at": None, "review_reason": None,
+            }],
+        ]
+        for records in invalid_records:
+            with self.subTest(records=records):
+                self.path.write_text(json.dumps(records), encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    self.store.list_for_agent("agent-a")
+                with self.assertRaises(ValueError):
+                    self.store.propose(
+                        "agent-a", "inspect_repository", "Read repo",
+                        "Need context.", ["repository.read"],
+                    )
+
+    def test_reviewed_record_requires_review_metadata(self) -> None:
+        record = {
+            "proposal_id": "bad", "agent_id": "agent-a",
+            "action_type": "inspect_repository", "summary": "Read repo",
+            "rationale": "Need context.", "requested_permissions": ["repository.read"],
+            "payload": {}, "status": "accepted_for_follow_up", "created_at": "now",
+            "reviewed_at": None, "review_reason": None,
+        }
+        self.path.write_text(json.dumps([record]), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "missing review metadata"):
+            self.store.review(
+                "agent-a", "bad", accept=True, reason="Approved.",
+                operator_authorized=True,
+            )
 
     def test_runtime_hands_proposal_tools_to_opt_in_adapter_and_revokes_them(self) -> None:
         class ActionAdapter:

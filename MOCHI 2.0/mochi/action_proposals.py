@@ -42,8 +42,72 @@ class ActionProposalStore:
 
     def _load(self) -> list[dict[str, Any]]:
         records = read_json(self.path, [])
-        if not isinstance(records, list) or not all(isinstance(item, dict) for item in records):
-            raise ValueError("Action proposal store must be a JSON list of objects.")
+        if not isinstance(records, list) or len(records) > MAX_PROPOSALS:
+            raise ValueError("Action proposal store must be a bounded JSON list.")
+        seen: set[str] = set()
+        valid_statuses = {"pending_review", "accepted_for_follow_up", "rejected", "withdrawn"}
+        for item in records:
+            if not isinstance(item, dict) or set(item) != {
+                "proposal_id", "agent_id", "action_type", "summary", "rationale",
+                "requested_permissions", "payload", "status", "created_at",
+                "reviewed_at", "review_reason",
+            }:
+                raise ValueError("Action proposal store contains an invalid record.")
+
+            proposal_id = item["proposal_id"]
+            if (
+                not isinstance(proposal_id, str) or not proposal_id.strip()
+                or len(proposal_id) > 128 or proposal_id in seen
+                or not isinstance(item["agent_id"], str) or not item["agent_id"].strip()
+                or len(item["agent_id"]) > 128
+                or not isinstance(item["action_type"], str) or item["action_type"] not in ACTION_TYPES
+                or not isinstance(item["summary"], str) or not item["summary"].strip() or len(item["summary"]) > MAX_TEXT
+                or not isinstance(item["rationale"], str) or not item["rationale"].strip() or len(item["rationale"]) > MAX_TEXT
+                or not isinstance(item["status"], str) or item["status"] not in valid_statuses
+                or not isinstance(item["created_at"], str) or not item["created_at"].strip() or len(item["created_at"]) > 128
+                or (
+                    item["reviewed_at"] is not None
+                    and (
+                        not isinstance(item["reviewed_at"], str)
+                        or not item["reviewed_at"].strip()
+                        or len(item["reviewed_at"]) > 128
+                    )
+                )
+                or (
+                    item["review_reason"] is not None
+                    and (
+                        not isinstance(item["review_reason"], str)
+                        or len(item["review_reason"]) > MAX_TEXT
+                    )
+                )
+            ):
+                raise ValueError("Action proposal store contains an invalid record.")
+
+            scopes = item["requested_permissions"]
+            if (
+                not isinstance(scopes, list)
+                or len(scopes) > len(PERMISSION_SCOPES)
+                or any(not isinstance(scope, str) or scope not in PERMISSION_SCOPES for scope in scopes)
+                or len(scopes) != len(set(scopes))
+            ):
+                raise ValueError("Action proposal store contains invalid permission scopes.")
+
+            payload = item["payload"]
+            if not isinstance(payload, dict):
+                raise ValueError("Action proposal store contains an invalid payload.")
+            try:
+                encoded = json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+            except (TypeError, ValueError):
+                raise ValueError("Action proposal store contains a non-JSON payload.") from None
+            if len(encoded.encode("utf-8")) > MAX_PAYLOAD_BYTES:
+                raise ValueError("Action proposal store contains an oversized payload.")
+
+            if item["status"] == "pending_review":
+                if item["reviewed_at"] is not None or item["review_reason"] is not None:
+                    raise ValueError("Pending action proposal has review metadata.")
+            elif item["reviewed_at"] is None or not isinstance(item["review_reason"], str) or not item["review_reason"].strip():
+                raise ValueError("Reviewed action proposal is missing review metadata.")
+            seen.add(proposal_id)
         return records
 
     def propose(
