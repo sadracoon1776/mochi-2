@@ -73,6 +73,19 @@ class UnifiedGovernanceTests(unittest.TestCase):
             self.app.decide_review_item(self.owner, f"objective/{proposal['proposal_id']}",
                                         "approve", reason="ok", operator_authorized=True)
 
+    def test_only_approved_skills_enter_conversational_context(self):
+        registry = Registry(self.app.runtime.memory)
+        proposed = registry.propose(
+            self.owner, "skill", {"name": "Safe inspect", "steps": ["read", "summarize"],
+                                  "version": 1},
+            by="mochi", why="Repeated safe inspections", key="safe-inspect",
+        )
+        before = self.app._memory_context(self.app.runtime, self.owner, "safe inspect")
+        self.assertFalse(any("Safe inspect" in line for line in before))
+        registry.set_status(self.owner, proposed["id"], "approved")
+        after = self.app._memory_context(self.app.runtime, self.owner, "safe inspect")
+        self.assertTrue(any("Safe inspect v1" in line for line in after))
+
     def test_queue_provenance_is_exposed_without_treating_evidence_as_trusted(self):
         registry = Registry(self.app.runtime.memory)
         item = registry.propose(

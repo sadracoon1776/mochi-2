@@ -21,7 +21,7 @@ from .learning_advisor import LearningAdvisor
 from .knowledge_reconciliation import KnowledgeReconciliation
 from .knowledge_confidence import KnowledgeConfidence
 from .supervisor import MochiSupervisor
-from . import retrieval, links
+from . import retrieval, links, skills
 from .review_queue import UnifiedReviewQueue
 
 MAX_SESSIONS = 200
@@ -389,7 +389,8 @@ class MochiApplication:
         """Use the shared offline retrieval pipeline for each conversational turn."""
         memory_lines = retrieval.context(runtime.memory, agent_id, message)
         # Approved relationships add navigation context, never evidence or authority.
-        return memory_lines + links.context(runtime.memory, agent_id, message)
+        return (memory_lines + links.context(runtime.memory, agent_id, message)
+                + skills.context(runtime.memory, agent_id, message))
 
     def chat(
         self,
