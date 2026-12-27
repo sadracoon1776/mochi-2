@@ -45,6 +45,24 @@ class PrivateStateQuarantineTests(unittest.TestCase):
         lesson = next(item for item in entries if item["record_type"] == "lesson")
         self.assertEqual(lesson["original_status"], "accepted")
 
+    def test_malformed_persisted_record_is_rejected(self):
+        self.inbox.path.write_text('{"not": "a list"}', encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "bounded JSON list"):
+            self.inbox.list()
+
+    def test_records_cannot_be_marked_trusted_on_disk(self):
+        self.inbox.stage_snapshot_records(snapshot())
+        records = self.inbox.list()
+        records[0]["trust"] = "trusted"
+        import json
+        self.inbox.path.write_text(json.dumps(records), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "must remain untrusted"):
+            self.inbox.list()
+
+    def test_agent_filter_requires_a_valid_identifier(self):
+        with self.assertRaisesRegex(ValueError, "agent ID is invalid"):
+            self.inbox.list(agent_id={"unexpected": "object"})
+
     def test_staging_is_idempotent(self):
         self.inbox.stage_snapshot_records(snapshot())
         result = self.inbox.stage_snapshot_records(snapshot())

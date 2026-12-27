@@ -22,9 +22,40 @@ class PrivateStateQuarantine:
         self.path = path or Path("data/private_state_quarantine.json")
 
     def list(self, *, agent_id: str | None = None) -> list[dict[str, Any]]:
+        if agent_id is not None and (not isinstance(agent_id, str) or not agent_id.strip()):
+            raise ValueError("Private-state quarantine agent ID is invalid.")
+        if self.path.exists() and self.path.stat().st_size > MAX_INBOX_BYTES:
+            raise ValueError("Private-state quarantine size limit exceeded.")
         records = read_json(self.path, [])
-        if not isinstance(records, list) or not all(isinstance(item, dict) for item in records):
-            raise ValueError("Private-state quarantine must be a JSON list of objects.")
+        if not isinstance(records, list) or len(records) > MAX_INBOX_RECORDS:
+            raise ValueError("Private-state quarantine must be a bounded JSON list.")
+        base_fields = {
+            "quarantine_id", "agent_id", "record_type", "record_id", "source",
+            "created_at", "content", "original_status", "status", "trust",
+        }
+        for item in records:
+            if not isinstance(item, dict):
+                raise ValueError("Private-state quarantine entries must be objects.")
+            record_type = item.get("record_type")
+            required = base_fields | ({"category", "evidence"} if record_type == "lesson_proposal" else set())
+            if record_type not in {"lesson", "objective", "lesson_proposal"} or not required.issubset(item):
+                raise ValueError("Private-state quarantine record fields are invalid.")
+            if any(not isinstance(item.get(key), str) for key in required):
+                raise ValueError("Private-state quarantine record values must be text.")
+            if any(not item[key].strip() for key in (
+                "quarantine_id", "agent_id", "record_id", "source", "created_at", "content"
+            )):
+                raise ValueError("Private-state quarantine identity and content are required.")
+            if item["status"] != "untrusted_quarantined" or item["trust"] != "untrusted":
+                raise ValueError("Private-state quarantine records must remain untrusted.")
+            limits = {
+                "quarantine_id": 512, "agent_id": 128, "record_id": 128,
+                "source": 256, "created_at": 40, "content": 20000,
+                "original_status": 64, "status": 32, "trust": 32,
+                "category": 80, "evidence": 5000,
+            }
+            if any(len(item[key]) > limit for key, limit in limits.items() if key in item):
+                raise ValueError("Private-state quarantine record field exceeds its limit.")
         if agent_id is not None:
             records = [item for item in records if item.get("agent_id") == agent_id]
         return json.loads(json.dumps(records, ensure_ascii=False))
