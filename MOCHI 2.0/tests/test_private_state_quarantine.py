@@ -74,6 +74,9 @@ class PrivateStateQuarantineTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "record fields are invalid"):
             self.inbox.list()
 
+        # Start the duplicate-ID case from a clean inbox; staging validates
+        # existing persisted records before it can append new candidates.
+        self.inbox.path.unlink()
         self.inbox.stage_snapshot_records(snapshot())
         records = self.inbox.list()
         records[1]["quarantine_id"] = records[0]["quarantine_id"]
