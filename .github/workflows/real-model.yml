@@ -52,7 +52,10 @@ jobs:
           $ErrorActionPreference = "Stop"
           $ProgressPreference = "SilentlyContinue"
           Invoke-WebRequest https://ollama.com/download/OllamaSetup.exe -OutFile OllamaSetup.exe
-          Start-Process .\OllamaSetup.exe -ArgumentList "/VERYSILENT", "/NORESTART" -Wait
+          # -Wait would also wait for the Ollama app the installer starts, which never exits
+          $setup = Start-Process .\OllamaSetup.exe -ArgumentList "/VERYSILENT", "/NORESTART" -PassThru
+          if (-not $setup.WaitForExit(600000)) { throw "Ollama installer did not finish" }
+          "Ollama installed"
           $env:Path += ";$env:LOCALAPPDATA\Programs\Ollama"
           if (-not (Get-Process ollama -ErrorAction SilentlyContinue)) {
             Start-Process ollama -ArgumentList "serve" -WindowStyle Hidden
