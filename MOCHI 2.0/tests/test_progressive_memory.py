@@ -24,6 +24,12 @@ class ProgressiveMemoryTests(unittest.TestCase):
             self.add(f"filler {number}")
         self.assertIn("tension bar", self.found("fishing games"))
 
+    def test_retrieval_searches_beyond_memory_store_recall_limit(self):
+        self.add("The fishing game uses a tension bar")
+        for number in range(1050):
+            self.add(f"filler memory {number}")
+        self.assertIn("tension bar", self.found("fishing games"))
+
     def test_long_record_is_previewed_not_dropping_everything(self):
         self.add("zebra facts short")
         self.add("zebra stripes " + "x " * 1500)

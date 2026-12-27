@@ -13,7 +13,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from . import collective, documents, knowledge, packs
+from . import collective, documents, intentions, knowledge, packs
 
 URL = "http://127.0.0.1:11434"  # this computer only; nothing is sent elsewhere
 PREFERRED = "qwen3.5:4b"
@@ -93,6 +93,9 @@ def teachings(application, agent_id, message):
     # Owner memories are already supplied by MochiApplication._memory_context
     # through the shared ranked retriever. Do not append a second newest-first copy.
     groups = [
+        ("Your approved lessons", [
+            item["content"] for item in intentions.approved(application, agent_id)[-30:]
+        ]),
         ("Visitor lessons the user accepted", [
             f"{q}: {a} (learned from {collective._name(application, i['source'])})"
             for i, q, a in collective._lessons(application, "accepted")[-20:]]),

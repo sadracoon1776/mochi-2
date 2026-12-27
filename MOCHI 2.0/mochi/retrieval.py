@@ -33,8 +33,8 @@ def words(text: str) -> set[str]:
 
 
 def owned(store: Any, owner: str) -> list[dict[str, Any]]:
-    """Read the complete bounded archive through MemoryStore's public API."""
-    return store.recall_agent(owner, limit=1000)
+    """Read every record for this owner from the bounded archive."""
+    return store.export_archive(agent_id=owner)
 
 
 def rank(records: list[dict[str, Any]], message: str) -> list[dict[str, Any]]:
