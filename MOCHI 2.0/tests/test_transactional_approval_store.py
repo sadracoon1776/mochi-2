@@ -259,6 +259,28 @@ class TransactionalApprovalStoreTests(unittest.TestCase):
                 evidence="After reopening.",
             )
 
+
+    def test_proposal_export_rejects_tampered_trust_and_review_state(self):
+        for column, value in (("trust", "trusted"), ("origin", "operator_approval"),
+                              ("status", "accepted")):
+            with self.subTest(column=column):
+                store = TransactionalApprovalStore(Path(self.temp.name) / (column + ".sqlite3"))
+                store.propose_lesson(
+                    proposal_id="tampered-" + column,
+                    proposed_by="mochi",
+                    lesson="A proposal must not disappear silently.",
+                )
+                db = store._connect()
+                try:
+                    db.execute(
+                        f"UPDATE pending_lessons SET {column} = ? WHERE source = ?",
+                        (value, "agent_proposal:mochi:tampered-" + column),
+                    )
+                finally:
+                    db.close()
+                with self.assertRaisesRegex(ValueError, "trust or review state"):
+                    store.export_pending_proposals()
+
     def test_proposal_export_rejects_non_text_persisted_fields(self):
         self.store.propose_lesson(
             proposal_id="corrupt-evidence",
