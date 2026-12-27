@@ -36,6 +36,8 @@ def _digest(value: Any) -> str:
 
 
 def _parse_time(value: str) -> datetime:
+    if not isinstance(value, str):
+        raise ValueError("Timestamp must be a string.")
     parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     if parsed.tzinfo is None:
         raise ValueError("Timestamp must include a timezone.")

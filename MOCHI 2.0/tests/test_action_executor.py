@@ -198,6 +198,21 @@ class BoundedActionExecutorTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             self.executor.execute(proposal["proposal_id"], approval["approval_id"])
 
+    def test_malformed_non_string_expiry_is_rejected_cleanly(self):
+        proposal = self.make_proposal()
+        approval = self.approve(proposal)
+        records = self.approvals._load()
+        records[0]["expires_at"] = None
+        from mochi.core import atomic_json_write
+        atomic_json_write(self.approvals.path, records)
+        with self.assertRaises(PermissionError):
+            self.executor.execute(proposal["proposal_id"], approval["approval_id"])
+        stored = next(
+            item for item in self.approvals._load()
+            if item["approval_id"] == approval["approval_id"]
+        )
+        self.assertEqual(stored["status"], "active")
+
 
 if __name__ == "__main__":
     unittest.main()
