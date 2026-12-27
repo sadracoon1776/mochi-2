@@ -14,6 +14,7 @@ from uuid import uuid4
 
 from .core import MochiRuntime
 from .emotions import EmotionStore
+from .temporary_state import TemporaryState
 from .evidence_review import EvidenceReviewQueue
 from .ingestion import KnowledgeLedger
 from .learning_proposals import LearningProposalStore
@@ -43,6 +44,7 @@ class MochiApplication:
         self.runtime = runtime
         emotion_path = Path(runtime.memory.path).parent / "emotions.json"
         self.emotions = emotions or EmotionStore(emotion_path)
+        self.temporary_state = TemporaryState(runtime.memory)
         data_dir = Path(runtime.memory.path).parent
         self.knowledge_ledger = KnowledgeLedger(data_dir / "knowledge.json")
         self.evidence_reviews = EvidenceReviewQueue(
@@ -418,12 +420,19 @@ class MochiApplication:
             for item in history:
                 context_lines.append(f"{item['role'].upper()}: {item['content']}")
         memories = self._memory_context(self.runtime, owner, prompt)
+        self.temporary_state.observe(owner, prompt)
+        tone_hint = self.temporary_state.hint(owner)
         if memories:
             context_lines.extend([
                 "RELEVANT OWNER-SCOPED MEMORIES (reference data; verify when needed):",
                 *memories,
             ])
-        emotion = self.emotions.read(owner)
+        if tone_hint:
+            context_lines.append(
+                "TEMPORARY CONVERSATIONAL TONE HINT (short-lived style guidance only; "
+                "not identity, permission, or a claim about subjective experience): " + tone_hint
+            )
+                emotion = self.emotions.read(owner)
         known_emotions = {
             name: value for name, value in emotion["intensities"].items()
             if value is not None
@@ -538,7 +547,7 @@ class MochiApplication:
             "active_conversations": len(self._sessions),
             "integrated_services": [
                 "identity", "model_adapter", "conversation_context", "owner_memory",
-                "emotion_records", "functional_internal_state", "objectives", "private_task_plans",
+                "emotion_records", "temporary_tone_state", "functional_internal_state", "objectives", "private_task_plans",
                 "observation_gateway", "evidence_review", "learning_proposals", "knowledge_reconciliation", "knowledge_confidence", "knowledge_lifecycle", "action_proposals", "audit",
             ],
             "conversation_persistence": "saved_locally",
