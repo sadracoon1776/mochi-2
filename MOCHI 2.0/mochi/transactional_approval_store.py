@@ -141,11 +141,14 @@ class TransactionalApprovalStore:
             or status not in {"pending_review", "accepted", "rejected"}
         ):
             raise ValueError("Unsupported lesson status.")
-        with self._connect() as db:
+        db = self._connect()
+        try:
             rows = db.execute("""SELECT p.*, COALESCE(d.decision, 'pending_review') AS effective_status,
                 d.reviewer_id AS decision_reviewer, d.note AS decision_note, d.decided_at AS reviewed_at
                 FROM pending_lessons p LEFT JOIN lesson_decisions d ON d.lesson_id = p.lesson_id
                 ORDER BY p.created_at, p.lesson_id""").fetchall()
+        finally:
+            db.close()
         items = []
         for row in rows:
             item = dict(row)
