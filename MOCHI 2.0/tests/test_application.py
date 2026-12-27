@@ -85,9 +85,7 @@ class MochiApplicationTests(unittest.TestCase):
         prompt = self.adapter.calls[0][1]
         self.assertIn("TEMPORARY CONVERSATIONAL TONE HINT", prompt)
         self.assertIn("be calm and considerate", prompt)
-        self.assertNotIn("TEMPORARY CONVERSATIONAL TONE HINT", self.app._memory_context(
-            self.runtime, "another-agent", "unrelated"
-        )[0] if self.app._memory_context(self.runtime, "another-agent", "unrelated") else "")
+        self.assertEqual(self.app.temporary_state.read("another-agent"), {})
         self.app.temporary_state.clear("mochi-test")
         self.assertEqual(self.app.temporary_state.hint("mochi-test"), "")
 

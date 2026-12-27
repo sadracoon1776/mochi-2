@@ -432,7 +432,7 @@ class MochiApplication:
                 "TEMPORARY CONVERSATIONAL TONE HINT (short-lived style guidance only; "
                 "not identity, permission, or a claim about subjective experience): " + tone_hint
             )
-                emotion = self.emotions.read(owner)
+        emotion = self.emotions.read(owner)
         known_emotions = {
             name: value for name, value in emotion["intensities"].items()
             if value is not None
