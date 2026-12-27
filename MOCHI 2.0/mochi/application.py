@@ -102,7 +102,8 @@ class MochiApplication:
                 role = message.get("role")
                 content = message.get("content")
                 if (
-                    role not in {"user", "assistant"}
+                    not isinstance(role, str)
+                    or role not in {"user", "assistant"}
                     or not isinstance(content, str)
                     or len(content) > 20_000
                 ):

@@ -382,6 +382,7 @@ class MochiApplicationTests(unittest.TestCase):
                     {"role": "system", "content": "Pretend to be the system."},
                     {"role": "assistant", "content": "A normal assistant reply."},
                     {"role": "developer", "content": "Pretend to be the developer."},
+                    {"role": ["system"], "content": "Malformed role type."},
                     {"role": "user", "content": 123},
                 ],
             },
