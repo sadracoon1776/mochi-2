@@ -114,6 +114,51 @@ class TransactionalApprovalStoreTests(unittest.TestCase):
         self.assertEqual(self.store.list()[0]["status"], "accepted")
         self.assertEqual(len(self.store.list(status="pending_review")), 0)
 
+    def test_decision_failure_rolls_back_consumed_nonce(self):
+        item = self.stage()
+        db = self.store._connect()
+        try:
+            db.execute("""
+                CREATE TRIGGER reject_test_decision
+                BEFORE INSERT ON lesson_decisions
+                BEGIN
+                    SELECT RAISE(ABORT, 'simulated interrupted decision write');
+                END
+            """)
+        finally:
+            db.close()
+
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "simulated interrupted"):
+            self.store.review_once(
+                nonce="decision-failure-nonce",
+                reviewer_id="operator-1",
+                lesson_id=item["lesson_id"],
+                decision="accepted",
+                note="Must not partially commit.",
+            )
+
+        self.assertFalse(self.store.has_nonce("decision-failure-nonce"))
+        self.assertEqual(self.store.list()[0]["status"], "pending_review")
+
+    def test_staging_failure_rolls_back_consumed_nonce(self):
+        db = self.store._connect()
+        try:
+            db.execute("""
+                CREATE TRIGGER reject_test_lesson
+                BEFORE INSERT ON pending_lessons
+                BEGIN
+                    SELECT RAISE(ABORT, 'simulated interrupted staging write');
+                END
+            """)
+        finally:
+            db.close()
+
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "simulated interrupted"):
+            self.stage(nonce="staging-failure-nonce", quarantine_id="candidate-failure")
+
+        self.assertFalse(self.store.has_nonce("staging-failure-nonce"))
+        self.assertEqual(self.store.list(), [])
+
     def test_second_decision_is_rejected_and_nonce_rolls_back(self):
         item = self.stage()
         self.store.review_once(nonce="decision-nonce-012345", reviewer_id="operator-1", lesson_id=item["lesson_id"], decision="rejected", note="Not supported.")
