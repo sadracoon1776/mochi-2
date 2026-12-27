@@ -46,7 +46,8 @@ A knowledge pack is a `.zip` holding `manifest.json`, `knowledge.jsonl` and `spe
 science, and entries marked `review` are never used. Say `packs`, `tell me about <title>`, `next part`,
 `pack review` or `remove pack <title>`. Packs stay in `data` on your computer. The format is checked in
 `mochi_model/packs.py`. The Paleozoic Diet pack is in
-`MOCHI 2.0/packs/paleozoic-diet.zip`.
+`MOCHI 2.0/packs/paleozoic-diet.zip`; `UPDATE.bat` downloads it
+into your `packs` folder, ready to add.
 
 Ready to add: [Paleozoic Diet, public edition](MOCHI%202.0/packs/paleozoic-diet-public/README.md).
 

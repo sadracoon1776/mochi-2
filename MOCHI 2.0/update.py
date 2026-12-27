@@ -15,6 +15,8 @@ def wanted(name):
     path = PurePosixPath(name)
     if not name or name.endswith("/") or ".." in path.parts or path.is_absolute() or ":" in name or "\\" in name:
         return False
+    if path.parts[0] == "packs":  # knowledge packs ready to add, not their source files
+        return len(path.parts) == 2 and path.suffix == ".zip"
     if path.parts[0] in ("mochi", "mochi_model"):
         if "build" in path.parts or "data" in path.parts:
             return False

@@ -104,6 +104,12 @@ class PackTests(unittest.TestCase):
                         self.assertEqual(bundle.read(name).replace(b"\r\n", b"\n"), source, name)
                 self.assertIn("I added the knowledge pack", packs.install(self.app, zipped.read_bytes()))
 
+    def test_the_updater_fetches_pack_zips_only(self):
+        import update
+        self.assertTrue(update.wanted("packs/paleozoic-diet.zip"))
+        for name in ("packs/paleozoic-diet/knowledge.jsonl", "packs/x/y.zip", "packs/../run.zip", "data/packs/x.zip"):
+            self.assertFalse(update.wanted(name), name)
+
     def test_bad_packs_are_refused_whole(self):
         for raw in (b"not a zip", pack(manifest={"format": "other"}),
                     pack(manifest={**MANIFEST, "id": "../escape"}),
