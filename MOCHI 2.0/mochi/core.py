@@ -340,6 +340,18 @@ class MemoryStore:
         atomic_json_write(self.path, records)
         return json.loads(json.dumps(item, ensure_ascii=False))
 
+    def records_for_agent(self, agent_id: str) -> list[dict[str, Any]]:
+        """Return a detached view of all memories owned by one agent for local retrieval.
+
+        Unlike export_archive(), this is not a portable/importable archive and therefore
+        does not apply archive-transfer limits. The on-disk store remains local and
+        retrieval applies its own candidate/context budgets.
+        """
+        if not isinstance(agent_id, str) or not agent_id.strip() or len(agent_id) > 128:
+            raise ValueError("A valid agent_id is required.")
+        records = [item for item in self._records(self.path) if item.get("agent_id") == agent_id]
+        return json.loads(json.dumps(records, ensure_ascii=False))
+
     def export_archive(self, *, agent_id: str | None = None) -> list[dict[str, Any]]:
         """Return portable memory records without merging owners or identities."""
         records = self._records(self.path)

@@ -34,7 +34,7 @@ def words(text: str) -> set[str]:
 
 def owned(store: Any, owner: str) -> list[dict[str, Any]]:
     """Read every record for this owner from the bounded archive."""
-    return store.export_archive(agent_id=owner)
+    return store.records_for_agent(owner)
 
 
 def rank(records: list[dict[str, Any]], message: str) -> list[dict[str, Any]]:
