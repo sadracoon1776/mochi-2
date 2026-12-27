@@ -162,4 +162,4 @@ class LearningSystemsTests(unittest.TestCase):
             recovery_plans=lambda owner: [plan(1, "active"), plan(2)])
         record = continuity.handoff(app, "a")
         self.assertEqual(len(record["tasks"]), 1)
-        self.assertIn("no access", record["tasks"][0]["blockers"][0])
+        self.assertEqual(record["tasks"][0]["blockers"][0], {"step": "inspect", "reason": "no access"})
