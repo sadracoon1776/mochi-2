@@ -152,8 +152,14 @@ class LearningSystemsTests(unittest.TestCase):
 
     def test_handoff_reports_blockers(self):
         app = SimpleNamespace(
-            runtime=SimpleNamespace(memory=self.store, objectives=SimpleNamespace(current=lambda owner: None)),
-            list_plans=lambda owner: [plan(1, "active"), plan(2)])
+            runtime=SimpleNamespace(
+                memory=self.store,
+                objectives=SimpleNamespace(
+                    current=lambda owner: None, proposals_for=lambda owner: [],
+                ),
+                action_proposals=SimpleNamespace(list_for_agent=lambda owner: []),
+            ),
+            recovery_plans=lambda owner: [plan(1, "active"), plan(2)])
         record = continuity.handoff(app, "a")
         self.assertEqual(len(record["tasks"]), 1)
         self.assertIn("no access", record["tasks"][0]["blockers"][0])
