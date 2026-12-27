@@ -260,6 +260,30 @@ class TransactionalApprovalStoreTests(unittest.TestCase):
             )
 
 
+    def test_lesson_listing_rejects_corrupted_persisted_content(self):
+        item = self.stage(
+            nonce="corrupt-list-nonce",
+            quarantine_id="corrupt-list-candidate",
+        )
+        self.store.review_once(
+            nonce="corrupt-list-decision",
+            reviewer_id="operator-1",
+            lesson_id=item["lesson_id"],
+            decision="accepted",
+            note="Reviewed.",
+        )
+        db = self.store._connect()
+        try:
+            db.execute(
+                "UPDATE pending_lessons SET lesson = ? WHERE lesson_id = ?",
+                (sqlite3.Binary(b"corrupted lesson"), item["lesson_id"]),
+            )
+        finally:
+            db.close()
+
+        with self.assertRaisesRegex(ValueError, "fields must be text"):
+            self.store.accepted_lessons()
+
     def test_proposal_export_rejects_tampered_trust_and_review_state(self):
         for column, value in (("trust", "trusted"), ("origin", "operator_approval")):
             with self.subTest(column=column):
