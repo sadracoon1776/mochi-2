@@ -49,8 +49,6 @@ science, and entries marked `review` are never used. Say `packs`, `tell me about
 `MOCHI 2.0/packs/paleozoic-diet.zip`; `UPDATE.bat` downloads it
 into your `packs` folder, ready to add.
 
-Ready to add: [Paleozoic Diet, public edition](MOCHI%202.0/packs/paleozoic-diet-public/README.md).
-
 ## Freer answers (optional)
 
 MOCHI's own model is tiny and can only repeat what it was taught. For free-form answers:

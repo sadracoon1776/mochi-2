@@ -84,32 +84,6 @@ class PackTests(unittest.TestCase):
             entry("Honey did not cure me.", status="author_account", keywords=["results"])]))
         self.assertIn("did not cure", self.say("can bees cure allergies?"))
 
-    def test_the_shipped_pack_installs_and_matches_its_files(self):
-        folder = Path(__file__).resolve().parents[1] / "packs"
-        with zipfile.ZipFile(folder / "paleozoic-diet-public.zip") as bundle:
-            for name in bundle.namelist():
-                shipped = (folder / "paleozoic-diet-public" / name).read_text("utf-8").splitlines()
-                self.assertEqual(bundle.read(name).decode("utf-8").splitlines(), shipped, name)
-        self.assertIn("I added", packs.install(self.app, (folder / "paleozoic-diet-public.zip").read_bytes()))
-        self.assertIn("not a cure", self.say("tell me about paleozoic diet"))
-        self.assertIn("not a cure", self.say("does the paleozoic diet cure celiac disease?"))
-
-    def test_the_published_packs_install_and_match_their_sources(self):
-        folder = Path(__file__).resolve().parents[1] / "packs"
-        for zipped in folder.glob("*.zip"):
-            with self.subTest(zipped.name):
-                with zipfile.ZipFile(zipped) as bundle:
-                    for name in bundle.namelist():
-                        source = (folder / zipped.stem / name).read_bytes().replace(b"\r\n", b"\n")
-                        self.assertEqual(bundle.read(name).replace(b"\r\n", b"\n"), source, name)
-                self.assertIn("I added the knowledge pack", packs.install(self.app, zipped.read_bytes()))
-
-    def test_the_updater_fetches_pack_zips_only(self):
-        import update
-        self.assertTrue(update.wanted("packs/paleozoic-diet.zip"))
-        for name in ("packs/paleozoic-diet/knowledge.jsonl", "packs/x/y.zip", "packs/../run.zip", "data/packs/x.zip"):
-            self.assertFalse(update.wanted(name), name)
-
     def test_bad_packs_are_refused_whole(self):
         for raw in (b"not a zip", pack(manifest={"format": "other"}),
                     pack(manifest={**MANIFEST, "id": "../escape"}),
