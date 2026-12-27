@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from .core import MochiRuntime
+from .core import MochiRuntime, atomic_json_write
 from .emotions import EmotionStore
 from .temporary_state import TemporaryState
 from .evidence_review import EvidenceReviewQueue
@@ -69,24 +69,54 @@ class MochiApplication:
         self.context_sources: list[Any] = []
 
     def _load_sessions(self) -> dict[str, dict[str, Any]]:
-        """Conversations saved by earlier runs. A damaged file just means starting fresh."""
+        """Load bounded, owner-scoped dialogue without trusting persisted roles."""
         try:
             saved = json.loads(self._session_path.read_text(encoding="utf-8"))
-            return {
-                key: {"agent_id": str(item["agent_id"]), "messages": [
-                    {"role": str(m["role"]), "content": str(m["content"])}
-                    for m in item["messages"][-MAX_HISTORY_MESSAGES:]]}
-                for key, item in list(saved.items())[-MAX_SESSIONS:]
-            }
-        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        except (OSError, ValueError):
+            return {}
+        if not isinstance(saved, dict):
             return {}
 
+        sessions: dict[str, dict[str, Any]] = {}
+        for key, item in list(saved.items())[-MAX_SESSIONS:]:
+            if (
+                not isinstance(key, str)
+                or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", key)
+                or not isinstance(item, dict)
+            ):
+                continue
+            agent_id = item.get("agent_id")
+            messages = item.get("messages")
+            if (
+                not isinstance(agent_id, str)
+                or not agent_id.strip()
+                or len(agent_id) > 128
+                or not isinstance(messages, list)
+            ):
+                continue
+
+            safe_messages = []
+            for message in messages[-MAX_HISTORY_MESSAGES:]:
+                if not isinstance(message, dict):
+                    continue
+                role = message.get("role")
+                content = message.get("content")
+                if (
+                    role not in {"user", "assistant"}
+                    or not isinstance(content, str)
+                    or len(content) > 20_000
+                ):
+                    continue
+                safe_messages.append({"role": role, "content": content})
+            sessions[key] = {
+                "agent_id": agent_id.strip(),
+                "messages": safe_messages,
+            }
+        return sessions
+
     def _save_sessions(self) -> None:
-        temporary = self._session_path.with_name(self._session_path.name + ".tmp")
         try:
-            temporary.parent.mkdir(parents=True, exist_ok=True)
-            temporary.write_text(json.dumps(self._sessions, ensure_ascii=False), encoding="utf-8")
-            temporary.replace(self._session_path)
+            atomic_json_write(self._session_path, self._sessions)
         except OSError as error:  # the reply still matters more than the history
             print(f"Couldn't save the conversation: {error}")
 
