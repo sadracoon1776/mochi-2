@@ -7,7 +7,10 @@ from collections import Counter
 from typing import Any
 
 # Records MOCHI keeps about itself, or has replaced. They are never context.
-HIDDEN = {"setting", "reviewed_suggestion", "superseded"}
+HIDDEN = {
+    "setting", "reviewed_suggestion", "superseded",
+    "system", "internal", "bookkeeping", "metadata", "audit", "approval", "review",
+}
 KINDS = {"note": "preference_or_fact", "lesson": "procedural", "approved_suggestion": "reflective",
          "shared": "semantic", "objective": "objective", "episode": "episodic"}
 STOP = set("""the and for are was were you your our its his her their this that these those with from what when
@@ -30,7 +33,8 @@ def words(text: str) -> set[str]:
 
 
 def owned(store: Any, owner: str) -> list[dict[str, Any]]:
-    return [r for r in store._records(store.path) if r.get("agent_id") == owner]
+    """Read the complete bounded archive through MemoryStore's public API."""
+    return store.recall_agent(owner, limit=1000)
 
 
 def rank(records: list[dict[str, Any]], message: str) -> list[dict[str, Any]]:
@@ -40,10 +44,14 @@ def rank(records: list[dict[str, Any]], message: str) -> list[dict[str, Any]]:
     tokens = [words(f"{r.get('content', '')} {' '.join(r.get('tags', []))}") for r in visible]
     seen = Counter(w for t in tokens for w in t & query)
     scored = []
-    for position, (record, found) in enumerate(zip(visible, tokens)):
+    for record, found in zip(visible, tokens):
         score = sum(math.log(1 + len(visible) / seen[w]) for w in query & found)
         if score:
-            scored.append(((round(score, 6), record.get("trust") == "local", position), record))
+            scored.append((
+                (round(score, 6), record.get("trust") == "local",
+                 str(record.get("created_at", ""))),
+                record,
+            ))
     return [record for _, record in sorted(scored, key=lambda item: item[0], reverse=True)]
 
 
@@ -74,8 +82,16 @@ def context(store: Any, owner: str, message: str) -> list[str]:
 
 def supersede(store: Any, old: dict[str, Any], new: dict[str, Any]) -> None:
     """Keep the old version for history, out of retrieval."""
-    store.update(new["memory_id"], agent_id=new["agent_id"],
-                 tags=(new.get("tags", []) + [f"replaces:{old['memory_id']}"])[-30:])
+    current = next(
+        (item for item in owned(store, new["agent_id"])
+         if item.get("memory_id") == new["memory_id"]),
+        new,
+    )
+    tags = list(current.get("tags", []))
+    replacement_tag = f"replaces:{old['memory_id']}"
+    if replacement_tag not in tags:
+        tags.append(replacement_tag)
+    store.update(new["memory_id"], agent_id=new["agent_id"], tags=tags[-30:])
     store.update(old["memory_id"], agent_id=old["agent_id"], category="superseded")
 
 

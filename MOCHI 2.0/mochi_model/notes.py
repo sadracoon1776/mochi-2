@@ -8,6 +8,7 @@ from datetime import datetime
 from mochi.ingestion import SourceScanner
 
 from . import knowledge, memory
+from mochi import retrieval
 
 
 def _clean(text):
@@ -284,7 +285,7 @@ def handle(application, agent_id, prompt):
         saved = notes()
         if not saved:
             return "I have no notes to forget."
-        store.forget(saved[0]["memory_id"], agent_id=agent_id)
+        retrieval.erase(store, saved[0]["memory_id"], agent_id)
         return "I forgot: " + saved[0]["content"]
 
     reply = _plans(application, agent_id, text, command)
@@ -312,7 +313,7 @@ def handle(application, agent_id, prompt):
     if drop:
         found = [i for i in lessons if _clean(i["content"].split(" = ", 1)[0]) == _clean(drop.group(1))]
         for item in found:
-            store.forget(item["memory_id"], agent_id=agent_id)
+            retrieval.erase(store, item["memory_id"], agent_id)
         return "I forgot that lesson." if found else "I couldn't find that lesson."
 
     # Teaching: "Teach: question = answer" works at once, with no retraining
@@ -321,10 +322,12 @@ def handle(application, agent_id, prompt):
         return "A lesson needs both parts: Teach: question = answer"
     if lesson:
         older = [i for i in lessons if _clean(i["content"].split(" = ", 1)[0]) == _clean(lesson.group(1))]
-        application.remember(agent_id, f"{lesson.group(1)} = {lesson.group(2)}",
-                             category="lesson", source="chat_command")
-        for item in older:  # one answer per question, so an old one can't come back later
-            store.forget(item["memory_id"], agent_id=agent_id)
+        new = application.remember(
+            agent_id, f"{lesson.group(1)} = {lesson.group(2)}",
+            category="lesson", source="chat_command",
+        )
+        for item in older:  # keep history, but hide previous answers from retrieval
+            retrieval.supersede(store, item, new)
         before = older[0]["content"].partition(" = ")[2] if older else ""
         if before and before != lesson.group(2):
             return f"I updated that lesson. Before, the answer was: {before}"

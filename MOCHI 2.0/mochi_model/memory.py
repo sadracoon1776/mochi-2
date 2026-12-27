@@ -3,6 +3,7 @@ import re
 from collections import Counter
 
 from . import documents
+from mochi import retrieval
 
 # Things a person has one of, so a new value replaces the old one. Pets and friends can be several.
 ONE_ONLY = re.compile(r"(my (?:name|birthday|job|car|favou?rite \w+)) is |(call me) |(i live) (?:in|at|on|near) ", re.I)
@@ -34,9 +35,9 @@ def save(application, agent_id, content):
         return None
     slot = _slot(content)
     old = [item for item in saved if slot and _slot(item["content"]) == slot]
-    application.remember(agent_id, content, category="note", source="chat_command")
+    new = application.remember(agent_id, content, category="note", source="chat_command")
     for item in old:  # only after the new one is safely written
-        application.runtime.memory.forget(item["memory_id"], agent_id=agent_id)
+        retrieval.supersede(application.runtime.memory, item, new)
     return [item["content"] for item in old]
 
 
@@ -53,7 +54,7 @@ def take_back(application, agent_id, text):
     gone = [item for item in notes(application, agent_id)
             if any(_same(item["content"], claim) for claim in claims)]
     for item in gone:
-        application.runtime.memory.forget(item["memory_id"], agent_id=agent_id)
+        retrieval.erase(application.runtime.memory, item["memory_id"], agent_id)
     return "Okay, I no longer remember: " + "; ".join(i["content"] for i in gone) if gone else None
 
 
@@ -78,8 +79,13 @@ def handle(application, agent_id, text, command):
             return "There's no note with that number. Say 'what do you remember'."
         old = saved[number - 1]
         if change:
-            application.remember(agent_id, change.group(2).strip(), category="note", source="chat_correction")
-        application.runtime.memory.forget(old["memory_id"], agent_id=agent_id)
+            new = application.remember(
+                agent_id, change.group(2).strip(),
+                category="note", source="chat_correction",
+            )
+            retrieval.supersede(application.runtime.memory, old, new)
+        else:
+            retrieval.erase(application.runtime.memory, old["memory_id"], agent_id)
         done = (f"Corrected. Was: {old['content']}. Now: {change.group(2).strip()}" if change
                 else f"I forgot: {old['content']}")
         # Numbers move after a change, so show them again before the next one

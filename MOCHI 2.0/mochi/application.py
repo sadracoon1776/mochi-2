@@ -21,6 +21,7 @@ from .learning_advisor import LearningAdvisor
 from .knowledge_reconciliation import KnowledgeReconciliation
 from .knowledge_confidence import KnowledgeConfidence
 from .supervisor import MochiSupervisor
+from . import retrieval
 
 MAX_SESSIONS = 200
 MAX_HISTORY_MESSAGES = 20
@@ -358,34 +359,8 @@ class MochiApplication:
 
     @staticmethod
     def _memory_context(runtime: MochiRuntime, agent_id: str, message: str) -> list[str]:
-        words = {
-            word.casefold() for word in re.findall(r"[A-Za-z0-9_'-]{3,}", message)
-        }
-        if not words:
-            return []
-        records = runtime.memory.recall_agent(agent_id, limit=100)
-        ranked = []
-        for record in records:
-            content = str(record.get("content", ""))
-            tags = " ".join(record.get("tags", []))
-            tokens = {
-                word.casefold()
-                for word in re.findall(r"[A-Za-z0-9_'-]{3,}", content + " " + tags)
-            }
-            score = len(words & tokens)
-            if score:
-                ranked.append((score, record))
-        ranked.sort(key=lambda item: (item[0], item[1].get("created_at", "")), reverse=True)
-        result = []
-        used = 0
-        for _, record in ranked[:5]:
-            trust = record.get("trust", "untrusted")
-            line = f"- [{trust}; {record.get('category', 'general')}] {record.get('content', '')}"
-            if used + len(line) > 2_000:
-                break
-            result.append(line)
-            used += len(line)
-        return result
+        """Use the shared offline retrieval pipeline for each conversational turn."""
+        return retrieval.context(runtime.memory, agent_id, message)
 
     def chat(
         self,

@@ -84,10 +84,11 @@ Generate the handoff locally. Treat it as a summary, not a new source of truth; 
 ## Implementation order
 
 1. **Progressive retrieval** — extend `MochiApplication._memory_context`; retain a deterministic lexical fallback and add ranking/budget/provenance tests.
-2. **Session handoff** — build on existing sessions, objectives, plans, and `where were we`; add restart and deletion tests.
-3. **Knowledge links** — add a small local relationship store with validation, owner isolation, contradiction reporting, and migration tests.
-4. **Temporary state** — extend the existing emotion/state path without changing stable identity; test decay, overrides, and prompt-injection resistance.
-5. **Skill proposals** — add proposal/review/version lifecycle only after the earlier provenance and relationship foundations exist.
+2. **Linked knowledge** — add a small local relationship store with validation, owner isolation, contradiction reporting, and migration tests.
+3. **Temporary state** — extend the existing `emotions.py` and `internal_state.py` paths without changing stable identity; test decay, overrides, and prompt-injection resistance.
+4. **Experience-to-skill learning** — propose reusable skills from completed work, with prerequisites, failure cases, human approval, versioning, retirement, and rollback.
+5. **Session handoff and continuity** — build on existing sessions, objectives, plans, and `where were we`; add restart and deletion tests.
+6. **Unified learning governance** — converge review queues, provenance, audit history, rejection/retirement propagation, and safe rollback without weakening existing approval boundaries.
 
 ## Acceptance tests
 
