@@ -33,6 +33,7 @@ class PrivateStateQuarantine:
             "quarantine_id", "agent_id", "record_type", "record_id", "source",
             "created_at", "content", "original_status", "status", "trust",
         }
+        seen_ids: set[str] = set()
         for item in records:
             if not isinstance(item, dict):
                 raise ValueError("Private-state quarantine entries must be objects.")
@@ -40,7 +41,7 @@ class PrivateStateQuarantine:
             if not isinstance(record_type, str) or record_type not in {"lesson", "objective", "lesson_proposal"}:
                 raise ValueError("Private-state quarantine record type is invalid.")
             required = base_fields | ({"category", "evidence"} if record_type == "lesson_proposal" else set())
-            if not required.issubset(item):
+            if set(item) != required:
                 raise ValueError("Private-state quarantine record fields are invalid.")
             if any(not isinstance(item.get(key), str) for key in required):
                 raise ValueError("Private-state quarantine record values must be text.")
@@ -48,6 +49,10 @@ class PrivateStateQuarantine:
                 "quarantine_id", "agent_id", "record_id", "source", "created_at", "content"
             )):
                 raise ValueError("Private-state quarantine identity and content are required.")
+            quarantine_id = item["quarantine_id"]
+            if quarantine_id in seen_ids:
+                raise ValueError("Private-state quarantine IDs must be unique.")
+            seen_ids.add(quarantine_id)
             if item["status"] != "untrusted_quarantined" or item["trust"] != "untrusted":
                 raise ValueError("Private-state quarantine records must remain untrusted.")
             limits = {

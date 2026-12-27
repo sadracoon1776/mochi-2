@@ -65,6 +65,22 @@ class PrivateStateQuarantineTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "must remain untrusted"):
             self.inbox.list()
 
+    def test_unknown_fields_and_duplicate_quarantine_ids_are_rejected(self):
+        import json
+        self.inbox.stage_snapshot_records(snapshot())
+        records = self.inbox.list()
+        records[0]["unexpected"] = "must not be accepted"
+        self.inbox.path.write_text(json.dumps(records), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "record fields are invalid"):
+            self.inbox.list()
+
+        self.inbox.stage_snapshot_records(snapshot())
+        records = self.inbox.list()
+        records[1]["quarantine_id"] = records[0]["quarantine_id"]
+        self.inbox.path.write_text(json.dumps(records), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "IDs must be unique"):
+            self.inbox.list()
+
     def test_agent_filter_requires_a_valid_identifier(self):
         with self.assertRaisesRegex(ValueError, "agent ID is invalid"):
             self.inbox.list(agent_id={"unexpected": "object"})
