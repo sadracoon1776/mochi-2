@@ -122,6 +122,39 @@ class TransactionalApprovalStoreTests(unittest.TestCase):
         self.assertFalse(self.store.has_nonce("decision-nonce-abcdef"))
         self.assertEqual(self.store.list()[0]["status"], "rejected")
 
+    def test_proposal_export_restore_round_trip_is_idempotent(self):
+        self.store.propose_lesson(
+            proposal_id="round-trip-001",
+            proposed_by="mochi",
+            lesson="Preserve proposal metadata.",
+            category="reasoning",
+            evidence="Observed test case.",
+        )
+        exported = self.store.export_pending_proposals()
+        self.assertEqual(len(exported), 1)
+        self.assertEqual(self.store.restore_pending_proposals(exported), {"imported": 0, "skipped": 1})
+
+        restored_store = TransactionalApprovalStore(Path(self.temp.name) / "restored.sqlite3")
+        self.assertEqual(restored_store.restore_pending_proposals(exported), {"imported": 1, "skipped": 0})
+        self.assertEqual(restored_store.export_pending_proposals(), exported)
+        restored = restored_store.list(status="pending_review")
+        self.assertEqual(len(restored), 1)
+        self.assertEqual(restored[0]["origin"], "agent_proposal")
+        self.assertEqual(restored[0]["trust"], "untrusted")
+
+    def test_proposal_restore_rejects_changed_creation_timestamp(self):
+        self.store.propose_lesson(
+            proposal_id="timestamp-conflict",
+            proposed_by="mochi",
+            lesson="Same lesson.",
+            category="general",
+            evidence="Same evidence.",
+        )
+        exported = self.store.export_pending_proposals()
+        changed = [dict(exported[0], created_at="2026-01-01T00:00:00+00:00")]
+        with self.assertRaisesRegex(ValueError, "conflicting content or provenance"):
+            self.store.restore_pending_proposals(changed)
+
     def test_invalid_content_is_rejected_before_transaction(self):
         with self.assertRaises(ValueError):
             self.store.stage_once(
