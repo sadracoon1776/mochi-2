@@ -22,6 +22,7 @@ from .knowledge_reconciliation import KnowledgeReconciliation
 from .knowledge_confidence import KnowledgeConfidence
 from .supervisor import MochiSupervisor
 from . import retrieval, links
+from .review_queue import UnifiedReviewQueue
 
 MAX_SESSIONS = 200
 MAX_HISTORY_MESSAGES = 20
@@ -51,6 +52,7 @@ class MochiApplication:
             self.knowledge_ledger, self.evidence_reviews,
             data_dir / "learning_proposals.json",
         )
+        self.review_queue = UnifiedReviewQueue(self)
         self.learning_advisor = LearningAdvisor(self.knowledge_ledger, self.evidence_reviews)
         self.knowledge_reconciliation = KnowledgeReconciliation(
             self.learning_proposals, data_dir / "curated_knowledge.json"
@@ -245,6 +247,23 @@ class MochiApplication:
 
     def list_learning_proposals(self, *, status: str | None = None) -> list[dict[str, Any]]:
         return self.learning_proposals.list_proposals(status=status)
+
+    def list_review_queue(self, agent_id: str) -> list[dict[str, Any]]:
+        """List one agent's pending reviews plus host-wide evidence/knowledge reviews."""
+        owner = self._validate_text(agent_id, "agent_id", 128)
+        return self.review_queue.list_for_owner(owner)
+
+    def decide_review_item(
+        self, agent_id: str, item_ref: str, decision: str, *, reason: str,
+        operator_authorized: bool, replacement_claim_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Route an explicit host decision to the owning subsystem; never execute actions."""
+        owner = self._validate_text(agent_id, "agent_id", 128)
+        return self.review_queue.decide(
+            owner, item_ref, decision, reason=reason,
+            operator_authorized=operator_authorized,
+            replacement_claim_id=replacement_claim_id,
+        )
 
     def create_plan(
         self, agent_id: str, title: str, steps: list[str], *, rationale: str = "",
