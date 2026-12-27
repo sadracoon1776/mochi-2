@@ -49,6 +49,31 @@ def _tools(command):
     return None
 
 
+def _stuck_target(rest, titles):
+    """Split what follows "blocked 2" into (plan name, reason). Reason None means unclear."""
+    rest = rest.strip()
+    if rest.startswith(":"):
+        return None, rest[1:].strip()
+    opening = re.match(r"(?:in|on)\s+", rest, re.I)
+    if not opening:
+        return None, re.sub(r"^because\s+", "", rest, flags=re.I)
+    tail = rest[opening.end():]
+    parts = re.split(r"\s*:\s*|\s+because\s+", tail, maxsplit=1, flags=re.I)
+    lowered = tail.lower()
+    if len(parts) == 2:
+        return parts[0], parts[1].strip()
+    if any(lowered in title.lower() for title in titles):
+        return tail, ""
+    for title in sorted(titles, key=len, reverse=True):
+        if lowered.startswith(title.lower() + " "):
+            return title, tail[len(title):].strip(" ,;-")
+    words = {w for title in titles for w in re.findall(r"\w{3,}", title.lower())} - {"the", "and", "for", "my"}
+    first = re.findall(r"\w+", lowered)[:2]
+    if words.intersection(first):  # looks like part of a plan name run into the reason
+        return None, None
+    return None, rest
+
+
 def _plans(application, agent_id, text, command):
     plan = re.match(r"plan:\s*([^=]+?)\s*=\s*(.+)", text, re.I | re.S)
     done = re.fullmatch(r"done (\d+)(?: (?:in|on) (.+))?", command)
@@ -56,8 +81,7 @@ def _plans(application, agent_id, text, command):
                             r"(?: (?:in|on|for) (.+))?", command)
     aside = re.fullmatch(r"(?:drop|pause) plan(?: (.+))?", command)
     resume = re.fullmatch(r"resume plan(?: (.+))?", command)
-    stuck = re.fullmatch(r"(?:step )?blocked (\d+)(?: (?:in|on) ([^:]+?)(?=\s*:))?"
-                         r"(?:\s*:\s*|\s+because\s+|\s+)?(.*)", text.rstrip(".?! "), re.I | re.S)
+    stuck = re.fullmatch(r"(?:step )?blocked (\d+)(?:(?=\s*:)|\s+|$)(.*)", text.rstrip(".?! "), re.I | re.S)
     if not (plan or done or stuck or upcoming or aside or resume or command == "show plans"):
         return None
     if plan:
@@ -69,13 +93,14 @@ def _plans(application, agent_id, text, command):
     planner = application.runtime.task_planning_access(agent_id, adapter=application._adapters[agent_id])
     everything = planner.list_plans()  # newest first
     open_plans = [p for p in everything if p["status"] not in ("completed", "paused")]
-    named = (done and done.group(2)) or (stuck and stuck.group(2)) or (upcoming and upcoming.group(1)) \
+    named = (done and done.group(2)) or (upcoming and upcoming.group(1)) \
         or (aside and aside.group(1)) or (resume and resume.group(1))
-    unnamed = False
-    if stuck and not named:  # "blocked 1 in garden" without a reason still names a plan
-        tail = re.fullmatch(r"(?:in|on) (.+)", stuck.group(3).strip(), re.I)
-        if tail and any(tail.group(1).lower() in p["title"].lower() for p in open_plans):
-            named, unnamed = tail.group(1), True
+    reason = ""
+    if stuck:
+        picked, reason = _stuck_target(stuck.group(2), [p["title"] for p in open_plans])
+        if reason is None:
+            return f"I'm not sure which plan you mean, so I changed nothing. Say: blocked {stuck.group(1)} in <plan name>: reason"
+        named = picked
     if named:  # "done 1 in garden" picks a plan by part of its title
         pool = [p for p in everything if p["status"] == "paused"] if resume else open_plans
         wanted = named.strip().lower()
@@ -113,7 +138,7 @@ def _plans(application, agent_id, text, command):
         current, number = open_plans[0], int(stuck.group(1))
         if not 1 <= number <= len(current["steps"]):
             return "That plan has no step with that number."
-        reason = (stuck.group(3) if not unnamed else "").strip()[:500]
+        reason = reason[:500]
         planner.update_step(current["plan_id"], current["steps"][number - 1]["step_id"], "blocked", note=reason)
         return f"Step {number} of {current['title']} is marked as stuck." + (f" Reason: {reason}" if reason else "")
     if done:

@@ -135,6 +135,28 @@ class EndToEndTests(unittest.TestCase):
         self.assertIn("calm", self.turn("what is your mood?"))
         self.assertIn("calm=0.70", self.sent[-1]["messages"][0]["content"] if self.prompt() else "")
 
+    def test_plans_survive_a_restart_and_losing_ollama(self):
+        self.turn("plan: build a shed = buy wood; cut wood")
+        self.turn("plan: fix bike = order chain; fit chain")
+        self.turn("blocked 2 in shed because no saw")
+        self.app = self.start()
+        self.assertIn("[!] 2. cut wood (stuck: no saw)", self.turn("show plans"))
+        self.assertIn("order chain", self.turn("next step"))
+
+        def gone(path, body=None, timeout=2):
+            raise OSError("Ollama stopped")
+
+        class Tiny:
+            def generate(self, **_):
+                return "tiny answer"
+
+        self.app._adapters["mochi-local"].fallback = Tiny()
+        with patch.object(brain, "_call", gone):
+            self.assertIn("tiny answer", self.turn("why do cats purr?"))
+            self.assertIn("Step 1 of build a shed is done", self.turn("done 1 in shed"))
+            self.assertIn("isn't answering", self.turn("status"))
+        self.assertIn("A free answer", self.turn("why is the sky blue?"))
+
 
 if __name__ == "__main__":
     unittest.main()

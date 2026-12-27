@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from mochi.application import MochiApplication
+from mochi_model.voice import numbers
 from mochi_model import brain, collective, notes, talk
 from run import build_runtime
 
@@ -151,6 +152,43 @@ class ChatFeatureTests(unittest.TestCase):
     def test_drafted_steps_keep_only_their_first_sentence(self):
         reply = "1. **Pick pots**: use ones with holes. They drain better.\n2. Add herbs, e.g. Basil. Water them."
         self.assertEqual(talk._steps(reply), ["Pick pots: use ones with holes", "Add herbs, e.g. Basil"])
+
+    def plan_steps(self, title):
+        plans = self.app.list_plans("mochi-local")
+        return next(p["steps"] for p in plans if p["title"] == title)
+
+    def test_a_blocked_step_lands_on_the_named_plan_only(self):
+        for spoken in ("blocked 2 in herb: no soil", "blocked 2 in herb garden because no soil",
+                       "blocked 2 on herb because no soil", "blocked 2 in herb garden no soil",
+                       numbers("blocked two in herb garden because no soil")):
+            with self.subTest(spoken):
+                self.tearDown()
+                self.setUp()
+                self.say("Plan: Herb garden = buy pots; add soil")
+                self.say("Plan: Bike repair = order chain; fit chain")
+                self.say(spoken)
+                step = self.plan_steps("Herb garden")[1]
+                self.assertEqual((step["status"], step["note"]), ("blocked", "no soil"))
+                self.assertEqual({s["status"] for s in self.plan_steps("Bike repair")}, {"pending"})
+
+    def test_an_unclear_or_unnamed_blocked_step(self):
+        self.say("Plan: Herb garden = buy pots; add soil")
+        self.say("Plan: Bike repair = order chain; fit chain")
+        self.assertIn("changed nothing", self.say("blocked 2 in herb no soil"))
+        self.assertIn("no unfinished plan", self.say("blocked 2 in boat because rain"))
+        for title in ("Herb garden", "Bike repair"):
+            self.assertEqual({s["status"] for s in self.plan_steps(title)}, {"pending"})
+        self.say("blocked 2 because shop closed")
+        self.assertEqual(self.plan_steps("Bike repair")[1]["note"], "shop closed")
+        self.say("blocked 1 in a meeting")
+        self.assertEqual(self.plan_steps("Bike repair")[0]["note"], "in a meeting")
+
+    def test_spoken_plan_commands_pick_the_named_plan(self):
+        self.say("Plan: Herb garden = buy pots; add soil")
+        self.say("Plan: Bike repair = order chain; fit chain")
+        self.assertIn("Herb garden is done", self.say(numbers("done one in herb")))
+        self.assertEqual(self.plan_steps("Herb garden")[0]["status"], "completed")
+        self.assertEqual(self.plan_steps("Bike repair")[0]["status"], "pending")
 
 
 if __name__ == "__main__":
