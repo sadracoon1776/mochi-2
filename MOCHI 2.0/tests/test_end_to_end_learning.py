@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from mochi import continuity, retrieval, skills
+from mochi import continuity, links, retrieval, skills
 from mochi.application import MochiApplication
 from mochi.governance import Registry
 from run import build_runtime
