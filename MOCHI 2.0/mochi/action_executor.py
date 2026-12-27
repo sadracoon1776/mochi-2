@@ -72,9 +72,17 @@ class ExecutionApprovalStore:
             raise ValueError("At least one explicit permission scope is required.")
         allowed = ACTION_SCOPES[action]
         requested = proposal.get("requested_permissions")
-        if not isinstance(requested, list) or not set(requested).issubset(allowed):
+        if (
+            not isinstance(requested, list)
+            or any(not isinstance(scope, str) for scope in requested)
+            or not set(requested).issubset(allowed)
+        ):
             raise PermissionError("Proposal requests scopes outside this operation's allowlist.")
-        if len(set(approved_scopes)) != len(approved_scopes) or not set(approved_scopes).issubset(set(requested)):
+        if (
+            any(not isinstance(scope, str) for scope in approved_scopes)
+            or len(set(approved_scopes)) != len(approved_scopes)
+            or not set(approved_scopes).issubset(set(requested))
+        ):
             raise PermissionError("Approved scopes must be a unique subset of the requested scopes.")
         if not allowed.issubset(set(approved_scopes)):
             raise PermissionError("The operation's required scope was not approved.")
@@ -181,8 +189,13 @@ class BoundedActionExecutor:
                 self._reject(proposal_id, approval_id, "Approval is bound to a different proposal or agent.")
             if approval.get("action_type") != action or approval.get("proposal_digest") != _digest(proposal):
                 self._reject(proposal_id, approval_id, "Proposal contents changed after approval.")
-            if not required.issubset(set(approval.get("approved_scopes", []))):
-                self._reject(proposal_id, approval_id, "Approval does not cover the operation's required scope.")
+            approved_scopes = approval.get("approved_scopes")
+            if (
+                not isinstance(approved_scopes, list)
+                or any(not isinstance(scope, str) for scope in approved_scopes)
+                or not required.issubset(set(approved_scopes))
+            ):
+                self._reject(proposal_id, approval_id, "Approval does not contain valid required permission scopes.")
             try:
                 if _parse_time(approval["expires_at"]) <= datetime.now(timezone.utc):
                     approval["status"] = "expired"
