@@ -116,5 +116,169 @@ class EndToEndLearningTests(unittest.TestCase):
         )
 
 
+    def test_rejected_learning_is_terminal_and_never_enters_context(self):
+        store = self.app.runtime.memory
+        registry = Registry(store)
+        proposal = skills.propose(
+            store, self.owner, "Rejected review",
+            ["Inspect safely", "Summarize evidence"],
+            by="mochi", why="Repeated practice",
+        )
+        registry.set_status(
+            self.owner, proposal["id"], "rejected",
+            reason="Insufficient evidence.",
+        )
+
+        with self.assertRaises(ValueError):
+            registry.set_status(self.owner, proposal["id"], "approved")
+        self.assertIsNone(skills.propose(
+            store, self.owner, "Rejected review",
+            ["Inspect safely", "Summarize evidence"],
+            by="mochi", why="Attempt to resubmit rejected learning",
+        ))
+        context = self.app._memory_context(
+            self.app.runtime, self.owner, "Rejected review"
+        )
+        self.assertFalse(any("Rejected review" in line for line in context))
+        self.assertEqual(
+            registry.items(self.owner, "skill", "rejected")[0]["id"],
+            proposal["id"],
+        )
+
+    def test_skill_rollback_restores_only_a_previously_approved_version(self):
+        store = self.app.runtime.memory
+        first = skills.propose(
+            store, self.owner, "Safe rollback",
+            ["Read the target", "Verify the result"],
+            by="mochi", why="First approved procedure",
+        )
+        skills.approve(store, self.owner, first["id"])
+        second = skills.propose(
+            store, self.owner, "Safe rollback",
+            ["Read the target", "Check permissions", "Verify the result"],
+            by="mochi", why="Improved approved procedure",
+        )
+        skills.approve(store, self.owner, second["id"])
+
+        restored = skills.rollback(store, self.owner, "Safe rollback")
+        self.assertEqual(restored["id"], first["id"])
+        statuses = {item["id"]: item["status"]
+                    for item in skills.versions(store, self.owner, "Safe rollback")}
+        self.assertEqual(statuses[first["id"]], "approved")
+        self.assertEqual(statuses[second["id"]], "retired")
+        context = self.app._memory_context(
+            self.app.runtime, self.owner, "Safe rollback"
+        )
+        rendered = " ".join(context)
+        self.assertIn("Safe rollback v1", rendered)
+        self.assertNotIn("Check permissions", rendered)
+
+    def test_contradictory_memories_are_linked_for_review_not_auto_resolved(self):
+        store = self.app.runtime.memory
+        positive = store.remember(
+            "The town market opens at sunrise.",
+            category="note", agent_id=self.owner, source="owner",
+        )
+        negative = store.remember(
+            "The town market does not open at sunrise.",
+            category="note", agent_id=self.owner, source="owner correction",
+        )
+
+        self.assertEqual(links.find_contradictions(store, self.owner), 1)
+        registry = Registry(store)
+        proposed = registry.items(self.owner, "link", "proposed")
+        self.assertEqual(len(proposed), 1)
+        self.assertEqual(proposed[0]["data"]["type"], "contradicts")
+
+        # Detection proposes a relationship; it must not silently pick a winner.
+        self.assertEqual(
+            {item["memory_id"] for item in retrieval.owned(store, self.owner)},
+            {positive["memory_id"], negative["memory_id"]},
+        )
+        self.assertEqual(links.active(store, self.owner), [])
+        registry.set_status(self.owner, proposed[0]["id"], "approved")
+        rendered = " ".join(links.context(
+            store, self.owner, "town market opens sunrise"
+        ))
+        self.assertIn("not proof", rendered)
+        self.assertIn("contradicts", rendered)
+        self.assertIn("sunrise", rendered)
+
+    def test_memory_learning_and_action_records_are_owner_isolated(self):
+        store = self.app.runtime.memory
+        store.remember(
+            "Private owner A project detail.",
+            category="note", agent_id=self.owner, source="owner",
+        )
+        store.remember(
+            "Private owner B project detail.",
+            category="note", agent_id="other-owner", source="owner",
+        )
+        owner_a_context = " ".join(retrieval.context(
+            store, self.owner, "private project detail"
+        ))
+        owner_b_context = " ".join(retrieval.context(
+            store, "other-owner", "private project detail"
+        ))
+        self.assertIn("Private owner A", owner_a_context)
+        self.assertNotIn("Private owner B", owner_a_context)
+        self.assertIn("Private owner B", owner_b_context)
+        self.assertNotIn("Private owner A", owner_b_context)
+
+        proposal = skills.propose(
+            store, self.owner, "Owner A skill",
+            ["Read", "Verify"], by="mochi", why="Owner A only",
+        )
+        self.assertEqual(
+            Registry(store).items("other-owner", "skill"), []
+        )
+        self.assertEqual(
+            Registry(store).items(self.owner, "skill")[0]["id"],
+            proposal["id"],
+        )
+
+        action = self.app.runtime.action_proposals.propose(
+            self.owner, "inspect_repository", "Inspect owner A repository",
+            "A private read-only review.", ["repository.read"], {},
+        )
+        self.assertEqual(
+            self.app.runtime.action_proposals.list_for_agent("other-owner"), []
+        )
+        self.assertEqual(
+            self.app.runtime.action_proposals.list_for_agent(self.owner)[0]["proposal_id"],
+            action["proposal_id"],
+        )
+
+    def test_action_review_survives_restart_without_execution_or_permission_grant(self):
+        action = self.app.runtime.action_proposals.propose(
+            self.owner, "request_code_change", "Prepare a proposed code change",
+            "A reviewed change may be useful.", 
+            ["repository.read", "repository.propose_change"],
+            {"path": "mochi/application.py"},
+        )
+        restarted = MochiApplication(build_runtime(self.root))
+        pending = restarted.runtime.action_proposals.list_for_agent(self.owner)
+        self.assertEqual(pending[0]["proposal_id"], action["proposal_id"])
+        self.assertEqual(pending[0]["status"], "pending_review")
+
+        reviewed = restarted.runtime.review_action_proposal(
+            self.owner, action["proposal_id"], accept=True,
+            reason="Accepted for follow-up only.",
+            operator_authorized=True,
+        )
+        self.assertEqual(reviewed["status"], "accepted_for_follow_up")
+        self.assertNotIn("executed", reviewed)
+        self.assertEqual(
+            reviewed["requested_permissions"],
+            ["repository.read", "repository.propose_change"],
+        )
+
+        after_restart = MochiApplication(build_runtime(self.root))
+        persisted = after_restart.runtime.action_proposals.list_for_agent(self.owner)[0]
+        self.assertEqual(persisted["status"], "accepted_for_follow_up")
+        self.assertNotIn("granted_permissions", persisted)
+        self.assertNotIn("execution_result", persisted)
+
+
 if __name__ == "__main__":
     unittest.main()
