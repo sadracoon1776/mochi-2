@@ -19,7 +19,9 @@ class TransactionalApprovalStore:
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self._connect() as db:
+        db = self._connect()
+        try:
+            db.execute("BEGIN IMMEDIATE")
             db.execute("CREATE TABLE IF NOT EXISTS consumed_approvals (nonce TEXT PRIMARY KEY, reviewer_id TEXT NOT NULL, quarantine_id TEXT NOT NULL, consumed_at TEXT NOT NULL)")
             db.execute("CREATE TABLE IF NOT EXISTS pending_lessons (lesson_id TEXT PRIMARY KEY, lesson TEXT NOT NULL, category TEXT NOT NULL, source TEXT NOT NULL UNIQUE, evidence TEXT NOT NULL, status TEXT NOT NULL CHECK(status = 'pending_review'), created_at TEXT NOT NULL, reviewed_at TEXT)")
             db.execute("CREATE TABLE IF NOT EXISTS lesson_decisions (lesson_id TEXT PRIMARY KEY REFERENCES pending_lessons(lesson_id), decision TEXT NOT NULL CHECK(decision IN ('accepted', 'rejected')), reviewer_id TEXT NOT NULL, note TEXT NOT NULL, decided_at TEXT NOT NULL)")
@@ -27,6 +29,13 @@ class TransactionalApprovalStore:
             for name, declaration in (("origin", "TEXT NOT NULL DEFAULT 'operator_approval'"), ("proposed_by", "TEXT NOT NULL DEFAULT 'operator'"), ("trust", "TEXT NOT NULL DEFAULT 'untrusted'")):
                 if name not in columns:
                     db.execute(f"ALTER TABLE pending_lessons ADD COLUMN {name} {declaration}")
+            db.execute("COMMIT")
+        except Exception:
+            if db.in_transaction:
+                db.execute("ROLLBACK")
+            raise
+        finally:
+            db.close()
 
     def _connect(self):
         db = sqlite3.connect(str(self.path), timeout=15, isolation_level=None, factory=_ClosingConnection)

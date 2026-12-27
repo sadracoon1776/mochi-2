@@ -1,4 +1,5 @@
 """Tests for atomic SQLite approval consumption and staging."""
+import sqlite3
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -23,6 +24,29 @@ class TransactionalApprovalStoreTests(unittest.TestCase):
             lesson="A lesson to review.",
             evidence="Signed approval.",
         )
+
+    def test_legacy_schema_migrates_without_losing_pending_lessons(self):
+        path = Path(self.temp.name) / "legacy.sqlite3"
+        with sqlite3.connect(path) as db:
+            db.execute("""CREATE TABLE pending_lessons (
+                lesson_id TEXT PRIMARY KEY, lesson TEXT NOT NULL, category TEXT NOT NULL,
+                source TEXT NOT NULL UNIQUE, evidence TEXT NOT NULL,
+                status TEXT NOT NULL CHECK(status = 'pending_review'),
+                created_at TEXT NOT NULL, reviewed_at TEXT
+            )""")
+            db.execute(
+                """INSERT INTO pending_lessons
+                (lesson_id, lesson, category, source, evidence, status, created_at, reviewed_at)
+                VALUES (?, ?, ?, ?, ?, 'pending_review', ?, NULL)""",
+                ("legacy-lesson", "Keep this lesson.", "general", "legacy:source", "legacy evidence", "2026-01-01T00:00:00+00:00"),
+            )
+
+        migrated = TransactionalApprovalStore(path)
+        lesson = migrated.get("legacy-lesson")
+        self.assertEqual(lesson["lesson"], "Keep this lesson.")
+        self.assertEqual(lesson["origin"], "operator_approval")
+        self.assertEqual(lesson["proposed_by"], "operator")
+        self.assertEqual(lesson["trust"], "untrusted")
 
     def test_nonce_and_pending_lesson_are_committed_together(self):
         item = self.stage()
