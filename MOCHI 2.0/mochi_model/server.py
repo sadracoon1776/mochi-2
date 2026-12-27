@@ -9,10 +9,11 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 from run import build_runtime
+from mochi.core import DATA_DIR
 from mochi.application import MochiApplication
 from mochi.emotions import EmotionStore
 from .model.provider import LocalModelAdapter
-from . import brain, documents, talk, voice
+from . import brain, datacheck, documents, talk, voice
 from mochi.model_provider import OpenAICompatibleAdapter
 
 HOST, DEFAULT_PORT, MAX_BODY_BYTES = "127.0.0.1", 8000, 24_000
@@ -154,6 +155,10 @@ class MochiHandler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args): return
 
 def main():
+    bad = datacheck.damaged(DATA_DIR)
+    if bad:
+        print(datacheck.message(bad))
+        return 2
     application = build_application()
     MochiHandler.application = application
     MochiHandler.extension_id = os.environ.get("MOCHI_EXTENSION_ID", "").strip()

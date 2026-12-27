@@ -1,0 +1,40 @@
+"""Before starting, name any saved file that is damaged. Nothing is changed or deleted."""
+import json
+import sqlite3
+from pathlib import Path
+
+# Conversations and missed questions are left out: MOCHI carries on without them
+OPTIONAL = {"sessions.json", "unknown.json"}
+
+
+def damaged(folder):
+    """Return the saved files that can't be read."""
+    bad = []
+    for path in sorted(Path(folder).glob("*.json")):
+        if path.name not in OPTIONAL:
+            try:
+                json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError, RecursionError):
+                bad.append(path)
+    for path in sorted(Path(folder).glob("*.sqlite3")):
+        try:
+            connection = sqlite3.connect(path)
+            try:
+                result = connection.execute("PRAGMA quick_check").fetchone()[0]
+            finally:
+                connection.close()
+        except sqlite3.DatabaseError as error:
+            if "locked" in str(error):
+                continue
+            result = str(error)
+        if result != "ok":
+            bad.append(path)
+    return bad
+
+
+def message(bad):
+    listed = "\n".join(f"  {path}" for path in bad)
+    return ("MOCHI can't start because saved data is damaged:\n" + listed +
+            "\nNothing was changed. Keep a copy of the file, since it may be repairable."
+            "\nTo start without it, add .damaged to the end of its name, then start MOCHI again."
+            "\nWhatever that file held will be missing until it is repaired.")

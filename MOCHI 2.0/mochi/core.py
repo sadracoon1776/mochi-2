@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 from datetime import datetime, timezone
 from pathlib import Path
@@ -38,6 +39,7 @@ def atomic_json_write(path: Path, value: Any) -> None:
             json.dump(value, handle, indent=2, ensure_ascii=False)
             handle.write("\n")
             handle.flush()
+            os.fsync(handle.fileno())  # so a power cut can't leave an empty file behind
         temporary.replace(path)
     finally:
         if temporary.exists():

@@ -170,6 +170,8 @@ def handle(application, prompt):
             return f"I can't find that file in:\n{inbox}"
         try:
             name, added, waiting = import_package(application, path)
+        except RecursionError:
+            return "I didn't import it. That file is nested far too deeply."
         except (OSError, ValueError, TypeError) as error:
             return f"I didn't import it. {error}"
         return (f"{name} shared {added} new memories and {waiting} new lessons. "

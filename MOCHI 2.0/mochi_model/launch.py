@@ -27,7 +27,7 @@ def main(argv=None):
     if args.retrain or not CHECKPOINT.exists() or changed or not METADATA.is_file():
         print("MOCHI model corpus changed or checkpoint missing; training the uppercase model.")
         run_module("mochi_model.model.training", "--steps", str(args.steps))
-    run_module("mochi_model.server")
-    return 0
+    # The server explains its own failures, so don't bury that under a traceback
+    return subprocess.run([sys.executable, "-m", "mochi_model.server"], cwd=ROOT).returncode
 if __name__ == "__main__":
     raise SystemExit(main())
