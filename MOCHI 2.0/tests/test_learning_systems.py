@@ -114,6 +114,13 @@ class LearningSystemsTests(unittest.TestCase):
         with self.assertRaises(KeyError):
             Registry(self.store).set_status("b", item["id"], "approved")
 
+    def test_temporary_state_respects_explicit_negation(self):
+        now = [0.0]
+        state = TemporaryState(self.store, clock=lambda: now[0])
+        self.assertEqual(state.observe("a", "I'm not frustrated or confused."), {})
+        observed = state.observe("a", "Ugh, this is still broken.")
+        self.assertEqual(observed.get("frustration"), 0.5)
+        self.assertEqual(state.read("b"), {})
     def test_temporary_state_fades(self):
         now = [0.0]
         state = TemporaryState(self.store, clock=lambda: now[0])

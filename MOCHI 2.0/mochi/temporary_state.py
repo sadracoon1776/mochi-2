@@ -38,8 +38,16 @@ class TemporaryState:
         values = self.read(owner)
         text = message.casefold().replace("’", "'")
         for name, cue in CUES.items():
-            if re.search(cue, text):
-                values[name] = min(1.0, values.get(name, 0.0) + 0.5)
+            for match in re.finditer(cue, text):
+                prefix = text[max(0, match.start() - 40):match.start()]
+                negated = re.search(
+                    r"\b(?:not|never|no|isn't|aren't|wasn't|weren't|don't|doesn't|didn't|can't|cannot)"
+                    r"(?:\s+\w+){0,2}\s*$",
+                    prefix,
+                )
+                if not negated:
+                    values[name] = min(1.0, values.get(name, 0.0) + 0.5)
+                    break
         self._save(owner, values)
         return values
 
