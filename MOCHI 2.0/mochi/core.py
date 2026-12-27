@@ -204,7 +204,7 @@ class PersonalityEngine:
             if lesson.get("status") == "accepted":
                 lines.append(
                     f"ACCEPTED LESSON [{lesson.get('category', 'general')}]: "
-                    f"{str(lesson.get('lesson', '')).strip()}"
+                    f"{' '.join(str(lesson.get('lesson', '')).split())}"  # one line, so it can't fake a section
                 )
         if task_context.strip():
             lines.extend(["TASK CONTEXT:", task_context.strip()])

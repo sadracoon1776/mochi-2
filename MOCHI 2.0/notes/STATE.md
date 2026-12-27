@@ -24,10 +24,10 @@ Last checked against the code on 2026-12-26.
 | Objective proposals | `Objective: ... because ...`, `Accept objective 1`, `Decline objective 1` |
 | Mood (a tone you set, not a detected feeling) | `mood calm`, `what is your mood` |
 | Reflection (a count of what is stored, and what is waiting) | `reflect`, `where were we` |
-| Model lesson suggestions (read only) | `Suggestions` |
 | Visitors and their lessons, sharing | `collective help` |
 | Rehabilitation case files | `open case` |
 | Keeping memory right | `What do you remember` (numbered), `Correct note 2: ...`, `Forget note 2`, `My dog is not Max`, `What did we talk about`; a new name, birthday, job, car, favourite or home replaces the old one |
+| Lesson suggestions | `Suggestions`, `Approve suggestion 1`, `Reject suggestion 1`, `Approved suggestions`, `Retire suggestion 1`; only the owner's typed command decides, and it applies to the local agent only |
 | Sources | `Where did that come from`, `Pack info 1`; packs may record author, origin, date, who checked, version and confidence |
 | Knowledge packs | Add a pack `.zip` with Add document; `Packs`, `Tell me about ...`, `Next part`, `Pack review`, `Remove pack` |
 | Voice and documents | Talk, Read aloud, Add document |
@@ -49,8 +49,8 @@ Last checked against the code on 2026-12-26.
 ## In the code but not reachable from chat
 
 - No module for private reflection in the sense of a private journal exists. `reflect` only summarises stored records.
-- Model lesson suggestions can't be approved or dismissed from chat. Approval needs signed decisions, and the
-  key registry for them has no user interface.
+- Signed lesson approval, which shares a lesson with every agent, has no user interface for its key registry.
+  Chat approval does not use it.
 - Action proposals can be listed by the server but not reviewed in chat. The action executor is used only by tests.
 - Internal (functional) state estimates: read into context if present, but nothing in chat records them.
 - Rehabilitation lab pipeline and visual perception: used only by tests.

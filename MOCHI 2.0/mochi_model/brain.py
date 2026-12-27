@@ -95,6 +95,7 @@ def teachings(application, agent_id, message):
     about = documents._words(message)  # an unrelated lesson only tempts the model to quote it
     groups = [
         ("The user asked you to remember", recall("note")),
+        ("Lessons the user approved", recall("approved_suggestion")[:10]),
         ("Answers the user taught you",
          [item for item in recall("lesson") if about & documents._words(item)]),
         ("Visitor lessons the user accepted", [
@@ -149,8 +150,10 @@ def ask(name, system_prompt, message, history=()):
                 raise
             del body["think"]  # some models don't accept the setting
             result = _call("/api/chat", body, timeout=300)
-        # Drop hidden reasoning, and lesson notes written with the wrong tag
-        text = re.sub(r"<(think|lesson_proposal)>.*?</\1>", "", result["message"]["content"], flags=re.S).strip()
+        # Drop hidden reasoning. A lesson note with the wrong tag gets the right one, so it
+        # is taken out of the reply and waits for your approval like any other
+        text = re.sub(r"<think>.*?</think>", "", result["message"]["content"], flags=re.S)
+        text = re.sub(r"<(/?)lesson_proposal>", r"<\1mochi_lesson_proposal>", text).strip()
         if not text:
             raise ValueError("empty reply")
         LAST_ERROR = None
@@ -217,5 +220,10 @@ class BrainAdapter:
             system_prompt = f"{system_prompt}\n\n{STYLE}"
             reply = ask(name, system_prompt, said if marker else message, history)
         if reply:
-            reply = _trim_closer(reply, message.rpartition("CURRENT USER MESSAGE:\n")[2])
+            said = message.rpartition("CURRENT USER MESSAGE:\n")[2]
+            note = re.search(r"\s*<mochi_lesson_proposal>.*?</mochi_lesson_proposal>", reply, re.S)
+            if note:  # set the lesson note aside while tidying the reply, then hand it on
+                reply = _trim_closer(reply[:note.start()] + reply[note.end():], said) + note.group(0)
+            else:
+                reply = _trim_closer(reply, said)
         return reply or self.fallback.generate(system_prompt=system_prompt, message=message)

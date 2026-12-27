@@ -20,12 +20,98 @@ def _objectives(application, agent_id):
     return "\n".join(lines)
 
 
+MAX_LESSON = 500  # longer ones can only be rejected, so you always see all of what you approve
+# A chat approval is saved as this agent's own memory, like 'Teach:'. It does not decide the
+# record in the signed approval store, whose lessons are shared with every agent.
+APPROVED, REVIEWED = "approved_suggestion", "reviewed_suggestion"
+
+
+def _records(application, agent_id, category):
+    return application.runtime.memory.recall_agent(agent_id, limit=1000, category=category)
+
+
 def suggestions(application, agent_id):
-    """Lessons the model suggested. They are untrusted and never used."""
+    """Lessons the model suggested that you haven't decided on. They are not used."""
     store = application.runtime.approved_lesson_store
     if store is None:
         return []
-    return [item for item in store.list(status="pending_review") if item.get("proposed_by") == agent_id]
+    decided = {item["content"] for item in _records(application, agent_id, REVIEWED)}
+    decided |= {tag for item in _records(application, agent_id, APPROVED) for tag in item.get("tags", [])}
+    return [item for item in store.list(status="pending_review")
+            if item.get("proposed_by") == agent_id and item["lesson_id"] not in decided]
+
+
+def approved(application, agent_id):
+    """Suggestions you approved and haven't withdrawn, oldest first."""
+    return list(reversed(_records(application, agent_id, APPROVED)))
+
+
+def _line(text):
+    return " ".join(text.split())
+
+
+def _waiting(application, agent_id):
+    found = suggestions(application, agent_id)
+    if not found:
+        return "I have no lesson suggestions waiting."
+    lines = []
+    for number, item in enumerate(found[:20], 1):
+        text = _line(item["lesson"])
+        lines.append(f"{number}. {text}" if len(text) <= MAX_LESSON
+                     else f"{number}. (too long to approve) {text[:200]}...")
+    more = f"\n{len(found) - 20} more after these." if len(found) > 20 else ""
+    return (f"Lessons the model suggested ({len(found)} waiting). I don't use these until you approve one.\n"
+            + "\n".join(lines) + more + "\nSay 'approve suggestion 1' or 'reject suggestion 1'.")
+
+
+def _lesson_commands(application, agent_id, command):
+    """Only what you type decides. A suggestion is the model's text, so read it first."""
+    if command in ("suggestions", "lesson suggestions", "show suggestions"):
+        return _waiting(application, agent_id)
+
+    def mark(lesson_id):
+        application.remember(agent_id, lesson_id, category=REVIEWED, source="chat_command")
+
+    found = re.fullmatch(r"(approve|accept|reject|decline) suggestion (\d{1,4})", command)
+    if found:
+        waiting = suggestions(application, agent_id)
+        number = int(found.group(2))
+        if not 1 <= number <= len(waiting):
+            return "There's no waiting suggestion with that number. Type 'suggestions'."
+        item = waiting[number - 1]
+        text = _line(item["lesson"])
+        if found.group(1) in ("approve", "accept"):
+            if len(text) > MAX_LESSON:
+                return "That one is too long to check properly. You can reject it, or teach a short version."
+            application.remember(agent_id, text, category=APPROVED, source="chat_approval",
+                                 tags=[item["lesson_id"]])
+            done = (f"Approved, and in use from now on when the bigger model answers: {text}\n"
+                    "To take it back: approved suggestions")
+        else:
+            mark(item["lesson_id"])
+            done = f"Rejected: {text[:200]}"
+        return done + "\n" + _waiting(application, agent_id)  # numbers move, so show them again
+    if command == "reject all suggestions":
+        waiting = suggestions(application, agent_id)
+        for item in waiting:
+            mark(item["lesson_id"])
+        return f"Rejected {len(waiting)} suggestions."
+    if command in ("approved suggestions", "accepted suggestions"):
+        lines = [f"{n}. {item['content']}" for n, item in enumerate(approved(application, agent_id), 1)]
+        return ("Approved suggestions in use:\n" + "\n".join(lines) + "\nTo withdraw one: retire suggestion 1"
+                if lines else "No approved suggestions are in use.")
+    found = re.fullmatch(r"retire suggestion (\d{1,4})", command)
+    if found:
+        current = approved(application, agent_id)
+        number = int(found.group(1))
+        if not 1 <= number <= len(current):
+            return "There's no approved suggestion with that number. Type 'approved suggestions'."
+        item = current[number - 1]
+        for tag in item.get("tags", []):
+            mark(tag)  # so it doesn't come back as a new suggestion
+        application.runtime.memory.forget(item["memory_id"], agent_id=agent_id)
+        return f"Withdrawn: {item['content']}"
+    return None
 
 
 def handle(application, agent_id, prompt):
@@ -58,11 +144,5 @@ def handle(application, agent_id, prompt):
         if result["status"] == "stale":
             return "The objective changed after that was proposed, so it no longer applies. Propose it again."
         return "Declined. The objective is unchanged."
-    if command in ("suggestions", "lesson suggestions", "show suggestions"):
-        found = suggestions(application, agent_id)
-        if not found:
-            return "I have no lesson suggestions."
-        lines = [f"- {' '.join(item['lesson'].split())[:300]}" for item in found[-5:]]
-        return (f"Lessons the model suggested ({len(found)} waiting). I don't use these.\n" + "\n".join(lines)
-                + "\nIf one is right, teach it in your own words: Teach: question = answer")
+    return _lesson_commands(application, agent_id, command)
     return None

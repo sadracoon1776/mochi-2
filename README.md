@@ -57,7 +57,11 @@ for a pack's author, version and checks. A manifest may give `author`, `source_d
 `what do you remember` numbers your notes. `correct note 2: ...` and `forget note 2` change one and
 leave the rest. `my dog is not Max` or `I don't like tea anymore` removes the note that said so.
 A new name, birthday, job, car, favourite or home replaces the old one.
-`what did we talk about` lists what you said in saved conversations. The Paleozoic Diet pack is in
+`what did we talk about` lists what you said in saved conversations.
+
+With Ollama, the model may suggest a lesson. Nothing uses it until you approve it: `suggestions`, then
+`approve suggestion 1` or `reject suggestion 1`. An approved one applies at once, to your own MOCHI only. `approved suggestions`
+and `retire suggestion 1` take it back. The Paleozoic Diet pack is in
 `MOCHI 2.0/packs/paleozoic-diet.zip`; `UPDATE.bat` downloads it
 into your `packs` folder, ready to add.
 
