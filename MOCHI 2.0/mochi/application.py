@@ -261,6 +261,11 @@ class MochiApplication:
             raise PermissionError("Task planning requires this application's connected agent.")
         return self.runtime.task_planning_access(agent_id, adapter=adapter).list_plans()
 
+    def said(self, agent_id: str, *, limit: int = 100) -> list[str]:
+        """This agent's user messages from saved conversations, oldest first."""
+        return [item["content"] for session in self._sessions.values() if session["agent_id"] == agent_id
+                for item in session["messages"] if item["role"] == "user"][-limit:]
+
     def next_step(self, agent_id: str) -> tuple[str, str] | None:
         """(plan title, next step) for the newest plan that isn't finished or set aside."""
         for plan in self.list_plans(agent_id):

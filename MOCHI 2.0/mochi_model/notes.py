@@ -7,7 +7,7 @@ from datetime import datetime
 
 from mochi.ingestion import SourceScanner
 
-from . import knowledge
+from . import knowledge, memory
 
 
 def _clean(text):
@@ -273,11 +273,13 @@ def handle(application, agent_id, prompt):
     if save:
         if _clean(save.group(1)) in ("", "that"):
             return "Tell me what to remember: Remember that ..."
-        application.remember(agent_id, save.group(1), category="note", source="chat_command")
-        return "Okay, I will remember that."
-    if command == "what do you remember":
-        saved = [f"- {item['content']}" for item in reversed(notes())]
-        return "You asked me to remember:\n" + "\n".join(saved) if saved else "I have no notes yet."
+        replaced = memory.save(application, agent_id, save.group(1))
+        if replaced is None:
+            return "I already have that."
+        return "Okay, I will remember that." + (f" (Replaced: {'; '.join(replaced)})" if replaced else "")
+    reply = memory.handle(application, agent_id, text, command)
+    if reply:
+        return reply
     if command == "forget that":
         saved = notes()
         if not saved:
@@ -292,16 +294,20 @@ def handle(application, agent_id, prompt):
     if reply:
         return reply
     if command == "help":
-        return ("Remember that ...\nWhat do you remember?\nForget that\nForget our conversation\n"
+        return ("Remember that ...\nWhat do you remember?\nForget that\nForget note 1\nCorrect note 1: ...\nWhat did we talk about?\nForget our conversation\n"
                 "Teach: question = answer\nWhat did I teach you?\nForget lesson: question\n"
                 "Plan: title = step; step\nShow plans\nDone 1\nNext step\nBlocked 2: reason\nHelp me plan ...\nSave plan\nDrop plan\nResume plan\nRead: https://...\nShow sources\nTrust source 1\nFact from 1 = ...\nFacts\nFind: word\n"
-                "What is 12 x 8?\nWhat time is it?\nWhat is the date?\nWhat can you do?\nWhat don't you know?\nStatus\nWhere were we?\nObjective: ... because ...\nObjectives\nSuggestions\nDocuments\nRemove document 1\nPacks\nPack review\nRemove pack 1\nTell me about ...\nNext part\nSearch documents: word\nSet up voice\nCollective help")
+                "What is 12 x 8?\nWhat time is it?\nWhat is the date?\nWhat can you do?\nWhat don't you know?\nStatus\nWhere were we?\nObjective: ... because ...\nObjectives\nSuggestions\nDocuments\nRemove document 1\nPacks\nPack info 1\nWhere did that come from?\nPack review\nRemove pack 1\nTell me about ...\nNext part\nSearch documents: word\nSet up voice\nCollective help")
     lessons = store.recall_agent(agent_id, limit=1000, category="lesson")
     if command == "what did i teach you":
         newest = {}
         for item in lessons:
             newest.setdefault(_clean(item["content"].split(" = ", 1)[0]), item["content"])
-        return "\n".join(f"- {value}" for value in newest.values()) or "No lessons yet."
+        dates = {}
+        for item in lessons:
+            dates.setdefault(_clean(item["content"].split(" = ", 1)[0]), item.get("created_at", "")[:10])
+        return "\n".join(f"- {value} (you taught me, {dates[key]})" for key, value in newest.items()) \
+            or "No lessons yet."
     drop = re.match(r"forget lesson:\s*(.+)", text, re.I)
     if drop:
         found = [i for i in lessons if _clean(i["content"].split(" = ", 1)[0]) == _clean(drop.group(1))]
@@ -314,8 +320,14 @@ def handle(application, agent_id, prompt):
     if text.lower().startswith("teach:") and not (lesson and _clean(lesson.group(1)) and lesson.group(2).strip()):
         return "A lesson needs both parts: Teach: question = answer"
     if lesson:
+        older = [i for i in lessons if _clean(i["content"].split(" = ", 1)[0]) == _clean(lesson.group(1))]
         application.remember(agent_id, f"{lesson.group(1)} = {lesson.group(2)}",
                              category="lesson", source="chat_command")
+        for item in older:  # one answer per question, so an old one can't come back later
+            store.forget(item["memory_id"], agent_id=agent_id)
+        before = older[0]["content"].partition(" = ")[2] if older else ""
+        if before and before != lesson.group(2):
+            return f"I updated that lesson. Before, the answer was: {before}"
         return "Thanks, I learned that."
     taught = {}
     for item in store.recall_agent(agent_id, limit=1000, category="lesson"):

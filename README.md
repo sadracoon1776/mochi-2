@@ -45,7 +45,19 @@ A knowledge pack is a `.zip` holding `manifest.json`, `knowledge.jsonl` and `spe
 **Add document**. Every entry keeps its source and a status such as the author's own account or unchecked
 science, and entries marked `review` are never used. Say `packs`, `tell me about <title>`, `next part`,
 `pack review` or `remove pack <title>`. Packs stay in `data` on your computer. The format is checked in
-`mochi_model/packs.py`. The Paleozoic Diet pack is in
+`mochi_model/packs.py`.
+
+Say `where did that come from` after an answer to see which entries were looked up, or `pack info 1`
+for a pack's author, version and checks. A manifest may give `author`, `source_document`, `date`,
+`verification` and `version`; an entry may give `author`, `origin`, `date`, `checked_by` and
+`confidence` (low, medium or high). MOCHI repeats these as the pack's claims and verifies none of them.
+
+## Keeping its memory right
+
+`what do you remember` numbers your notes. `correct note 2: ...` and `forget note 2` change one and
+leave the rest. `my dog is not Max` or `I don't like tea anymore` removes the note that said so.
+A new name, birthday, job, car, favourite or home replaces the old one.
+`what did we talk about` lists what you said in saved conversations. The Paleozoic Diet pack is in
 `MOCHI 2.0/packs/paleozoic-diet.zip`; `UPDATE.bat` downloads it
 into your `packs` folder, ready to add.
 

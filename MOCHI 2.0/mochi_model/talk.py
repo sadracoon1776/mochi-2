@@ -15,7 +15,7 @@ from uuid import uuid4
 
 from mochi.emotions import EMOTIONS
 
-from . import brain, collective, documents, intentions, knowledge, notes, packs, rehab, voice
+from . import brain, collective, documents, intentions, knowledge, memory, notes, packs, rehab, voice
 
 UNKNOWN = "I don't know that yet."
 # Things MOCHI has no way to do. Answered here so no model can suggest otherwise.
@@ -231,15 +231,23 @@ def _save_statement(application, agent_id, text):
     if named:
         name = named.group(1).strip()
         name = name.title() if name.islower() else name
-        application.remember(agent_id, f"my name is {name}", category="note", source="chat_command")
-        return f"Nice to meet you, {name}. I'll remember your name."
+        replaced = memory.save(application, agent_id, f"my name is {name}")
+        was = f" (Replaced: {'; '.join(replaced)})" if replaced else ""
+        return f"Nice to meet you, {name}. I'll remember your name.{was}"
+    taken_back = memory.take_back(application, agent_id, text)
+    if taken_back:
+        return taken_back
+    text = re.sub(r"^actually,? ", "", text, flags=re.I)
     fact = re.fullmatch(
         r"(my (?:name|birthday|job|hobby|car|favou?rite \w+|(?:dog|cat|pet|friend)(?:'s name)?) is [^?]{1,60}"
         r"|i (?:like|love) (?!you\b|it\b|that\b|this\b)[^?]{1,40}"
         r"|i live (?:in|at|on|near) [^?]{1,60})", text.rstrip(".! "), re.I)
-    if fact:
-        application.remember(agent_id, fact.group(1), category="note", source="chat_command")
-        return "Got it, I'll remember that. (To undo: forget that)"
+    if fact and not re.search(r"\b(is not|is no longer|isn't)\b", fact.group(1), re.I):
+        replaced = memory.save(application, agent_id, fact.group(1))
+        if replaced is None:
+            return "I already have that."
+        was = f" (Replaced: {'; '.join(replaced)})" if replaced else ""
+        return f"Got it, I'll remember that.{was} (To undo: forget that)"
     return None
 
 
@@ -416,6 +424,8 @@ def respond(application, agent_id, prompt, session_id=None):
                 "text": "I forgot this conversation. Your notes and lessons are still saved."}
     _use(agent_id, session_id)
     STATE["modelled"] = False
+    if not re.search(r"source|come from|how do you know", prompt, re.I):
+        packs.USED.pop(agent_id, None)  # only the last question's look-ups can be asked about
     result = _respond(application, agent_id, prompt, session_id)
     # A greeting is a good moment to pick up where things were left
     if _plain(prompt) in ("hi", "hello", "hey", "good morning", "good afternoon", "good evening"):
@@ -523,7 +533,7 @@ def chat(application, agent_id, prompt, session_id=None):
         hit = documents.passages(application, text, limit=1)
         if hit:  # without a bigger model, show the passage instead of guessing
             reply = f"This part of {hit[0][0]} looks closest:\n{hit[0][1]}"
-        elif found := packs.search(application, text, limit=1):
+        elif found := packs.search(application, text, limit=1, agent_id=agent_id):
             reply = packs.describe(*found[0])
     if not reply:
         if len(text) <= 200 and notes._clean(text):

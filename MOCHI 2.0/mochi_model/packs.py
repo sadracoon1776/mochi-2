@@ -24,8 +24,13 @@ LABELS = {
     "author_checked": "the author says this was checked against medical sources; MOCHI has not verified it",
     "recipe_record": "the author's recipe as recorded, not lab tested",
     "safety_note": "a safety note from the pack",
+    "hypothesis": "an idea being explored, not established",
+    "cited_reference": "the pack says this comes from a published reference; MOCHI has not verified it",
 }
 SPOKEN = {}  # where each agent's narration has reached: (pack id, position)
+USED = {}  # agent -> the entries last looked up, for "where did that come from"
+ABOUT = ("author", "origin", "date", "checked_by", "confidence")  # optional, per pack or per entry
+CONFIDENCE = ("low", "medium", "high")
 
 
 def folder(application):
@@ -39,7 +44,8 @@ def saved(application):
         try:
             pack = json.loads(path.read_text(encoding="utf-8"))
             found.append((path, {"id": str(pack["id"]), "title": str(pack["title"]),
-                                 "knowledge": list(pack["knowledge"]), "speech": list(pack["speech"])}))
+                                 "knowledge": list(pack["knowledge"]), "speech": list(pack["speech"]),
+                                 "about": dict(pack.get("about", {}))}))
         except (OSError, ValueError, KeyError, TypeError):
             continue
     return found
@@ -60,6 +66,17 @@ def _text(row, key, limit):
     if not isinstance(value, str) or not value.strip() or len(value) > limit:
         raise ValueError(f"An entry needs '{key}' of up to {limit} characters.")
     return " ".join(value.split())
+
+
+def _about(row):
+    """Who, from where, when and checked by whom. All optional; nothing here is taken on trust."""
+    found = {}
+    for key in ABOUT:
+        if row.get(key) not in (None, ""):
+            found[key] = _text(row, key, 200)
+    if found.get("confidence") not in (None, *CONFIDENCE):
+        raise ValueError("Confidence must be low, medium or high.")
+    return found
 
 
 def _keys(row):
@@ -85,8 +102,13 @@ def install(application, raw):
             if not isinstance(pack_id, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}", pack_id):
                 raise ValueError("The pack id must be a short name with letters, digits and dashes.")
             title = _text(manifest, "title", 80)
+            version = str(manifest.get("version", 1))[:20]
+            about = _about({"author": manifest.get("author"), "origin": manifest.get("source_document"),
+                            "date": manifest.get("date"), "checked_by": manifest.get("verification")})
+            about["version"] = version
             knowledge = [{"topic": _text(r, "topic", 80), "status": _text(r, "status", 30),
                           "text": _text(r, "text", 2000), "source": _text(r, "source", 120),
+                          "about": _about(r),
                           "keywords": _keys(r), "review": r.get("review") is not False and "review" in r}
                          for r in _lines(bundle, "knowledge.jsonl")]
             speech = [{"title": _text(r, "title", 80), "text": _text(r, "text", 1500), "keywords": _keys(r)}
@@ -96,11 +118,17 @@ def install(application, raw):
     if any(k["status"] not in LABELS for k in knowledge):
         raise ValueError("Each entry's status must be one of: " + ", ".join(LABELS))
     folder(application).mkdir(parents=True, exist_ok=True)
-    (folder(application) / f"{pack_id}.json").write_text(json.dumps(
-        {"id": pack_id, "title": title, "knowledge": knowledge, "speech": speech},
+    target = folder(application) / f"{pack_id}.json"
+    before = next((p["about"].get("version", "1") for path, p in saved(application) if path == target), None)
+    temporary = target.with_suffix(".tmp")  # so a failed write can't damage the copy you have
+    temporary.write_text(json.dumps(
+        {"id": pack_id, "title": title, "about": about, "knowledge": knowledge, "speech": speech},
         ensure_ascii=False, indent=1), encoding="utf-8")
+    temporary.replace(target)
+    USED.clear()
     held = sum(k["review"] for k in knowledge)
-    return (f"I added the knowledge pack {title}: {len(knowledge) - held} entries I can use"
+    action = "I added" if before is None else f"I replaced version {before} with version {version} of"
+    return (f"{action} the knowledge pack {title}: {len(knowledge) - held} entries I can use"
             + (f", {held} held back for review" if held else "")
             + f". Say 'tell me about {title}' to hear about it.")
 
@@ -110,7 +138,7 @@ EVERYDAY = {"cook", "cooking", "food", "eat", "eating", "make", "dinner", "meal"
 CURE = re.compile(r"\b(cure[sd]?|treat(s|ment|ed)?|heal(s|ed|ing)?)\b", re.I)
 
 
-def search(application, message, limit=3):
+def search(application, message, limit=3, agent_id=None):
     """(pack title, entry) pairs that bear on the message, best first. Never review entries."""
     wanted = documents._words(message) - EVERYDAY
     if not wanted:
@@ -130,7 +158,23 @@ def search(application, message, limit=3):
         scored = [(0, pack["title"], e) for _, pack in saved(application) for e in pack["knowledge"]
                   if e["status"] == "author_account" and not e["review"] and re.search(r"\bcure\b", e["text"])
                   and pack["title"] == scored[0][1]][-1:] + scored
-    return [(title, entry) for _, title, entry in scored[:limit]]
+    found = [(title, entry) for _, title, entry in scored[:limit]]
+    if agent_id:
+        USED[agent_id] = found
+    return found
+
+
+def _origin(application, title, entry):
+    """Where one entry came from, entry details first, then the pack's."""
+    pack = next((p for _, p in saved(application) if p["title"] == title), {"about": {}})
+    about = {**pack["about"], **entry.get("about", {})}
+    lines = [f"- {title} (version {about.get('version', '?')}), {entry['source']}",
+             f"  Kind: {LABELS[entry['status']]}"]
+    for key, label in (("author", "Author"), ("origin", "Original source"), ("date", "Date"),
+                       ("checked_by", "Checked, according to the pack"), ("confidence", "Confidence, per the pack")):
+        if about.get(key):
+            lines.append(f"  {label}: {about[key]}")
+    return "\n".join(lines)
 
 
 def describe(title, entry):
@@ -141,6 +185,27 @@ def handle(application, agent_id, prompt):
     """Return a reply if this is a pack command or a request to hear a pack, otherwise None."""
     command = " ".join(prompt.strip().lower().split()).rstrip(".?! ")
     packs = saved(application)
+    if command in ("where did that come from", "what is your source", "what's your source",
+                   "source for that", "sources for that", "how do you know that"):
+        used = USED.get(agent_id)
+        if not used:
+            return "I didn't look anything up in a knowledge pack for my last answer."
+        return ("These pack entries were looked up for your last question:\n"
+                + "\n".join(_origin(application, t, e) for t, e in used)
+                + "\nMOCHI has not checked them itself.")
+    found = re.fullmatch(r"pack info (.+)", command)
+    if found:
+        for number, (_, pack) in enumerate(packs, 1):
+            if found.group(1) in (str(number), pack["id"], pack["title"].lower()):
+                about = pack["about"]
+                kinds = {}
+                for entry in pack["knowledge"]:
+                    kinds[entry["status"]] = kinds.get(entry["status"], 0) + 1
+                return "\n".join(
+                    [pack["title"]] + [f"{k.replace('_', ' ').capitalize()}: {v}" for k, v in about.items()]
+                    + [f"{count} entries: {LABELS[kind]}" for kind, count in kinds.items()]
+                    + [f"Held for review: {sum(e['review'] for e in pack['knowledge'])}"])
+        return "There's no pack with that name. Type 'packs'."
     if command in ("packs", "knowledge packs", "show packs"):
         return "\n".join(f"{n}. {p['title']}" for n, (_, p) in enumerate(packs, 1)) \
             or "No knowledge packs yet. Use the Add document button and choose a pack's .zip file."

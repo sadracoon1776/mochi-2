@@ -121,7 +121,7 @@ def teachings(application, agent_id, message):
                 break
             budget -= len(entry)
             lines.append(entry)
-    known = packs.search(application, message)
+    known = packs.search(application, message, agent_id=agent_id)
     if known:
         lines.append("From knowledge packs. Say whose account it is, keep its cautions, and never "
                      "present it as proven medical fact:")

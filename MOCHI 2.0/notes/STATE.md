@@ -27,6 +27,8 @@ Last checked against the code on 2026-12-26.
 | Model lesson suggestions (read only) | `Suggestions` |
 | Visitors and their lessons, sharing | `collective help` |
 | Rehabilitation case files | `open case` |
+| Keeping memory right | `What do you remember` (numbered), `Correct note 2: ...`, `Forget note 2`, `My dog is not Max`, `What did we talk about`; a new name, birthday, job, car, favourite or home replaces the old one |
+| Sources | `Where did that come from`, `Pack info 1`; packs may record author, origin, date, who checked, version and confidence |
 | Knowledge packs | Add a pack `.zip` with Add document; `Packs`, `Tell me about ...`, `Next part`, `Pack review`, `Remove pack` |
 | Voice and documents | Talk, Read aloud, Add document |
 
