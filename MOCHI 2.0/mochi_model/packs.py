@@ -21,6 +21,7 @@ LABELS = {
     "author_account": "the author's own experience, not proof",
     "project_statement": "what the author says about the project",
     "unchecked_science": "background science from the pack, not independently checked",
+    "author_checked": "the author says this was checked against medical sources; MOCHI has not verified it",
     "recipe_record": "the author's recipe as recorded, not lab tested",
     "safety_note": "a safety note from the pack",
 }
