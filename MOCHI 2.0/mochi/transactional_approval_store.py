@@ -226,15 +226,26 @@ class TransactionalApprovalStore:
             db.execute("BEGIN IMMEDIATE")
             for source, item, created_at in clean:
                 existing = db.execute(
-                    "SELECT lesson, category, evidence, proposed_by FROM pending_lessons WHERE source = ?",
+                    """SELECT lesson, category, evidence, proposed_by, created_at, origin, trust
+                    FROM pending_lessons WHERE source = ?""",
                     (source,),
                 ).fetchone()
-                expected = (item["lesson"].strip(), item["category"].strip(),
-                            item["evidence"].strip(), item["proposed_by"].strip())
+                expected = (
+                    item["lesson"].strip(),
+                    item["category"].strip(),
+                    item["evidence"].strip(),
+                    item["proposed_by"].strip(),
+                    created_at,
+                    "agent_proposal",
+                    "untrusted",
+                )
                 if existing is not None:
-                    actual = (existing["lesson"], existing["category"], existing["evidence"], existing["proposed_by"])
+                    actual = tuple(existing[key] for key in (
+                        "lesson", "category", "evidence", "proposed_by",
+                        "created_at", "origin", "trust",
+                    ))
                     if actual != expected:
-                        raise ValueError("Existing proposal source has conflicting content.")
+                        raise ValueError("Existing proposal source has conflicting content or provenance.")
                     skipped += 1
                     continue
                 db.execute(
