@@ -1,6 +1,7 @@
 """Tests for agent-owned objective proposal and decision flow."""
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -289,6 +290,55 @@ class ObjectiveStoreTests(unittest.TestCase):
         runtime.disconnect_agent("memory-access-agent")
         with self.assertRaises(PermissionError):
             access.remember("Should be blocked.")
+
+
+    def test_malformed_agent_record_is_rejected_before_proposal_or_decision(self) -> None:
+        self.store.path.write_text(
+            json.dumps({"agents": {"rogue-1": []}, "proposals": []}),
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(ValueError, "invalid agent record"):
+            self.store.propose(
+                "rogue-1", "A valid proposal.", proposed_by="mochi",
+                rationale="A valid rationale.",
+            )
+        with self.assertRaisesRegex(ValueError, "invalid agent record"):
+            self.store.current("rogue-1")
+
+    def test_malformed_objective_history_is_rejected(self) -> None:
+        self.store.path.write_text(
+            json.dumps({
+                "agents": {
+                    "rogue-1": {
+                        "agent_id": "rogue-1", "version": 1,
+                        "objective": "Current objective.", "updated_at": "now",
+                        "accepted_proposal_id": "obj-valid",
+                        "history": [{"version": True, "objective": "Old", "ended_at": "then"}],
+                    }
+                },
+                "proposals": [],
+            }),
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(ValueError, "invalid history record"):
+            self.store.current("rogue-1")
+
+    def test_malformed_proposal_record_is_rejected_before_decision(self) -> None:
+        self.store.path.write_text(
+            json.dumps({
+                "agents": {},
+                "proposals": [{
+                    "proposal_id": "obj-bad", "agent_id": "rogue-1",
+                    "proposed_by": "mochi", "objective": "A valid objective.",
+                    "rationale": "A valid rationale.", "base_version": False,
+                    "status": "pending_agent_decision", "created_at": "now",
+                    "decided_at": None, "decision_note": None,
+                }],
+            }),
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(ValueError, "invalid proposal record"):
+            self.store.decide("rogue-1", "obj-bad", accept=True)
 
     def test_invalid_objective_is_rejected(self) -> None:
         with self.assertRaises(ValueError):

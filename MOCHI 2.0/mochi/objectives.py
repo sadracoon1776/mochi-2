@@ -78,9 +78,68 @@ class ObjectiveStore:
             not isinstance(data, dict)
             or not isinstance(data.get("agents"), dict)
             or not isinstance(data.get("proposals"), list)
-            or not all(isinstance(item, dict) for item in data["proposals"])
         ):
             raise ValueError("Objective store has an invalid structure.")
+
+        def valid_text(value: Any, limit: int) -> bool:
+            return isinstance(value, str) and 0 < len(value.strip()) <= limit
+
+        def valid_version(value: Any) -> bool:
+            return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+        for agent_id, record in data["agents"].items():
+            if (
+                not isinstance(record, dict)
+                or record.get("agent_id") != agent_id
+                or not valid_version(record.get("version"))
+                or not valid_text(record.get("objective"), MAX_OBJECTIVE_CHARS)
+                or not valid_text(record.get("updated_at"), 128)
+                or not valid_text(record.get("accepted_proposal_id"), 128)
+                or not isinstance(record.get("history"), list)
+            ):
+                raise ValueError("Objective store has an invalid agent record.")
+            for entry in record["history"]:
+                if (
+                    not isinstance(entry, dict)
+                    or not valid_version(entry.get("version"))
+                    or not valid_text(entry.get("objective"), MAX_OBJECTIVE_CHARS)
+                    or not valid_text(entry.get("ended_at"), 128)
+                ):
+                    raise ValueError("Objective store has an invalid history record.")
+
+        seen_proposals: set[str] = set()
+        valid_statuses = {
+            "pending_agent_decision", "stale", "declined", "accepted"
+        }
+        for proposal in data["proposals"]:
+            proposal_id = proposal.get("proposal_id") if isinstance(proposal, dict) else None
+            if (
+                not isinstance(proposal, dict)
+                or not valid_text(proposal_id, 128)
+                or proposal_id in seen_proposals
+                or not valid_text(proposal.get("agent_id"), 128)
+                or not valid_text(proposal.get("proposed_by"), 128)
+                or not valid_text(proposal.get("objective"), MAX_OBJECTIVE_CHARS)
+                or not valid_text(proposal.get("rationale"), MAX_RATIONALE_CHARS)
+                or not valid_version(proposal.get("base_version"))
+                or not isinstance(proposal.get("status"), str)
+                or proposal.get("status") not in valid_statuses
+                or not valid_text(proposal.get("created_at"), 128)
+                or (
+                    proposal.get("decided_at") is not None
+                    and not valid_text(proposal.get("decided_at"), 128)
+                )
+                or (
+                    proposal.get("decision_note") is not None
+                    and (
+                        not isinstance(proposal.get("decision_note"), str)
+                        or len(proposal["decision_note"]) > MAX_RATIONALE_CHARS
+                    )
+                )
+            ):
+                raise ValueError("Objective store has an invalid proposal record.")
+            seen_proposals.add(proposal_id)
+
         return data
 
     @staticmethod
