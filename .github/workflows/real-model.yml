@@ -1,6 +1,6 @@
 name: Real model check
 
-# Started by hand only: it downloads about 4 GB
+# Started by hand only: it downloads about 4 GB per system
 on:
   workflow_dispatch:
     inputs:
@@ -33,3 +33,58 @@ jobs:
         env:
           MOCHI_OLLAMA_MODEL: ${{ inputs.model }}
         run: python "MOCHI 2.0/tests/real_model_check.py"
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      MOCHI_OLLAMA_MODEL: ${{ inputs.model }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.15"
+          allow-prereleases: true
+      - run: python -m pip install -r "MOCHI 2.0/requirements.txt" torch
+      - name: Install Ollama, ask questions, then start MOCHI.bat
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $ProgressPreference = "SilentlyContinue"
+          Invoke-WebRequest https://ollama.com/download/OllamaSetup.exe -OutFile OllamaSetup.exe
+          Start-Process .\OllamaSetup.exe -ArgumentList "/VERYSILENT", "/NORESTART" -Wait
+          $env:Path += ";$env:LOCALAPPDATA\Programs\Ollama"
+          if (-not (Get-Process ollama -ErrorAction SilentlyContinue)) {
+            Start-Process ollama -ArgumentList "serve" -WindowStyle Hidden
+          }
+          foreach ($try in 1..60) { ollama list 2>$null; if ($LASTEXITCODE -eq 0) { break }; Start-Sleep 2 }
+          ollama pull $env:MOCHI_OLLAMA_MODEL
+          if ($LASTEXITCODE -ne 0) { throw "model download failed" }
+
+          Copy-Item "MOCHI 2.0" "$env:RUNNER_TEMP\fresh" -Recurse
+          $env:PYTHONUTF8 = "1"
+          python "MOCHI 2.0\tests\real_model_check.py"
+          if ($LASTEXITCODE -ne 0) { throw "question check failed" }
+          Remove-Item Env:PYTHONUTF8
+
+          # A fresh copy started the way a person starts it
+          $env:MOCHI_NO_BROWSER = "1"
+          "" | Set-Content "$env:RUNNER_TEMP\enter.txt"
+          $mochi = Start-Process cmd -ArgumentList "/c", "`"$env:RUNNER_TEMP\fresh\MOCHI.bat`"" -PassThru `
+            -RedirectStandardInput "$env:RUNNER_TEMP\enter.txt" `
+            -RedirectStandardOutput "$env:RUNNER_TEMP\mochi.log" -RedirectStandardError "$env:RUNNER_TEMP\mochi.err"
+          $body = @{ prompt = "why do cats purr?"; session_id = "session-batch-check" } | ConvertTo-Json
+          $reply = $null
+          foreach ($try in 1..180) {
+            Start-Sleep 5
+            if ($mochi.HasExited) { break }
+            try {
+              $reply = Invoke-RestMethod http://127.0.0.1:8000/chat -Method Post -ContentType "application/json" -Body $body -TimeoutSec 300
+              break
+            } catch { }
+          }
+          Get-Content "$env:RUNNER_TEMP\mochi.log", "$env:RUNNER_TEMP\mochi.err"
+          taskkill /T /F /PID $mochi.Id 2>$null
+          if (-not $reply) { throw "MOCHI.bat never answered" }
+          "MOCHI.bat answered: $($reply.text)"
+          exit 0
