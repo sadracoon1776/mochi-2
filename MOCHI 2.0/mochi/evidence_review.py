@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from .core import atomic_json_write
 from .ingestion import KnowledgeLedger
 
 DEFAULT_REVIEW_PATH = Path(__file__).resolve().parents[1] / "data" / "evidence_reviews.json"
@@ -56,22 +57,28 @@ class EvidenceReviewQueue:
 
     def _save(self, data: dict[str, Any]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self.path.with_name(self.path.name + ".tmp")
-        temporary.write_text(
-            json.dumps(data, indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8",
-        )
-        temporary.replace(self.path)
+        atomic_json_write(self.path, data)
 
     @staticmethod
     def verify(data: dict[str, Any]) -> dict[str, Any]:
         previous = "0" * 64
         for index, item in enumerate(data["reviews"]):
+            if not isinstance(item, dict):
+                raise ValueError(
+                    f"Evidence review audit integrity failed at entry {index}; writes are blocked."
+                )
+            stored_hash = item.get("hash")
+            if not isinstance(stored_hash, str):
+                raise ValueError(
+                    f"Evidence review audit integrity failed at entry {index}; writes are blocked."
+                )
             body = {key: value for key, value in item.items() if key != "hash"}
             if (
-                item.get("sequence") != index + 1
+                type(item.get("sequence")) is not int
+                or item.get("sequence") != index + 1
+                or not isinstance(item.get("previous_hash"), str)
                 or item.get("previous_hash") != previous
-                or item.get("hash") != _digest(_canonical(body))
+                or stored_hash != _digest(_canonical(body))
             ):
                 raise ValueError(
                     f"Evidence review audit integrity failed at entry {index}; writes are blocked."
@@ -80,6 +87,11 @@ class EvidenceReviewQueue:
         return {"valid": True, "entries": len(data["reviews"]), "head_hash": previous}
 
     def list_queue(self, *, status: str | None = None) -> list[dict[str, Any]]:
+        if status is not None and (
+            not isinstance(status, str)
+            or status not in DECISIONS | {"pending_review"}
+        ):
+            raise ValueError("Unknown evidence review status.")
         observations = self.ledger.list_observations()
         reviews = self._load()["reviews"]
         latest = {item["observation_id"]: item for item in reviews}
@@ -107,9 +119,9 @@ class EvidenceReviewQueue:
         reason: str,
         operator_authorized: bool,
     ) -> dict[str, Any]:
-        if not operator_authorized:
+        if operator_authorized is not True:
             raise PermissionError("Explicit operator authorization is required.")
-        if decision not in DECISIONS:
+        if not isinstance(decision, str) or decision not in DECISIONS:
             raise ValueError(f"Decision must be one of: {', '.join(sorted(DECISIONS))}.")
         if not isinstance(reason, str) or not reason.strip() or len(reason) > 2000:
             raise ValueError("A review reason of 1–2000 characters is required.")

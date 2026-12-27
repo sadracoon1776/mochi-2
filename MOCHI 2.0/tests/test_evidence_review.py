@@ -57,6 +57,32 @@ class EvidenceReviewQueueTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.queue.review(*args, reason="Second decision.", operator_authorized=True)
 
+
+    def test_malformed_decision_and_status_filter_are_rejected(self):
+        with self.assertRaises(ValueError):
+            self.queue.review(
+                self.observation["observation_id"], ["reject"],
+                reason="Invalid decision type.", operator_authorized=True,
+            )
+        for status in (["pending_review"], "unknown"):
+            with self.assertRaises(ValueError):
+                self.queue.list_queue(status=status)
+
+    def test_operator_authorization_requires_literal_true(self):
+        with self.assertRaises(PermissionError):
+            self.queue.review(
+                self.observation["observation_id"], "reject",
+                reason="Truthy is not authorization.", operator_authorized="yes",
+            )
+
+    def test_malformed_audit_entry_fails_closed(self):
+        self.queue.path.write_text(
+            json.dumps({"schema_version": 1, "reviews": [["not", "a", "record"]]}),
+            encoding="utf-8",
+        )
+        with self.assertRaises(ValueError):
+            self.queue.list_queue()
+
     def test_review_audit_tampering_blocks_reads(self):
         self.queue.review(
             self.observation["observation_id"], "reject",
