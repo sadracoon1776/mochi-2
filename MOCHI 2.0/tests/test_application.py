@@ -370,6 +370,28 @@ class MochiApplicationTests(unittest.TestCase):
         self.assertEqual(retired["resulting_status"], "retired")
         self.assertEqual(self.runtime.memory.recall_agent("mochi-test"), [])
 
+
+    def test_said_limit_zero_returns_no_history_and_invalid_limits_are_rejected(self):
+        for index in range(3):
+            self.app.record_turn(
+                "mochi-test", f"history-{index}",
+                f"message-{index}", f"reply-{index}",
+            )
+
+        self.assertEqual(self.app.said("mochi-test", limit=0), [])
+        self.assertEqual(
+            self.app.said("mochi-test", limit=2),
+            ["message-1", "message-2"],
+        )
+        self.assertEqual(
+            self.app.said("mochi-test", limit=10),
+            ["message-0", "message-1", "message-2"],
+        )
+        for invalid in (-1, True, 1.5, "2"):
+            with self.subTest(limit=invalid):
+                with self.assertRaises(ValueError):
+                    self.app.said("mochi-test", limit=invalid)
+
     def test_chat_history_is_not_persisted_as_durable_memory(self):
         self.app.chat("mochi-test", "This should remain only in this session.")
         self.assertEqual(self.runtime.memory.recall_agent("mochi-test"), [])

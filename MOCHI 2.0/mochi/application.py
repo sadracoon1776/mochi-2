@@ -8,7 +8,6 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from collections import Counter
 from typing import Any
 from uuid import uuid4
 
@@ -292,9 +291,19 @@ class MochiApplication:
         return AgentTaskPlanner(AgentWorkspace(self.runtime.workspace, owner)).list_plans()
 
     def said(self, agent_id: str, *, limit: int = 100) -> list[str]:
-        """This agent's user messages from saved conversations, oldest first."""
-        return [item["content"] for session in self._sessions.values() if session["agent_id"] == agent_id
-                for item in session["messages"] if item["role"] == "user"][-limit:]
+        """Return up to limit of this agent's saved user messages, oldest first."""
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
+            raise ValueError("limit must be a non-negative integer.")
+        if limit == 0:
+            return []
+        messages = [
+            item["content"]
+            for session in self._sessions.values()
+            if session["agent_id"] == agent_id
+            for item in session["messages"]
+            if item["role"] == "user"
+        ]
+        return messages[-limit:]
 
     def next_step(self, agent_id: str) -> tuple[str, str] | None:
         """(plan title, next step) for the newest plan that isn't finished or set aside."""
