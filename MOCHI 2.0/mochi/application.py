@@ -109,6 +109,8 @@ class MochiApplication:
                 ):
                     continue
                 safe_messages.append({"role": role, "content": content})
+            if not safe_messages:
+                continue
             sessions[key] = {
                 "agent_id": agent_id.strip(),
                 "messages": safe_messages,
