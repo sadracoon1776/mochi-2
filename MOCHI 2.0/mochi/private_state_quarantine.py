@@ -37,8 +37,10 @@ class PrivateStateQuarantine:
             if not isinstance(item, dict):
                 raise ValueError("Private-state quarantine entries must be objects.")
             record_type = item.get("record_type")
+            if not isinstance(record_type, str) or record_type not in {"lesson", "objective", "lesson_proposal"}:
+                raise ValueError("Private-state quarantine record type is invalid.")
             required = base_fields | ({"category", "evidence"} if record_type == "lesson_proposal" else set())
-            if record_type not in {"lesson", "objective", "lesson_proposal"} or not required.issubset(item):
+            if not required.issubset(item):
                 raise ValueError("Private-state quarantine record fields are invalid.")
             if any(not isinstance(item.get(key), str) for key in required):
                 raise ValueError("Private-state quarantine record values must be text.")

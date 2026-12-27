@@ -50,6 +50,12 @@ class PrivateStateQuarantineTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "bounded JSON list"):
             self.inbox.list()
 
+    def test_unhashable_record_type_is_rejected_cleanly(self):
+        import json
+        self.inbox.path.write_text(json.dumps([{"record_type": []}]), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "record type is invalid"):
+            self.inbox.list()
+
     def test_records_cannot_be_marked_trusted_on_disk(self):
         self.inbox.stage_snapshot_records(snapshot())
         records = self.inbox.list()
