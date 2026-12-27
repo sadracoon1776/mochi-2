@@ -162,11 +162,12 @@ class TransactionalApprovalStore:
         """Export only untrusted, still-pending agent proposals for encrypted transport."""
         with self._connect() as db:
             rows = db.execute(
-                """SELECT p.lesson, p.category, p.source, p.evidence, p.created_at, p.proposed_by
+                """SELECT p.lesson, p.category, p.source, p.evidence, p.created_at,
+                    p.proposed_by, p.origin, p.trust, p.status,
+                    d.lesson_id AS decision_id
                 FROM pending_lessons p
                 LEFT JOIN lesson_decisions d ON d.lesson_id = p.lesson_id
-                WHERE p.origin = 'agent_proposal' AND p.trust = 'untrusted'
-                  AND d.lesson_id IS NULL
+                WHERE p.origin = 'agent_proposal' OR p.source LIKE 'agent_proposal:%'
                 ORDER BY p.created_at, p.source"""
             ).fetchall()
         if len(rows) > 500:
@@ -188,6 +189,9 @@ class TransactionalApprovalStore:
                 raise ValueError("Persisted pending proposal timestamp is invalid.") from None
             if created.tzinfo is None:
                 raise ValueError("Persisted pending proposal timestamp must include a timezone.")
+            if (row["origin"] != "agent_proposal" or row["trust"] != "untrusted"
+                    or row["status"] != "pending_review" or row["decision_id"] is not None):
+                raise ValueError("Persisted pending proposal trust or review state is invalid.")
             source = row["source"]
             if not source.startswith(prefix):
                 raise ValueError("Pending proposal provenance is invalid.")
