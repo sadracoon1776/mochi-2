@@ -51,10 +51,12 @@ class Registry:
                 return item
         raise KeyError(item_id)
 
-    def set_status(self, owner: str, item_id: str, status: str) -> dict:
+    def set_status(self, owner: str, item_id: str, status: str, *, reason: str | None = None) -> dict:
         """Only owner commands call this; model output never does."""
         if status not in {"approved", "rejected", "retired"}:
             raise ValueError("Unknown status.")
+        if reason is not None and (not isinstance(reason, str) or not reason.strip() or len(reason) > 2000):
+            raise ValueError("Decision reason must contain 1–2000 characters.")
         state = self._read()
         for item in state["items"]:
             if item["id"] == item_id and item["owner"] == owner:
@@ -69,7 +71,7 @@ class Registry:
                         "Use the explicit skill rollback path to restore an earlier approved skill."
                     )
                 item["status"] = status
-                self._log(state, item, f"{previous} -> {status}", "owner")
+                self._log(state, item, f"{previous} -> {status}", "owner", decision_reason=reason)
                 return item
         raise KeyError(item_id)
 
@@ -100,7 +102,8 @@ class Registry:
         self._log(state, target, "retired -> approved", "owner_rollback")
         return target
 
-    def _log(self, state: dict, item: dict, change: str, by: str) -> None:
+    def _log(self, state: dict, item: dict, change: str, by: str, *, decision_reason: str | None = None) -> None:
         state["history"].append({"owner": item["owner"], "item": item["id"], "kind": item["kind"],
-                                 "change": change, "by": by, "why": item["why"], "at": utc_now()})
+                                 "change": change, "by": by, "why": item["why"],
+                                 "decision_reason": decision_reason, "at": utc_now()})
         atomic_json_write(self.path, state)

@@ -144,7 +144,9 @@ class UnifiedReviewQueue:
                 raise ValueError("Registry decisions must be approve, reject, or retire.")
             if target.get("status") != "proposed":
                 raise ValueError("Only pending proposals can be decided from the review queue.")
-            result = Registry(app.runtime.memory).set_status(owner, identifier, statuses[decision])
+            result = Registry(app.runtime.memory).set_status(
+                owner, identifier, statuses[decision], reason=reason
+            )
             return {"ref": item_ref, "status": result["status"], "effect": "review_decision_only"}
 
         if kind == "action":

@@ -59,6 +59,9 @@ class UnifiedGovernanceTests(unittest.TestCase):
         result = self.app.decide_review_item(self.owner, f"registry/{item['id']}", "reject",
                                              reason="Not supported", operator_authorized=True)
         self.assertEqual(result["status"], "rejected")
+        history = Registry(self.app.runtime.memory).history(self.owner)
+        decision_event = next(event for event in reversed(history) if event["item"] == item["id"])
+        self.assertEqual(decision_event["decision_reason"], "Not supported")
         self.assertNotIn(f"registry/{item['id']}",
                          {item["ref"] for item in self.app.list_review_queue(self.owner)})
 
