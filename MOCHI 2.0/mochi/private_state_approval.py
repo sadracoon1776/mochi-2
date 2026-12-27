@@ -166,6 +166,7 @@ class PrivateStateApprovalGateway:
         required = {"reviewer_id", "lesson_id", "action", "nonce", "issued_at", "expires_at", "note", "lesson_sha256"}
         if not isinstance(payload, dict) or set(payload) != required:
             raise ValueError("Decision payload has an invalid shape.")
+        canonical = _canonical_signed_payload(payload, required=required, label="Decision")
         current = datetime.now(timezone.utc) if now is None else now
         if not isinstance(current, datetime) or current.tzinfo is None:
             raise ValueError("Current time must be a timezone-aware datetime.")
@@ -201,7 +202,6 @@ class PrivateStateApprovalGateway:
         if encoded_key is None: raise PermissionError("Decision reviewer is not authorized.")
         key_bytes = _decode_b64(encoded_key, expected_length=32)
         signature_bytes = _decode_b64(signature, expected_length=64)
-        canonical = _canonical_signed_payload(payload, required=required, label="Decision")
         try:
             Ed25519PublicKey.from_public_bytes(key_bytes).verify(signature_bytes, canonical)
         except (InvalidSignature, ValueError) as exc:
