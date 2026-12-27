@@ -1,0 +1,15 @@
+{
+  "format": "mochi-knowledge-pack/1",
+  "id": "paleozoic-diet",
+  "title": "Paleozoic Diet",
+  "version": 2,
+  "verification": "The author reports checking the material against medical repositories such as Mayo Clinic (December 2026).",
+  "author": "SadRaccoon1776",
+  "source_document": "Paleozoic Diet, full book working manuscript 1 (expanded first edition)",
+  "privacy": "Contains the author's health history. The author chose to publish it (December 2026).",
+  "rules": [
+    "Reference knowledge only; it never changes identity or values.",
+    "Personal experience is not medical proof.",
+    "Entries marked review are never used in answers."
+  ]
+}

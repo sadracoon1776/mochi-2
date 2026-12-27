@@ -94,6 +94,16 @@ class PackTests(unittest.TestCase):
         self.assertIn("not a cure", self.say("tell me about paleozoic diet"))
         self.assertIn("not a cure", self.say("does the paleozoic diet cure celiac disease?"))
 
+    def test_the_published_packs_install_and_match_their_sources(self):
+        folder = Path(__file__).resolve().parents[1] / "packs"
+        for zipped in folder.glob("*.zip"):
+            with self.subTest(zipped.name):
+                with zipfile.ZipFile(zipped) as bundle:
+                    for name in bundle.namelist():
+                        source = (folder / zipped.stem / name).read_bytes().replace(b"\r\n", b"\n")
+                        self.assertEqual(bundle.read(name).replace(b"\r\n", b"\n"), source, name)
+                self.assertIn("I added the knowledge pack", packs.install(self.app, zipped.read_bytes()))
+
     def test_bad_packs_are_refused_whole(self):
         for raw in (b"not a zip", pack(manifest={"format": "other"}),
                     pack(manifest={**MANIFEST, "id": "../escape"}),
