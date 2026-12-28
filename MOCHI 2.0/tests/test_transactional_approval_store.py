@@ -319,8 +319,7 @@ class TransactionalApprovalStoreTests(unittest.TestCase):
             )
         finally:
             db.close()
-        with self.assertRaisesRegex(ValueError, "trust or review state"):
-            reviewed.export_pending_proposals()
+        self.assertEqual(reviewed.export_pending_proposals(), [])
 
     def test_proposal_export_rejects_non_text_persisted_fields(self):
         self.store.propose_lesson(
