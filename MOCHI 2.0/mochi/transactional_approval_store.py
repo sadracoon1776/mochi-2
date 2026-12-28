@@ -180,7 +180,7 @@ class TransactionalApprovalStore:
             if effective_status not in {"pending_review", "accepted", "rejected"}:
                 raise ValueError("Persisted approval decision is invalid.")
             if effective_status == "pending_review":
-                if any(row[field] is not None for field in ("decision_reviewer", "decision_note", "decision_at")):
+                if (row["reviewed_at"] is not None or any(row[field] is not None for field in ("decision_reviewer", "decision_note", "decision_at"))):
                     raise ValueError("Pending approval lesson contains decision metadata.")
             else:
                 if not all(isinstance(row[field], str) for field in ("decision_reviewer", "decision_note", "decision_at")):
