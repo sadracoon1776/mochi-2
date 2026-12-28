@@ -144,7 +144,7 @@ class TransactionalApprovalStore:
         db = self._connect()
         try:
             rows = db.execute("""SELECT p.*, COALESCE(d.decision, 'pending_review') AS effective_status,
-                d.reviewer_id AS decision_reviewer, d.note AS decision_note, d.decided_at AS reviewed_at
+                d.reviewer_id AS decision_reviewer, d.note AS decision_note, d.decided_at AS decision_at
                 FROM pending_lessons p LEFT JOIN lesson_decisions d ON d.lesson_id = p.lesson_id
                 ORDER BY p.created_at, p.lesson_id""").fetchall()
         finally:
@@ -180,15 +180,15 @@ class TransactionalApprovalStore:
             if effective_status not in {"pending_review", "accepted", "rejected"}:
                 raise ValueError("Persisted approval decision is invalid.")
             if effective_status == "pending_review":
-                if any(row[field] is not None for field in ("decision_reviewer", "decision_note", "reviewed_at")):
+                if any(row[field] is not None for field in ("decision_reviewer", "decision_note", "decision_at")):
                     raise ValueError("Pending approval lesson contains decision metadata.")
             else:
-                if not all(isinstance(row[field], str) for field in ("decision_reviewer", "decision_note", "reviewed_at")):
+                if not all(isinstance(row[field], str) for field in ("decision_reviewer", "decision_note", "decision_at")):
                     raise ValueError("Persisted approval decision metadata is invalid.")
                 if not row["decision_reviewer"].strip() or len(row["decision_note"]) > 4000:
                     raise ValueError("Persisted approval decision metadata is invalid.")
                 try:
-                    decided = datetime.fromisoformat(row["reviewed_at"].replace("Z", "+00:00"))
+                    decided = datetime.fromisoformat(row["decision_at"].replace("Z", "+00:00"))
                 except ValueError:
                     raise ValueError("Persisted approval decision timestamp is invalid.") from None
                 if decided.tzinfo is None:
@@ -196,6 +196,7 @@ class TransactionalApprovalStore:
             item = dict(row)
             item["status"] = item.pop("effective_status")
             item["reviewer_id"] = item.pop("decision_reviewer")
+            item["reviewed_at"] = item.pop("decision_at")
             item["decision_note"] = item.pop("decision_note")
             if status is None or item["status"] == status: items.append(item)
         return items
@@ -206,7 +207,9 @@ class TransactionalApprovalStore:
             rows = db.execute(
                 """SELECT p.lesson, p.category, p.source, p.evidence, p.created_at,
                     p.proposed_by, p.origin, p.trust, p.status,
-                    d.lesson_id AS decision_id
+                    d.lesson_id AS decision_id, d.decision AS decision_value,
+                    d.reviewer_id AS decision_reviewer, d.note AS decision_note,
+                    d.decided_at AS decision_at
                 FROM pending_lessons p
                 LEFT JOIN lesson_decisions d ON d.lesson_id = p.lesson_id
                 WHERE p.origin = 'agent_proposal' OR p.source LIKE 'agent_proposal:%'
@@ -231,8 +234,24 @@ class TransactionalApprovalStore:
                 raise ValueError("Persisted pending proposal timestamp is invalid.") from None
             if created.tzinfo is None:
                 raise ValueError("Persisted pending proposal timestamp must include a timezone.")
-            if (row["origin"] != "agent_proposal" or row["trust"] != "untrusted"
-                    or row["status"] != "pending_review" or row["decision_id"] is not None):
+            if row["origin"] != "agent_proposal" or row["trust"] != "untrusted":
+                raise ValueError("Persisted pending proposal trust or review state is invalid.")
+            if row["decision_id"] is not None:
+                if (row["decision_value"] not in {"accepted", "rejected"}
+                        or not isinstance(row["decision_reviewer"], str)
+                        or not row["decision_reviewer"].strip()
+                        or not isinstance(row["decision_note"], str)
+                        or len(row["decision_note"]) > 4000
+                        or not isinstance(row["decision_at"], str)):
+                    raise ValueError("Persisted proposal decision metadata is invalid.")
+                try:
+                    decision_time = datetime.fromisoformat(row["decision_at"].replace("Z", "+00:00"))
+                except ValueError:
+                    raise ValueError("Persisted proposal decision timestamp is invalid.") from None
+                if decision_time.tzinfo is None:
+                    raise ValueError("Persisted proposal decision timestamp must include a timezone.")
+                continue
+            if row["status"] != "pending_review":
                 raise ValueError("Persisted pending proposal trust or review state is invalid.")
             source = row["source"]
             if not source.startswith(prefix):
