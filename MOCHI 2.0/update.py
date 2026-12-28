@@ -8,6 +8,7 @@ from pathlib import Path, PurePosixPath
 HERE = Path(__file__).resolve().parent
 SOURCE = "https://github.com/sadracoon1776/mochi-2/archive/refs/heads/main.zip"
 FOLDER = "MOCHI 2.0"
+INTERFACE = "Mochi-2 Interface.html"  # kept beside the folder on GitHub
 
 
 def wanted(name):
@@ -31,12 +32,16 @@ def newer_files(data):
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         for entry in archive.namelist():
             parts = entry.split("/", 2)  # mochi-2-main / MOCHI 2.0 / file
-            if len(parts) != 3 or parts[1] != FOLDER or not wanted(parts[2]):
+            if len(parts) == 2 and parts[1] == INTERFACE:
+                name = INTERFACE
+            elif len(parts) == 3 and parts[1] == FOLDER and wanted(parts[2]):
+                name = parts[2]
+            else:
                 continue
-            new, target = archive.read(entry), HERE / parts[2]
+            new, target = archive.read(entry), HERE / name
             # Windows and GitHub end lines differently; that alone is not a change
             if not target.exists() or target.read_bytes().replace(b"\r\n", b"\n") != new.replace(b"\r\n", b"\n"):
-                changed[parts[2]] = new
+                changed[name] = new
     return changed
 
 

@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import panel, server
+from . import backup, panel, server
 
 PACKAGE = Path(__file__).resolve().parent
 NAME = "Mochi-2 Interface.html"
@@ -55,10 +55,12 @@ class InterfaceHandler(Base):
         except (ValueError, KeyError, TypeError):
             return self._send_json(400, {"error": "expected_prompt"})
         try:
-            reply = panel.handle(self.application, server.AGENT_ID, prompt)
+            reply = backup.handle(self.application, prompt)
+            if reply is None:
+                reply = panel.handle(self.application, server.AGENT_ID, prompt)
         except (ValueError, KeyError, PermissionError) as error:
             return self._send_json(400, {"error": str(error)})
-        except Exception:
+        except Exception:  # includes a copy that failed, such as a full disk
             return self._send_json(503, {"error": "application_request_failed"})
         return self._send_json(200, {"text": reply})
 
