@@ -46,6 +46,8 @@ class TransactionalApprovalStore:
     def stage_once(self, *, nonce: str, reviewer_id: str, quarantine_id: str, lesson: str, evidence: str) -> dict[str, Any]:
         if not all(isinstance(v, str) and v.strip() for v in (nonce, reviewer_id, quarantine_id, lesson)):
             raise ValueError("Approval staging fields must be non-empty strings.")
+        if len(nonce) > 256 or len(reviewer_id) > 128 or len(quarantine_id) > 256:
+            raise ValueError("Approval staging identity fields exceed their limits.")
         if not isinstance(evidence, str):
             raise ValueError("Approval staging evidence must be text.")
         if len(lesson) > 20000 or len(evidence) > 5000:
@@ -110,6 +112,8 @@ class TransactionalApprovalStore:
             raise ValueError("Lesson decision must be accepted or rejected.")
         if not all(isinstance(v, str) and v.strip() for v in (nonce, reviewer_id, lesson_id)):
             raise ValueError("Decision fields must be non-empty strings.")
+        if len(nonce) > 256 or len(reviewer_id) > 128 or len(lesson_id) > 128:
+            raise ValueError("Decision identity fields exceed their limits.")
         if not isinstance(note, str) or len(note) > 4000:
             raise ValueError("Decision note is invalid.")
         decided_at = datetime.now(timezone.utc).isoformat()
