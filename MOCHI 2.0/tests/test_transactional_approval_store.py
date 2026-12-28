@@ -371,6 +371,45 @@ class TransactionalApprovalStoreTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "conflicting content or provenance"):
             self.store.restore_pending_proposals(changed)
 
+    def test_approval_identity_fields_are_bounded(self):
+        oversized = "x" * 257
+        with self.assertRaisesRegex(ValueError, "identity fields"):
+            self.store.stage_once(
+                nonce=oversized,
+                reviewer_id="operator-1",
+                quarantine_id="candidate-1",
+                lesson="A valid lesson.",
+                evidence="Evidence.",
+            )
+        with self.assertRaisesRegex(ValueError, "identity fields"):
+            self.store.stage_once(
+                nonce="bounded-stage-nonce",
+                reviewer_id="operator-1",
+                quarantine_id=oversized,
+                lesson="A valid lesson.",
+                evidence="Evidence.",
+            )
+        staged = self.stage(
+            nonce="bounded-review-stage",
+            quarantine_id="bounded-review-candidate",
+        )
+        for nonce, reviewer_id, lesson_id in (
+            ("y" * 257, "operator-1", staged["lesson_id"]),
+            ("bounded-review-nonce", "r" * 129, staged["lesson_id"]),
+            ("bounded-review-nonce-2", "operator-1", "l" * 129),
+        ):
+            with self.subTest(nonce_length=len(nonce), reviewer_length=len(reviewer_id), lesson_id_length=len(lesson_id)):
+                with self.assertRaisesRegex(ValueError, "identity fields"):
+                    self.store.review_once(
+                        nonce=nonce,
+                        reviewer_id=reviewer_id,
+                        lesson_id=lesson_id,
+                        decision="accepted",
+                        note="Reviewed.",
+                    )
+        self.assertEqual(self.store.list()[0]["status"], "pending_review")
+        self.assertFalse(self.store.has_nonce("bounded-review-nonce"))
+
     def test_invalid_content_is_rejected_before_transaction(self):
         with self.assertRaises(ValueError):
             self.store.stage_once(
