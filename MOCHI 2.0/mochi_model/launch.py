@@ -28,6 +28,6 @@ def main(argv=None):
         print("MOCHI model corpus changed or checkpoint missing; training the uppercase model.")
         run_module("mochi_model.model.training", "--steps", str(args.steps))
     # The server explains its own failures, so don't bury that under a traceback
-    return subprocess.run([sys.executable, "-m", "mochi_model.server"], cwd=ROOT).returncode
+    return subprocess.run([sys.executable, "-m", "mochi_model.interface"], cwd=ROOT).returncode
 if __name__ == "__main__":
     raise SystemExit(main())

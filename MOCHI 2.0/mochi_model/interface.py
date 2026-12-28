@@ -1,0 +1,72 @@
+"""Serve the Mochi-2 interface and connect it to the local MOCHI server."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from . import panel, server
+
+PACKAGE = Path(__file__).resolve().parent
+NAME = "Mochi-2 Interface.html"
+# A git copy keeps it beside "MOCHI 2.0"; otherwise put it inside that folder.
+PLACES = (PACKAGE.parent / NAME, PACKAGE.parent.parent / NAME)
+Base = server.MochiHandler
+
+
+class InterfaceHandler(Base):
+    def _send_page(self):
+        found = next((path for path in PLACES if path.is_file()), None)
+        if found is None:
+            return super()._send_page()
+        head, tag, tail = found.read_bytes().rpartition(b"</body>")
+        if not tag:
+            return super()._send_page()
+        page = head + b"<script>\n" + (PACKAGE / "bridge.js").read_bytes() + b"</script>" + tag + tail
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(page)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Frame-Options", "DENY")
+        self.end_headers()
+        self.wfile.write(page)
+
+    def do_GET(self):
+        if urlsplit(self.path).path != "/classic":
+            return super().do_GET()
+        if self._request_allowed():
+            Base._send_page(self)
+
+    def do_POST(self):
+        if urlsplit(self.path).path != "/panel":
+            return super().do_POST()
+        if not self._request_allowed():
+            return
+        if self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/json":
+            return self._send_json(415, {"error": "content_type_must_be_application_json"})
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+            if not 0 < size <= server.MAX_BODY_BYTES:
+                return self._send_json(413, {"error": "request_too_large_or_empty"})
+            body = json.loads(self.rfile.read(size).decode("utf-8"))
+            prompt = body["prompt"]
+            if not isinstance(prompt, str) or len(prompt) > 8000:
+                raise ValueError
+        except (ValueError, KeyError, TypeError):
+            return self._send_json(400, {"error": "expected_prompt"})
+        try:
+            reply = panel.handle(self.application, server.AGENT_ID, prompt)
+        except (ValueError, KeyError, PermissionError) as error:
+            return self._send_json(400, {"error": str(error)})
+        except Exception:
+            return self._send_json(503, {"error": "application_request_failed"})
+        return self._send_json(200, {"text": reply})
+
+
+def main():
+    server.MochiHandler = InterfaceHandler  # server.main() builds its server from this name
+    return server.main()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
