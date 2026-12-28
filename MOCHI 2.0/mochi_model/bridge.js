@@ -10,8 +10,13 @@
   let busy = false;
   try { session = localStorage.getItem('mochi-session'); } catch (e) {}
 
+  const NEW_COMMANDS = '\n\nReview and skills:\nSkill: name: step; step\nReview\n' +
+    'Approve review CODE / Reject review CODE\nSkills\nRetire skill name\nRollback skill name\n' +
+    'Link note 1 to note 2 as supports\nLearning history\nHandoff\nBack up';
+
   const style = document.createElement('style');
-  style.textContent = '#messages .msg{white-space:pre-wrap;overflow-wrap:anywhere}' +
+  style.textContent = '#messages{max-height:min(34vh,320px)}' +  // room to read a review
+    '#messages .msg{white-space:pre-wrap;overflow-wrap:anywhere}' +
     '.quick{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}' +
     '.quick button,.quick a{font:inherit;font-size:12px;color:inherit;background:transparent;' +
     'border:1px solid currentColor;border-radius:999px;padding:3px 10px;cursor:pointer;text-decoration:none}';
@@ -49,7 +54,8 @@
     }
     session = reply.session_id || session;
     try { if (session) localStorage.setItem('mochi-session', session); } catch (e) {}
-    return reply.text || '(empty reply)';
+    const extra = /^help[.!?]?$/i.test(prompt) ? NEW_COMMANDS : '';
+    return (reply.text || '(empty reply)') + extra;
   }
   async function say(prompt) {
     if (busy || !prompt) return false;
@@ -65,7 +71,8 @@
       waiting.textContent = "I couldn't answer (" + error.message + '). Is the MOCHI window still open?';
       mood('worried');
     }
-    log.scrollTop = log.scrollHeight;
+    // open a long reply at its first line
+    log.scrollTop += waiting.getBoundingClientRect().top - log.getBoundingClientRect().top;
     busy = false;
     return true;
   }
