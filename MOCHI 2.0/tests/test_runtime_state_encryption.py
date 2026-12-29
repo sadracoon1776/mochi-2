@@ -116,6 +116,9 @@ class RuntimeStateEncryptionTests(unittest.TestCase):
                     "PRIVATE_SESSION_USER_SENTINEL",
                 )
                 self.assertTrue(second.state_encryption_enabled)
+                sessions_path.write_text("{malformed", encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "Encrypted conversation session"):
+                    MochiApplication(second)
 
     def test_sqlite_approval_ledger_persists_only_ciphertext(self):
         with tempfile.TemporaryDirectory() as temporary:
