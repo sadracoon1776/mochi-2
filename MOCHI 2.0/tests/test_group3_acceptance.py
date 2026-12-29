@@ -273,6 +273,9 @@ class Group3AcceptanceTests(unittest.TestCase):
             self.assertEqual(final_report["status"], "completed")
             self.assertEqual(final_report["completed_task_count"], 2)
             self.assertEqual(final_report["task_count"], 2)
+            self.assertTrue(
+                ObjectiveCompletionReporter(restarted_workspace).verify(plan_id)["valid"],
+            )
 
 
 if __name__ == "__main__":
