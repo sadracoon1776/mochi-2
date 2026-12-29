@@ -695,6 +695,8 @@ class MochiRuntime:
                 seal_entry.get("identity_sha256") != expected_digest
                 or seal_entry.get("identity_version") != identity_snapshot["version"]
                 or seal_entry.get("core_principles_sha256") != identity_snapshot["core_principles_sha256"]
+                or "identity" in seal_entry
+                or "set_aside" in seal_entry
             ):
                 atomic_json_write(seal_path, seal_data)
                 self.seal_identity(self.identity_agent_id)
@@ -1496,6 +1498,8 @@ class MochiRuntime:
                 and seal_entry.get("identity_sha256") == self._identity_digest(snapshot["identity"])
                 and seal_entry.get("identity_version") == snapshot["version"]
                 and seal_entry.get("core_principles_sha256") == snapshot["core_principles_sha256"]
+                and "identity" not in seal_entry
+                and "set_aside" not in seal_entry
             )
             if current != snapshot["identity"] or not seal_valid:
                 self._assert_audit_healthy()
