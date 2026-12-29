@@ -282,6 +282,11 @@ class RuntimeIdentityConsentIntegrationTests(unittest.TestCase):
         self.assertEqual(record["identity"]["name"], "Mochi")
         self.assertEqual(record["identity"]["personality"], ["curious", "steady"])
         self.assertEqual(record["persistent_identity"]["version"], 2)
+        self.assertEqual(record["persistent_identity"]["core_principles_version"], 1)
+        self.assertEqual(
+            record["persistent_identity"]["core_principles_sha256"],
+            "0db07060edb6bead6854fa4c78353d676bb38c0d64e8cf8b452b2496ae901054",
+        )
         restored_seal = json.loads((self.root / "identity_seal.json").read_text(encoding="utf-8"))
         self.assertEqual(restored_seal["mochi"]["identity"], record["identity"])
         second_model = self.Adapter()
@@ -298,6 +303,11 @@ class RuntimeIdentityConsentIntegrationTests(unittest.TestCase):
             principle in second_model.prompts[-1] for principle in CORE_PRINCIPLES
         ))
         self.assertIn("PERSISTENT IDENTITY VERSION: 2", second_model.prompts[-1])
+        self.assertIn("CORE PRINCIPLES VERSION: 1", second_model.prompts[-1])
+        self.assertIn(
+            "CORE PRINCIPLES SHA256: 0db07060edb6bead6854fa4c78353d676bb38c0d64e8cf8b452b2496ae901054",
+            second_model.prompts[-1],
+        )
         self.assertNotIn("Injected", second_model.prompts[-1])
         self.assertTrue(restarted.verify_audit_log()["valid"])
 
