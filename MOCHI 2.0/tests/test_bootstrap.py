@@ -2,7 +2,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import bootstrap
+from mochi_model import bootstrap
 
 
 class BootstrapTests(unittest.TestCase):
@@ -44,21 +44,25 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(bootstrap.main([]), 2)
         enter_venv.assert_not_called()
 
-    @patch("bootstrap.subprocess.run")
-    @patch("bootstrap.shutil.which", return_value=None)
-    @patch.dict("os.environ", {"MOCHI_TORCH_VARIANT": ""}, clear=False)
-    def test_default_dependency_profile_is_cpu(self, which, run):
-        bootstrap._ensure_dependencies()
-        command = run.call_args.args[0]
-        self.assertEqual(Path(command[-1]).name, "requirements-cpu.txt")
 
-    @patch("bootstrap.subprocess.run")
-    @patch("bootstrap.shutil.which")
-    @patch.dict("os.environ", {"MOCHI_TORCH_VARIANT": "gpu"}, clear=False)
-    def test_gpu_dependency_profile_can_be_selected(self, which, run):
+    @patch("mochi_model.bootstrap.subprocess.run")
+    @patch("mochi_model.bootstrap.shutil.which", return_value=None)
+    @patch.dict("os.environ", {"MOCHI_TORCH_VARIANT": ""}, clear=False)
+    def test_default_dependency_install_uses_cpu_wheels(self, which, run):
         bootstrap._ensure_dependencies()
         command = run.call_args.args[0]
-        self.assertEqual(Path(command[-1]).name, "requirements-gpu.txt")
+        self.assertIn("https://download.pytorch.org/whl/cpu", command)
+        self.assertIn("torch>=2.6,<3.0", command)
+        self.assertIn(str(bootstrap.ROOT / "requirements.txt"), command)
+
+    @patch("mochi_model.bootstrap.subprocess.run")
+    @patch("mochi_model.bootstrap.shutil.which")
+    @patch.dict("os.environ", {"MOCHI_TORCH_VARIANT": "gpu"}, clear=False)
+    def test_gpu_dependency_install_uses_standard_index(self, which, run):
+        bootstrap._ensure_dependencies()
+        command = run.call_args.args[0]
+        self.assertNotIn("https://download.pytorch.org/whl/cpu", command)
+        self.assertIn("torch>=2.6,<3.0", command)
         which.assert_not_called()
 
 
