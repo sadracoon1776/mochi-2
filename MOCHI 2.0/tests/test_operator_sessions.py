@@ -15,6 +15,7 @@ from mochi.consent import ConsentLedger, GovernancePolicy
 from mochi.core import MochiRuntime
 from mochi.encrypted_state import EncryptedStateStore
 from mochi.identity_substrate import IdentitySubstrate
+from mochi.supervisor import MochiSupervisor
 from mochi.operator_key_registry import OperatorKeyRegistry, canonical_registry_payload
 from mochi.operator_sessions import (
     OperatorSession,
@@ -130,6 +131,25 @@ class OperatorSessionTests(unittest.TestCase):
         )
         with self.assertRaises(PermissionError):
             self.auth.authorize(forged, "identity.review")
+
+    def test_supervisor_start_rejects_boolean_and_accepts_scoped_session(self):
+        session = self.auth.authenticate(self.attestation(permission="runtime.start"))
+        with tempfile.TemporaryDirectory() as temporary:
+            runtime = MochiRuntime(
+                operator_session_authenticator=self.auth,
+                operator_session=session,
+                require_operator_sessions=True,
+                audit_path=Path(temporary) / "audit.json",
+                registry_path=Path(temporary) / "agents.json",
+            )
+            runtime.enable_strict_operator_sessions()
+            supervisor = MochiSupervisor(runtime)
+            with self.assertRaises(PermissionError):
+                supervisor.start(
+                    host_start_authorized=True, operator_session=True,
+                )
+            supervisor.start(host_start_authorized=True)
+            self.assertTrue(supervisor.started)
 
     def test_identity_substrate_requires_signed_session_in_strict_mode(self):
         session = self.auth.authenticate(self.attestation(permission="identity.review"))
