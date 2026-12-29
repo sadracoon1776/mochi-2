@@ -1,7 +1,8 @@
-"""Safely check, stage, back up, and install MOCHI source updates from GitHub."""
+"""Verify, stage, back up, and install signed MOCHI releases from GitHub."""
 from __future__ import annotations
 
 import argparse
+import hashlib
 import io
 import os
 import stat
@@ -13,13 +14,65 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 
 HERE = Path(__file__).resolve().parent
-SOURCE = "https://github.com/sadracoon1776/mochi-2/archive/refs/heads/main.zip"
+SOURCE = "https://github.com/sadracoon1776/mochi-2/releases/latest/download/mochi-update.zip"
+SIGNATURE_SOURCE = SOURCE + ".sig"
+PUBLIC_KEY_NAME = ".mochi-update-public-key.pem"
+SIGNATURE_BYTES = 64
+SIGNATURE_CONTEXT = b"MOCHI 2.0 signed update archive v1\0"
 FOLDER = "MOCHI 2.0"
 INTERFACE = "Mochi-2 Interface.html"
 MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
 MAX_TOTAL_UNPACKED = 768 * 1024 * 1024
 MAX_ARCHIVE_ENTRIES = 20_000
 MAX_COMPRESSION_RATIO = 1_000
+
+
+def signing_message(data: bytes) -> bytes:
+    """Authenticate a domain-separated digest of the complete, unmodified ZIP."""
+    if not data or len(data) > MAX_ARCHIVE_BYTES:
+        raise ValueError("The update archive is empty or exceeds the allowed size.")
+    return SIGNATURE_CONTEXT + hashlib.sha256(data).digest()
+
+
+def _trusted_public_key():
+    """Load only a locally provisioned trust anchor, never one from a release."""
+    path = HERE / PUBLIC_KEY_NAME
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(f"No trusted update key configured ({PUBLIC_KEY_NAME}).")
+    if path.stat().st_size > 4096:
+        raise ValueError("The trusted update key exceeds the allowed size.")
+    try:
+        from cryptography.hazmat.primitives.serialization import load_pem_public_key
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+        from cryptography.exceptions import UnsupportedAlgorithm
+    except ImportError as error:
+        raise ValueError("Signature verification requires cryptography; install the local dependencies first.") from error
+    try:
+        key = load_pem_public_key(path.read_bytes())
+    except (ValueError, TypeError, UnsupportedAlgorithm) as error:
+        raise ValueError("The trusted update key is invalid.") from error
+    if not isinstance(key, Ed25519PublicKey):
+        raise ValueError("The trusted update key must be Ed25519.")
+    return key
+
+
+def verify_update(data: bytes, signature: bytes, public_key) -> None:
+    from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
+    if len(signature) != SIGNATURE_BYTES:
+        raise ValueError("The release signature is missing or malformed.")
+    try:
+        public_key.verify(signature, signing_message(data))
+    except (InvalidSignature, UnsupportedAlgorithm) as error:
+        raise ValueError("The release signature could not be verified with the trusted key.") from error
+
+
+def _download(url: str, limit: int) -> bytes:
+    request = urllib.request.Request(url, headers={"User-Agent": "MOCHI-Updater/2.0"})
+    with urllib.request.urlopen(request, timeout=60) as response:
+        data = response.read(limit + 1)
+    if not data or len(data) > limit:
+        raise ValueError("A release asset is empty or exceeds its size limit.")
+    return data
 
 
 def wanted(name: str) -> bool:
@@ -49,6 +102,14 @@ def _target(name: str) -> Path:
     """Resolve an allowed path without following any local symlink outside the install."""
     if not wanted(name):
         raise ValueError(f"Refusing to access an unapproved path: {name}")
+    # Repository ZIP installs keep the primary UI one level above the app.
+    # Only this exact, already-present file may be updated outside HERE.
+    if name == INTERFACE and HERE.name == FOLDER:
+        primary = HERE.parent / INTERFACE
+        if primary.is_symlink():
+            raise ValueError(f"Refusing to replace a symbolic link: {primary}")
+        if primary.is_file():
+            return primary
     root = HERE.resolve()
     parts = PurePosixPath(name).parts
     target = HERE.joinpath(*parts)
@@ -77,8 +138,6 @@ def newer_files(data: bytes) -> dict[str, bytes]:
         entries = archive.infolist()
         if len(entries) > MAX_ARCHIVE_ENTRIES:
             raise ValueError("The update archive contains too many entries.")
-        if archive.testzip() is not None:
-            raise ValueError("The update archive failed its CRC integrity check.")
         total = sum(item.file_size for item in entries)
         if total > MAX_TOTAL_UNPACKED:
             raise ValueError("The update archive expands beyond the allowed size.")
@@ -93,6 +152,10 @@ def newer_files(data: bytes) -> dict[str, bytes]:
                 or entry.file_size / entry.compress_size > MAX_COMPRESSION_RATIO
             ):
                 raise ValueError(f"The update archive contains an unsafe compression ratio: {entry.filename}")
+        # Only decompress after checking metadata and expansion limits for every entry.
+        if archive.testzip() is not None:
+            raise ValueError("The update archive failed its CRC integrity check.")
+        for entry in entries:
             if entry.is_dir():
                 continue
             parts = entry.filename.split("/", 2)
@@ -139,18 +202,17 @@ def install_files(changed: dict[str, bytes]) -> Path | None:
     if backup_root.is_symlink():
         raise ValueError("Refusing to write backups through a symbolic link.")
     backup = backup_root / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-    originals: dict[str, bytes | None] = {}
+    originals: dict[Path, bytes | None] = {}
     try:
         for name, new in changed.items():
             target = _target(name)
             old = target.read_bytes() if target.is_file() else None
-            originals[name] = old
+            originals[target] = old
             if old is not None:
                 _atomic_write(backup / name, old)
             _atomic_write(target, new)
     except Exception:
-        for name, old in originals.items():
-            target = HERE / name
+        for target, old in originals.items():
             if old is None:
                 try:
                     target.unlink()
@@ -167,11 +229,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--yes", action="store_true", help="Install without an interactive confirmation.")
     args = parser.parse_args(argv)
 
-    print("Checking GitHub for MOCHI updates...")
-    request = urllib.request.Request(SOURCE, headers={"User-Agent": "MOCHI-Updater/2.0"})
+    print("Checking GitHub for signed MOCHI releases...")
     try:
-        with urllib.request.urlopen(request, timeout=60) as response:
-            data = response.read(MAX_ARCHIVE_BYTES + 1)
+        public_key = _trusted_public_key()
+        signature = _download(SIGNATURE_SOURCE, SIGNATURE_BYTES)
+        if len(signature) != SIGNATURE_BYTES:
+            raise ValueError("The release signature is missing or malformed.")
+        data = _download(SOURCE, MAX_ARCHIVE_BYTES)
+        verify_update(data, signature, public_key)
+        print("Release signature verified.")
         changed = newer_files(data)
     except (OSError, urllib.error.URLError, zipfile.BadZipFile) as error:
         print(f"Update check unavailable; continuing with the installed version: {error}")

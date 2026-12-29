@@ -28,11 +28,11 @@ It is a tiny model plus plain Python rules, so it often won't know something. It
 ## First-time setup (Windows)
 
 1. Download this repository (Code > Download ZIP) and extract it.
-2. In a Command Prompt run: `python -m pip install torch cryptography numpy`
-3. Double-click `MOCHI 2.0\MOCHI.bat`. The first start trains the model.
-4. The chat page opens at http://127.0.0.1:8000
+2. Install Python 3.10 or newer.
+3. Double-click `MOCHI 2.0\MOCHI.bat`. It prepares an isolated environment and the first start trains the model.
+4. The main `Mochi-2 Interface.html` chat page opens at http://127.0.0.1:8000
 
-To update later, close MOCHI and double-click `UPDATE.bat`. Your notes in `data` are not touched.
+To update later, close MOCHI and double-click `UPDATE.bat`. Updates require a locally trusted public key and a signed release; if either is unavailable, MOCHI keeps the installed version. See [RELEASING.md](RELEASING.md) for the setup and signing procedure. Your notes in `data` are not touched.
 
 ## Taking in a visitor
 
@@ -66,8 +66,8 @@ and `retire suggestion 1` take it back.
 `auto approve on` lets MOCHI use new suggestions without asking; it shows each one and `undo lesson`
 removes the latest. Suggestions about its rules, identity or actions, or made while a document or pack
 was in use, still wait. `auto approve off` stops it. The Paleozoic Diet pack is in
-`MOCHI 2.0/packs/paleozoic-diet.zip`; `UPDATE.bat` downloads it
-into your `packs` folder, ready to add.
+`MOCHI 2.0/packs/paleozoic-diet.zip`; a signed update may add it
+into your `packs` folder if it is not already present, ready to add.
 
 ## Freer answers (optional)
 

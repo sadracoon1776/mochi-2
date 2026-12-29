@@ -69,7 +69,23 @@ class BootstrapTests(unittest.TestCase):
     @patch("update.main", return_value=1)
     @patch("mochi_model.bootstrap._enter_venv")
     def test_failed_update_stops_before_runtime_start(self, enter_venv, update_main, existing):
-        self.assertEqual(bootstrap.main([]), 2)
+        with patch("mochi_model.bootstrap._venv_python", return_value=Path("missing-venv-python")):
+            self.assertEqual(bootstrap.main([]), 2)
+        update_main.assert_called_once_with([])
+        enter_venv.assert_not_called()
+
+    @patch("mochi_model.bootstrap._existing_mochi", return_value=False)
+    @patch("mochi_model.bootstrap._inside_venv", return_value=False)
+    @patch("mochi_model.bootstrap._enter_venv")
+    @patch("mochi_model.bootstrap.subprocess.run")
+    def test_updater_prefers_existing_venv(self, run, enter_venv, inside, existing):
+        python = MagicMock()
+        python.is_file.return_value = True
+        python.__str__.return_value = "venv-python"
+        run.return_value.returncode = 1
+        with patch("mochi_model.bootstrap._venv_python", return_value=python):
+            self.assertEqual(bootstrap.main(["--no-ollama"]), 2)
+        run.assert_called_once_with(["venv-python", str(bootstrap.ROOT / "update.py")], cwd=bootstrap.ROOT, check=False)
         enter_venv.assert_not_called()
 
 

@@ -1,9 +1,13 @@
 @echo off
 cd /d "%~dp0"
-where py >nul 2>nul
-if %errorlevel%==0 (
-  py -3 update.py %*
+if exist ".venv\Scripts\python.exe" (
+  ".venv\Scripts\python.exe" update.py %*
 ) else (
-  python update.py %*
+  where py >nul 2>nul
+  if errorlevel 1 (
+    python update.py %*
+  ) else (
+    py -3 update.py %*
+  )
 )
 pause

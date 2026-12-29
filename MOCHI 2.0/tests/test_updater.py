@@ -1,9 +1,12 @@
+import importlib.util
 import io
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
 from unittest.mock import patch
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 import update
 
@@ -16,7 +19,7 @@ class UpdaterTests(unittest.TestCase):
                 self.assertTrue(update.wanted(name))
         for name in ("data/memory.json", "mochi/data/private.json",
                      "mochi_model/build/model.pt", "../outside.py",
-                     "mochi_model/../run.py", "secrets.env"):
+                     "mochi_model/../run.py", "secrets.env", update.PUBLIC_KEY_NAME):
             with self.subTest(name=name):
                 self.assertFalse(update.wanted(name))
 
@@ -60,6 +63,19 @@ class UpdaterTests(unittest.TestCase):
             self.assertEqual(target.read_bytes(), b"new")
             self.assertIsNotNone(backup)
             self.assertEqual((backup / "mochi_model" / "launch.py").read_bytes(), b"old")
+
+    def test_repository_interface_is_updated_in_place(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            app = root / update.FOLDER
+            app.mkdir()
+            primary = root / update.INTERFACE
+            primary.write_bytes(b"old interface")
+            with patch.object(update, "HERE", app):
+                backup = update.install_files({update.INTERFACE: b"new interface"})
+            self.assertEqual(primary.read_bytes(), b"new interface")
+            self.assertFalse((app / update.INTERFACE).exists())
+            self.assertEqual((backup / update.INTERFACE).read_bytes(), b"old interface")
 
     def test_install_rejects_unapproved_paths(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -121,6 +137,105 @@ class UpdaterTests(unittest.TestCase):
                     })
             self.assertEqual(first.read_bytes(), b"old launcher")
             self.assertEqual(second.read_bytes(), b"old server")
+
+
+    def test_archive_limits_checked_before_decompression(self):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("repo/MOCHI 2.0/run.py", b"a" * 10000)
+        with patch.object(update, "MAX_TOTAL_UNPACKED", 100), patch.object(zipfile.ZipFile, "testzip") as testzip:
+            with self.assertRaisesRegex(ValueError, "expands"):
+                update.newer_files(buffer.getvalue())
+            testzip.assert_not_called()
+        with patch.object(update, "MAX_COMPRESSION_RATIO", 2), patch.object(zipfile.ZipFile, "testzip") as testzip:
+            with self.assertRaisesRegex(ValueError, "compression ratio"):
+                update.newer_files(buffer.getvalue())
+            testzip.assert_not_called()
+
+
+class SignedUpdateTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.root = Path(self.folder.name)
+        self.private_key = Ed25519PrivateKey.generate()
+        self.public_key = self.private_key.public_key()
+        self.key_path = self.root / update.PUBLIC_KEY_NAME
+        self.key_path.write_bytes(self.public_key.public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo))
+        root_patch = patch.object(update, "HERE", self.root)
+        root_patch.start()
+        self.addCleanup(root_patch.stop)
+        self.target = self.root / "run.py"
+        self.target.write_bytes(b"old")
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("repo/MOCHI 2.0/run.py", b"new")
+            archive.writestr("repo/MOCHI 2.0/" + update.PUBLIC_KEY_NAME, b"untrusted key")
+            archive.writestr("repo/MOCHI 2.0/data/memory.json", b"not allowed")
+        self.data = buffer.getvalue()
+        self.signature = self.private_key.sign(update.signing_message(self.data))
+
+    def test_valid_release_installs_only_allowed_files(self):
+        trusted_before = self.key_path.read_bytes()
+        with patch.object(update, "_download", side_effect=[self.signature, self.data]) as download:
+            self.assertEqual(update.main(["--yes"]), 0)
+        self.assertEqual(self.target.read_bytes(), b"new")
+        self.assertEqual(self.key_path.read_bytes(), trusted_before)
+        self.assertFalse((self.root / "data").exists())
+        self.assertEqual(download.call_args_list[0].args, (update.SIGNATURE_SOURCE, 64))
+
+    def test_tampered_archive_and_wrong_key_are_rejected_before_zip_processing(self):
+        wrong_signature = Ed25519PrivateKey.generate().sign(update.signing_message(self.data))
+        for signature, data in [(self.signature, self.data + b"tamper"), (wrong_signature, self.data)]:
+            with self.subTest(signature=signature == self.signature):
+                with patch.object(update, "_download", side_effect=[signature, data]), patch.object(update, "newer_files") as stage:
+                    self.assertEqual(update.main(["--yes"]), 0)
+                    stage.assert_not_called()
+                self.assertEqual(self.target.read_bytes(), b"old")
+
+    def test_missing_or_invalid_key_never_downloads(self):
+        self.key_path.unlink()
+        with patch.object(update, "_download") as download:
+            self.assertEqual(update.main(["--yes"]), 0)
+            download.assert_not_called()
+        self.key_path.write_text("invalid PEM")
+        with patch.object(update, "_download") as download:
+            self.assertEqual(update.main(["--yes"]), 0)
+            download.assert_not_called()
+        self.assertEqual(self.target.read_bytes(), b"old")
+
+    def test_missing_or_malformed_signature_never_downloads_archive(self):
+        for result in (OSError("release not found"), b"short"):
+            with self.subTest(result=result):
+                with patch.object(update, "_download", side_effect=[result]) as download, patch.object(update, "newer_files") as stage:
+                    self.assertEqual(update.main(["--yes"]), 0)
+                    stage.assert_not_called()
+                    download.assert_called_once_with(update.SIGNATURE_SOURCE, 64)
+                self.assertEqual(self.target.read_bytes(), b"old")
+
+    def test_owner_signing_tool_matches_updater(self):
+        tool = Path(__file__).resolve().parents[2] / "tools" / "sign_update.py"
+        spec = importlib.util.spec_from_file_location("sign_update", tool)
+        signer = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(signer)
+        archive = self.root / "mochi-update.zip"
+        archive.write_bytes(self.data)
+        private = self.root / "signing.private.pem"
+        public = self.root / "signing-public.pem"
+        with patch.object(signer.getpass, "getpass", return_value="ephemeral-test-password"):
+            signer.generate(private, public)
+            signature_file = signer.sign(private, archive)
+        self.key_path.write_bytes(public.read_bytes())
+        update.verify_update(self.data, signature_file.read_bytes(), update._trusted_public_key())
+        self.assertIn(b"ENCRYPTED PRIVATE KEY", private.read_bytes())
+        with self.assertRaises(ValueError):
+            signer.sign(private, archive)
+
+    def test_download_limit_rejects_oversized_asset(self):
+        with patch.object(update.urllib.request, "urlopen") as urlopen:
+            urlopen.return_value.__enter__.return_value.read.return_value = b"x" * 65
+            with self.assertRaisesRegex(ValueError, "size limit"):
+                update._download(update.SIGNATURE_SOURCE, 64)
 
 
 if __name__ == "__main__":

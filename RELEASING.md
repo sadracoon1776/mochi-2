@@ -1,0 +1,59 @@
+# Signed MOCHI updates
+
+MOCHI now looks for two assets attached to the latest stable GitHub release:
+`mochi-update.zip` and `mochi-update.zip.sig`. The generated GitHub source ZIP and the
+`main` branch are **not** update sources. If there is no trusted local key, no signed
+release, a missing verifier, a bad signature, or a failed archive check, MOCHI keeps
+running the installed version. `--yes` only skips the install prompt; it never skips verification.
+
+## Repository owner: establish the signing key once
+
+From the repository root, using a Python interpreter with the requirements installed:
+
+```text
+python tools/sign_update.py keygen ../mochi-release.private.pem ../mochi-release-public.pem
+```
+
+This creates an encrypted private key and a public key and displays the SHA-256 fingerprint
+of the public PEM. Use a strong passphrase, restrict access to the private key, and keep
+an offline backup. Do not commit, upload, disclose, or copy the private key or passphrase
+to a client installation. Do not generate a new key for each release.
+
+Distribute the **public** PEM and its fingerprint through an independently trusted channel.
+Clients must verify the fingerprint against that trusted channel before copying the PEM
+to `MOCHI 2.0/.mochi-update-public-key.pem`. A file from the same untrusted download is
+not independent verification. The updater will not download a key, install a key from
+a ZIP, or rotate its trust anchor automatically.
+
+## Publish a signed release
+
+1. Review and test a specific commit. Create a version tag on that tested commit.
+2. At the repository root, export that tag (replace `v2.0.1` with the actual tag):
+
+   ```text
+   git archive --format=zip --prefix=mochi-2/ --output=mochi-update.zip v2.0.1 "MOCHI 2.0" "Mochi-2 Interface.html"
+   python tools/sign_update.py sign ../mochi-release.private.pem mochi-update.zip
+   ```
+
+3. Create a **draft** GitHub release for that tag and attach both generated files, without
+   modifying either. Review the release and publish it as the latest stable release.
+   Never serve the private key. Keep the release assets immutable after publication.
+
+The detached signature is 64 raw bytes: Ed25519 over
+`b"MOCHI 2.0 signed update archive v1\0" + SHA256(archive_bytes).digest()`.
+It authenticates the entire ZIP before decompression. The ZIP still goes through the
+existing path allowlist, archive checks, backup and rollback. The trusted key file
+is not an allowed update path.
+
+## Client migration / first run
+
+Install the new verifier from a trusted checkout or manually verified package once;
+an old unsigned updater cannot establish a secure trust root on its own. If you have
+not provisioned a verified public key, updates remain disabled. On a fresh machine
+without the cryptography dependency, the first launch may defer checking until the
+isolated environment is ready; the next launch or `UPDATE.bat` uses that environment.
+
+**Current limits:** this protocol authenticates archives but does not yet enforce
+monotonic release versions or expiration. An older correctly signed archive can still
+verify if served as latest. Key rotation/revocation requires a separately verified
+manual trust-anchor replacement. The signing key is not provisioned by the repository.

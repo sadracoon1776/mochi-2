@@ -180,8 +180,15 @@ def main(argv: list[str] | None = None) -> int:
 
     if not args.skip_update:
         try:
-            from update import main as check_updates
-            if check_updates() != 0:
+            # Prefer the existing isolated interpreter: it has the verifier even
+            # when the system Python does not. Never install unverified code.
+            python = _venv_python()
+            if python.is_file() and not _inside_venv():
+                result = subprocess.run([str(python), str(ROOT / "update.py")], cwd=ROOT, check=False).returncode
+            else:
+                from update import main as check_updates
+                result = check_updates([])
+            if result != 0:
                 print("The updater couldn't complete safely; MOCHI will not start.")
                 return 2
         except (OSError, ValueError, RuntimeError) as error:

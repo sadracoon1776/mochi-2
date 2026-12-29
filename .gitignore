@@ -6,3 +6,9 @@ venv/
 .data/
 data/
 backups/
+
+# Local update trust anchor and release-signing material (keep private keys outside the checkout).
+.mochi-update-public-key.pem
+*.private.pem
+mochi-update.zip
+mochi-update.zip.sig
