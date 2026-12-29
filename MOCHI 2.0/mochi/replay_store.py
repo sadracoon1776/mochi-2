@@ -17,31 +17,6 @@ MAX_REPLAYS = 10_000
 
 @runtime_checkable
 class ReplayStore(Protocol):
-    def seed(self, message_ids: list[str]) -> None:
-        """Import legacy replay IDs without weakening uniqueness guarantees."""
-        if not isinstance(message_ids, list) or len(message_ids) > self.maximum:
-            raise ValueError("Legacy replay IDs exceed the configured ledger limit.")
-        if any(not isinstance(item, str) or not item or len(item) > 256 for item in message_ids):
-            raise ValueError("Legacy replay IDs are malformed.")
-        with self._lock, closing(self._connect()) as connection:
-            try:
-                connection.execute("BEGIN IMMEDIATE")
-                present = {
-                    row[0] for row in connection.execute("SELECT message_id FROM replay_ids")
-                }
-                new_ids = set(message_ids) - present
-                if len(present) + len(new_ids) > self.maximum:
-                    raise ValueError("Legacy replay IDs exceed the configured ledger limit.")
-                connection.executemany(
-                    "INSERT OR IGNORE INTO replay_ids(message_id) VALUES (?)",
-                    [(item,) for item in new_ids],
-                )
-                connection.execute("COMMIT")
-            except Exception:
-                if connection.in_transaction:
-                    connection.execute("ROLLBACK")
-                raise
-
     def claim(self, message_id: str) -> bool:
         """Atomically reserve a message ID; return False if it already exists."""
         ...
@@ -69,10 +44,35 @@ class SQLiteReplayStore:
         connection.execute("PRAGMA busy_timeout = 15000")
         return connection
 
+    def seed(self, message_ids: list[str]) -> None:
+        """Import legacy replay IDs without weakening uniqueness guarantees."""
+        if not isinstance(message_ids, list) or len(message_ids) > self.maximum:
+            raise ValueError("Legacy replay IDs exceed the configured ledger limit.")
+        if any(not isinstance(item, str) or not item or len(item) > 256 for item in message_ids):
+            raise ValueError("Legacy replay IDs are malformed.")
+        with self._lock, closing(self._connect()) as connection:
+            try:
+                connection.execute("BEGIN IMMEDIATE")
+                present = {
+                    row[0] for row in connection.execute("SELECT message_id FROM replay_ids")
+                }
+                new_ids = set(message_ids) - present
+                if len(present) + len(new_ids) > self.maximum:
+                    raise ValueError("Legacy replay IDs exceed the configured ledger limit.")
+                connection.executemany(
+                    "INSERT OR IGNORE INTO replay_ids(message_id) VALUES (?)",
+                    [(item,) for item in new_ids],
+                )
+                connection.execute("COMMIT")
+            except Exception:
+                if connection.in_transaction:
+                    connection.execute("ROLLBACK")
+                raise
+
     def claim(self, message_id: str) -> bool:
         if not isinstance(message_id, str) or not message_id or len(message_id) > 256:
             raise ValueError("Replay message ID must contain 1–256 characters.")
-        with self._lock, self._connect() as connection:
+        with self._lock, closing(self._connect()) as connection:
             try:
                 connection.execute("BEGIN IMMEDIATE")
                 existing = connection.execute(
