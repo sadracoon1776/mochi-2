@@ -164,6 +164,8 @@ class OperatorSessionTests(unittest.TestCase):
                 operator_session_authenticator=self.auth,
                 operator_session=session,
                 require_operator_sessions=True,
+                audit_path=Path(temporary) / "audit.json",
+                registry_path=Path(temporary) / "agents.json",
             )
             runtime.enable_strict_operator_sessions()
             with self.assertRaises(PermissionError):
