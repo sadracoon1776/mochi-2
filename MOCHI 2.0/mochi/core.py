@@ -866,6 +866,43 @@ class MochiRuntime:
             raise PermissionError("Runtime identity differs from the authoritative persistent identity.")
         return authoritative
 
+    def grant_consent(
+        self, *, subject: str, action: str, purpose: str,
+        subject_consented: bool, operator_authorized: bool,
+        expires_in_seconds: int = 3600, one_time: bool = False,
+    ) -> dict[str, Any]:
+        """Record an explicit consent grant and append it to the runtime audit chain."""
+        if self.consent_ledger is None:
+            raise PermissionError("No consent ledger is configured.")
+        self._assert_audit_healthy()
+        record = self.consent_ledger.grant(
+            subject=subject, action=action, purpose=purpose,
+            subject_consented=subject_consented,
+            operator_authorized=operator_authorized,
+            expires_in_seconds=expires_in_seconds, one_time=one_time,
+        )
+        self._audit("consent_granted", {
+            "consent_id": record["consent_id"], "subject": subject,
+            "action": action, "purpose": purpose, "one_time": one_time,
+        })
+        return record
+
+    def revoke_consent(
+        self, consent_id: str, *, operator_authorized: bool, reason: str,
+    ) -> dict[str, Any]:
+        """Revoke a consent grant and preserve the decision in the audit chain."""
+        if self.consent_ledger is None:
+            raise PermissionError("No consent ledger is configured.")
+        self._assert_audit_healthy()
+        record = self.consent_ledger.revoke(
+            consent_id, operator_authorized=operator_authorized, reason=reason,
+        )
+        self._audit("consent_revoked", {
+            "consent_id": consent_id, "subject": record["subject"],
+            "action": record["action"], "reason": reason,
+        })
+        return record
+
     def authorize_consent(
         self, consent_id: str, *, subject: str, action: str, purpose: str,
     ) -> dict[str, Any]:
@@ -1236,15 +1273,18 @@ class MochiRuntime:
         if profile is None:
             raise KeyError(f"Unknown agent: {key!r}")
         updated = self._validated_identity(identity)
+        record = profile["identity_record"]
+        if updated == profile["identity"] and (
+            key != self.identity_agent_id or self.identity_substrate is None
+            or self.identity_substrate.snapshot()["identity"] == updated
+        ):
+            return self.get_agent_record(key)
+        self._assert_audit_healthy()
         if key == self.identity_agent_id and self.identity_substrate is not None:
             persistent = self.identity_substrate.update(
                 updated, reason=reason, operator_authorized=operator_authorized,
             )
             updated = persistent["identity"]
-        record = profile["identity_record"]
-        if updated == profile["identity"]:
-            return self.get_agent_record(key)
-        self._assert_audit_healthy()
         version = int(record.get("version", 1)) + 1
         timestamp = utc_now()
         record["identity_history"].append({
@@ -1271,10 +1311,10 @@ class MochiRuntime:
         key = agent_id.strip()
         if key != self.identity_agent_id or self.identity_substrate is None:
             raise PermissionError("Identity proposals are available only through the configured persistent identity.")
+        self._assert_audit_healthy()
         proposal = self.identity_substrate.propose_change(
             identity, requested_by=requested_by, reason=reason,
         )
-        self._assert_audit_healthy()
         self._audit("identity_change_proposed", {
             "agent_id": key, "proposal_id": proposal["proposal_id"],
             "requested_by": requested_by,
