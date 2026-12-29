@@ -315,9 +315,11 @@ class AgentEvaluationEngine:
             raise ValueError("A benchmark requires 1–50 explicit rubric criteria.")
         criteria = []
         for item in expected_criteria:
-            name = _safe_id(item, "Benchmark criterion")
-            if len(name) > 300 or name in criteria:
-                raise ValueError("Benchmark criteria must be unique and at most 300 characters.")
+            if not isinstance(item, str):
+                raise TypeError("Benchmark criteria must be text.")
+            name = " ".join(item.split())
+            if not name or len(name) > 300 or name in criteria:
+                raise ValueError("Benchmark criteria must be unique and contain 1–300 characters.")
             criteria.append(name)
         expected = set(criteria)
 
