@@ -149,7 +149,7 @@ class MochiApplication:
     def create_secure_agent_discovery_snapshot(
         self, agent_ids: list[str], *, directory_id: str, directory_signing_key: Any,
     ) -> dict[str, Any]:
-        """Publish only operator-enrolled public identity and one-time prekey material."""
+        """Publish only operator-enrolled public identity; prekeys use signed claims."""
         if self.secure_agent_directory is None:
             raise RuntimeError("Secure agent discovery has not been configured.")
         snapshot = self.secure_agent_directory.create_snapshot(
@@ -162,6 +162,30 @@ class MochiApplication:
             "trust_promotion": False,
         })
         return snapshot
+
+    def claim_secure_agent_prekeys(
+        self,
+        request: dict[str, Any],
+        *,
+        directory_id: str,
+        directory_signing_key: Any,
+    ) -> dict[str, Any]:
+        """Claim one-time prekeys for an enrolled sender and audit the outcome."""
+        if self.secure_agent_directory is None:
+            raise RuntimeError("Secure agent discovery has not been configured.")
+        self.runtime._assert_audit_healthy()
+        result = self.secure_agent_directory.claim_prekeys(
+            request,
+            directory_id=directory_id,
+            directory_signing_key=directory_signing_key,
+        )
+        self.runtime._audit("secure_agent_prekeys_claimed", {
+            "request_id": result["request_id"],
+            "recipient_id": result["recipient_id"],
+            "bundle_count": len(result["bundles"]),
+            "directory_id": result["directory_id"],
+        })
+        return result
 
     def replenish_secure_agent_prekeys(
         self, agent_id: str, *, count: int = 10, operator_authorized: bool,
