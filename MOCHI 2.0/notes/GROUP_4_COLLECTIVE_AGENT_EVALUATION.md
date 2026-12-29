@@ -144,3 +144,25 @@ These tests use deterministic local adapters rather than live external
 providers. They validate MOCHI's application/runtime integration and governance
 boundaries, not provider uptime, production network transport, or a live
 deployment's operational readiness.
+
+
+## Host-managed collective task DAG
+
+`mochi.collective_orchestration.CollectiveWorkflowCoordinator` now adds a
+host-owned dependency graph above the existing per-agent task planners. An
+operator can define tasks assigned to separately registered and connected
+agents, with explicit cross-agent dependencies. The coordinator validates
+unique task IDs, dependency references, and acyclic graphs before creating
+each task as a private plan in its assigned agent's workspace.
+
+Only dependency-ready tasks can be started, and each start requires explicit
+operator authorization. Task state is read back from the owner's actual plan;
+the host coordinator does not mark work complete on an agent's behalf. A
+blocked task does not prevent unrelated ready tasks from progressing. The
+coordinator stores workflow metadata only: no private workspace sharing,
+provider invocation, or capability grants occur during scheduling.
+
+The application facade exposes workflow creation, listing, status, ready-task
+discovery, and operator-authorized task start. The multi-agent acceptance suite
+covers dependency order, blocked starts, separate workspace ownership,
+cycle rejection, and completion propagation.
