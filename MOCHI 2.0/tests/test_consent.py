@@ -64,6 +64,19 @@ class ConsentTests(unittest.TestCase):
         self.assertIn("9-8-8", self.say("remember that I want to die"))
         self.assertNotIn("want to die", self.saved())
 
+    def test_plans_and_objectives_are_checked_like_notes(self):
+        for text in ("plan: see my therapist = book it; go", "objective: help with my diabetes because it matters",
+                     "change personality: Talks like my therapist."):
+            self.assertIn("Save it?", self.say(text), text)
+            self.say("no")
+        for text in ("plan: goodbye = I want to die", "objective: end my life because nothing"):
+            self.assertIn("9-8-8", self.say(text), text)
+        for word in ("therapist", "diabetes", "want to die", "end my life"):
+            self.assertNotIn(word, self.saved())
+        self.assertIn("Plan saved", self.say("plan: garden = dig; plant"))
+        self.assertIn("9-8-8", self.say("blocked 1: I want to die"))
+        self.assertNotIn("want to die", self.saved())
+
     def test_numbers_that_look_like_ids(self):
         for text in ("4111 1111 1111 1111", "123-45-6789", "046 454 286"):
             self.assertTrue(consent.sensitive(text), text)

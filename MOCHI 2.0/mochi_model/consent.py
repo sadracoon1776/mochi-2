@@ -22,7 +22,11 @@ SENSITIVE = re.compile(
     r"|\b(?:\d[ -]?){12,18}\d\b|\b\d{3}-\d{2}-\d{4}\b|\b\d{3}[ -]\d{3}[ -]\d{3}\b", re.I)
 
 # Chat commands that keep what follows them
-SAVES = re.compile(r"\s*(?:remember\b|teach:|share:|(?:correct|change|update) note \d|the answer is\b)", re.I)
+# Every chat command that writes down your words. A new one belongs here.
+SAVES = re.compile(
+    r"\s*(?:remember\b|teach:|share:|(?:correct|change|update) note \d|the answer is\b|plan:|"
+    r"(?:new )?objective:|(?:step )?blocked (?:step )?\d|change (?:your )?(?:personality|style|role)\s*:|"
+    r"fact from \d)", re.I)
 YES = {"yes", "y", "yes please", "yes save it", "save it"}
 NO = {"no", "n", "no thanks", "don't save it", "dont save it"}
 ASK = ("That sounds sensitive, so I haven't saved it. Saved things are kept unencrypted on this computer. "

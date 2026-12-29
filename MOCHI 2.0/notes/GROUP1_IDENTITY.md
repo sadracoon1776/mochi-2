@@ -9,7 +9,7 @@ Status on 2026-12-29, checked against the code.
 | Emotional regulation | Partial | Word cues for anger, anxiety and grief set a tone for the bigger model. Cues miss things |
 | Identity protection | Working in chat | Protected name, values, boundaries. Edits to `data/agents.json` are undone and shown. Editing or deleting `identity_seal.json` too is not detected |
 | Governance | Partial | Rules are enforced in several places, not one central policy |
-| Consent | Partial | Sensitive-looking saves ask first, and auto approval holds sensitive lessons. A word list. Ordinary chat is still kept in conversation history, and plans, objectives and documents are not checked |
+| Consent | Partial | Sensitive-looking saves ask first, and auto approval holds sensitive lessons. A word list. Ordinary chat is still kept in conversation history, and documents, web pages and the server's direct `/memory`, `/plans` and `/objectives` routes are not checked |
 | State protection | Partial | Encrypted snapshots from the command line only. Everyday data and backups are not encrypted |
 
 ## Next, in order
