@@ -17,6 +17,7 @@ from mochi.core import (
     migrate_json_state_directory,
     read_json,
 )
+from run import build_runtime
 
 
 class RuntimeStateEncryptionTests(unittest.TestCase):
