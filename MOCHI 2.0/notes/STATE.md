@@ -29,6 +29,7 @@ Last checked against the code on 2026-12-26.
 | Keeping memory right | `What do you remember` (numbered), `Correct note 2: ...`, `Forget note 2`, `My dog is not Max`, `What did we talk about`; a new name, birthday, job, car, favourite or home replaces the old one |
 | Lesson suggestions | `Suggestions`, `Approve suggestion 1`, `Reject suggestion 1`, `Approved suggestions`, `Retire suggestion 1`; `Auto approve on/off`, `Undo lesson`; off unless the owner types it on; applies to the local agent only |
 | Identity | `Identity`, `Change personality:` (or `style:`, `role:`), `Accept identity change`, `Identity history`, `Restore identity 1`; name, values and boundaries are protected |
+| Sensitive saves | A `remember`, `Teach:`, `share:`, note correction or answer to its question that looks sensitive waits for `yes`. A word list, so it misses things |
 | Sources | `Where did that come from`, `Pack info 1`; packs may record author, origin, date, who checked, version and confidence |
 | Knowledge packs | Add a pack `.zip` with Add document; `Packs`, `Tell me about ...`, `Next part`, `Pack review`, `Remove pack` |
 | Voice and documents | Talk, Read aloud, Add document |

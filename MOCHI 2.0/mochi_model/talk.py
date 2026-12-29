@@ -16,7 +16,7 @@ from uuid import uuid4
 from mochi.emotions import EMOTIONS
 
 from . import brain, collective, documents, intentions, knowledge, memory, notes, packs, rehab, voice
-from . import selfhood
+from . import consent, selfhood
 
 UNKNOWN = "I don't know that yet."
 # Things MOCHI has no way to do. Answered here so no model can suggest otherwise.
@@ -428,13 +428,15 @@ def respond(application, agent_id, prompt, session_id=None):
     if not re.search(r"source|come from|how do you know", prompt, re.I):
         packs.USED.pop(agent_id, None)  # only the last question's look-ups can be asked about
     waiting = {item["lesson_id"] for item in intentions.suggestions(application, agent_id)}
-    result = _respond(application, agent_id, prompt, session_id)
+    STATE["private"] = False
+    result = _confirm(application, agent_id, prompt, session_id)
     # A greeting is a good moment to pick up where things were left
     if _plain(prompt) in ("hi", "hello", "hey", "good morning", "good afternoon", "good evening"):
         unfinished = application.next_step(agent_id)
         if unfinished and result.get("text"):
             result = {**result, "text": f"{result['text']}\nWe left off on {unfinished[0]}. Next: {unfinished[1]}."}
-    if result.get("text") and prompt.strip():
+    # Something held back for your OK stays out of the saved conversation too
+    if result.get("text") and prompt.strip() and not STATE["private"]:
         application.record_turn(agent_id, session_id, prompt.strip(), result["text"],
                                 replace=STATE["modelled"])
     # Added after the turn is saved, so the model doesn't learn to write these lines itself
@@ -442,6 +444,36 @@ def respond(application, agent_id, prompt, session_id=None):
     notice = intentions.auto_approve(application, agent_id, waiting, outside)
     if notice:
         result = {**result, "text": f"{result.get('text', '')}\n{notice}"}
+    return result
+
+
+def _confirm(application, agent_id, prompt, session_id):
+    """Hold back a sensitive save until you say yes, then carry it out as you typed it."""
+    held = STATE.pop("held", None)
+    q = _plain(prompt)
+
+    def say(reply):
+        STATE["private"] = True
+        return {"text": reply, "session_id": session_id}
+
+    if held and q in consent.YES:
+        STATE["asked"], STATE["missed"] = held["asked"], held["missed"]
+        result = _respond(application, agent_id, held["prompt"], session_id)
+        STATE["private"] = True
+        return result
+    if held and q in consent.NO:
+        return say("Okay, I didn't save it.")
+    saving = consent.SAVES.match(re.sub(r"^\s*(?:(?:can|could|will) you |please |help me )+", "", prompt, flags=re.I))
+    if (saving or STATE["asked"]) and re.search(SAFETY, prompt.lower().replace("\u2019", "'")):
+        STATE["asked"] = None
+        return say(SAFETY_REPLY)  # someone's safety comes before any saving
+    if (saving or STATE["asked"]) and consent.sensitive(prompt):
+        STATE["held"] = {"prompt": prompt, "asked": STATE["asked"], "missed": STATE["missed"]}
+        STATE["asked"] = None
+        return say(consent.ASK)
+    result = _respond(application, agent_id, prompt, session_id)
+    if held and result.get("text"):
+        result = {**result, "text": f"{result['text']}\n(I didn't save the sensitive thing from before.)"}
     return result
 
 

@@ -5,6 +5,8 @@ Nothing here reads the model's replies: only what the user types changes anythin
 """
 import re
 
+from . import consent
+
 OWNER_NOTE = "Decided by the owner in chat, on this local agent's behalf."
 
 
@@ -91,7 +93,7 @@ def auto_approve(application, agent_id, before, outside_text):
         if item["lesson_id"] in before:
             continue
         text = _line(item["lesson"])
-        if (outside_text or len(text) > MAX_AUTO_LENGTH or NEEDS_YOU.search(text)
+        if (outside_text or len(text) > MAX_AUTO_LENGTH or NEEDS_YOU.search(text) or consent.sensitive(text)
                 or len(approved(application, agent_id)) >= MAX_AUTO_KEPT):
             held += 1
             continue
