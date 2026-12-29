@@ -304,7 +304,7 @@ class RuntimeIdentityConsentIntegrationTests(unittest.TestCase):
             self.assertFalse(result["memory_access_authorized"])
             self.assertNotIn("PRIVATE_MEMORY_SENTINEL", model.prompts[-1])
 
-            read_grant = ledger.grant(
+            read_grant = runtime.grant_consent(
                 subject="mochi", action="memory.read", purpose=MEMORY_READ_PURPOSE,
                 subject_consented=True, operator_authorized=True, one_time=True,
             )
@@ -317,7 +317,7 @@ class RuntimeIdentityConsentIntegrationTests(unittest.TestCase):
 
         with self.assertRaises(PermissionError):
             app.remember("mochi", "A private durable fact.")
-        write_grant = ledger.grant(
+        write_grant = runtime.grant_consent(
             subject="mochi", action="memory.write", purpose=MEMORY_WRITE_PURPOSE,
             subject_consented=True, operator_authorized=True, one_time=True,
         )
@@ -325,6 +325,10 @@ class RuntimeIdentityConsentIntegrationTests(unittest.TestCase):
             "mochi", "A private durable fact.", consent_id=write_grant["consent_id"],
         )
         self.assertEqual(saved["agent_id"], "mochi")
+        self.assertTrue(runtime.verify_audit_log()["valid"])
+        self.assertIn("consent_granted", [
+            item["event"] for item in json.loads((self.root / "audit.json").read_text())
+        ])
 
     def test_model_memory_capability_enforces_per_turn_scopes(self):
         ledger = ConsentLedger(
