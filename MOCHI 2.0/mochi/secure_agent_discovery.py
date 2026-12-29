@@ -9,7 +9,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from cryptography.exceptions import InvalidSignature
@@ -24,6 +24,8 @@ from .secure_agent_transport import AgentEncryptionKeyRegistry, OneTimePreKeyVau
 DIRECTORY_FORMAT = "mochi-agent-directory/1"
 MAX_DIRECTORY_AGENTS = 500
 MAX_DIRECTORY_BYTES = 256_000
+MAX_DIRECTORY_AGE = timedelta(minutes=5)
+MAX_DIRECTORY_FUTURE_SKEW = timedelta(seconds=30)
 
 
 def _canonical(value: dict[str, Any]) -> bytes:
@@ -169,6 +171,19 @@ class AuthenticatedAgentDirectory:
             or auth.get("algorithm") != "Ed25519"
         ):
             raise ValueError("Agent directory snapshot has invalid metadata.")
+        created_at = snapshot.get("created_at")
+        if not isinstance(created_at, str):
+            raise ValueError("Agent directory creation time is missing.")
+        try:
+            created = datetime.fromisoformat(created_at)
+        except ValueError as exc:
+            raise ValueError("Agent directory creation time is invalid.") from exc
+        if created.tzinfo is None:
+            raise ValueError("Agent directory creation time must include a timezone.")
+        age = datetime.now(timezone.utc) - created.astimezone(timezone.utc)
+        if age > MAX_DIRECTORY_AGE or age < -MAX_DIRECTORY_FUTURE_SKEW:
+            raise PermissionError("Agent directory snapshot is expired or not yet valid.")
+
         pinned = pinned_directory_key.public_bytes_raw()
         if (
             _decode(auth.get("public_key"), 32, "Directory public key") != pinned
