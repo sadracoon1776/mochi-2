@@ -345,7 +345,7 @@ class RuntimeIdentityConsentIntegrationTests(unittest.TestCase):
         substrate = self.make_identity()
         runtime = self.make_runtime(identity_substrate=substrate)
         runtime.introduce_agent(
-            "mochi", substrate.snapshot()["identity"],
+            agent_id="mochi", identity=substrate.snapshot()["identity"],
             introduction_source="identity recovery test",
         )
         registry = json.loads((self.root / "agents.json").read_text(encoding="utf-8"))
