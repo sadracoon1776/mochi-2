@@ -36,6 +36,23 @@ def load_verified_task(workspace: Any, task_id: str) -> tuple[dict[str, Any], di
         or not review["reviewer_id"].strip()
     ):
         raise PermissionError("Competency requires a valid passed independent result verification.")
+    try:
+        from .evidence_store import EvidenceStore
+        evidence_store = EvidenceStore(workspace)
+        for group in ("criteria", "claims"):
+            items = review.get(group)
+            if not isinstance(items, list) or not items:
+                raise PermissionError("Verification is missing structured evidence.")
+            for item in items:
+                refs = item.get("evidence_refs") if isinstance(item, dict) else None
+                if not isinstance(refs, list) or not refs:
+                    raise PermissionError("Verification is missing registered evidence references.")
+                for reference in refs:
+                    evidence = evidence_store.resolve(reference.get("evidence_id"))
+                    if evidence.get("sha256") != reference.get("sha256"):
+                        raise PermissionError("Verification evidence digest no longer matches.")
+    except (KeyError, TypeError, ValueError) as exc:
+        raise PermissionError("Verification evidence could not be validated.") from exc
     execution_ids = step.get("model_execution_ids", [])
     if execution_ids:
         if review.get("execution_id") != execution_ids[-1]:
