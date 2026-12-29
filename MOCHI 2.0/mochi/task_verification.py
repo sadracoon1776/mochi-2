@@ -42,6 +42,26 @@ class TaskResultVerifier:
     def __init__(self, planner: AgentTaskPlanner) -> None:
         self.planner = planner
 
+    def _resolve_evidence(self, references: Any) -> list[dict[str, str]]:
+        if not isinstance(references, list) or not 1 <= len(references) <= 10:
+            raise ValueError("Each criterion and claim requires 1–10 registered evidence references.")
+        store = EvidenceStore(self.planner._workspace)
+        resolved = []
+        seen = set()
+        for evidence_id in references:
+            record = store.resolve(evidence_id)
+            if evidence_id in seen:
+                raise ValueError("Duplicate evidence references are not permitted.")
+            seen.add(evidence_id)
+            resolved.append({
+                "evidence_id": record["evidence_id"],
+                "sha256": record["sha256"],
+                "source_uri": record["source_uri"],
+                "source_type": record["source_type"],
+                "captured_at": record["captured_at"],
+            })
+        return resolved
+
     def review(
         self,
         plan_id: str,
@@ -103,7 +123,11 @@ class TaskResultVerifier:
             if status not in {"verified", "not_verified", "not_applicable"}:
                 raise ValueError("Criterion status must be verified, not_verified, or not_applicable.")
             evidence = _clean(item.get("evidence"), "Criterion evidence", 1000)
-            clean_criteria.append({"criterion": name, "status": status, "evidence": evidence})
+            evidence_refs = self._resolve_evidence(item.get("evidence_refs"))
+            clean_criteria.append({
+                "criterion": name, "status": status, "evidence": evidence,
+                "evidence_refs": evidence_refs,
+            })
 
         clean_claims = []
         for item in claims:
@@ -114,10 +138,12 @@ class TaskResultVerifier:
             if classification not in {"verified", "unverified", "contradicted"}:
                 raise ValueError("Claim classification must be verified, unverified, or contradicted.")
             evidence = _clean(item.get("evidence"), "Claim evidence", 1000)
+            evidence_refs = self._resolve_evidence(item.get("evidence_refs"))
             clean_claims.append({
                 "claim": statement,
                 "classification": classification,
                 "evidence": evidence,
+                "evidence_refs": evidence_refs,
             })
 
         passed = (
@@ -126,6 +152,7 @@ class TaskResultVerifier:
         )
         review = {
             "verification_id": uuid4().hex,
+            "evidence_register": "workspace-evidence-v1",
             "execution_id": execution_id,
             "model_output_sha256": hashlib.sha256(execution["response"].encode("utf-8")).hexdigest(),
             "reviewer_id": reviewer_id,
@@ -182,6 +209,7 @@ class TaskResultVerifier:
             or review.get("independent_review") is not True
             or not execution_ids
             or review.get("execution_id") != execution_ids[-1]
+            or not self._review_evidence_is_valid(review)
         ):
             raise PermissionError("Task completion requires a passed review of its latest model execution.")
         evidence = (
