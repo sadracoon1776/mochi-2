@@ -1,0 +1,230 @@
+"""Evidence-grounded agent evaluation and operator-reviewed circuit-breaker advice.
+
+This module deliberately avoids a single opaque "trust score". It reports
+verifiable outcomes, execution reliability, reviewer concentration and
+evidence coverage. It never disables agents, changes routing, or grants trust.
+"""
+from __future__ import annotations
+
+import json
+from collections import Counter
+from typing import Any
+
+from .task_evidence import load_verified_task
+
+MAX_PLANS = 200
+MAX_EXECUTIONS = 200
+VALID_EXECUTION_STATES = {"succeeded", "failed", "interrupted"}
+MIN_VERIFIED_TASKS = 3
+
+
+def _read_json(workspace: Any, path: str, default: Any) -> Any:
+    try:
+        raw = workspace.read_file(path)["content"]
+    except KeyError:
+        return default
+    try:
+        return json.loads(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Evaluation source {path!r} is not valid JSON.") from exc
+
+
+def _safe_id(value: Any, label: str) -> str:
+    if not isinstance(value, str) or not value.strip() or len(value) > 128:
+        raise ValueError(f"{label} must contain 1–128 characters.")
+    return value.strip()
+
+
+class AgentEvaluationEngine:
+    """Assess one or more owner-scoped workspaces using independently reviewed tasks."""
+
+    def evaluate_agent(self, agent_id: str, workspace: Any) -> dict[str, Any]:
+        owner = _safe_id(agent_id, "Agent ID")
+        if getattr(workspace, "agent_id", None) != owner:
+            raise PermissionError("Evaluation workspace must belong to the requested agent.")
+
+        files = workspace.list_files()
+        plan_paths = [
+            item["path"] for item in files
+            if isinstance(item, dict)
+            and isinstance(item.get("path"), str)
+            and item["path"].startswith("plans/")
+            and item["path"].endswith(".json")
+        ]
+        if len(plan_paths) > MAX_PLANS:
+            raise ValueError("Agent plan history exceeds the evaluation limit.")
+
+        verified_tasks: list[dict[str, Any]] = []
+        completed_unverified = 0
+        blocked_tasks = 0
+        seen_task_ids: set[str] = set()
+        for path in plan_paths:
+            plan = _read_json(workspace, path, None)
+            if not isinstance(plan, dict) or not isinstance(plan.get("steps"), list):
+                raise ValueError(f"Malformed plan document: {path}")
+            plan_id = plan.get("plan_id")
+            if not isinstance(plan_id, str) or len(plan_id) != 32:
+                raise ValueError(f"Invalid plan identity in {path}")
+            for step in plan["steps"]:
+                if not isinstance(step, dict):
+                    raise ValueError(f"Malformed task in {path}")
+                step_id = step.get("step_id")
+                if not isinstance(step_id, str) or len(step_id) != 32:
+                    raise ValueError(f"Invalid task identity in {path}")
+                task_id = f"{plan_id}:{step_id}"
+                if task_id in seen_task_ids:
+                    raise ValueError("Duplicate task identity found across plan documents.")
+                seen_task_ids.add(task_id)
+                status = step.get("status")
+                if status == "blocked":
+                    blocked_tasks += 1
+                if status != "completed":
+                    continue
+                try:
+                    verified_plan, verified_step = load_verified_task(workspace, task_id)
+                except (KeyError, TypeError, ValueError, PermissionError):
+                    completed_unverified += 1
+                    continue
+                review = verified_step["result_verification"]
+                verified_tasks.append({
+                    "task_id": task_id,
+                    "plan_id": verified_plan["plan_id"],
+                    "reviewer_id": review["reviewer_id"],
+                    "reviewer_type": review["reviewer_type"],
+                    "claims": len(review["claims"]),
+                    "criteria": len(review["criteria"]),
+                    "evidence_refs": sum(
+                        len(item.get("evidence_refs", []))
+                        for group in ("claims", "criteria")
+                        for item in review[group]
+                    ),
+                    "execution_id": review.get("execution_id"),
+                })
+
+        execution_data = _read_json(workspace, "routing/executions.json", {"executions": []})
+        if (
+            not isinstance(execution_data, dict)
+            or not isinstance(execution_data.get("executions"), list)
+            or len(execution_data["executions"]) > MAX_EXECUTIONS
+            or not all(isinstance(item, dict) for item in execution_data["executions"])
+        ):
+            raise ValueError("Model execution history is malformed or exceeds its limit.")
+
+        executions = execution_data["executions"]
+        terminal = [item for item in executions if item.get("status") in VALID_EXECUTION_STATES]
+        counts = Counter(item["status"] for item in terminal)
+        reviewer_counts = Counter(item["reviewer_id"] for item in verified_tasks)
+        total_verified = len(verified_tasks)
+        total_claims = sum(item["claims"] for item in verified_tasks)
+        total_criteria = sum(item["criteria"] for item in verified_tasks)
+        total_evidence_refs = sum(item["evidence_refs"] for item in verified_tasks)
+        execution_total = sum(counts.values())
+        execution_success_rate = (
+            round(counts["succeeded"] / execution_total, 4) if execution_total else None
+        )
+        reviewer_total = sum(reviewer_counts.values())
+        reviewer_concentration = (
+            round(max(reviewer_counts.values()) / reviewer_total, 4)
+            if reviewer_total else None
+        )
+
+        return {
+            "agent_id": owner,
+            "evaluation_version": "mochi-agent-evaluation/1",
+            "measurement_basis": "independently_verified_task_outcomes_and_recorded_execution_states",
+            "verified_task_count": total_verified,
+            "completed_unverified_count": completed_unverified,
+            "blocked_task_count": blocked_tasks,
+            "verified_claim_count": total_claims,
+            "verified_criterion_count": total_criteria,
+            "registered_evidence_reference_count": total_evidence_refs,
+            "distinct_independent_reviewers": len(reviewer_counts),
+            "reviewer_outcome_counts": dict(sorted(reviewer_counts.items())),
+            "reviewer_concentration": reviewer_concentration,
+            "provider_execution_counts": {
+                "succeeded": counts["succeeded"],
+                "failed": counts["failed"],
+                "interrupted": counts["interrupted"],
+                "terminal_total": execution_total,
+            },
+            "provider_execution_success_rate": execution_success_rate,
+            "confidence": (
+                "insufficient" if total_verified < MIN_VERIFIED_TASKS
+                else "low" if total_verified < 10
+                else "moderate" if total_verified < 25
+                else "high"
+            ),
+            "assessment": (
+                "insufficient_evidence" if total_verified < MIN_VERIFIED_TASKS
+                else "evidence_available"
+            ),
+            "automatic_trust_change": False,
+            "automatic_routing_change": False,
+            "automatic_disable": False,
+            "verified_tasks": verified_tasks[-50:],
+        }
+
+    def evaluate_collective(self, workspaces: dict[str, Any]) -> dict[str, Any]:
+        """Return comparable owner-scoped assessments without pooling private content."""
+        if not isinstance(workspaces, dict) or not 1 <= len(workspaces) <= 100:
+            raise ValueError("Collective evaluation requires 1–100 agent workspaces.")
+        results = []
+        for agent_id in sorted(workspaces):
+            results.append(self.evaluate_agent(agent_id, workspaces[agent_id]))
+        sufficient = [item for item in results if item["assessment"] == "evidence_available"]
+        return {
+            "evaluation_version": "mochi-collective-evaluation/1",
+            "agent_count": len(results),
+            "agents_with_sufficient_evidence": len(sufficient),
+            "agents": results,
+            "collective_status": (
+                "insufficient_evidence" if not sufficient else "partial_evidence_available"
+                if len(sufficient) < len(results) else "evidence_available"
+            ),
+            "cross_agent_collusion_assessment": "not_assessed",
+            "reason": "Private workspaces are evaluated independently; this report does not infer collusion or correlated intent.",
+            "automatic_trust_change": False,
+            "automatic_routing_change": False,
+            "automatic_disable": False,
+        }
+
+    def circuit_breaker_advice(
+        self, agent_id: str, workspace: Any, *, failure_threshold: int = 3,
+    ) -> dict[str, Any]:
+        """Suggest an operator review after a consecutive run of failed executions."""
+        owner = _safe_id(agent_id, "Agent ID")
+        if getattr(workspace, "agent_id", None) != owner:
+            raise PermissionError("Circuit-breaker workspace must belong to the requested agent.")
+        if isinstance(failure_threshold, bool) or not isinstance(failure_threshold, int) or not 2 <= failure_threshold <= 5:
+            raise ValueError("Failure threshold must be an integer from 2 to 5.")
+        data = _read_json(workspace, "routing/executions.json", {"executions": []})
+        if (
+            not isinstance(data, dict) or not isinstance(data.get("executions"), list)
+            or len(data["executions"]) > MAX_EXECUTIONS
+            or not all(isinstance(item, dict) for item in data["executions"])
+        ):
+            raise ValueError("Model execution history is malformed or exceeds its limit.")
+        terminal = [
+            item for item in data["executions"]
+            if item.get("status") in VALID_EXECUTION_STATES
+        ]
+        tail = terminal[-failure_threshold:]
+        triggered = (
+            len(tail) == failure_threshold
+            and all(item.get("status") == "failed" for item in tail)
+        )
+        return {
+            "agent_id": owner,
+            "status": "operator_review_recommended" if triggered else "no_trigger",
+            "consecutive_failures": (
+                len(tail) if triggered else
+                sum(1 for item in reversed(terminal) if item.get("status") == "failed")
+                if terminal and terminal[-1].get("status") == "failed" else 0
+            ),
+            "failure_threshold": failure_threshold,
+            "basis": "most_recent_terminal_execution_records",
+            "operator_review_required": triggered,
+            "automatic_disable": False,
+            "automatic_retry": False,
+            "automatic_routing_change": False,
+        }
