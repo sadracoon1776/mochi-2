@@ -153,10 +153,22 @@ class TaskResultVerificationTests(unittest.TestCase):
             {"claim": "A fourth finding exists", "classification": "contradicted",
              "evidence": "Source register contains only three."},
         ])
-        self.assertEqual(review["status"], "passed")
+        self.assertEqual(review["status"], "not_passed")
         self.assertEqual(len(review["verified_findings"]), 1)
         self.assertEqual(len(review["contradicted_claims"]), 1)
         self.assertEqual(review["unverified_claims"], [])
+        with self.assertRaises(PermissionError):
+            self.verifier.complete_task(self.plan_id, self.step_id)
+
+    def test_changed_model_output_blocks_task_completion(self):
+        self.review()
+        ledger = json.loads(self.workspace.read_file("routing/executions.json")["content"])
+        ledger["executions"][-1]["response"] += " altered"
+        self.workspace.write_file(
+            "routing/executions.json", json.dumps(ledger), overwrite=True,
+        )
+        with self.assertRaises(PermissionError):
+            self.verifier.complete_task(self.plan_id, self.step_id)
 
     def test_reviewer_must_be_distinct_and_operator_authorized(self):
         with self.assertRaises(PermissionError):
