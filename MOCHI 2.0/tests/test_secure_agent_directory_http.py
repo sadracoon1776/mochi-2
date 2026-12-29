@@ -139,7 +139,7 @@ class AgentDirectoryHttpTests(unittest.TestCase):
         self.assertNotEqual(first[0]["key_id"], second[0]["key_id"])
         self.assertEqual(self.vault.available_count("local-research"), 0)
 
-    def test_prekey_claim_rejects_replayed_request_id(self):
+    def test_prekey_claim_retries_return_same_signed_result(self):
         from urllib.error import HTTPError
         from urllib.request import Request, urlopen
         import base64
@@ -167,16 +167,16 @@ class AgentDirectoryHttpTests(unittest.TestCase):
         }
         url = f"http://127.0.0.1:{self.server.server_port}{PREKEY_CLAIM_PATH}"
         payload = json.dumps(body).encode("utf-8")
+        responses = []
         for _ in range(2):
             request = Request(
                 url, data=payload, headers={"Content-Type": "application/json"},
                 method="POST",
             )
-            try:
-                with urlopen(request, timeout=2) as response:
-                    self.assertEqual(response.status, 200)
-            except HTTPError as error:
-                self.assertEqual(error.code, 403)
+            with urlopen(request, timeout=2) as response:
+                self.assertEqual(response.status, 200)
+                responses.append(response.read())
+        self.assertEqual(responses[0], responses[1])
         self.assertEqual(self.vault.available_count("local-research"), 1)
 
     def test_non_loopback_listener_requires_tls(self):
