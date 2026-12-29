@@ -17,7 +17,9 @@ Implementation status: **Group 1 implementation complete.** Commit `7514cee258b0
 - Provision six distinct Fernet keys: identity primary/recovery, consent primary/recovery, and runtime-state primary/recovery.
 - Provision a separate private-state snapshot key and key ID for scheduled wakes.
 - Provision an offline-root-signed operator registry, root public key, operator ID, and matching Ed25519 signing key.
-- For existing plaintext runtime JSON, review it and set `MOCHI_RUNTIME_STATE_BOOTSTRAP_APPROVED=I_REVIEWED_MOCHI_STATE` for the one-time migration. Existing identity migration has its separate approval flag.
+- For existing plaintext runtime JSON, review it and set `MOCHI_RUNTIME_STATE_BOOTSTRAP_APPROVED=I_REVIEWED_MOCHI_STATE` for the one-time migration.
+- For an existing plaintext approval SQLite database, review it and set `MOCHI_APPROVAL_DB_BOOTSTRAP_APPROVED=I_REVIEWED_MOCHI_APPROVAL_DB`; the migration verifies all table row counts and validates the restored records before deleting the plaintext file.
+- Existing identity migration has its separate approval flag.
 - Keep recovery keys and backups outside the repository. Cache-based wake continuity is not a substitute for a durable encrypted backup.
 - Keep rehabilitation source/candidate workspaces on encrypted host storage if they contain private project material.
 
