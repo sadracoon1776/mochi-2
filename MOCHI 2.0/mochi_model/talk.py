@@ -16,7 +16,7 @@ from uuid import uuid4
 from mochi.emotions import EMOTIONS
 
 from . import brain, collective, documents, intentions, knowledge, memory, notes, packs, rehab, voice
-from . import consent, preferences, selfhood
+from . import consent, offline_reasoning, preferences, selfhood
 
 UNKNOWN = "I don't know that yet."
 # Things MOCHI has no way to do. Answered here so no model can suggest otherwise.
@@ -45,9 +45,15 @@ def _steps(reply):
 def _draft_plan(application, agent_id, goal, session_id):
     """Ask the model for steps. They are only a suggestion until the user saves them."""
     goal = " ".join(goal.split())[:200]
-    if not brain.model():
-        return {"session_id": session_id, "text": "Drafting plans needs the bigger model. You can write one "
-                "yourself: Plan: title = first step; second step"}
+    if not brain.model(application, agent_id):
+        offline = offline_reasoning.draft_plan(application, agent_id, goal)
+        if offline is None:
+            return {"session_id": session_id, "text": "Write a plan: Plan: title = first step; second step"}
+        steps, rationale = offline
+        STATE["draft"] = (goal, steps, rationale)
+        listing = "\n".join(f"{n}. {step}" for n, step in enumerate(steps, 1))
+        return {"session_id": session_id, "text": f"Offline draft plan for {goal}:\n{rationale}\n{listing}\n"
+                "Say 'save plan' to keep it, or 'discard plan'. Nothing has run."}
     result = application.chat(
         agent_id, f"Draft a plan for this goal: {goal}\nReply with only a numbered list of 3 to 7 steps, each under 12 words.",
         session_id=session_id)
@@ -55,7 +61,7 @@ def _draft_plan(application, agent_id, goal, session_id):
     steps = _steps(result["text"])
     if len(steps) < 2:
         return {**result, "text": "I couldn't draft a clear list of steps. Try saying the goal another way."}
-    STATE["draft"] = (goal, steps)
+    STATE["draft"] = (goal, steps, "Drafted by the selected local model.")
     listing = "\n".join(f"{n}. {step}" for n, step in enumerate(steps, 1))
     return {**result, "text": f"Draft plan for {goal}:\n{listing}\nSay 'save plan' to keep it, or 'discard plan'."}
 
@@ -332,7 +338,7 @@ def _take_answer(application, agent_id, text, q):
 def _status(application, agent_id):
     """What is running and what is stored, to make problems easy to report."""
     count = lambda category: len(application.runtime.memory.recall_agent(agent_id, limit=1000, category=category))
-    return (f"{brain.status()}\n"
+    return (f"{brain.status(application, agent_id)}\n"
             f"Notes: {count('note')}. Lessons: {count('lesson')}. Sourced facts: {len(knowledge.facts(application))}.\n"
             f"Data folder: {Path(application.runtime.registry_path).parent}")
 
@@ -530,7 +536,7 @@ def chat(application, agent_id, prompt, session_id=None):
             return say("I have no draft plan. Try: help me plan a vegetable garden")
         if q == "discard plan":
             return say("Discarded. Nothing was saved.")
-        application.create_plan(agent_id, draft[0], draft[1], rationale="Drafted by the model, approved by the user.")
+        application.create_plan(agent_id, draft[0], draft[1], rationale=draft[2] + " Approved by the user.")
         return say(f"Saved. First step: {draft[1][0]}")
     taught = re.fullmatch(r"the answer is:?\s+(.+)", text, re.I | re.S)
     if taught and STATE["missed"]:
@@ -541,7 +547,7 @@ def chat(application, agent_id, prompt, session_id=None):
     if reply:
         return say(reply)
     if q in ("what model are you", "what brain are you using", "brain"):
-        name = brain.model()
+        name = brain.model(application, agent_id)
         return say(f"I'm using {name} through Ollama on this computer." if name
                    else "I'm using my own tiny model. Install Ollama for freer answers.")
     reply = (selfhood.handle(application, agent_id, prompt)
@@ -551,11 +557,16 @@ def chat(application, agent_id, prompt, session_id=None):
     if reply:
         return say(reply)
     if q in ("set up voice", "set up pdf"):
+        if brain._locked():
+            return say("Offline lock is active; optional download/setup is disabled.")
         return say(_set_up(application, q))
     if OUTSIDE.match(q):
         return say(CANT)
     if q == "status":
         return say(_status(application, agent_id))
+    if found := re.fullmatch(r"recall:\s*(.+)", text, re.I | re.S):
+        result = offline_reasoning.answer(application, agent_id, found[1])
+        return say(result or "No sufficiently relevant authorized local evidence. I won't guess.")
     if q in ("what is your mood", "whats your mood", "mood"):
         return say(_mood(application, agent_id))
     mood = re.fullmatch(r"(?:set )?mood (\w+)", q)
@@ -572,9 +583,15 @@ def chat(application, agent_id, prompt, session_id=None):
     result = application.chat(agent_id, prompt, session_id=session_id)
     STATE["modelled"] = True
     if result.get("text") != UNKNOWN:
+        if not brain.model(application, agent_id) and str(result.get("text", "")).startswith("Did you mean:"):
+            related = offline_reasoning.answer(application, agent_id, text)
+            if related:
+                return {**result, "text": related}
         return result
     reply = _small_talk(application, agent_id, text, q)
-    if not reply and not brain.model():
+    if not reply:
+        reply = offline_reasoning.answer(application, agent_id, text)
+    if not reply and not brain.model(application, agent_id):
         hit = documents.passages(application, text, limit=1)
         if hit:  # without a bigger model, show the passage instead of guessing
             reply = f"This part of {hit[0][0]} looks closest:\n{hit[0][1]}"

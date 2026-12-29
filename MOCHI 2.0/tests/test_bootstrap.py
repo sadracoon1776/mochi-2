@@ -27,12 +27,29 @@ class BootstrapTests(unittest.TestCase):
         which.assert_not_called()
         popen.assert_not_called()
 
+    @patch.dict("os.environ", {"MOCHI_BRAIN": "ollama"})
     @patch("mochi_model.bootstrap._http_ready", return_value=True)
     @patch("mochi_model.bootstrap.shutil.which", return_value="ollama")
     @patch("mochi_model.bootstrap.subprocess.Popen")
     def test_existing_ollama_is_not_duplicated(self, popen, which, ready):
         self.assertIsNone(bootstrap._start_ollama())
         popen.assert_not_called()
+
+    @patch.dict("os.environ", {"MOCHI_BRAIN": "", "MOCHI_OLLAMA_MODEL": "", "MOCHI_OFFLINE_LOCK": ""})
+    @patch("mochi_model.bootstrap._http_ready")
+    @patch("mochi_model.bootstrap.subprocess.Popen")
+    def test_default_does_not_start_or_probe_ollama(self, popen, ready):
+        self.assertIsNone(bootstrap._start_ollama())
+        ready.assert_not_called()
+        popen.assert_not_called()
+
+    @patch("mochi_model.bootstrap.subprocess.run")
+    def test_offline_dependency_check_does_not_fall_back_to_network(self, run):
+        run.return_value.returncode = 1
+        with self.assertRaisesRegex(RuntimeError, "Offline dependency"):
+            bootstrap._ensure_dependencies(offline=True)
+        run.assert_called_once()
+        self.assertIn("--no-index", run.call_args.args[0])
 
     @patch("mochi_model.bootstrap.webbrowser.open")
     @patch("mochi_model.bootstrap.urllib.request.build_opener")
@@ -87,7 +104,7 @@ class BootstrapTests(unittest.TestCase):
     @patch("mochi_model.bootstrap._enter_venv")
     def test_failed_update_stops_before_runtime_start(self, enter_venv, update_main, existing):
         with patch("mochi_model.bootstrap._venv_python", return_value=Path("missing-venv-python")):
-            self.assertEqual(bootstrap.main([]), 2)
+            self.assertEqual(bootstrap.main(["--update"]), 2)
         update_main.assert_called_once_with([])
         enter_venv.assert_not_called()
 
@@ -101,7 +118,7 @@ class BootstrapTests(unittest.TestCase):
         python.__str__.return_value = "venv-python"
         run.return_value.returncode = 1
         with patch("mochi_model.bootstrap._venv_python", return_value=python):
-            self.assertEqual(bootstrap.main(["--no-ollama"]), 2)
+            self.assertEqual(bootstrap.main(["--update"]), 2)
         run.assert_called_once_with(["venv-python", str(bootstrap.ROOT / "update.py")], cwd=bootstrap.ROOT, check=False)
         enter_venv.assert_not_called()
 

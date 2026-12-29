@@ -1,6 +1,6 @@
 """Prepare the model, then serve the primary Mochi-2 Interface.html chat UI."""
 from __future__ import annotations
-import argparse, hashlib, json, subprocess, sys
+import argparse, hashlib, json, os, subprocess, sys
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = Path(__file__).resolve().parent
@@ -26,6 +26,15 @@ def main(argv=None):
     parser.add_argument("--steps", type=int, default=3000)
     parser.add_argument("--retrain", action="store_true")
     args = parser.parse_args(argv)
+    if selected := os.environ.get("MOCHI_LOCAL_CHECKPOINT"):
+        path = Path(selected)
+        if args.retrain:
+            print("A custom model is selected. Use the explicit model.training command to train a new checkpoint without overwriting it.")
+            return 2
+        if not path.is_file():
+            print(f"Selected checkpoint does not exist: {path}")
+            return 2
+        return subprocess.run([sys.executable, "-m", "mochi_model.interface"], cwd=ROOT).returncode
     run_module("mochi_model.model.corpus")
     checkpoint_metadata = {}
     if METADATA.is_file():

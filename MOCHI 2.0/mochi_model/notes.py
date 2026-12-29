@@ -167,6 +167,9 @@ def _plans(application, agent_id, text, command):
 def _web(application, text, command):
     read = re.fullmatch(r"read:\s*(\S+)", text, re.I)
     if read:
+        import os
+        if os.environ.get("MOCHI_OFFLINE_LOCK") == "1":
+            return "Offline lock is active; web reads are disabled."
         try:
             result = SourceScanner(application.knowledge_ledger).scan(read.group(1))
         except ValueError as error:

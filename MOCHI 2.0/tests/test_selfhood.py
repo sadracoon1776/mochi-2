@@ -13,7 +13,7 @@ class SelfhoodTests(unittest.TestCase):
         self.folder = tempfile.TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)
         self.sent, self.answer, self.model = [], "Fine.", brain.PREFERRED
-        for p in (patch.dict("os.environ", {"MOCHI_BRAIN": "", "MOCHI_OLLAMA_MODEL": "",
+        for p in (patch.dict("os.environ", {"MOCHI_BRAIN": "ollama", "MOCHI_OLLAMA_MODEL": "",
                                             "MOCHI_MODEL_PROVIDER": "local"}),
                   patch.object(brain, "_call", self.fake),
                   patch.object(server, "build_runtime", lambda: build_runtime(Path(self.folder.name)))):

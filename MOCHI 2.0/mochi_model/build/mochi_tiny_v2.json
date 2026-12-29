@@ -1,0 +1,25 @@
+{
+  "format": "mochi-local-byte-gpt",
+  "format_version": 2,
+  "checkpoint": "mochi_tiny_v2.pt",
+  "architecture": {
+    "block_size": 128,
+    "embed_dim": 64,
+    "heads": 4,
+    "layers": 2
+  },
+  "tokenizer": "utf8-byte-v1",
+  "corpus_sha256": "c15ad35a5517795a33abe5cbb1ce41d21fb0a0181bd2a07e96ff86aec208a23a",
+  "steps": 600,
+  "seed": 42,
+  "vocabulary_size": 256,
+  "device": "cpu",
+  "evaluation": {
+    "method": "held_out_contiguous_tail_same_seed_batch",
+    "initial_loss": 5.718059,
+    "final_loss": 2.231969,
+    "training_tokens": 17127,
+    "validation_tokens": 1902,
+    "warning": "Loss on a held-out tail is not evidence of factual accuracy or generalization; repeated corpus text may overlap."
+  }
+}

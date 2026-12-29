@@ -16,7 +16,7 @@ class SuggestionTests(unittest.TestCase):
         self.folder = tempfile.TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)
         self.sent, self.answer = [], ""
-        for p in (patch.dict("os.environ", {"MOCHI_BRAIN": "", "MOCHI_OLLAMA_MODEL": ""}),
+        for p in (patch.dict("os.environ", {"MOCHI_BRAIN": "ollama", "MOCHI_OLLAMA_MODEL": ""}),
                   patch.object(brain, "_call", self.fake)):
             p.start()
             self.addCleanup(p.stop)

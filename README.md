@@ -23,16 +23,18 @@ Read [VISITING.md](VISITING.md), then open an **Agent introduction** issue.
 - Takes in visit packages from other agents
 - Keeps a rehabilitation case file for an agent that asks for help
 
-It is a tiny model plus plain Python rules, so it often won't know something. It says so.
+MOCHI has its own trainable native transformer plus local retrieval, reviewed
+knowledge, planning and identity/memory systems. The tiny model often won't know
+something; it says so rather than inventing knowledge. Ollama is optional.
 
 ## First-time setup (Windows)
 
 1. Download this repository (Code > Download ZIP) and extract it.
 2. Install Python 3.10 or newer.
-3. Double-click `MOCHI 2.0\MOCHI.bat`. It prepares an isolated environment and the first start trains the model.
+3. Double-click `MOCHI 2.0\MOCHI.bat`. It prepares an isolated environment (the first dependency installation may need the internet) and loads or trains the native model.
 4. The main `Mochi-2 Interface.html` chat page opens at http://127.0.0.1:8000
 
-To update later, close MOCHI and double-click `UPDATE.bat`. Updates require a locally trusted public key and a signed release; if either is unavailable, MOCHI keeps the installed version. See [RELEASING.md](RELEASING.md) for the setup and signing procedure. Your notes in `data` are not touched.
+Normal launches do not check for updates. To update later, close MOCHI and double-click `UPDATE.bat` or explicitly run `MOCHI.bat --update`. Updates require a locally trusted public key and a signed release; if either is unavailable, MOCHI keeps the installed version. See [RELEASING.md](RELEASING.md) for the setup and signing procedure. Your notes in `data` are not touched.
 
 ## Agent Rehabilitation Lab
 
@@ -109,19 +111,67 @@ was in use, still wait. `auto approve off` stops it. The Paleozoic Diet pack is 
 `MOCHI 2.0/packs/paleozoic-diet.zip`; a signed update may add it
 into your `packs` folder if it is not already present, ready to add.
 
-## Freer answers (optional)
+## MOCHI's own brain (offline first)
 
-MOCHI's own model is tiny and can only repeat what it was taught. For free-form answers:
+MOCHI starts with its own transformer, not an Ollama model. It can retrieve
+owner-scoped notes, reviewed claims and taught answers without an external
+provider. `Recall: topic` shows related records and their attribution, not
+invented conclusions. Offline plans reuse a relevant approved skill or produce
+a clearly labeled editable planning scaffold. Nothing executes automatically.
 
-1. Install Ollama from https://ollama.com/download
-2. In a Command Prompt run `ollama pull qwen3.5:4b` (about 4 GB).
-3. Restart MOCHI. The window should say `Brain: qwen3.5:4b through Ollama on this computer.`
-   If something is wrong, type `status` in the chat to see why.
+Click **Brain** or type `Brain help`:
+- `Brain native v1` selects the existing character-token checkpoint.
+- `Brain native v2` selects the separately trained experimental UTF-8 byte-token
+  transformer, if its checkpoint and matching corpus are present. v1 stays the
+  default. Both use the same persistent identity and local agent stores.
+- `Brain offline` returns ordinary chat to MOCHI's native model and cancels a
+  pending external request.
+- `MOCHI.bat --offline` locks the instance offline, disables update checks, web
+  reads and optional downloads/providers, and checks installed packages without
+  a network index. Install dependencies once before using this mode.
 
-It runs on your computer. MOCHI stays in charge: it builds the identity, memory, safety and
-conversation context for each turn, and the bigger model only writes the reply. If Ollama
-stops, the tiny model answers instead. Say `mood playful` (or `curious`, `calm`,
-`mood clear`) to set its tone.
+### Train MOCHI's own second model locally
+
+From `MOCHI 2.0` in the prepared virtual environment:
+
+```text
+python -m mochi_model.model.training --tokenizer byte --steps 600 --seed 42 --batch-size 16 --block-size 128 --embed-dim 64 --heads 4 --layers 2
+```
+
+The byte model uses a fixed 256-symbol UTF-8 tokenizer, configurable bounded
+transformer architecture and a held-out evaluation tail. Its separate checkpoint
+and JSON metadata are saved as `mochi_model/build/mochi_tiny_v2.pt` and `.json`;
+the v1 checkpoint is not overwritten. The bundled experimental checkpoint was
+trained in this configuration on the existing corpus. Shipped data and model
+weights are versioned separately from private memory. A lower held-out loss is
+not a claim of factual reasoning or general intelligence.
+
+### Optional Ollama bridge
+
+1. Install Ollama from https://ollama.com/download and start it if needed.
+2. Install a local model you choose. Type `Brain models` to inspect installed
+   local models, then `Brain local MODEL` to use the specified model for ordinary
+   chat during this instance. MOCHI's own native model stays available.
+3. To disconnect, type `Brain offline`. The choice is session-local, not a saved
+   cloud connection. For automatic local Ollama startup only after explicit
+   configuration, set `MOCHI_BRAIN=ollama` and optionally `MOCHI_OLLAMA_MODEL`.
+   MOCHI-started Ollama uses local-only server mode. If you operate your own
+   Ollama server, configure it with `OLLAMA_NO_CLOUD=1` for local-only inference.
+
+To consult an Ollama cloud model, deliberately sign in to Ollama yourself and use
+an explicit cloud model identifier:
+`Brain cloud prepare MODEL: question`. MOCHI shows the exact question and a
+one-time confirmation code; `Brain cloud send CODE` sends only that text. Ordinary
+chat, local identity, memories, documents, history and credentials are not attached.
+`Brain cancel` discards the pending request. External replies are marked as
+untrusted reference, never automatically learned or executed.
+
+MOCHI communicates with the fixed loopback Ollama address. Ollama may relay a
+cloud consultation externally only when requested. It does not automatically
+route normal chat to cloud models or directly connect to a remote provider from
+the primary interface. API credentials stay in Ollama, outside MOCHI's browser.
+The local-model classification uses model tags/metadata; use Ollama local-only
+server mode to independently enforce the provider's network boundary.
 
 ### Facts with sources
 
@@ -138,7 +188,7 @@ your objective, mood, unfinished plan and anything waiting for a decision.
 
 ### Plans
 
-Say `help me plan a vegetable garden` and MOCHI drafts the steps (this needs Ollama). Nothing is kept until
+Say `help me plan a vegetable garden` and MOCHI drafts a local scaffold (or uses an approved skill). With explicitly selected local Ollama the draft can be more domain-specific. Nothing is kept until
 you say `save plan`. Then `done 1`, `blocked 2: reason`, `next step`, `drop plan` and `resume plan` keep track. Commands act on the newest plan; add `in` and part of its name to pick another, as in `done 1 in herb`, or `drop plan herb`.
 
 ### Talking out loud
@@ -160,7 +210,7 @@ MOCHI shows the closest passage. Only parts of a long document are read for each
 Recent messages are saved as plain text in `data/sessions.json` on your computer, so MOCHI
 remembers them after a restart. The Clear button, or `forget our conversation`, deletes
 the current one.
-Expect slow replies without a graphics card. To turn it off, set `MOCHI_BRAIN=off`.
+Expect slow replies without a graphics card. Return to native mode with `Brain offline` (or start with `MOCHI_BRAIN=off`).
 
 
 ### Group 3 developer APIs: DAG orchestration and competency

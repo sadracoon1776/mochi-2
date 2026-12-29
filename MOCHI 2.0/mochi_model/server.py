@@ -16,7 +16,6 @@ from mochi.emotions import EmotionStore
 from .model.provider import LocalModelAdapter
 from . import brain, datacheck, documents, packs, talk, voice
 from . import consent
-from mochi.model_provider import OpenAICompatibleAdapter
 
 HOST, DEFAULT_PORT, MAX_BODY_BYTES = "127.0.0.1", 8000, 24_000
 MAX_AUDIO_BYTES = 2_500_000  # a little over a minute of speech
@@ -28,18 +27,17 @@ def build_application() -> MochiApplication:
     emotions = EmotionStore(Path(runtime.registry_path).parent / "emotions.json")
     application = MochiApplication(runtime, emotions=emotions)
     provider_name = os.environ.get("MOCHI_MODEL_PROVIDER", "local").strip().lower()
-    if provider_name == "local":
-        adapter = brain.BrainAdapter(LocalModelAdapter(checkpoint))
-        # Teachings include private notes, so only the on-computer provider gets them
-        application.context_sources.append(
-            lambda agent_id, message: brain.teachings(application, agent_id, message) if brain.model() else [])
-        model_label = "MOCHI-local-experimental"
-    elif provider_name == "remote":
-        adapter = OpenAICompatibleAdapter.from_environment()
-        model_label = os.environ.get("MOCHI_MODEL_NAME", "remote-compatible")
-    else:
-        raise ValueError("MOCHI_MODEL_PROVIDER must be 'local' or 'remote'.")
-    application.model_info = {"provider": provider_name, "model": model_label}
+    if provider_name not in {"local", "remote"}:
+        raise ValueError("MOCHI_MODEL_PROVIDER must be 'local'.")
+    # Legacy remote environments must never route primary UI chat or private context
+    # directly to a provider. Keep the native model ready and use explicit Ollama controls.
+    if provider_name == "remote":
+        print("Direct remote model routing is disabled in the primary interface; use Brain help.")
+    adapter = brain.BrainAdapter(LocalModelAdapter(checkpoint))
+    application.context_sources.append(
+        lambda agent_id, message: brain.teachings(application, agent_id, message)
+        if application.runtime.consent_ledger is None and brain.model(application, agent_id) else [])
+    application.model_info = {"provider": "local", "model": "MOCHI-local-experimental"}
     identity = {
         "name": "Mochi", "role": "local-first assistant",
         "specialization": "individual assistant powered by the uppercase MOCHI model",
@@ -103,7 +101,7 @@ class MochiHandler(BaseHTTPRequestHandler):
         if path == "/": return self._send_page()
         if path == "/health":
             return self._send_json(200, {"status": "ready", "agent": AGENT_ID,
-                "model": self.application.model_info["model"], "provider": self.application.model_info["provider"], "protocol": "MOCHI/1.0"})
+                "model": self.application.model_info["model"], "provider": self.application.model_info["provider"], "protocol": "MOCHI/1.0", "offline_locked": brain._locked()})
         if path == "/status": return self._send_json(200, self.application.status())
         if path == "/plans": return self._send_json(200, {"plans": self.application.list_plans(AGENT_ID)})
         if path == "/objectives": return self._send_json(200, {"proposals": self.application.list_objective_proposals(AGENT_ID)})
@@ -182,7 +180,7 @@ def main():
     server = HTTPServer((HOST, port), MochiHandler)
     print(f"MOCHI listening at http://{HOST}:{port}")
     print(f"Model: {application.model_info['model']} ({application.model_info['provider']})")
-    print(brain.status())
+    print(brain.status(application, AGENT_ID))
     if not os.environ.get("MOCHI_NO_BROWSER"): webbrowser.open(f"http://{HOST}:{port}")
     try: server.serve_forever()
     except KeyboardInterrupt: print("\nStopping MOCHI.")

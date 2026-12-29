@@ -17,7 +17,8 @@ TORCH_AVAILABLE = importlib.util.find_spec("torch") is not None
 
 from mochi_model.model.corpus import prepare_corpus
 from mochi_model.model.training import train
-from mochi_model.model.provider import LocalModelAdapter
+from mochi_model.model.provider import LocalModelAdapter, ModelProviderError
+from mochi_model.model.tokenizer import ByteTokenizer
 
 
 class UppercaseModelCorpusTests(unittest.TestCase):
@@ -75,6 +76,40 @@ class UppercaseModelTrainingIntegrationTests(unittest.TestCase):
             self.assertEqual(adapter.generate(system_prompt="MOCHI", message="What is the weather in Tokyo?"),
                              "I don't know that yet.")
             self.assertLessEqual(len(response), 400)
+
+
+class NativeTokenizerTests(unittest.TestCase):
+    def test_utf8_tokenizer_losslessly_accepts_unicode(self):
+        codec = ByteTokenizer()
+        text = "Mochi 🍡 café 中文 — hello"
+        self.assertEqual(codec.decode(codec.encode(text)), text)
+        self.assertEqual(codec.vocab_size, 256)
+
+
+@unittest.skipUnless(TORCH_AVAILABLE, "PyTorch is required for native byte model training")
+class ByteModelTrainingTests(unittest.TestCase):
+    def test_native_byte_model_train_evaluate_reload_and_verify_provenance(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            corpus = root / "corpus.txt"
+            corpus.write_text(("Q: What is café?\nA: A café sells coffee.\n\n" * 40), encoding="utf-8")
+            checkpoint = root / "byte.pt"
+            config = {"block_size": 32, "embed_dim": 32, "heads": 4, "layers": 2}
+            metadata = train(corpus, checkpoint, steps=2, tokenizer="byte", seed=7,
+                             architecture=config, batch_size=4)
+            self.assertEqual(metadata["format_version"], 2)
+            self.assertEqual(metadata["vocabulary_size"], 256)
+            self.assertGreater(metadata["evaluation"]["validation_tokens"], 0)
+            self.assertIsInstance(metadata["evaluation"]["initial_loss"], float)
+            self.assertIsInstance(metadata["evaluation"]["final_loss"], float)
+            self.assertEqual(metadata["architecture"], config)
+            model = LocalModelAdapter(checkpoint)
+            with patch("mochi_model.model.provider.MAX_GENERATED_TOKENS", 4):
+                self.assertEqual(model.generate(system_prompt="MOCHI", message="What is café?"),
+                                 "A café sells coffee.")
+            corpus.write_text("unrelated", encoding="utf-8")
+            with self.assertRaisesRegex(ModelProviderError, "Corpus does not match"):
+                LocalModelAdapter(checkpoint)
 
 
 class LauncherCheckpointTests(unittest.TestCase):

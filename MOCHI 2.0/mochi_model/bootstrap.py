@@ -39,6 +39,8 @@ def _existing_mochi(port: int) -> bool:
         if (not isinstance(payload, dict) or payload.get("status") != "ready"
                 or payload.get("agent") != "mochi-local" or payload.get("protocol") != "MOCHI/1.0"):
             return False
+        if os.environ.get("MOCHI_OFFLINE_LOCK") == "1" and not payload.get("offline_locked"):
+            raise RuntimeError("MOCHI is already running without the offline lock. Close that instance first.")
         print(f"MOCHI is already running at http://127.0.0.1:{port}")
         if not os.environ.get("MOCHI_NO_BROWSER"):
             webbrowser.open(f"http://127.0.0.1:{port}")
@@ -49,7 +51,11 @@ def _existing_mochi(port: int) -> bool:
 
 def _start_ollama(disabled: bool = False):
     """Start a local Ollama server only when installed and not already running."""
-    if (disabled or os.environ.get("MOCHI_BRAIN", "").strip().lower() == "off"
+    mode = os.environ.get("MOCHI_BRAIN", "").strip().lower()
+    selected = os.environ.get("MOCHI_OLLAMA_MODEL", "").strip()
+    # Normal MOCHI launch does not even probe Ollama until it is selected.
+    if (disabled or mode == "off" or os.environ.get("MOCHI_OFFLINE_LOCK") == "1"
+            or (mode != "ollama" and not selected)
             or os.environ.get("MOCHI_MODEL_PROVIDER", "local").strip().lower() == "remote"):
         print("Ollama startup skipped.")
         return None
@@ -72,7 +78,7 @@ def _start_ollama(disabled: bool = False):
         process = subprocess.Popen(
             [executable, "serve"], cwd=ROOT,
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL, **options,
+            stderr=subprocess.DEVNULL, env={**os.environ, "OLLAMA_NO_CLOUD": "1"}, **options,
         )
     except OSError as error:
         print(f"Couldn't start Ollama ({error}); the bundled model remains available.")
@@ -129,13 +135,15 @@ def _enter_venv(args) -> int | None:
         command.append("--skip-dependencies")
     if args.no_ollama:
         command.append("--no-ollama")
+    if args.offline:
+        command.append("--offline")
     if args.retrain:
         command.append("--retrain")
     command.extend(["--steps", str(args.steps)])
     return subprocess.run(command, cwd=ROOT, check=False).returncode
 
 
-def _ensure_dependencies() -> None:
+def _ensure_dependencies(*, offline=False) -> None:
     variant = os.environ.get("MOCHI_TORCH_VARIANT", "").strip().lower()
     if variant not in {"cpu", "gpu"}:
         # CUDA is only selected when an NVIDIA runtime is actually present.
@@ -154,6 +162,8 @@ def _ensure_dependencies() -> None:
     )
     if local.returncode == 0:
         return
+    if offline:
+        raise RuntimeError("Offline dependency check failed. Install requirements once while online, then relaunch offline.")
     command = [sys.executable, "-m", "pip", "install"]
     if variant == "cpu":
         command.extend([
@@ -168,6 +178,8 @@ def _ensure_dependencies() -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--skip-update", action="store_true")
+    parser.add_argument("--update", action="store_true", help="Explicitly check for signed updates.")
+    parser.add_argument("--offline", action="store_true", help="Lock provider routing offline, disallow update and dependency downloads.")
     parser.add_argument("--skip-dependencies", action="store_true")
     parser.add_argument("--no-ollama", action="store_true")
     parser.add_argument("--retrain", action="store_true")
@@ -179,6 +191,10 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     os.chdir(ROOT)
+    if args.offline:
+        os.environ["MOCHI_OFFLINE_LOCK"] = "1"
+    if args.no_ollama or args.offline:
+        os.environ["MOCHI_BRAIN"] = "off"
     try:
         port = int(os.environ.get("MOCHI_LOCAL_PORT", "8000"))
     except ValueError:
@@ -187,10 +203,14 @@ def main(argv: list[str] | None = None) -> int:
     if not 1 <= port <= 65535:
         print("MOCHI_LOCAL_PORT must be between 1 and 65535.")
         return 2
-    if _existing_mochi(port):
-        return 0
+    try:
+        if _existing_mochi(port):
+            return 0
+    except RuntimeError as error:
+        print(error)
+        return 2
 
-    if not args.skip_update:
+    if not args.offline and not args.skip_update and (args.update or os.environ.get("MOCHI_AUTO_UPDATE") == "1"):
         try:
             # Prefer the existing isolated interpreter: it has the verifier even
             # when the system Python does not. Never install unverified code.
@@ -211,7 +231,7 @@ def main(argv: list[str] | None = None) -> int:
         if venv_result is not None:
             return venv_result
         if not args.skip_dependencies:
-            _ensure_dependencies()
+            _ensure_dependencies(offline=args.offline)
     except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
         print(f"Dependency setup failed: {error}")
         return 2

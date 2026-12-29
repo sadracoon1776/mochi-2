@@ -22,7 +22,7 @@ class EndToEndTests(unittest.TestCase):
         self.addCleanup(self.folder.cleanup)
         self.data = Path(self.folder.name)
         self.sent, self.answer = [], "A free answer."
-        for p in (patch.dict("os.environ", {"MOCHI_BRAIN": "", "MOCHI_OLLAMA_MODEL": ""}),
+        for p in (patch.dict("os.environ", {"MOCHI_BRAIN": "ollama", "MOCHI_OLLAMA_MODEL": ""}),
                   patch.object(brain, "_call", self.fake)):
             p.start()
             self.addCleanup(p.stop)

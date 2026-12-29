@@ -22,7 +22,7 @@ from playwright.sync_api import expect, sync_playwright
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from mochi.application import MochiApplication
-from mochi_model import interface
+from mochi_model import brain, interface
 from run import build_runtime
 
 
@@ -37,12 +37,12 @@ class NoModel:
 
 def main():
     with tempfile.TemporaryDirectory(prefix="mochi-browser-smoke-") as tmp, patch.dict(
-        os.environ, {"MOCHI_BRAIN": "off"}
+        os.environ, {"MOCHI_BRAIN": "off", "MOCHI_OLLAMA_MODEL": "", "MOCHI_OFFLINE_LOCK": ""}
     ):
         data = Path(tmp)
         app = MochiApplication(build_runtime(data))
         adapter = NoModel()
-        app.connect_agent(agent_id="mochi-local", identity={"name": "Mochi"}, adapter=adapter,
+        app.connect_agent(agent_id="mochi-local", identity={"name": "Mochi"}, adapter=brain.BrainAdapter(adapter),
                           consent=True, operator_authorized=True, declared_capabilities=["text_generation"])
         app.model_info = {"provider": "local", "model": "browser-smoke"}
         handler = type("BrowserHandler", (interface.InterfaceHandler,), {"application": app})
@@ -93,6 +93,12 @@ def main():
 
                     # Whole-project operator paths are exercised through the same
                     # canonical page, not separate HTML mockups or direct API shortcuts.
+                    page.get_by_role("button", name="Brain", exact=True).click()
+                    reply("offline by default")
+                    say("Brain status", "my own tiny model")
+                    say("Brain cloud prepare model:cloud: synthetic question", "Cloud consultation PREVIEW")
+                    say("Brain cancel", "Nothing sent")
+                    say("Brain offline", "my own tiny model")
                     say("remember my name is Sam", "remember that")
                     say("what is my name", "Your name is Sam.")
                     say("Plan: Herb garden = buy pots; add soil", "Plan saved.")
@@ -192,6 +198,7 @@ def main():
                     action(resumed, f"Open {wid}")
                     assert "approved" in reply("Original tree SHA-256").inner_text()
                     say("Workspace read build.txt", "private build draft")
+                    say("Brain status", "my own tiny model")
                     say("what is my name", "Your name is Sam.")
                     say("Next step in herb", "add soil")
                     say("Lineage", "Cedar")

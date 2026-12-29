@@ -11,14 +11,15 @@ Last checked against the code on 2026-12-29 (full build pass).
    lessons, sourced facts, document passages), recent turns, matching memories, the mood you set, the accepted objective
    and the next step of an unfinished plan.
 4. `MochiRuntime.dispatch` adds identity and safety rules, records an audit entry and calls the model provider.
-5. `brain.BrainAdapter` uses a local Ollama model, or the tiny model when Ollama can't answer. Known tiny-model examples are checked against their stored training answers; a bad generated answer falls back to the matching source example. A near match asks for clarification instead of guessing.
+5. `brain.BrainAdapter` uses MOCHI's native model by default; local Ollama inference requires explicit selection and falls back to the native model. Cloud consultations are separate explicit, one-shot owner-panel requests containing only the previewed question. Known tiny-model examples are checked against their stored training answers; a bad generated answer falls back to the matching source example. A near match asks for clarification instead of guessing.
 6. Lesson suggestions in the reply are removed and stored as untrusted. The reply is saved to that conversation.
 
 ## Reachable from chat
 
 | What | How |
 | --- | --- |
-| Notes, lessons, saved conversations | `remember`, `Teach:`, restart keeps them |
+| Notes, lessons, saved conversations | `remember`, `Teach:`, restart keeps them; `Recall: topic` retrieves attributed local evidence |
+| Native model and optional providers | **Brain** / `Brain help`: native v1 or experimental byte v2, deliberate local model selection, cloud preview and one-use confirmation only |
 | Unfinished work | `Plan:`, `Help me plan ...` then `Save plan`, `Done 1`, `Blocked 2: reason`, `Next step`, `Drop plan`, `Resume plan` (add `in <plan name>`, or `Drop plan <name>`, to pick an older plan); a greeting mentions the next step |
 | Sourced facts (evidence review, learning proposals, confidence) | `Read:`, `Trust source 1`, `Fact from 1 =`, `Facts` |
 | Objective proposals | `Objective: ... because ...`, `Accept objective 1`, `Decline objective 1` |
@@ -66,7 +67,7 @@ Last checked against the code on 2026-12-29 (full build pass).
 
 - Live agent-to-agent connections (needs real authentication and isolation first).
 - Automatic selection among multiple open plans is not built; the owner can choose a plan by name with `in <plan name>`.
-- MOCHI proposing objectives, or starting a plan, without being asked. It drafts plans only on request.
+- MOCHI proposing objectives, or starting a plan, without being asked. It drafts plans only on request; native plans use approved local skills or an editable scaffold.
 - Carrying out any step. Plans are a record you update.
 
 ## How it was checked

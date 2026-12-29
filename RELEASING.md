@@ -49,9 +49,7 @@ is not an allowed update path.
 
 Install the new verifier from a trusted checkout or manually verified package once;
 an old unsigned updater cannot establish a secure trust root on its own. If you have
-not provisioned a verified public key, updates remain disabled. On a fresh machine
-without the cryptography dependency, the first launch may defer checking until the
-isolated environment is ready; the next launch or `UPDATE.bat` uses that environment.
+not provisioned a verified public key, updates remain disabled. Normal launches are local-first and do not contact update servers. Run `UPDATE.bat` or `MOCHI.bat --update` explicitly; an existing isolated environment is used when present. On a fresh machine install dependencies before checking updates.
 
 **Current limits:** this protocol authenticates archives but does not yet enforce
 monotonic release versions or expiration. An older correctly signed archive can still

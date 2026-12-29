@@ -3,7 +3,7 @@
 It is only a model provider. MOCHI's application still builds the identity, history,
 memory and safety context for each turn, and decides what the model gets to see.
 If Ollama isn't running, the model MOCHI already had answers instead.
-Settings (environment variables): MOCHI_BRAIN=off, MOCHI_OLLAMA_MODEL=name
+Offline by default. Ollama requires explicit selection; cloud requests are one-shot.
 """
 import difflib
 import json
@@ -15,53 +15,141 @@ from pathlib import Path
 
 from . import collective, documents, intentions, knowledge, packs, preferences
 
-URL = "http://127.0.0.1:11434"  # this computer only; nothing is sent elsewhere
+URL = "http://127.0.0.1:11434"  # fixed loopback endpoint; Ollama itself may relay cloud requests
 PREFERRED = "qwen3.5:4b"
 HERE = Path(__file__).resolve().parent
-_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}")
+_CLOUD = re.compile(r"(?:^|[-:/])cloud(?:$|[-:/])", re.I)
+
+
+def cloud_name(name):
+    return isinstance(name, str) and bool(_CLOUD.search(name))
+
+
+def _cloud_record(record):
+    return (cloud_name(record.get("name", "")) or bool(record.get("remote_model"))
+            or bool(record.get("remote_host")) or bool(record.get("remote")) or record.get("size") == 0)
+
+
+def _locked():
+    return os.environ.get("MOCHI_OFFLINE_LOCK", "").strip() == "1"
+
+
+def _environment_choice():
+    mode = os.environ.get("MOCHI_BRAIN", "").strip().lower()
+    wanted = os.environ.get("MOCHI_OLLAMA_MODEL", "").strip()
+    if _locked() or mode == "off":
+        return "tiny", None
+    if mode == "ollama" or wanted:
+        return "local", wanted or None
+    return "tiny", None
+
+
+def _adapter(application, agent_id):
+    adapter = application._adapters.get(agent_id)
+    return adapter if isinstance(adapter, BrainAdapter) else None
+
 
 
 def _call(path, body=None, timeout=2):
     data = None if body is None else json.dumps(body).encode("utf-8")
     request = urllib.request.Request(URL + path, data, {"Content-Type": "application/json"})
     with _opener.open(request, timeout=timeout) as response:
-        return json.loads(response.read(2_000_000).decode("utf-8"))
+        data = response.read(2_000_001)
+        if len(data) > 2_000_000:
+            raise ValueError("Ollama response exceeded the size limit.")
+        return json.loads(data.decode("utf-8"))
 
 
 LAST_ERROR = None  # why the bigger model last failed, for "status"
 
 
-def _choose():
-    """Return (model name, None), or (None, why there is no model)."""
-    if os.environ.get("MOCHI_BRAIN", "").lower() == "off":
-        return None, "it is turned off by MOCHI_BRAIN=off"
+def _choose(choice=None):
+    """Determine a selected installed local model. Never select cloud implicitly."""
+    mode, wanted = choice if choice is not None else _environment_choice()
+    if _locked() or mode == "tiny":
+        why = ("it is turned off by MOCHI_BRAIN=off" if os.environ.get("MOCHI_BRAIN", "").lower() == "off"
+               else "offline mode is selected")
+        return None, why
+    if wanted and (not MODEL_NAME.fullmatch(wanted) or cloud_name(wanted)):
+        return None, "cloud/invalid model cannot be selected for ordinary chat"
     try:
-        names = [m["name"] for m in _call("/api/tags")["models"] if "embed" not in m["name"]]
+        records = _call("/api/tags")["models"]
+        if not isinstance(records, list):
+            raise ValueError("Invalid Ollama model list")
+        names = [r["name"] for r in records if isinstance(r, dict)
+                 and isinstance(r.get("name"), str) and MODEL_NAME.fullmatch(r["name"])
+                 and "embed" not in r["name"].lower() and not _cloud_record(r)]
     except (OSError, ValueError, KeyError, TypeError):
         return None, "Ollama isn't answering. Is it installed and running?"
-    wanted = os.environ.get("MOCHI_OLLAMA_MODEL")
     if wanted:
         found = next((n for n in (wanted, wanted + ":latest") if n in names), None)
-        return found, None if found else f"Ollama doesn't have {wanted}. Run: ollama pull {wanted}"
-    local = [n for n in names if not n.endswith("cloud")]  # cloud models leave your PC
-    if not local:
-        return None, f"Ollama has no model yet. Run: ollama pull {PREFERRED}"
-    return (PREFERRED if PREFERRED in local else local[0]), None
+        return found, None if found else f"Ollama doesn't have a verified local model named {wanted}."
+    if not names:
+        return None, f"Ollama has no installed local model yet. Install one yourself."
+    return (PREFERRED if PREFERRED in names else names[0]), None
 
 
-def model():
-    """The Ollama model to use, or None if there isn't one."""
-    return _choose()[0]
+def model(application=None, agent_id="mochi-local"):
+    """The optional local Ollama model, or None for the native brain."""
+    adapter = _adapter(application, agent_id) if application is not None else None
+    return _choose(adapter.choice if adapter else None)[0]
 
 
-def status():
-    """Which model answers, and what went wrong if it isn't the bigger one."""
-    name, why = _choose()
+def status(application=None, agent_id="mochi-local"):
+    """Which model answers; cloud is never an automatic normal-chat route."""
+    adapter = _adapter(application, agent_id) if application is not None else None
+    name, why = _choose(adapter.choice if adapter else None)
     if not name:
-        return f"Brain: my own tiny model, because {why}"
+        variant = getattr(adapter.fallback, "variant", None) if adapter else None
+        return f"Brain: my own tiny model{f' ({variant})' if variant else ''}, because {why}"
     if LAST_ERROR:
         return f"Brain: {name}, but its last reply failed ({LAST_ERROR}), so the tiny model answered."
     return f"Brain: {name} through Ollama on this computer."
+
+
+def select(application, agent_id, name=None):
+    """Owner panel changes only this connected adapter's session routing."""
+    adapter = _adapter(application, agent_id)
+    if adapter is None:
+        raise ValueError("This agent is not using MOCHI's native brain adapter.")
+    if _locked() and name:
+        raise PermissionError("This instance was launched with the offline lock.")
+    if name:
+        if cloud_name(name) or not MODEL_NAME.fullmatch(name):
+            raise ValueError("Choose an installed local model, not a cloud model.")
+        chosen, why = _choose(("local", name))
+        if not chosen:
+            raise ValueError(why)
+        adapter.choice = ("local", name)
+    else:
+        adapter.choice = ("tiny", None)
+        adapter.pending_cloud = None
+    adapter.history = []
+    return status(application, agent_id)
+
+
+def ask_cloud_once(name, question):
+    """Explicit one-shot cloud consultation. No context, memory or history is attached."""
+    if _locked() or not MODEL_NAME.fullmatch(name) or not cloud_name(name):
+        raise PermissionError("Cloud consultation is not enabled for this model or offline lock is set.")
+    if not isinstance(question, str) or not question.strip() or len(question) > 4000:
+        raise ValueError("Cloud question must contain 1–4000 characters.")
+    body = {"model": name, "stream": False, "messages": [{"role": "user", "content": question}],
+            "options": {"num_predict": 500}}
+    result = _call("/api/chat", body, timeout=300)
+    answer = result["message"]["content"]
+    if not isinstance(answer, str) or not answer.strip():
+        raise ValueError("The cloud model returned no text.")
+    # Provider text is shown as untrusted reference only; no tool call or internal
+    # learning tag is passed into MOCHI's normal conversation or learning path.
+    return re.sub(r"<think>.*?</think>", "", answer, flags=re.S).strip()[:8000]
 
 
 def _words(text):
@@ -136,6 +224,9 @@ def teachings(application, agent_id, message):
 def ask(name, system_prompt, message, history=()):
     """Return the model's answer, or None if it couldn't give one."""
     global LAST_ERROR
+    if _locked() or cloud_name(name) or not MODEL_NAME.fullmatch(name):
+        LAST_ERROR = "Normal chat accepts selected local models only."
+        return None
     body = {"model": name, "stream": False, "think": False, "keep_alive": "30m",
             # A low temperature: less invention in factual answers
             "options": {"num_ctx": 8192, "num_predict": 500, "temperature": 0.4},
@@ -206,10 +297,12 @@ class BrainAdapter:
     def __init__(self, fallback):
         self.fallback = fallback
         self.history = []  # MOCHI's application fills this in before each turn
+        self.choice = None  # explicit owner selection applies only to this process
+        self.pending_cloud = None
 
     def generate(self, *, system_prompt, message):
         history, self.history = self.history, []
-        name = model()
+        name = _choose(self.choice)[0]
         reply = None
         if name:
             # The user's words stand alone, so "that" means the last turn, not the notes
