@@ -202,3 +202,31 @@ The new `mochi.secure_agent_http.create_secure_agent_http_server()` factory buil
 Plain HTTP is allowed only when binding to the explicit loopback address or `localhost`, for local development. Any non-loopback bind requires a configured TLS certificate and private key; the TLS context enforces TLS 1.2 or newer. The adapter bounds request bodies (maximum 96 KB by default), requires JSON and Content-Length, rejects transfer-encoding/chunked requests, and returns generic authentication errors without exposing internals. The factory creates but never starts the server.
 
 This is a host adapter, not a complete network deployment. Operators remain responsible for certificate issuance/rotation, client-side server certificate validation, network firewalling, service supervision, authenticated agent discovery, and a globally atomic prekey directory. The encrypted inner message still requires an enrolled Ed25519 sender key and replay protection; TLS does not replace those controls. The health endpoint is not an authentication endpoint.
+
+
+## Authenticated trust-neutral agent discovery
+
+`mochi.secure_agent_discovery.AuthenticatedAgentDirectory` publishes a
+bounded, Ed25519-signed directory snapshot for agents that already have both
+an active operator-enrolled Ed25519 message-signing key and an active
+operator-enrolled X25519 encryption key. A peer cannot register itself by
+appearing in discovery. The directory signer must be pinned out of band by
+the recipient before a snapshot is accepted.
+
+Each entry contains only public identity/key metadata and a bounded list of
+single-use public prekeys. The snapshot verifier checks the pinned directory
+key, signature, directory identifier, strict schema, key fingerprints,
+prekey ownership, and duplicate IDs. Every result remains
+`discovered_untrusted`, has an empty capability list, and explicitly denies
+execution authorization. Discovery authenticates the directory response; it
+does not independently establish that a listed agent is safe or authorize
+messages from it. The normal sender-key verification, replay protection, and
+quarantine flow remain mandatory.
+
+The directory exposes an operator-gated prekey replenishment operation. The
+recipient vault retains private prekeys in process memory; only public bundles
+are published, and each bundle is reserved once. This is a signed local
+directory primitive, not a complete remote discovery service: production
+deployment still needs a mutually authenticated network endpoint, pinned
+directory-key rotation, durable host key custody, and globally atomic
+cross-host prekey reservation.
