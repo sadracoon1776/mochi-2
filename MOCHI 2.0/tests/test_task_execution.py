@@ -32,6 +32,13 @@ class FakeAdapter:
         return self.response
 
 
+class InterruptedAdapter:
+    model = "tiny"
+
+    def generate(self, *, system_prompt, message):
+        raise KeyboardInterrupt("Simulated process interruption.")
+
+
 class TaskModelExecutionTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -175,6 +182,33 @@ class TaskModelExecutionTests(unittest.TestCase):
                 self.plan_id, self.step_id, "interrupted-1",
                 operator_authorized=True, reason="Duplicate recovery.",
             )
+
+    def test_interrupted_execution_retries_only_after_operator_review(self):
+        self.executor.providers["local"] = InterruptedAdapter()
+        with self.assertRaises(KeyboardInterrupt):
+            self.execute()
+        interrupted = self.executor.list_executions()[-1]
+        self.assertEqual(interrupted["status"], "running")
+        recovered = self.executor.recover_interrupted(
+            self.plan_id, self.step_id, interrupted["execution_id"],
+            operator_authorized=True, reason="Host restart confirmed execution interruption.",
+        )
+        self.assertEqual(recovered["status"], "interrupted")
+        self.planner.review_failure(
+            self.plan_id, self.step_id,
+            review="Operator reviewed the interruption and approved one retry.",
+            retry=True, operator_authorized=True,
+        )
+        self.planner.start_task(self.plan_id, self.step_id)
+        self.planner.set_plan_status(self.plan_id, "active")
+        self.executor.providers["local"] = FakeAdapter(response="Recovered task result.")
+        with self.assertRaises(PermissionError):
+            self.execute()
+        result = self.execute(retry_interrupted=True)
+        self.assertEqual(result["status"], "succeeded")
+        self.assertEqual(result["execution"]["retry_of"], interrupted["execution_id"])
+        self.assertEqual(result["execution"]["retry_mode"], "interrupted_after_operator_review")
+        self.assertEqual(len(self.executor.list_executions()), 2)
 
     def test_system_prompt_and_input_are_bounded(self):
         with self.assertRaises(ValueError):
