@@ -110,6 +110,7 @@ class AgentTaskPlanner:
                 or review.get("execution_id") != step["model_execution_ids"][-1]
                 or not TaskResultVerifier(self)._review_evidence_is_valid(review)
                 or not TaskResultVerifier(self)._reviewer_is_valid(review)
+                or not TaskResultVerifier(self)._review_execution_is_valid(plan_id, step_id, review)
             ):
                 raise PermissionError(
                     "Model-backed tasks require a passed independent review of the latest execution before completion."
