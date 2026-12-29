@@ -152,6 +152,30 @@ class TaskModelExecutionTests(unittest.TestCase):
             self.execute()
         self.assertEqual(self.adapter.calls, [])
 
+    def test_interrupted_execution_requires_operator_recovery_before_retry(self):
+        self.executor._save({"executions": [{
+            "execution_id": "interrupted-1",
+            "plan_id": self.plan_id,
+            "step_id": self.step_id,
+            "status": "running",
+        }]})
+        with self.assertRaises(PermissionError):
+            self.executor.recover_interrupted(
+                self.plan_id, self.step_id, "interrupted-1",
+                operator_authorized=False, reason="Process stopped.",
+            )
+        recovered = self.executor.recover_interrupted(
+            self.plan_id, self.step_id, "interrupted-1",
+            operator_authorized=True, reason="Host process restarted without a terminal result.",
+        )
+        self.assertEqual(recovered["status"], "interrupted")
+        self.assertEqual(self.planner.get_plan(self.plan_id)["steps"][0]["status"], "blocked")
+        with self.assertRaises(ValueError):
+            self.executor.recover_interrupted(
+                self.plan_id, self.step_id, "interrupted-1",
+                operator_authorized=True, reason="Duplicate recovery.",
+            )
+
     def test_system_prompt_and_input_are_bounded(self):
         with self.assertRaises(ValueError):
             self.execute(system_prompt="x" * 8001)
