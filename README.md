@@ -566,45 +566,52 @@ with a content-hashed report that can be independently checked against the compl
 
 ### Group 1: identity, personality, governance, and private state
 
-The Group 1 developer foundation is being introduced as model-independent modules:
+The runtime now supports an authoritative, model-independent identity substrate and consent-aware memory boundaries:
 
-- `mochi.identity_substrate.IdentitySubstrate` stores an agent identity and version history independently of any model adapter. Model/agent changes are proposals; only an operator-authorized review can apply them. Core principles are code-owned constants, not editable profile fields.
-- `mochi.personality.AffectRegulator` maps explicit host context signals to expressive guidance. It does not use sentiment scores, infer a user's emotional state, or alter reasoning, identity, permissions, or safety policy. Runtime `dispatch(..., expression_context=...)` can supply this guidance; omit it for neutral default expression.
+- `mochi.identity_substrate.IdentitySubstrate` stores Mochi's identity and revision history independently of any model adapter. `MochiRuntime` can be configured with this substrate; on restart it restores the configured identity agent from the encrypted substrate if the legacy registry was changed. Model suggestions remain proposals until the runtime records an operator-reviewed decision.
+- `mochi.personality.AffectRegulator` maps explicit host context signals to expressive guidance. It does not use sentiment scores, infer a user's emotional state, or alter reasoning, identity, permissions, or safety policy.
 - `mochi.consent.GovernancePolicy` is deny-by-default and maps known actions to scopes. `ConsentLedger` records encrypted, subject/action/purpose-bound consent with expiry, one-time use, and revocation.
-- `mochi.encrypted_state.EncryptedStateStore` encrypts and authenticates JSON state with Fernet. The host supplies the primary key and may supply a separately protected recovery key; neither is stored beside the ciphertext. It supports rekeying without exporting plaintext.
+- `MochiApplication.chat` accepts separate `memory_consent_id` and `memory_write_consent_id` values. When a consent ledger is configured, private memory is not added to conversation context without a valid read grant. Model-facing memory capabilities enforce read/write scopes independently. `MochiApplication.remember` requires a valid write grant.
+- `mochi.encrypted_state.EncryptedStateStore` encrypts and authenticates JSON state with Fernet. The host supplies the primary key and may supply a separately protected recovery key; neither is stored beside the ciphertext. It supports recovery and rekeying without exporting plaintext.
 
 Example host setup:
 
 ```python
 from pathlib import Path
 from cryptography.fernet import Fernet
-from mochi.encrypted_state import EncryptedStateStore
+from mochi.core import MochiRuntime, MemoryStore
 from mochi.identity_substrate import IdentitySubstrate
+from mochi.encrypted_state import EncryptedStateStore
 from mochi.consent import ConsentLedger, GovernancePolicy
 
-# Load this key from a protected OS keychain/secret manager in production.
-# Do not commit it or store it beside the encrypted state file.
-private_key = load_key_from_host_secret_manager()
+# Load both keys from separate protected host secret storage.
+primary_key = load_primary_key()
+recovery_key = load_recovery_key()
 identity = IdentitySubstrate(
     EncryptedStateStore(
-        Path("private/mochi-identity.enc"), private_key,
-        recovery_key=load_recovery_key_from_separate_backup(),
+        Path("private/mochi-identity.enc"), primary_key,
+        recovery_key=recovery_key,
     ),
     "mochi",
 )
-identity.initialize({"name": "Mochi", "personality": ["curious", "warm"]},
-                    operator_authorized=True)
-
+identity.initialize(
+    {"name": "Mochi", "personality": ["curious", "warm"]},
+    operator_authorized=True,
+)
 consent = ConsentLedger(
-    EncryptedStateStore(Path("private/consent.enc"), private_key),
+    EncryptedStateStore(Path("private/consent.enc"), primary_key),
     GovernancePolicy(),
 )
-grant = consent.grant(
-    subject="mochi", action="external.action", purpose="publish release",
-    subject_consented=True, operator_authorized=True, one_time=True,
+runtime = MochiRuntime(
+    memory=MemoryStore(Path("private/memory.json")),
+    identity_substrate=identity,
+    identity_agent_id="mochi",
+    consent_ledger=consent,
 )
 ```
 
-The encrypted substrate is an opt-in host integration layer in this milestone; the legacy agent registry still has its existing identity record and seal path. Hosts must migrate and make the encrypted substrate authoritative before claiming all runtime identity data is encrypted. Fernet protects confidentiality and detects ciphertext tampering. A separately stored recovery key can reopen the recovery ciphertext and rekey the store, but the host remains responsible for protecting and testing both keys; no OS keychain integration or automatic backup is included. The caller-supplied authorization flags are policy gates, not cryptographic proof of the operator's identity.
+For memory access, create a grant bound to the exact subject, action, and purpose. The application exports `MEMORY_READ_PURPOSE` and `MEMORY_WRITE_PURPOSE` constants for those exact purposes. Without a read grant, conversation memory is omitted; without a write grant, durable memory writes are denied. With a ledger configured, model-facing memory capabilities also enforce the granted scopes.
 
-The new tests cover restart/model-change continuity at the substrate boundary, proposal isolation, versioned changes, encrypted-at-rest data, wrong-key failure, consent expiry/use/revocation rules, deny-by-default policy, and affect separation. Full runtime-wide identity migration, authenticated operator sessions, key lifecycle/recovery, and broader end-to-end integration remain explicit follow-up work.
+The encrypted substrate is authoritative only when the host configures it on `MochiRuntime`. The older registry remains a compatibility record and is reconciled from the encrypted identity at startup. Hosts still need to provision and protect keys outside the repository. Recovery requires a separately protected recovery key; no OS keychain integration or automatic backup is included. Fernet authenticates and encrypts the state, but the caller-supplied `operator_authorized` flags remain host policy gates, not cryptographic proof of operator identity. Authenticated operator sessions are a remaining governance milestone.
+
+The integration tests exercise identity proposals and review, restart restoration after registry tampering, model-adapter replacement, encrypted persistence, consent-gated application memory, and read/write restrictions on model-facing memory capabilities. A complete production deployment still requires authenticated operator sessions, host-managed key lifecycle, and explicit consent wiring for each additional sensitive action subsystem.
