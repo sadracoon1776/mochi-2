@@ -276,6 +276,9 @@ class RuntimeIdentityConsentIntegrationTests(unittest.TestCase):
         seal_text = (self.root / "identity_seal.json").read_text(encoding="utf-8")
         self.assertNotIn("curious", registry_text)
         self.assertNotIn("steady", registry_text)
+        registry_record = json.loads(registry_text)[0]
+        self.assertEqual(registry_record["identity"], {"name": "Mochi", "role": "Identity is stored in encrypted state."})
+        self.assertEqual(registry_record["identity_record"]["identity_history"], [])
         self.assertNotIn("curious", seal_text)
         self.assertNotIn("steady", seal_text)
 
@@ -292,6 +295,7 @@ class RuntimeIdentityConsentIntegrationTests(unittest.TestCase):
         record = restarted.get_agent_record("mochi", include_memories=False)
         self.assertEqual(record["identity"]["name"], "Mochi")
         self.assertEqual(record["identity"]["personality"], ["curious", "steady"])
+        self.assertEqual(record["identity_record"]["identity_history"][-1]["identity"], record["identity"])
         self.assertEqual(record["persistent_identity"]["version"], 2)
         self.assertEqual(record["persistent_identity"]["core_principles_version"], 1)
         self.assertEqual(
