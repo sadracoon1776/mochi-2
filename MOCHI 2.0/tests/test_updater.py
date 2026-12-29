@@ -81,6 +81,33 @@ class UpdaterTests(unittest.TestCase):
                     update.install_files({"mochi_model/launch.py": b"outside"})
             self.assertEqual(external.read_bytes(), b"keep outside")
 
+    def test_failed_install_restores_every_replaced_file(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "mochi_model").mkdir()
+            first = root / "mochi_model" / "launch.py"
+            second = root / "mochi_model" / "server.py"
+            first.write_bytes(b"old launcher")
+            second.write_bytes(b"old server")
+            real_replace = update.os.replace
+            failed = False
+
+            def replace_once(source, destination):
+                nonlocal failed
+                if Path(destination) == second and not failed:
+                    failed = True
+                    raise OSError("simulated disk failure")
+                return real_replace(source, destination)
+
+            with patch.object(update, "HERE", root), patch.object(update.os, "replace", side_effect=replace_once):
+                with self.assertRaises(OSError):
+                    update.install_files({
+                        "mochi_model/launch.py": b"new launcher",
+                        "mochi_model/server.py": b"new server",
+                    })
+            self.assertEqual(first.read_bytes(), b"old launcher")
+            self.assertEqual(second.read_bytes(), b"old server")
+
 
 if __name__ == "__main__":
     unittest.main()
