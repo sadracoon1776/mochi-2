@@ -773,20 +773,68 @@ class MochiRuntime:
             if not isinstance(key, str) or not key.strip() or key in loaded:
                 raise ValueError("Agent registry contains an invalid or duplicate ID.")
             profile = dict(record)
-            profile["identity"] = self._validated_identity(profile.get("identity"))
-            identity_record = profile.get("identity_record")
-            if identity_record is None:
-                # Backward-compatible migration: preserve the existing identity
-                # and begin a recovery timeline without changing agent status.
-                profile["identity_record"] = self._new_identity_record(
-                    profile["identity"], str(profile.get("introduction_source", "legacy_registry"))
-                )
-            elif (
-                not isinstance(identity_record, dict)
-                or not isinstance(identity_record.get("identity_history"), list)
-                or not isinstance(identity_record.get("recovery_history"), list)
-            ):
-                raise ValueError(f"Agent {key!r} has an invalid identity/recovery record.")
+            secure_identity = key == self.identity_agent_id and self.identity_substrate is not None
+            if secure_identity:
+                authoritative = self.identity_substrate.snapshot()
+                if authoritative.get("agent_id") != key:
+                    raise ValueError("Persistent identity substrate belongs to a different agent.")
+                if profile.get("identity_proposals"):
+                    raise ValueError(
+                        "Legacy plaintext identity proposals must be reviewed before encrypted identity mode."
+                    )
+                try:
+                    stored_identity = self._validated_identity(profile.get("identity"))
+                except (TypeError, ValueError):
+                    stored_identity = None
+                identity_record = profile.get("identity_record")
+                if (
+                    not isinstance(identity_record, dict)
+                    or not isinstance(identity_record.get("identity_history"), list)
+                    or not isinstance(identity_record.get("recovery_history"), list)
+                ):
+                    identity_record = {
+                        "version": authoritative["version"],
+                        "created_at": authoritative["history"][0]["at"],
+                        "updated_at": authoritative["history"][-1]["at"],
+                        "return_count": 0,
+                        "identity_history": [],
+                        "recovery_history": [],
+                    }
+                    self._identity_reconciled_on_load = True
+                is_stub = stored_identity == self._identity_registry_stub()
+                if not is_stub:
+                    self._identity_reconciled_on_load = True
+                    if stored_identity != authoritative["identity"]:
+                        identity_record["recovery_history"].append({
+                            "event": "identity_restored_from_encrypted_substrate",
+                            "at": utc_now(),
+                            "identity_version": authoritative["version"],
+                            "unexpected_identity_sha256": (
+                                self._identity_digest(stored_identity)
+                                if stored_identity is not None else None
+                            ),
+                        })
+                profile["identity"] = authoritative["identity"]
+                identity_record["version"] = authoritative["version"]
+                identity_record["identity_history"] = authoritative["history"]
+                identity_record["updated_at"] = authoritative["history"][-1]["at"]
+                profile["identity_record"] = identity_record
+                profile.pop("identity_proposals", None)
+            else:
+                profile["identity"] = self._validated_identity(profile.get("identity"))
+                identity_record = profile.get("identity_record")
+                if identity_record is None:
+                    # Backward-compatible migration: preserve the existing identity
+                    # and begin a recovery timeline without changing agent status.
+                    profile["identity_record"] = self._new_identity_record(
+                        profile["identity"], str(profile.get("introduction_source", "legacy_registry"))
+                    )
+                elif (
+                    not isinstance(identity_record, dict)
+                    or not isinstance(identity_record.get("identity_history"), list)
+                    or not isinstance(identity_record.get("recovery_history"), list)
+                ):
+                    raise ValueError(f"Agent {key!r} has an invalid identity/recovery record.")
             declared = profile.get("declared_capabilities", [])
             if not isinstance(declared, list) or not all(
                 isinstance(item, str) and item.strip() for item in declared
@@ -796,31 +844,6 @@ class MochiRuntime:
                 raise ValueError(f"Agent {key!r} has an invalid lifecycle status.")
             if profile.get("evaluation") is not None and not isinstance(profile.get("evaluation"), dict):
                 raise ValueError(f"Agent {key!r} has an invalid evaluation record.")
-            if key == self.identity_agent_id and self.identity_substrate is not None:
-                authoritative = self.identity_substrate.snapshot()
-                if authoritative.get("agent_id") != key:
-                    raise ValueError("Persistent identity substrate belongs to a different agent.")
-                if profile.get("identity_proposals"):
-                    raise ValueError(
-                        "Legacy plaintext identity proposals must be reviewed before encrypted identity mode."
-                    )
-                is_encrypted_stub = profile["identity"] == self._identity_registry_stub()
-                if not is_encrypted_stub:
-                    self._identity_reconciled_on_load = True
-                    if profile["identity"] != authoritative["identity"]:
-                        profile["identity_record"]["recovery_history"].append({
-                            "event": "identity_restored_from_encrypted_substrate",
-                            "at": utc_now(),
-                            "identity_version": authoritative["version"],
-                            "unexpected_identity_sha256": self._identity_digest(profile["identity"]),
-                        })
-                profile["identity"] = authoritative["identity"]
-                profile["identity_record"]["version"] = authoritative["version"]
-                profile["identity_record"]["identity_history"] = authoritative["history"]
-                profile["identity_record"]["updated_at"] = (
-                    authoritative["history"][-1]["at"] if authoritative["history"] else utc_now()
-                )
-                profile.pop("identity_proposals", None)
             # Adapter objects are never persisted. A prior connection becomes
             # disconnected on restart until an operator reconnects it.
             if profile.get("status") == "connected":
