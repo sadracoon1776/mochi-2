@@ -166,6 +166,21 @@ class TaskResultVerificationTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             self.verifier.complete_task(self.plan_id, self.step_id)
 
+    def test_tampered_reviewer_cannot_become_the_producing_model(self):
+        self.review()
+        registered = ReviewerRegistry(self.workspace).register(
+            "local", "human", registered_by="test-operator", operator_authorized=True,
+        )
+        plan = self.planner._load(self.plan_id)
+        review = plan["steps"][0]["result_verification"]
+        review["reviewer_id"] = "local"
+        review["reviewer_registered_at"] = registered["registered_at"]
+        review["reviewer_registered_by"] = registered["registered_by"]
+        review["reviewer_authentication"]["subject_id"] = "local"
+        self.planner._save(plan)
+        with self.assertRaises(PermissionError):
+            self.verifier.complete_task(self.plan_id, self.step_id)
+
     def test_tampered_review_cannot_promote_unverified_claim(self):
         self.review(claims=[{
             "claim": "An external reference was verified",
