@@ -6,6 +6,7 @@ import copy
 import hashlib
 import json
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import unittest
 from pathlib import Path
@@ -200,6 +201,19 @@ class AuthenticatedAgentDirectoryTests(unittest.TestCase):
             {item["key_id"] for item in first["bundles"]},
             {item["key_id"] for item in second["bundles"]},
         )
+        self.assertEqual(self.vault.available_count("researcher"), 0)
+
+    def test_concurrent_prekey_claims_never_issue_the_same_key_twice(self):
+        def claim(index):
+            return self.directory.claim_prekeys(
+                self._claim_request(f"parallel-{index}", count=1),
+                directory_id="trusted-directory",
+                directory_signing_key=self.directory_key,
+            )["bundles"][0]["key_id"]
+
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            key_ids = list(pool.map(claim, range(3)))
+        self.assertEqual(len(set(key_ids)), 3)
         self.assertEqual(self.vault.available_count("researcher"), 0)
 
     def test_prekey_claim_id_cannot_be_reused_with_different_parameters(self):
