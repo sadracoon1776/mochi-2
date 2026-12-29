@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 from mochi.competency import SkillCompetencyTracker
+from mochi.evidence_store import EvidenceStore
 from mochi.model_routing import ModelRoutingPolicy
 from mochi.task_execution import TaskModelExecutor
 from mochi.task_planning import AgentTaskPlanner
@@ -69,20 +70,31 @@ class TaskResultVerificationTests(unittest.TestCase):
         self.temp.cleanup()
 
     def review(self, *, reviewer_id="reviewer-1", criteria=None, claims=None, authorized=True):
+        criteria = criteria if criteria is not None else [
+            {"criterion": "Three findings are supported", "status": "verified",
+             "evidence": "Source A and source B independently corroborate all three."},
+            {"criterion": "Test status is accurate", "status": "verified",
+             "evidence": "CI run 123 completed successfully."},
+        ]
+        claims = claims if claims is not None else [
+            {"claim": "The report contains three findings", "classification": "verified",
+             "evidence": "Compared the report with the source index."},
+        ]
+        store = EvidenceStore(self.workspace)
+        for item in criteria + claims:
+            if "evidence_refs" not in item:
+                captured = store.capture(
+                    item["evidence"], source_uri="test://independent-review",
+                    source_type="test-fixture", captured_by="test-operator",
+                    operator_authorized=True,
+                )
+                item["evidence_refs"] = [captured["evidence_id"]]
         return self.verifier.review(
             self.plan_id, self.step_id, self.execution_id,
             reviewer_id=reviewer_id,
             reviewer_type="human",
-            criteria=criteria if criteria is not None else [
-                {"criterion": "Three findings are supported", "status": "verified",
-                 "evidence": "Source A and source B independently corroborate all three."},
-                {"criterion": "Test status is accurate", "status": "verified",
-                 "evidence": "CI run 123 completed successfully."},
-            ],
-            claims=claims if claims is not None else [
-                {"claim": "The report contains three findings", "classification": "verified",
-                 "evidence": "Compared the report with the source index."},
-            ],
+            criteria=criteria,
+            claims=claims,
             operator_authorized=authorized,
         )
 
