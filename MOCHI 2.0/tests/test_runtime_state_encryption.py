@@ -9,6 +9,7 @@ from pathlib import Path
 from cryptography.fernet import Fernet
 
 from mochi.encrypted_approval_store import EncryptedTransactionalApprovalStore
+from mochi.transactional_approval_store import TransactionalApprovalStore
 
 from mochi.application import MochiApplication
 from mochi.core import (
@@ -119,6 +120,40 @@ class RuntimeStateEncryptionTests(unittest.TestCase):
                 sessions_path.write_text("{malformed", encoding="utf-8")
                 with self.assertRaisesRegex(ValueError, "Encrypted conversation session"):
                     MochiApplication(second)
+
+    def test_plaintext_approval_database_requires_reviewed_encryption_migration(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            legacy_path = root / "approved_lessons.sqlite3"
+            legacy = TransactionalApprovalStore(legacy_path)
+            legacy.propose_lesson(
+                proposal_id="legacy-proposal", proposed_by="mochi",
+                lesson="LEGACY_APPROVAL_SENTINEL",
+                category="migration", evidence="preserve this evidence",
+            )
+            keys = {
+                "MOCHI_IDENTITY_STATE_KEY": Fernet.generate_key().decode("ascii"),
+                "MOCHI_IDENTITY_RECOVERY_KEY": Fernet.generate_key().decode("ascii"),
+                "MOCHI_CONSENT_STATE_KEY": Fernet.generate_key().decode("ascii"),
+                "MOCHI_CONSENT_RECOVERY_KEY": Fernet.generate_key().decode("ascii"),
+                "MOCHI_RUNTIME_STATE_KEY": Fernet.generate_key().decode("ascii"),
+                "MOCHI_RUNTIME_RECOVERY_KEY": Fernet.generate_key().decode("ascii"),
+            }
+            with patch.dict(os.environ, keys, clear=True):
+                with self.assertRaises(PermissionError):
+                    build_runtime(root)
+            with patch.dict(
+                os.environ,
+                {**keys, "MOCHI_APPROVAL_DB_BOOTSTRAP_APPROVED": "I_REVIEWED_MOCHI_APPROVAL_DB"},
+                clear=True,
+            ):
+                runtime = build_runtime(root)
+            encrypted_path = root / "approved_lessons.sqlite3.enc"
+            self.assertTrue(encrypted_path.exists())
+            self.assertFalse(legacy_path.exists())
+            self.assertNotIn("LEGACY_APPROVAL_SENTINEL", encrypted_path.read_text(encoding="utf-8"))
+            proposals = runtime.approved_lesson_store.export_pending_proposals()
+            self.assertEqual(proposals[0]["lesson"], "LEGACY_APPROVAL_SENTINEL")
 
     def test_sqlite_approval_ledger_persists_only_ciphertext(self):
         with tempfile.TemporaryDirectory() as temporary:
