@@ -20,6 +20,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from mochi.consent import ConsentLedger, GovernancePolicy
+from mochi.encrypted_state import EncryptedStateStore
+from mochi.identity_substrate import IdentitySubstrate
 from mochi.core import (
     LessonLedger,
     MachineProtocol,
@@ -56,9 +59,58 @@ class OversizedDemoAdapter:
         return "x" * 500
 
 
+def _load_fernet_environment_key(name: str) -> bytes | None:
+    """Load a host-managed Fernet key; never generate or persist secrets here."""
+    encoded = os.environ.get(name, "").strip()
+    if not encoded:
+        return None
+    try:
+        decoded = base64.b64decode(encoded, altchars=b"-_", validate=True)
+    except (ValueError, base64.binascii.Error):
+        raise ValueError(f"{name} must be a valid URL-safe base64 Fernet key.") from None
+    if len(decoded) != 32:
+        raise ValueError(f"{name} must decode to exactly 32 bytes.")
+    return encoded.encode("ascii")
+
+
 def build_runtime(data_dir: Path | None = None) -> MochiRuntime:
-    """Build one runtime with all persistent stores under the same data folder."""
+    """Build runtime stores and enable encrypted identity/consent when host keys are provisioned."""
     folder = data_dir or Path(__file__).resolve().parent / "data"
+    identity_key = _load_fernet_environment_key("MOCHI_IDENTITY_STATE_KEY")
+    recovery_key = _load_fernet_environment_key("MOCHI_IDENTITY_RECOVERY_KEY")
+    consent_key = _load_fernet_environment_key("MOCHI_CONSENT_STATE_KEY")
+    secure_keys = (identity_key, recovery_key, consent_key)
+    identity_substrate = None
+    consent_ledger = None
+    if any(secure_keys):
+        if not all(secure_keys):
+            raise ValueError(
+                "Encrypted identity and consent require MOCHI_IDENTITY_STATE_KEY, "
+                "MOCHI_IDENTITY_RECOVERY_KEY, and MOCHI_CONSENT_STATE_KEY."
+            )
+        identity_substrate = IdentitySubstrate(
+            EncryptedStateStore(
+                folder / "identity.enc", identity_key,
+                recovery_key=recovery_key,
+            ),
+            "mochi",
+        )
+        if identity_substrate.store.exists():
+            # Validate the key and authenticated payload before the runtime starts.
+            identity_substrate.snapshot()
+        else:
+            identity_substrate.initialize(
+                {
+                    "name": "Mochi",
+                    "role": "collaborative intelligence",
+                    "specialization": "evidence-led, consent-governed assistance",
+                },
+                operator_authorized=True,
+            )
+        consent_ledger = ConsentLedger(
+            EncryptedStateStore(folder / "consent.enc", consent_key),
+            GovernancePolicy(),
+        )
     return MochiRuntime(
         personality=PersonalityEngine(),
         lessons=LessonLedger(folder / "lessons.json"),
@@ -71,6 +123,9 @@ def build_runtime(data_dir: Path | None = None) -> MochiRuntime:
         action_proposal_path=folder / "action_proposals.json",
         internal_state_path=folder / "internal_state.json",
         approved_lesson_store=TransactionalApprovalStore(folder / "approved_lessons.sqlite3"),
+        identity_substrate=identity_substrate,
+        identity_agent_id="mochi",
+        consent_ledger=consent_ledger,
     )
 
 
