@@ -12,7 +12,7 @@ import hashlib
 import json
 import os
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 
@@ -167,6 +167,100 @@ class AgentEncryptionKeyRegistry:
         )
 
 
+class OneTimePreKeyVault:
+    """In-memory single-use recipient prekeys; private material never reaches disk.
+
+    Hosts may publish public_bundles() through their authenticated directory.
+    A production host should replenish the pool and protect its process memory.
+    """
+
+    def __init__(self, *, maximum_per_agent: int = 100, lifetime: timedelta = timedelta(days=7)) -> None:
+        if isinstance(maximum_per_agent, bool) or not isinstance(maximum_per_agent, int) or not 1 <= maximum_per_agent <= 1000:
+            raise ValueError("Prekey capacity must be between 1 and 1000.")
+        if not isinstance(lifetime, timedelta) or lifetime <= timedelta(0) or lifetime > timedelta(days=30):
+            raise ValueError("Prekey lifetime must be positive and no longer than 30 days.")
+        self.maximum_per_agent = maximum_per_agent
+        self.lifetime = lifetime
+        self._lock = threading.RLock()
+        self._keys: dict[str, list[tuple[str, X25519PrivateKey, datetime]]] = {}
+
+    @staticmethod
+    def _validate_agent(agent_id: str) -> str:
+        if not isinstance(agent_id, str) or not agent_id.strip() or len(agent_id) > 128:
+            raise ValueError("Agent ID must contain 1–128 characters.")
+        return agent_id.strip()
+
+    def _prune(self, agent_id: str, now: datetime) -> None:
+        keys = self._keys.get(agent_id, [])
+        self._keys[agent_id] = [
+            item for item in keys if now - item[2] <= self.lifetime
+        ]
+
+    def replenish(self, agent_id: str, *, count: int = 10) -> list[dict[str, str]]:
+        owner = self._validate_agent(agent_id)
+        if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= 100:
+            raise ValueError("Prekey replenishment count must be between 1 and 100.")
+        now = datetime.now(timezone.utc)
+        with self._lock:
+            self._prune(owner, now)
+            keys = self._keys.setdefault(owner, [])
+            if len(keys) + count > self.maximum_per_agent:
+                raise ValueError("Recipient prekey pool capacity would be exceeded.")
+            created = []
+            for _ in range(count):
+                private_key = X25519PrivateKey.generate()
+                key_id = encryption_key_id(private_key.public_key())
+                keys.append((key_id, private_key, now))
+                created.append({
+                    "agent_id": owner,
+                    "key_id": key_id,
+                    "public_key": _b64(_public_bytes(private_key.public_key())),
+                })
+            return created
+
+    def public_bundles(self, agent_id: str) -> list[dict[str, str]]:
+        owner = self._validate_agent(agent_id)
+        now = datetime.now(timezone.utc)
+        with self._lock:
+            self._prune(owner, now)
+            return [
+                {
+                    "agent_id": owner,
+                    "key_id": key_id,
+                    "public_key": _b64(_public_bytes(private_key.public_key())),
+                }
+                for key_id, private_key, _created in self._keys.get(owner, [])
+            ]
+
+    def resolve_public(self, agent_id: str, state: str = "active") -> X25519PublicKey:
+        if state != "active":
+            raise ValueError("Only active one-time prekeys can be resolved.")
+        owner = self._validate_agent(agent_id)
+        now = datetime.now(timezone.utc)
+        with self._lock:
+            self._prune(owner, now)
+            keys = self._keys.get(owner, [])
+            if not keys:
+                raise PermissionError("Recipient has no unused one-time prekeys; replenish its pool.")
+            return keys[0][1].public_key()
+
+    def decrypt_once(self, agent_id: str, key_id: str, decrypt_callback: Callable[[X25519PrivateKey], bytes]) -> bytes:
+        """Run authenticated decryption under lock; consume the prekey only on success."""
+        owner = self._validate_agent(agent_id)
+        if not isinstance(key_id, str) or len(key_id) != 24 or not callable(decrypt_callback):
+            raise ValueError("One-time prekey ID or decrypt callback is invalid.")
+        now = datetime.now(timezone.utc)
+        with self._lock:
+            self._prune(owner, now)
+            keys = self._keys.get(owner, [])
+            match = next((item for item in keys if item[0] == key_id), None)
+            if match is None:
+                raise PermissionError("One-time recipient prekey is unknown, expired, or already consumed.")
+            plaintext = decrypt_callback(match[1])
+            self._keys[owner] = [item for item in keys if item[0] != key_id]
+            return plaintext
+
+
 def _aad(sender: str, recipient: str, key_id: str) -> bytes:
     return json.dumps(
         {"format": FORMAT, "sender": sender, "recipient": recipient, "recipient_key_id": key_id},
@@ -193,8 +287,11 @@ class EncryptedAgentMessageTransport:
     ) -> None:
         if not callable(recipient_public_key_resolver):
             raise TypeError("A recipient public-key resolver is required.")
-        if recipient_private_key_resolver is not None and not callable(recipient_private_key_resolver):
-            raise TypeError("Recipient private-key resolver must be callable.")
+        if recipient_private_key_resolver is not None and not (
+            callable(recipient_private_key_resolver)
+            or callable(getattr(recipient_private_key_resolver, "decrypt_once", None))
+        ):
+            raise TypeError("Recipient private-key resolver must be callable or provide decrypt_once().")
         self._public_resolver = recipient_public_key_resolver
         self._private_resolver = recipient_private_key_resolver
 
@@ -266,18 +363,27 @@ class EncryptedAgentMessageTransport:
             raise ValueError("Encrypted packet ciphertext encoding is invalid.") from exc
         if len(ciphertext) < 16 or len(ciphertext) > MAX_PACKET_BYTES + 16:
             raise ValueError("Encrypted packet ciphertext size is invalid.")
-        private_key = self._private_resolver(recipient, key_id)
-        if not isinstance(private_key, X25519PrivateKey):
-            raise TypeError("Recipient resolver must return an X25519 private key.")
-        if encryption_key_id(private_key.public_key()) != key_id:
-            raise PermissionError("Recipient encryption key ID does not match the packet.")
         aad = _aad(sender, recipient, key_id)
-        shared = private_key.exchange(X25519PublicKey.from_public_bytes(ephemeral_bytes))
-        key = _derive(shared, nonce, aad)
-        try:
-            plaintext = AESGCM(key).decrypt(nonce, ciphertext, aad)
-        except InvalidTag as exc:
-            raise PermissionError("Encrypted agent packet authentication failed.") from exc
+        ephemeral_public = X25519PublicKey.from_public_bytes(ephemeral_bytes)
+
+        def decrypt_with(private_key: X25519PrivateKey) -> bytes:
+            if not isinstance(private_key, X25519PrivateKey):
+                raise TypeError("Recipient resolver must return an X25519 private key.")
+            if encryption_key_id(private_key.public_key()) != key_id:
+                raise PermissionError("Recipient encryption key ID does not match the packet.")
+            shared = private_key.exchange(ephemeral_public)
+            key = _derive(shared, nonce, aad)
+            try:
+                return AESGCM(key).decrypt(nonce, ciphertext, aad)
+            except InvalidTag as exc:
+                raise PermissionError("Encrypted agent packet authentication failed.") from exc
+
+        one_time_decrypt = getattr(self._private_resolver, "decrypt_once", None)
+        if callable(one_time_decrypt):
+            plaintext = one_time_decrypt(recipient, key_id, decrypt_with)
+        else:
+            private_key = self._private_resolver(recipient, key_id)
+            plaintext = decrypt_with(private_key)
         try:
             message = json.loads(plaintext.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
