@@ -266,6 +266,14 @@ class SignedAgentMessageGateway:
             raise PermissionError("Message signature verification failed.") from exc
 
         message_id = normalized["message_id"]
+        with _REPLAY_LOCK:
+            data = self._load_replays()
+            if message_id in data["message_ids"]:
+                raise PermissionError("This signed message has already been received.")
+            if len(data["message_ids"]) >= MAX_REPLAYS:
+                raise ValueError("Replay ledger is full; operator maintenance is required.")
+            data["message_ids"].append(message_id)
+            atomic_json_write(self.replay_path, data)
         if self.audit_callback is not None:
             payload_digest = hashlib.sha256(_canonical(normalized["payload"])).hexdigest()
             self.audit_callback("agent_message_authenticated", {
@@ -278,14 +286,6 @@ class SignedAgentMessageGateway:
                 "trust": "authenticated_untrusted",
                 "execution_authorized": False,
             })
-        with _REPLAY_LOCK:
-            data = self._load_replays()
-            if message_id in data["message_ids"]:
-                raise PermissionError("This signed message has already been received.")
-            if len(data["message_ids"]) >= MAX_REPLAYS:
-                raise ValueError("Replay ledger is full; operator maintenance is required.")
-            data["message_ids"].append(message_id)
-            atomic_json_write(self.replay_path, data)
         normalized["trust"] = "authenticated_untrusted"
         normalized["authentication"] = dict(auth)
         normalized["signature_verified"] = True
