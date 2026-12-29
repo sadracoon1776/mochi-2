@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 from typing import Any
 
 
@@ -36,6 +37,23 @@ def load_verified_task(workspace: Any, task_id: str) -> tuple[dict[str, Any], di
     ):
         raise PermissionError("Competency requires a valid passed independent result verification.")
     execution_ids = step.get("model_execution_ids", [])
-    if execution_ids and review.get("execution_id") != execution_ids[-1]:
-        raise PermissionError("Competency review does not cover the task's latest model execution.")
+    if execution_ids:
+        if review.get("execution_id") != execution_ids[-1]:
+            raise PermissionError("Competency review does not cover the task's latest model execution.")
+        try:
+            history = json.loads(workspace.read_file("routing/executions.json")["content"])["executions"]
+        except (KeyError, TypeError, ValueError) as exc:
+            raise PermissionError("The reviewed model execution record is unavailable.") from exc
+        execution = next(
+            (item for item in history
+             if item.get("execution_id") == execution_ids[-1]
+             and item.get("plan_id") == plan_id
+             and item.get("step_id") == step_id),
+            None,
+        )
+        if not isinstance(execution, dict) or execution.get("status") != "succeeded":
+            raise PermissionError("Competency requires a successful linked model execution.")
+        digest = hashlib.sha256(execution.get("response", "").encode("utf-8")).hexdigest()
+        if review.get("model_output_sha256") != digest:
+            raise PermissionError("The independent review does not match the exact model output.")
     return plan, step
