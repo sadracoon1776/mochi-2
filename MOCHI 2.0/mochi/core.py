@@ -16,6 +16,8 @@ from pathlib import Path
 from typing import Any, Protocol
 from uuid import uuid4
 
+from cryptography.fernet import Fernet, InvalidToken
+
 from .policy import allow_category
 
 
@@ -32,8 +34,49 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+_JSON_STATE_CIPHERS: dict[str, tuple[Fernet, Fernet | None]] = {}
+_JSON_STATE_MARKER = "_mochi_encrypted_json_state"
+
+
+def configure_json_state_encryption(
+    root: Path, key: bytes | str, *, recovery_key: bytes | str | None = None,
+) -> None:
+    """Enable authenticated encryption for JSON state beneath one data directory."""
+    primary = key.encode("ascii") if isinstance(key, str) else key
+    recovery = recovery_key.encode("ascii") if isinstance(recovery_key, str) else recovery_key
+    try:
+        ciphers = (Fernet(primary), Fernet(recovery) if recovery is not None else None)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Runtime JSON state requires valid host-managed Fernet keys.") from exc
+    _JSON_STATE_CIPHERS[str(Path(root).resolve())] = ciphers
+
+
+def _json_state_cipher(path: Path) -> tuple[Fernet, Fernet | None] | None:
+    resolved = Path(path).resolve()
+    matches = [
+        (root, ciphers) for root, ciphers in _JSON_STATE_CIPHERS.items()
+        if resolved == Path(root) or Path(root) in resolved.parents
+    ]
+    if not matches or resolved.suffix.lower() != ".json":
+        return None
+    return max(matches, key=lambda item: len(item[0]))[1]
+
+
 def atomic_json_write(path: Path, value: Any) -> None:
-    """Write JSON safely using a temporary file in the same directory."""
+    """Write JSON safely; secure runtime paths are encrypted before touching disk."""
+    path = Path(path)
+    ciphers = _json_state_cipher(path)
+    if ciphers is not None:
+        primary, recovery = ciphers
+        plaintext = json.dumps(value, indent=2, ensure_ascii=False).encode("utf-8")
+        envelope = {
+            _JSON_STATE_MARKER: 1,
+            "algorithm": "fernet",
+            "ciphertext": primary.encrypt(plaintext).decode("ascii"),
+        }
+        if recovery is not None:
+            envelope["recovery_ciphertext"] = recovery.encrypt(plaintext).decode("ascii")
+        value = envelope
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f"{path.name}.{uuid4().hex}.tmp")
     try:
@@ -41,7 +84,7 @@ def atomic_json_write(path: Path, value: Any) -> None:
             json.dump(value, handle, indent=2, ensure_ascii=False)
             handle.write("\n")
             handle.flush()
-            os.fsync(handle.fileno())  # so a power cut can't leave an empty file behind
+            os.fsync(handle.fileno())
         temporary.replace(path)
     finally:
         if temporary.exists():
@@ -49,10 +92,70 @@ def atomic_json_write(path: Path, value: Any) -> None:
 
 
 def read_json(path: Path, default: Any) -> Any:
+    path = Path(path)
     if not path.exists():
         return default
     with path.open("r", encoding="utf-8") as handle:
-        return json.load(handle)
+        value = json.load(handle)
+    if isinstance(value, dict) and value.get(_JSON_STATE_MARKER) == 1:
+        ciphers = _json_state_cipher(path)
+        if ciphers is None:
+            raise ValueError("Encrypted runtime state requires its configured host key.")
+        primary, recovery = ciphers
+        token = value.get("ciphertext")
+        if not isinstance(token, str):
+            raise ValueError("Encrypted runtime state ciphertext is malformed.")
+        try:
+            plaintext = primary.decrypt(token.encode("ascii"))
+        except (InvalidToken, ValueError) as primary_error:
+            recovery_token = value.get("recovery_ciphertext")
+            if recovery is None or not isinstance(recovery_token, str):
+                raise ValueError("Runtime state authentication failed; refusing to load it.") from primary_error
+            try:
+                plaintext = recovery.decrypt(recovery_token.encode("ascii"))
+            except (InvalidToken, ValueError) as recovery_error:
+                raise ValueError("Runtime state could not be authenticated by either key.") from recovery_error
+        try:
+            return json.loads(plaintext.decode("utf-8"))
+        except (UnicodeError, ValueError) as exc:
+            raise ValueError("Decrypted runtime state is not valid JSON.") from exc
+    if _json_state_cipher(path) is not None:
+        raise ValueError(
+            f"Plaintext legacy state detected at {path.name}; explicit reviewed migration is required."
+        )
+    return value
+
+
+def migrate_json_state_directory(
+    root: Path, *, operator_approved: bool,
+) -> dict[str, int]:
+    """Encrypt existing JSON files only after an explicit operator migration decision."""
+    root = Path(root)
+    if not root.exists():
+        return {"encrypted": 0, "already_encrypted": 0}
+    if not operator_approved:
+        for path in root.rglob("*.json"):
+            if path.is_file():
+                with path.open("r", encoding="utf-8") as handle:
+                    value = json.load(handle)
+                if not (isinstance(value, dict) and value.get(_JSON_STATE_MARKER) == 1):
+                    raise PermissionError(
+                        "Plaintext runtime state requires MOCHI_RUNTIME_STATE_BOOTSTRAP_APPROVED=I_REVIEWED_MOCHI_STATE."
+                    )
+        return {"encrypted": 0, "already_encrypted": 0}
+    encrypted = already = 0
+    for path in root.rglob("*.json"):
+        if not path.is_file():
+            continue
+        with path.open("r", encoding="utf-8") as handle:
+            value = json.load(handle)
+        if isinstance(value, dict) and value.get(_JSON_STATE_MARKER) == 1:
+            read_json(path, None)
+            already += 1
+        else:
+            atomic_json_write(path, value)
+            encrypted += 1
+    return {"encrypted": encrypted, "already_encrypted": already}
 
 
 class AgentAdapter(Protocol):
