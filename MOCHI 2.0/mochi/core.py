@@ -543,38 +543,51 @@ class AgentMemory:
     capability interface, not cryptographic authentication or network transport.
     """
 
-    def __init__(self, store: MemoryStore, agent_id: str, *, validator: Any = None) -> None:
+    def __init__(
+        self, store: MemoryStore, agent_id: str, *, validator: Any = None,
+        consent_scopes: set[str] | None = None,
+    ) -> None:
         if not isinstance(agent_id, str) or not agent_id.strip():
             raise ValueError("Agent ID is required.")
         self._store = store
         self.agent_id = agent_id.strip()
         self._validator = validator
+        self._consent_scopes = None if consent_scopes is None else frozenset(consent_scopes)
 
     def _check_active(self) -> None:
         if self._validator is not None and not self._validator():
             raise PermissionError("This agent memory capability is no longer active.")
 
+    def _check_scope(self, scope: str) -> None:
+        if self._consent_scopes is not None and scope not in self._consent_scopes:
+            raise PermissionError(f"This memory operation requires explicit {scope} consent.")
+
     def remember(self, content: str, *, category: str = "general", source: str = "agent_experience", tags: list[str] | None = None, trust: str = "local") -> dict[str, Any]:
         self._check_active()
+        self._check_scope("memory.write")
         allow_category(category)
         return self._store.remember(content, category=category, agent_id=self.agent_id, source=source, tags=tags, trust=trust)
 
     def recall(self, *, limit: int = 20, category: str | None = None) -> list[dict[str, Any]]:
         self._check_active()
+        self._check_scope("memory.read")
         return self._store.recall_agent(self.agent_id, limit=limit, category=category)
 
     def search(self, query: str, *, limit: int = 20) -> list[dict[str, Any]]:
         self._check_active()
+        self._check_scope("memory.read")
         return self._store.search(query, agent_id=self.agent_id, limit=limit)
 
     def update(self, memory_id: str, *, content: str | None = None, category: str | None = None, tags: list[str] | None = None) -> dict[str, Any]:
         self._check_active()
+        self._check_scope("memory.write")
         allow_category(category)
         self._allow_item(memory_id)
         return self._store.update(memory_id, agent_id=self.agent_id, content=content, category=category, tags=tags)
 
     def forget(self, memory_id: str) -> bool:
         self._check_active()
+        self._check_scope("memory.write")
         self._allow_item(memory_id)
         return self._store.forget(memory_id, agent_id=self.agent_id)
 
@@ -585,14 +598,17 @@ class AgentMemory:
 
     def categories(self) -> list[str]:
         self._check_active()
+        self._check_scope("memory.read")
         return self._store.categories(agent_id=self.agent_id)
 
     def inventory(self) -> dict[str, Any]:
         self._check_active()
+        self._check_scope("memory.read")
         return self._store.inventory(agent_id=self.agent_id)
 
     def export(self) -> list[dict[str, Any]]:
         self._check_active()
+        self._check_scope("memory.read")
         return self._store.export_archive(agent_id=self.agent_id)
 
 
@@ -1448,8 +1464,11 @@ class MochiRuntime:
         })
         return self.get_agent_record(key)
 
-    def memory_access(self, agent_id: str, *, adapter: AgentAdapter) -> AgentMemory:
-        """Issue persistent memory access only to an agent's registered adapter."""
+    def memory_access(
+        self, agent_id: str, *, adapter: AgentAdapter,
+        consent_scopes: set[str] | None = None,
+    ) -> AgentMemory:
+        """Issue owner-scoped memory access with turn-bound consent scopes."""
         key = agent_id.strip()
         profile = self._agents.get(key)
         if profile is None or profile.get("status") != "connected":
@@ -1462,6 +1481,11 @@ class MochiRuntime:
             validator=lambda: (
                 self._agents.get(key, {}).get("status") == "connected"
                 and self._adapters.get(key) is adapter
+            ),
+            consent_scopes=(
+                None if self.consent_ledger is None
+                else set() if consent_scopes is None
+                else set(consent_scopes)
             ),
         )
 
@@ -1604,6 +1628,7 @@ class MochiRuntime:
         human_approved: bool = False,
         requires_approval: bool = False,
         expression_context: dict[str, bool] | None = None,
+        memory_scopes: set[str] | None = None,
     ) -> dict[str, Any]:
         key = agent_id.strip()
         clean_task = task.strip()
@@ -1657,7 +1682,7 @@ class MochiRuntime:
                     system_prompt=prompt,
                     message=clean_task,
                     objective_tools=self.objective_access(key, adapter=adapter),
-                    memory_tools=self.memory_access(key, adapter=adapter),
+                    memory_tools=self.memory_access(key, adapter=adapter, consent_scopes=memory_scopes),
                     workspace_tools=self.workspace_access(key, adapter=adapter),
                     planning_tools=self.task_planning_access(key, adapter=adapter),
                     action_tools=self.action_proposal_access(key, adapter=adapter),
@@ -1667,7 +1692,7 @@ class MochiRuntime:
                     system_prompt=prompt,
                     message=clean_task,
                     objective_tools=self.objective_access(key, adapter=adapter),
-                    memory_tools=self.memory_access(key, adapter=adapter),
+                    memory_tools=self.memory_access(key, adapter=adapter, consent_scopes=memory_scopes),
                     workspace_tools=self.workspace_access(key, adapter=adapter),
                     planning_tools=self.task_planning_access(key, adapter=adapter),
                 )
@@ -1676,7 +1701,7 @@ class MochiRuntime:
                     system_prompt=prompt,
                     message=clean_task,
                     objective_tools=self.objective_access(key, adapter=adapter),
-                    memory_tools=self.memory_access(key, adapter=adapter),
+                    memory_tools=self.memory_access(key, adapter=adapter, consent_scopes=memory_scopes),
                     workspace_tools=self.workspace_access(key, adapter=adapter),
                 )
             elif callable(memory_method):
@@ -1684,7 +1709,7 @@ class MochiRuntime:
                     system_prompt=prompt,
                     message=clean_task,
                     objective_tools=self.objective_access(key, adapter=adapter),
-                    memory_tools=self.memory_access(key, adapter=adapter),
+                    memory_tools=self.memory_access(key, adapter=adapter, consent_scopes=memory_scopes),
                 )
             elif callable(tool_method):
                 response = tool_method(
