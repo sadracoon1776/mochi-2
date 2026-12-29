@@ -72,6 +72,12 @@ class SignedAgentMessageTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             self.gateway.verify(signed)
 
+    def test_one_public_key_cannot_impersonate_multiple_agent_ids(self):
+        with self.assertRaises(ValueError):
+            self.registry.enroll(
+                "agent-b", public_key_text(self.sender_key), operator_authorized=True,
+            )
+
     def test_key_enrollment_and_revocation_require_operator(self):
         other = Ed25519PrivateKey.generate()
         with self.assertRaises(PermissionError):
