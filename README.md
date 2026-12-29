@@ -472,8 +472,9 @@ evidence = acquirer.acquire(
 ```
 
 Task completion now rechecks the exact model-response digest against the successful
-execution ledger, revalidates reviewer registration, and re-resolves every cited evidence
-snapshot. A contradicted model claim prevents a passing review; it remains visible in the
+execution ledger, revalidates reviewer registration and the host-authenticated reviewer
+attestation, and re-resolves every cited evidence snapshot. Reviewer registrations can be
+revoked by an authorized operator; a revoked reviewer cannot validate a task completion. A contradicted model claim prevents a passing review; it remains visible in the
 review record for reporting. Direct completion through the planner applies the same checks.
 
 The end-to-end Group 3 acceptance test covers task dependencies, specialist assignment,
