@@ -7,6 +7,7 @@ or contribute to competency measurements.
 from __future__ import annotations
 
 import json
+import hashlib
 from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
@@ -60,8 +61,8 @@ class TaskResultVerifier:
             raise ValueError("Reviewer type must be human or independent_system.")
         if not isinstance(criteria, list) or not 1 <= len(criteria) <= MAX_CRITERIA:
             raise ValueError(f"Provide 1–{MAX_CRITERIA} verification criteria.")
-        if not isinstance(claims, list) or len(claims) > MAX_CLAIMS:
-            raise ValueError(f"Provide no more than {MAX_CLAIMS} claim classifications.")
+        if not isinstance(claims, list) or not 1 <= len(claims) <= MAX_CLAIMS:
+            raise ValueError(f"Provide 1–{MAX_CLAIMS} claim classifications.")
 
         plan = self.planner._load(plan_id)
         if plan.get("status") != "active":
@@ -126,6 +127,7 @@ class TaskResultVerifier:
         review = {
             "verification_id": uuid4().hex,
             "execution_id": execution_id,
+            "model_output_sha256": hashlib.sha256(execution["response"].encode("utf-8")).hexdigest(),
             "reviewer_id": reviewer_id,
             "reviewer_type": reviewer_type,
             "status": "passed" if passed else "not_passed",
@@ -158,6 +160,7 @@ class TaskResultVerifier:
         if (
             not isinstance(review, dict)
             or review.get("status") != "passed"
+            or review.get("independent_review") is not True
             or not execution_ids
             or review.get("execution_id") != execution_ids[-1]
         ):
