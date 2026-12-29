@@ -42,11 +42,18 @@ def load_verified_task(workspace: Any, task_id: str) -> tuple[dict[str, Any], di
         reviewer = ReviewerRegistry(workspace).require(
             review.get("reviewer_id"), review.get("reviewer_type"),
         )
+        authentication = review.get("reviewer_authentication")
         if (
             reviewer.get("registered_at") != review.get("reviewer_registered_at")
             or reviewer.get("registered_by") != review.get("reviewer_registered_by")
+            or not isinstance(authentication, dict)
+            or authentication.get("subject_id") != review.get("reviewer_id")
+            or not isinstance(authentication.get("auth_method"), str)
+            or not authentication.get("auth_method", "").strip()
+            or not isinstance(authentication.get("attestation_id"), str)
+            or not authentication.get("attestation_id", "").strip()
         ):
-            raise PermissionError("Review provenance no longer matches the reviewer registry.")
+            raise PermissionError("Review provenance does not contain a valid authenticated reviewer attestation.")
         evidence_store = EvidenceStore(workspace)
         for group in ("criteria", "claims"):
             items = review.get(group)
