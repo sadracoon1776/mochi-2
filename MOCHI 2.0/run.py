@@ -189,8 +189,14 @@ def build_runtime(data_dir: Path | None = None) -> MochiRuntime:
 
 
 def build_supervisor(data_dir: Path | None = None) -> MochiSupervisor:
-    """Build MOCHI's persistent services and authorized adapter supervisor."""
-    return MochiSupervisor(build_runtime(data_dir))
+    """Build the persistent host only when encrypted identity and consent are configured."""
+    runtime = build_runtime(data_dir)
+    if runtime.identity_substrate is None or runtime.consent_ledger is None:
+        raise RuntimeError(
+            "Persistent host startup requires all encrypted identity and consent keys. "
+            "Provision the four MOCHI_*_KEY environment variables before starting."
+        )
+    return MochiSupervisor(runtime)
 
 
 def command_start(_: argparse.Namespace) -> int:
