@@ -46,13 +46,14 @@ class RuntimeStateEncryptionTests(unittest.TestCase):
             path = root / "audit.json"
             configure_json_state_encryption(root, key)
             atomic_json_write(path, [{"event": "private"}])
-            with self.assertRaises(ValueError):
-                read_json(path, {}) if False else None
+            raw = path.read_text(encoding="utf-8")
             # A different root has no key configured for this file.
             other = root / "other"
             other.mkdir()
+            unconfigured_path = other / "audit.json"
+            unconfigured_path.write_text(raw, encoding="utf-8")
             with self.assertRaises(ValueError):
-                read_json(path, {}) if not configure_json_state_encryption(other, Fernet.generate_key()) else None
+                read_json(unconfigured_path, {})
             configure_json_state_encryption(root, Fernet.generate_key())
             with self.assertRaises(ValueError):
                 read_json(path, [])
