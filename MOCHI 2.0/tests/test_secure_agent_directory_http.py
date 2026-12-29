@@ -55,9 +55,11 @@ class AgentDirectoryHttpTests(unittest.TestCase):
         self.vault.replenish("local-research", count=2)
         self.directory = AuthenticatedAgentDirectory(signing, encryption, self.vault)
         self.directory_key = Ed25519PrivateKey.generate()
+        self.audit_events = []
         self.server = create_agent_directory_http_server(
             self.directory, ["local-research"],
             directory_id="local-lan", directory_signing_key=self.directory_key,
+            audit_callback=lambda event, payload: self.audit_events.append((event, payload)),
         )
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
@@ -138,6 +140,11 @@ class AgentDirectoryHttpTests(unittest.TestCase):
         self.assertEqual(len(second), 1)
         self.assertNotEqual(first[0]["key_id"], second[0]["key_id"])
         self.assertEqual(self.vault.available_count("local-research"), 0)
+        self.assertEqual(
+            [event for event, _payload in self.audit_events],
+            ["secure_agent_prekeys_claimed", "secure_agent_prekeys_claimed"],
+        )
+        self.assertEqual(self.audit_events[0][1]["sender_id"], "local-sender")
 
     def test_prekey_claim_retries_return_same_signed_result(self):
         from urllib.error import HTTPError
