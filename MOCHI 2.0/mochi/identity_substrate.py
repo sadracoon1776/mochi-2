@@ -41,10 +41,28 @@ class IdentitySubstrate:
     repository and outside the identity file. Models may submit proposals but
     cannot commit them. Runtime/model selection is deliberately not identity.
     """
-    def __init__(self, store: EncryptedStateStore, agent_id: str) -> None:
+    def __init__(
+        self, store: EncryptedStateStore, agent_id: str, *,
+        operator_session_authenticator: Any | None = None,
+        require_operator_sessions: bool = False,
+    ) -> None:
         if not isinstance(agent_id, str) or not agent_id.strip():
             raise ValueError("A stable agent_id is required.")
         self.store, self.agent_id = store, agent_id.strip()
+        self.operator_session_authenticator = operator_session_authenticator
+        self.require_operator_sessions = bool(require_operator_sessions)
+
+    def _require_operator(
+        self, operator_session: Any | None, permission: str,
+        legacy_authorized: bool,
+    ) -> None:
+        if self.operator_session_authenticator is not None and operator_session is not None:
+            self.operator_session_authenticator.authorize(operator_session, permission)
+            return
+        if self.require_operator_sessions:
+            raise PermissionError("A signed operator session is required; boolean authorization is not accepted.")
+        if legacy_authorized is not True:
+            raise PermissionError("Operator authorization is required.")
 
     def _read(self) -> dict[str, Any]:
         state = self.store.load({"schema_version": IDENTITY_SCHEMA, "agent_id": self.agent_id,
@@ -58,9 +76,9 @@ class IdentitySubstrate:
     def initialize(
         self, identity: dict[str, Any], *, operator_authorized: bool,
         prior_history: list[dict[str, Any]] | None = None,
+        operator_session: Any | None = None,
     ) -> dict[str, Any]:
-        if operator_authorized is not True:
-            raise PermissionError("Operator authorization is required to establish identity.")
+        self._require_operator(operator_session, "identity.review", operator_authorized)
         state = self._read()
         if state.get("identity") is not None:
             raise ValueError("Identity is already initialized; use a reviewed change.")
@@ -134,10 +152,11 @@ class IdentitySubstrate:
         self.store.save(state)
         return _copy(proposal)
 
-    def review_proposal(self, proposal_id: str, *, accept: bool, review_reason: str,
-                        operator_authorized: bool) -> dict[str, Any]:
-        if operator_authorized is not True:
-            raise PermissionError("Operator authorization is required to review identity.")
+    def review_proposal(
+        self, proposal_id: str, *, accept: bool, review_reason: str,
+        operator_authorized: bool, operator_session: Any | None = None,
+    ) -> dict[str, Any]:
+        self._require_operator(operator_session, "identity.review", operator_authorized)
         if not isinstance(accept, bool):
             raise TypeError("accept must be a boolean.")
         if not isinstance(review_reason, str) or not review_reason.strip():
@@ -155,10 +174,11 @@ class IdentitySubstrate:
         self.store.save(state)
         return _copy(proposal)
 
-    def update(self, identity: dict[str, Any], *, reason: str,
-               operator_authorized: bool) -> dict[str, Any]:
-        if operator_authorized is not True:
-            raise PermissionError("Operator authorization is required to change core identity.")
+    def update(
+        self, identity: dict[str, Any], *, reason: str,
+        operator_authorized: bool, operator_session: Any | None = None,
+    ) -> dict[str, Any]:
+        self._require_operator(operator_session, "identity.review", operator_authorized)
         if not isinstance(reason, str) or not reason.strip():
             raise ValueError("A reason is required for identity provenance.")
         state = self._read()
