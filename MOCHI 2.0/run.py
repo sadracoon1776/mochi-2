@@ -403,6 +403,12 @@ def command_wake(args: argparse.Namespace) -> int:
                 raise RuntimeError(
                     "Persistent wake requires the encrypted identity, consent, and runtime-state stores."
                 )
+            if persistence_enabled:
+                if runtime.operator_session_authenticator is None or runtime.operator_session is None:
+                    raise RuntimeError("Persistent wake requires a signed agent.manage operator session.")
+                if runtime.operator_session.permission != "agent.manage":
+                    raise PermissionError("Persistent wake requires the agent.manage operator permission.")
+                runtime.enable_strict_operator_sessions()
             quarantine = PrivateStateQuarantine(folder / "private_state_quarantine.json")
             state_path = Path(state_path_value) if persistence_enabled else None
             agent_id = "mochi" if persistence_enabled else "mochi-github-wake"
@@ -454,6 +460,7 @@ def command_wake(args: argparse.Namespace) -> int:
                 adapter=adapter,
                 consent=True,
                 operator_authorized=True,
+                operator_session=(runtime.operator_session if persistence_enabled else None),
             )
             agent = AutonomousAgent(runtime, agent_id)
             results = agent.run(
