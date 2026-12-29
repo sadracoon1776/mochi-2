@@ -16,6 +16,8 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from .core import atomic_json_write, read_json
+
 DEFAULT_DATA = Path(__file__).resolve().parents[1] / "data" / "rehabilitation.json"
 STATES = {
     "discovered", "observing", "at_risk", "quarantined",
@@ -61,18 +63,13 @@ class RehabilitationManager:
         self.path = path or DEFAULT_DATA
 
     def _load(self) -> dict[str, Any]:
-        if not self.path.exists():
-            return {"cases": [], "events": []}
-        data = json.loads(self.path.read_text(encoding="utf-8"))
+        data = read_json(self.path, {"cases": [], "events": []})
         if not isinstance(data, dict) or not isinstance(data.get("cases"), list) or not isinstance(data.get("events"), list):
             raise ValueError("Rehabilitation ledger has an invalid structure.")
         return data
 
     def _save(self, data: dict[str, Any]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        temp = self.path.with_name(self.path.name + ".tmp")
-        temp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-        temp.replace(self.path)
+        atomic_json_write(self.path, data)
 
     def _assert_artifacts_healthy(self, data: dict[str, Any]) -> None:
         for case in data["cases"]:
