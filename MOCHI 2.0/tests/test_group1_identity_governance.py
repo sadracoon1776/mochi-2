@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 from cryptography.fernet import Fernet
 from mochi.consent import ConsentLedger, GovernancePolicy
+from mochi.core import MemoryStore, MochiRuntime
 from mochi.encrypted_state import EncryptedStateStore
 from mochi.identity_substrate import CORE_PRINCIPLES, IdentitySubstrate
 from mochi.personality import AffectRegulator
@@ -114,6 +115,48 @@ class PersonalityRegulationTests(unittest.TestCase):
     def test_sentiment_score_input_is_rejected(self):
         with self.assertRaises(ValueError):
             self.engine.regulate({"sentiment_score": 0.99})
+
+
+class RuntimeExpressionIntegrationTests(unittest.TestCase):
+    def test_host_context_changes_expression_guidance_not_runtime_permissions(self):
+        class Adapter:
+            def generate(self, *, system_prompt, message):
+                self.prompt = system_prompt
+                return "I can disagree calmly."
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            runtime = MochiRuntime(
+                memory=MemoryStore(root / "memory.json"),
+                audit_path=root / "audit.json",
+                registry_path=root / "agents.json",
+                rehabilitation_path=root / "rehabilitation.json",
+                objective_path=root / "objectives.json",
+                workspace_path=root / "workspace.json",
+                action_proposal_path=root / "actions.json",
+                internal_state_path=root / "state.json",
+            )
+            adapter = Adapter()
+            runtime.introduce_agent(
+                agent_id="mochi", identity={"name": "Mochi"},
+                declared_capabilities=["text_generation"],
+            )
+            runtime.register_agent(
+                agent_id="mochi", identity={"name": "Mochi"}, adapter=adapter,
+                consent=True, operator_authorized=True,
+                capabilities=["text_generation"],
+            )
+            runtime.dispatch(
+                "mochi", "Review this disagreement.",
+                expression_context={
+                    "conflict_present": True, "user_needs_support": False,
+                    "urgent": False, "uncertainty_high": False,
+                    "positive_milestone": False,
+                },
+            )
+            self.assertIn("composed_firmness", adapter.prompt)
+            self.assertIn("reasoning_policy_changed", adapter.prompt)
+            self.assertIn("false", adapter.prompt.lower())
 
 if __name__ == "__main__":
     unittest.main()
