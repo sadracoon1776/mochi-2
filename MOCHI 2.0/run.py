@@ -123,6 +123,12 @@ def build_runtime(data_dir: Path | None = None) -> MochiRuntime:
                 if len(existing) > 1:
                     raise ValueError("Cannot safely bootstrap identity from a duplicate registry entry.")
                 if existing:
+                    if os.environ.get("MOCHI_IDENTITY_BOOTSTRAP_APPROVED", "").strip() != "I_REVIEWED_MOCHI_IDENTITY":
+                        raise ValueError(
+                            "Migrating an existing identity requires the operator to set "
+                            "MOCHI_IDENTITY_BOOTSTRAP_APPROVED=I_REVIEWED_MOCHI_IDENTITY "
+                            "after reviewing the identity and its history."
+                        )
                     seal_path = folder / "identity_seal.json"
                     try:
                         seals = json.loads(seal_path.read_text(encoding="utf-8"))
