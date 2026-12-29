@@ -329,7 +329,13 @@ Provider responses are retained as unverified model output. A model-backed task 
 ```python
 from mochi.task_verification import TaskResultVerifier
 
-verifier = TaskResultVerifier(planner)
+# Host callback must authenticate the currently signed-in reviewer and return
+# {authenticated: True, subject_id: reviewer_id, auth_method: "...",
+#  attestation_id: "..."} from the host's identity provider.
+verifier = TaskResultVerifier(
+    planner,
+    reviewer_authenticator=host_identity_provider.authenticate_reviewer,
+)
 review = verifier.review(
     plan["plan_id"], task_id, execution["execution"]["execution_id"],
     reviewer_id="release-reviewer",
