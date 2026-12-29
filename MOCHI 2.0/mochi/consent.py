@@ -39,8 +39,23 @@ class GovernancePolicy:
 
 class ConsentLedger:
     """Encrypted consent records bound to a subject, scope, purpose, and expiry."""
-    def __init__(self, store: EncryptedStateStore, policy: GovernancePolicy | None = None) -> None:
+    def __init__(
+        self, store: EncryptedStateStore, policy: GovernancePolicy | None = None, *,
+        operator_session_authenticator: Any | None = None,
+        require_operator_sessions: bool = False,
+    ) -> None:
         self.store, self.policy = store, policy or GovernancePolicy()
+        self.operator_session_authenticator = operator_session_authenticator
+        self.require_operator_sessions = bool(require_operator_sessions)
+
+    def _require_operator(self, operator_session: Any | None, legacy_authorized: bool) -> None:
+        if self.operator_session_authenticator is not None and operator_session is not None:
+            self.operator_session_authenticator.authorize(operator_session, "consent.manage")
+            return
+        if self.require_operator_sessions:
+            raise PermissionError("A signed consent.manage operator session is required.")
+        if legacy_authorized is not True:
+            raise PermissionError("Operator authorization is required.")
 
     def _read(self) -> dict[str, Any]:
         state = self.store.load({"schema_version": 1, "consents": []})
@@ -50,9 +65,10 @@ class ConsentLedger:
 
     def grant(self, *, subject: str, action: str, purpose: str, subject_consented: bool,
               operator_authorized: bool, expires_in_seconds: int = 3600,
-              one_time: bool = False) -> dict[str, Any]:
-        if subject_consented is not True or operator_authorized is not True:
-            raise PermissionError("Both explicit subject consent and operator authorization are required.")
+              one_time: bool = False, operator_session: Any | None = None) -> dict[str, Any]:
+        if subject_consented is not True:
+            raise PermissionError("Explicit subject consent is required.")
+        self._require_operator(operator_session, operator_authorized)
         if not isinstance(subject, str) or not subject.strip():
             raise ValueError("Consent subject is required.")
         if not isinstance(purpose, str) or not purpose.strip():
@@ -89,9 +105,11 @@ class ConsentLedger:
             self.store.save(state)
         return dict(record)
 
-    def revoke(self, consent_id: str, *, operator_authorized: bool, reason: str) -> dict[str, Any]:
-        if operator_authorized is not True:
-            raise PermissionError("Operator authorization is required to revoke consent.")
+    def revoke(
+        self, consent_id: str, *, operator_authorized: bool, reason: str,
+        operator_session: Any | None = None,
+    ) -> dict[str, Any]:
+        self._require_operator(operator_session, operator_authorized)
         if not isinstance(reason, str) or not reason.strip():
             raise ValueError("A revocation reason is required.")
         state = self._read()
