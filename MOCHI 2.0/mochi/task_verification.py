@@ -17,6 +17,7 @@ from .orchestration import DAGTaskOrchestrator
 from .task_planning import AgentTaskPlanner
 from .task_evidence import load_verified_task
 from .evidence_store import EvidenceStore
+from .reviewer_registry import ReviewerRegistry
 
 EXECUTIONS_PATH = "routing/executions.json"
 MAX_CRITERIA = 50
@@ -80,6 +81,7 @@ class TaskResultVerifier:
         reviewer_id = _clean(reviewer_id, "Reviewer ID", 128)
         if reviewer_type not in {"human", "independent_system"}:
             raise ValueError("Reviewer type must be human or independent_system.")
+        reviewer_record = ReviewerRegistry(self.planner._workspace).require(reviewer_id, reviewer_type)
         if not isinstance(criteria, list) or not 1 <= len(criteria) <= MAX_CRITERIA:
             raise ValueError(f"Provide 1–{MAX_CRITERIA} verification criteria.")
         if not isinstance(claims, list) or not 1 <= len(claims) <= MAX_CLAIMS:
@@ -158,6 +160,8 @@ class TaskResultVerifier:
             "model_output_sha256": hashlib.sha256(execution["response"].encode("utf-8")).hexdigest(),
             "reviewer_id": reviewer_id,
             "reviewer_type": reviewer_type,
+            "reviewer_registered_at": reviewer_record["registered_at"],
+            "reviewer_registered_by": reviewer_record["registered_by"],
             "status": "passed" if passed else "not_passed",
             "criteria": clean_criteria,
             "claims": clean_claims,
