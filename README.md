@@ -34,6 +34,29 @@ It is a tiny model plus plain Python rules, so it often won't know something. It
 
 To update later, close MOCHI and double-click `UPDATE.bat`. Updates require a locally trusted public key and a signed release; if either is unavailable, MOCHI keeps the installed version. See [RELEASING.md](RELEASING.md) for the setup and signing procedure. Your notes in `data` are not touched.
 
+## Agent Rehabilitation Lab
+
+The primary HTML interface has a **Rehabilitation Lab** button. Start by welcoming
+the visitor, opening a case, and typing `Start 1` (using its case number). Click the
+button or type `Lab help` for the complete operator command list.
+
+- Put the agent source folder in `MOCHI 2.0/data/rehab_inbox`, then type
+  `Lab stage 1 FolderName`. The lab preserves an original snapshot and a separate
+  candidate, records hashes, and excludes recognized secret files. Nothing executes.
+- `Lab cases`, `Lab inspect LAB-ID`, `Lab identity LAB-ID` and `Lab status LAB-ID`
+  show case-linked workspaces, static findings, repair plans and identity evidence.
+- Place a manually reviewed replacement in `data/rehab_patches`; use
+  `Lab propose LAB-ID path/to/file.py replacement.txt: reason`, then
+  `Lab diff LAB-ID EDIT-ID` and approve only its exact SHA-256.
+- `Lab validation LAB-ID` explains the separate operator-only restricted Docker CLI.
+  Candidate tests are untrusted smoke evidence, not a guarantee of safety.
+  Use independently reviewed regression tests and authorized isolation before
+  accepting any restoration. The browser does not run or restore foreign code.
+
+Original source, visitor identity and attributed memories are never overwritten by
+this workflow. The original and candidate are ordinary local source files; use
+encrypted host storage when appropriate.
+
 ## Taking in a visitor
 
 Save their package as a `.json` file in `MOCHI 2.0\data\inbox`. In chat type `import name.json`,

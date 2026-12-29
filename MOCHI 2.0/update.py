@@ -75,10 +75,20 @@ def _download(url: str, limit: int) -> bytes:
     return data
 
 
+def _portable_parts(name: str) -> bool:
+    # The same release must address the same files on Windows and POSIX.
+    reserved = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)),
+                *(f"LPT{i}" for i in range(1, 10))}
+    return all(part and part not in {".", ".."} and not part.endswith((".", " "))
+               and not any(ord(c) < 32 or c in '<>:"|?*\\' for c in part)
+               and part.split(".")[0].upper() not in reserved
+               for part in name.split("/"))
+
+
 def wanted(name: str) -> bool:
     """Allow program files only; never replace runtime data, models, or user notes."""
     path = PurePosixPath(name)
-    if (not name or name.endswith("/") or ".." in path.parts or path.is_absolute()
+    if (not name or not _portable_parts(name) or name.endswith("/") or ".." in path.parts or path.is_absolute()
             or ":" in name or "\\" in name or not path.parts):
         return False
     if path.parts[0] == "packs":
@@ -168,12 +178,18 @@ def newer_files(data: bytes) -> dict[str, bytes]:
                     continue
             else:
                 continue
-            if name in seen:
+            key = name.casefold()
+            if key in seen:
                 raise ValueError(f"The update archive contains a duplicate path: {name}")
-            seen.add(name)
+            seen.add(key)
             new = archive.read(entry)
             target = _target(name)
-            if not target.exists() or target.read_bytes().replace(b"\r\n", b"\n") != new.replace(b"\r\n", b"\n"):
+            old = target.read_bytes() if target.is_file() else None
+            if old is not None and target.suffix.lower() in {".py", ".json", ".html", ".js", ".txt", ".bat"}:
+                same = old.replace(b"\r\n", b"\n") == new.replace(b"\r\n", b"\n")
+            else:
+                same = old == new
+            if not same:
                 changed[name] = new
     return changed
 
@@ -202,10 +218,21 @@ def install_files(changed: dict[str, bytes]) -> Path | None:
     if backup_root.is_symlink():
         raise ValueError("Refusing to write backups through a symbolic link.")
     backup = backup_root / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    # Validate every destination before touching the first file. A directory
+    # named like a program file is not a new file and cannot be rolled back by unlink.
+    targets = {}
+    seen = set()
+    for name in changed:
+        target = _target(name)
+        key = str(target.resolve()).casefold()
+        if key in seen or (target.exists() and not target.is_file()):
+            raise ValueError(f"Refusing a duplicate or non-regular update destination: {name}")
+        seen.add(key)
+        targets[name] = target
     originals: dict[Path, bytes | None] = {}
     try:
         for name, new in changed.items():
-            target = _target(name)
+            target = targets[name]
             old = target.read_bytes() if target.is_file() else None
             originals[target] = old
             if old is not None:

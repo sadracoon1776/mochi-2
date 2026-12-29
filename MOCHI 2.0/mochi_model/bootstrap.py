@@ -36,10 +36,12 @@ def _existing_mochi(port: int) -> bool:
     try:
         with opener.open(url, timeout=0.6) as response:
             payload = json.loads(response.read(4096).decode("utf-8"))
-        if payload.get("status") != "ready":
+        if (not isinstance(payload, dict) or payload.get("status") != "ready"
+                or payload.get("agent") != "mochi-local" or payload.get("protocol") != "MOCHI/1.0"):
             return False
         print(f"MOCHI is already running at http://127.0.0.1:{port}")
-        webbrowser.open(f"http://127.0.0.1:{port}")
+        if not os.environ.get("MOCHI_NO_BROWSER"):
+            webbrowser.open(f"http://127.0.0.1:{port}")
         return True
     except (OSError, urllib.error.URLError, TimeoutError, ValueError):
         return False
@@ -142,13 +144,23 @@ def _ensure_dependencies() -> None:
     requirements = ROOT / "requirements.txt"
     if not requirements.is_file():
         raise FileNotFoundError(f"Missing dependency file: {requirements}")
+    packages = ["-r", str(requirements), "torch>=2.6,<3.0"]
+    # Make a healthy, previously installed local environment boot offline.
+    # pip checks the complete requirements graph, not just two imports.
+    local = subprocess.run(
+        [sys.executable, "-m", "pip", "--disable-pip-version-check", "install",
+         "--no-index", *packages], cwd=ROOT, check=False,
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    if local.returncode == 0:
+        return
     command = [sys.executable, "-m", "pip", "install"]
     if variant == "cpu":
         command.extend([
             "--index-url", "https://download.pytorch.org/whl/cpu",
             "--extra-index-url", "https://pypi.org/simple",
         ])
-    command.extend(["-r", str(requirements), "torch>=2.6,<3.0"])
+    command.extend(packages)
     print(f"Checking and installing required Python packages ({variant} PyTorch build)...")
     subprocess.run(command, cwd=ROOT, check=True)
 

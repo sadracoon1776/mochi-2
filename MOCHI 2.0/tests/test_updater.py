@@ -52,6 +52,18 @@ class UpdaterTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "symbolic link"):
             update.newer_files(buffer.getvalue())
 
+    def test_windows_alias_paths_rejected_and_case_collisions_detected(self):
+        for name in ("mochi_model/data./memory.json", "mochi_model/NUL.py",
+                     "mochi_model//launch.py", "mochi_model/./launch.py"):
+            self.assertFalse(update.wanted(name))
+        with tempfile.TemporaryDirectory() as directory, patch.object(update, "HERE", Path(directory)):
+            buffer = io.BytesIO()
+            with zipfile.ZipFile(buffer, "w") as archive:
+                archive.writestr("repo/MOCHI 2.0/mochi_model/launch.py", "a")
+                archive.writestr("repo/MOCHI 2.0/mochi_model/LAUNCH.py", "b")
+            with self.assertRaisesRegex(ValueError, "duplicate path"):
+                update.newer_files(buffer.getvalue())
+
     def test_install_creates_backup_and_replaces_file(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -110,6 +122,16 @@ class UpdaterTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     update.install_files({"mochi_model/launch.py": b"outside"})
             self.assertEqual(external.read_bytes(), b"keep outside")
+
+    def test_nonregular_destination_rejected_before_any_write(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "run.py").write_bytes(b"old")
+            (root / "update.py").mkdir()
+            with patch.object(update, "HERE", root):
+                with self.assertRaisesRegex(ValueError, "non-regular"):
+                    update.install_files({"run.py": b"new", "update.py": b"new"})
+            self.assertEqual((root / "run.py").read_bytes(), b"old")
 
     def test_failed_install_restores_every_replaced_file(self):
         with tempfile.TemporaryDirectory() as folder:

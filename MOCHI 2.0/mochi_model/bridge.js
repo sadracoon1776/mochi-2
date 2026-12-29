@@ -12,7 +12,7 @@
 
   const NEW_COMMANDS = '\n\nReview and skills:\nSkill: name: step; step\nReview\n' +
     'Approve review CODE / Reject review CODE\nSkills\nRetire skill name\nRollback skill name\n' +
-    'Link note 1 to note 2 as supports\nLearning history\nHandoff\nBack up';
+    'Link note 1 to note 2 as supports\nLearning history\nHandoff\nBack up\nLab help — agent rehabilitation';
 
   const style = document.createElement('style');
   style.textContent = '#messages{max-height:min(34vh,320px)}' +  // room to read a review
@@ -140,7 +140,7 @@
   const quick = document.createElement('div');
   quick.className = 'quick';
   for (const [label, command] of [['Help', 'help'], ['Notes', 'what do you remember'],
-    ['Review', 'review'], ['Skills', 'skills'], ['Handoff', 'handoff']]) {
+    ['Review', 'review'], ['Skills', 'skills'], ['Handoff', 'handoff'], ['Rehabilitation Lab', 'lab help']]) {
     const button = document.createElement('button');
     button.type = 'button';
     button.textContent = label;

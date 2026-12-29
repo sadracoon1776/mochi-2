@@ -28,6 +28,14 @@ MAX_FILES = 2000
 MAX_FILE_BYTES = 2_000_000
 MAX_TOTAL_BYTES = 50_000_000
 MAX_OUTPUT = 200_000
+# Unlike "unittest discover" alone, this rejects a zero-test suite. Candidate
+# tests are still untrusted smoke evidence, not independent security proof.
+TEST_RUNNER = (
+    "import sys, unittest; "
+    "suite = unittest.defaultTestLoader.discover('/workspace', pattern='test*.py'); "
+    "result = unittest.TextTestRunner(verbosity=2).run(suite); "
+    "sys.exit(0 if result.testsRun > 0 and result.wasSuccessful() else 1)"
+)
 SKIP_DIRS = {".git", ".hg", ".svn", ".venv", "venv", "__pycache__", "node_modules", ".ssh", ".aws", ".azure", ".gnupg", ".kube", ".docker", ".terraform", "secrets", "private"}
 SKIP_NAMES = {
     ".env", ".env.local", ".env.production", "id_rsa", "id_ed25519",
@@ -190,7 +198,8 @@ def _verify_events(manifest: dict[str, Any]) -> None:
 
 def _safe_relative(value: str) -> PurePosixPath:
     path = PurePosixPath(value.replace("\\", "/"))
-    if path.is_absolute() or not path.parts or any(p in {"", ".", ".."} for p in path.parts):
+    if (path.is_absolute() or not path.parts or ":" in value
+            or any(p in {"", ".", ".."} for p in path.parts)):
         raise ValueError("File path must be a safe relative path without traversal.")
     if any(part in SKIP_DIRS or part.lower() in SKIP_NAMES for part in path.parts):
         raise ValueError("Sensitive or excluded paths cannot be edited.")
@@ -205,8 +214,31 @@ def _contains_secret_material(path: Path) -> bool:
     return any(pattern.search(content) for pattern in SECRET_PATTERNS)
 
 
+def _linklike(path: Path) -> bool:
+    return path.is_symlink() or getattr(path, "is_junction", lambda: False)()
+
+
+def _exact_snapshot_files(root: Path) -> set[str]:
+    """Unlike intake, never ignore unexpected files in a preserved snapshot."""
+    if _linklike(root) or not root.is_dir():
+        raise ValueError("Workspace snapshot is not an ordinary directory.")
+    result = set()
+    for current, dirs, files in os.walk(root, followlinks=False):
+        for name in dirs:
+            if _linklike(Path(current) / name):
+                raise ValueError("Snapshot contains a linked directory.")
+        for name in files:
+            item = Path(current) / name
+            if _linklike(item) or not item.is_file():
+                raise ValueError("Snapshot contains a linked or non-regular file.")
+            result.add(item.relative_to(root).as_posix())
+            if len(result) > MAX_FILES:
+                raise ValueError("Snapshot contains unexpected files.")
+    return result
+
+
 def _scan_tree(source: Path) -> list[tuple[Path, Path]]:
-    if source.is_symlink() or not source.is_dir():
+    if _linklike(source) or not source.is_dir():
         raise ValueError("Source must be an existing directory, not a symlink.")
     entries: list[tuple[Path, Path]] = []
     total = 0
@@ -217,7 +249,7 @@ def _scan_tree(source: Path) -> list[tuple[Path, Path]]:
             child = base / name
             if name in SKIP_DIRS:
                 continue
-            if child.is_symlink():
+            if _linklike(child):
                 raise ValueError(f"Symlink directories are not accepted: {child}")
             kept.append(name)
         dirs[:] = kept
@@ -226,7 +258,7 @@ def _scan_tree(source: Path) -> list[tuple[Path, Path]]:
             if (name.lower() in SKIP_NAMES or name.lower().startswith(".env.")
                     or item.suffix.lower() in SKIP_SUFFIXES):
                 continue
-            if item.is_symlink():
+            if _linklike(item):
                 raise ValueError(f"Symlink files are not accepted: {item}")
             if not item.is_file():
                 continue
@@ -304,6 +336,13 @@ class RehabilitationWorkspace:
         digest_event = next((event for event in reversed(data.get("events", []))
                              if event["kind"] == "validation_evidence_digest_recorded"), None)
         validation = data.get("validation")
+        # A later edit or approval deliberately invalidates the previous test result.
+        # Retain the historical audit event, but never require stale evidence to be current.
+        invalidation = next((event for event in reversed(data.get("events", []))
+                             if event["kind"] in {"repair_candidate_proposed", "repair_approved"}), None)
+        if (validation_event and invalidation
+                and invalidation["sequence"] > validation_event["sequence"]):
+            validation_event = None
         if validation_event is None and validation is not None:
             raise ValueError("Workspace validation report has no matching audit event.")
         if validation_event is not None:
@@ -327,6 +366,10 @@ class RehabilitationWorkspace:
             ).hexdigest()
             if calculated_evidence_hash != validation.get("evidence_sha256"):
                 raise ValueError("Workspace validation report content does not match its evidence digest.")
+        expected_paths = set(expected_candidates)
+        if (_exact_snapshot_files(folder / "original") != expected_paths
+                or _exact_snapshot_files(folder / "candidate") != expected_paths):
+            raise ValueError("Snapshot file set changed; original or candidate contains unrecorded files.")
         for record in records:
             if expected_candidates.get(record["path"]) != record["candidate_sha256"]:
                 raise ValueError("Candidate file manifest differs from its audit history.")
@@ -351,7 +394,7 @@ class RehabilitationWorkspace:
         if not operator_authorized:
             raise PermissionError("Explicit operator authorization is required to stage source.")
         source = source.expanduser()
-        if source.is_symlink():
+        if _linklike(source):
             raise ValueError("Source path itself must not be a symlink.")
         source = source.resolve(strict=True)
         entries = _scan_tree(source)
@@ -480,6 +523,8 @@ class RehabilitationWorkspace:
             raise PermissionError("Explicit operator authorization is required for candidate edits.")
         if not description.strip() or not isinstance(new_text, str) or len(new_text) > 2_000_000:
             raise ValueError("A repair description and candidate text up to 2 MB are required.")
+        if any(pattern.search(new_text.encode("utf-8")) for pattern in SECRET_PATTERNS):
+            raise ValueError("Candidate appears to contain secret material; not staged.")
         relative = _safe_relative(relative_path)
         manifest, folder = self._load(workspace_id)
         record = next((item for item in manifest["files"] if item["path"] == relative.as_posix()), None)
@@ -539,7 +584,9 @@ class RehabilitationWorkspace:
 
     def compare(self, workspace_id: str, relative_path: str) -> str:
         relative = _safe_relative(relative_path)
-        _, folder = self._load(workspace_id)
+        manifest, folder = self._load(workspace_id)
+        if relative.as_posix() not in {record["path"] for record in manifest["files"]}:
+            raise KeyError("Target file is not part of the staged source snapshot.")
         original = (folder / "original" / Path(*relative.parts)).read_text(encoding="utf-8").splitlines(True)
         candidate = (folder / "candidate" / Path(*relative.parts)).read_text(encoding="utf-8").splitlines(True)
         return "".join(difflib.unified_diff(
@@ -598,8 +645,7 @@ class RehabilitationWorkspace:
             "--env", "PYTHONHASHSEED=0", "--tmpfs", "/tmp:rw,noexec,nosuid,size=64m",
             "--mount", f"type=bind,src={candidate},dst=/workspace,readonly",
             "--workdir", "/workspace", image_reference,
-            "python", "-I", "-S", "-m", "unittest", "discover",
-            "-s", "/workspace", "-p", "test*.py",
+            "python", "-I", "-S", "-c", TEST_RUNNER,
         ]
         started = time.monotonic()
         try:

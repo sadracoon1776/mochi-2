@@ -5,6 +5,7 @@ external-agent control or automatically reintegrates a candidate.
 """
 from __future__ import annotations
 
+import difflib
 import hashlib
 import json
 from datetime import datetime, timezone
@@ -337,6 +338,21 @@ class RehabilitationPipeline:
         case = self._case(manifest["case_id"])
         if case["state"] != "rehabilitation":
             raise ValueError("Repair proposals are only permitted while the case is in rehabilitation.")
+        if not operator_authorized:
+            raise PermissionError("Operator authorization is required to propose a repair.")
+        relative = _safe_relative(relative_path)
+        record = next((item for item in manifest["files"] if item["path"] == relative.as_posix()), None)
+        if record is None:
+            raise KeyError("Target file is not part of the preserved source snapshot.")
+        if not isinstance(new_text, str) or not description.strip() or len(new_text.encode("utf-8")) > 2_000_000:
+            raise ValueError("A repair description and candidate text up to 2 MB are required.")
+        original = (folder / "original" / Path(*relative.parts)).read_text(encoding="utf-8")
+        # Reject unrecordable diffs before touching the candidate or its audit log.
+        normalized = new_text.replace("\r\n", "\n").replace("\r", "\n")
+        preview = "".join(difflib.unified_diff(original.splitlines(True), normalized.splitlines(True),
+                                               fromfile=f"original/{relative}", tofile=f"candidate/{relative}"))
+        if not preview or len(preview) > 100_000:
+            raise ValueError("Repair must change the file and fit the 100,000 character diff limit.")
         repair = self.workspace.replace_file(
             workspace_id, relative_path, new_text,
             description=description, operator_authorized=operator_authorized,
@@ -445,10 +461,16 @@ class RehabilitationPipeline:
             case_id, "validation", operator_authorized=operator_authorized,
             evidence=f"Workspace {workspace_id} has approved candidate edits ready for restricted testing.",
         )
-        report = self.workspace.validate_docker(
-            workspace_id, operator_authorized=operator_authorized,
-            timeout_seconds=timeout_seconds,
-        )
+        try:
+            report = self.workspace.validate_docker(
+                workspace_id, operator_authorized=operator_authorized,
+                timeout_seconds=timeout_seconds,
+            )
+        except (ValueError, PermissionError, OSError):
+            # A failed preflight is not a test result and must not strand the case.
+            self.manager.transition(case_id, "rehabilitation", operator_authorized=True,
+                                    evidence="Restricted validation preflight failed; no passing result recorded.")
+            raise
         summary = {key: value for key, value in report.items() if key != "output"}
         summary["output_sha256"] = hashlib.sha256(report.get("output", "").encode("utf-8")).hexdigest()
         summary["workspace_id"] = workspace_id
@@ -578,10 +600,10 @@ def self_test() -> None:
             def generate(self, *, system_prompt: str, message: str) -> str:
                 assert "will not be executed" in system_prompt
                 assert "original_source" in message
-                return "def safe():\n    return True\n"
+                return "def safe():\n    return bool(True)\n"
 
         proposed = pipeline.generate_candidate_patch(
-            wid, "agent.py", description="Synthetic no-op candidate proposal.",
+            wid, "agent.py", description="Synthetic behavior-preserving candidate proposal.",
             adapter=SyntheticRepairAdapter(), generator_id="synthetic-test-adapter",
             operator_authorized=True,
         )

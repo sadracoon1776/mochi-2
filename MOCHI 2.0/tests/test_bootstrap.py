@@ -40,7 +40,7 @@ class BootstrapTests(unittest.TestCase):
         response = MagicMock()
         response.__enter__.return_value = response
         response.status = 200
-        response.read.return_value = json.dumps({"status": "ready"}).encode()
+        response.read.return_value = json.dumps({"status": "ready", "agent": "mochi-local", "protocol": "MOCHI/1.0"}).encode()
         build_opener.return_value.open.return_value = response
 
         self.assertTrue(bootstrap._existing_mochi(8123))
@@ -60,6 +60,23 @@ class BootstrapTests(unittest.TestCase):
 
         self.assertFalse(bootstrap._existing_mochi(8123))
         open_browser.assert_not_called()
+
+    @patch("mochi_model.bootstrap.webbrowser.open")
+    @patch("mochi_model.bootstrap.urllib.request.build_opener")
+    def test_unrelated_ready_service_is_not_mochi(self, build_opener, open_browser):
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.read.return_value = b'{"status": "ready"}'
+        build_opener.return_value.open.return_value = response
+        self.assertFalse(bootstrap._existing_mochi(8123))
+        open_browser.assert_not_called()
+
+    @patch("mochi_model.bootstrap.subprocess.run")
+    def test_installed_dependencies_do_not_need_a_network_index(self, run):
+        run.return_value.returncode = 0
+        bootstrap._ensure_dependencies()
+        run.assert_called_once()
+        self.assertIn("--no-index", run.call_args.args[0])
 
     def test_invalid_port_is_rejected_before_startup(self):
         with patch.dict("os.environ", {"MOCHI_LOCAL_PORT": "not-a-port"}):

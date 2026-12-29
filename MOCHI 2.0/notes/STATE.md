@@ -1,17 +1,17 @@
 # Where MOCHI 2.0 stands
 
-Last checked against the code on 2026-12-26.
+Last checked against the code on 2026-12-29 (full build pass).
 
 ## What happens to one message
 
-1. `chat.html` sends it to `mochi_model/server.py` (`POST /chat`). The server only accepts this computer and its own page, plus the one browser extension named in `MOCHI_EXTENSION_ID`, if set.
+1. The primary `Mochi-2 Interface.html` uses `bridge.js` and `interface.py` for owner commands (`POST /panel`), then `mochi_model/server.py` (`POST /chat`) for conversation. The classic `chat.html` remains a fallback. The server only accepts this computer and its own page, plus the one browser extension named in `MOCHI_EXTENSION_ID`, if set.
 2. `talk.respond` handles conversation commands, then memory commands (`notes.py`), safety, and the other commands.
    Commands are answered from stored records. No model is involved.
 3. Anything else goes to `MochiApplication.chat`. It gathers teachings (values, notes, related lessons, accepted visitor
    lessons, sourced facts, document passages), recent turns, matching memories, the mood you set, the accepted objective
    and the next step of an unfinished plan.
 4. `MochiRuntime.dispatch` adds identity and safety rules, records an audit entry and calls the model provider.
-5. `brain.BrainAdapter` uses a local Ollama model, or the tiny model when Ollama can't answer.
+5. `brain.BrainAdapter` uses a local Ollama model, or the tiny model when Ollama can't answer. Known tiny-model examples are checked against their stored training answers; a bad generated answer falls back to the matching source example. A near match asks for clarification instead of guessing.
 6. Lesson suggestions in the reply are removed and stored as untrusted. The reply is saved to that conversation.
 
 ## Reachable from chat
@@ -25,7 +25,7 @@ Last checked against the code on 2026-12-26.
 | Mood (a tone you set, not a detected feeling) | `mood calm`, `what is your mood` |
 | Reflection (a count of what is stored, and what is waiting) | `reflect`, `where were we` |
 | Visitors and their lessons, sharing | `collective help` |
-| Rehabilitation case files | `open case` |
+| Rehabilitation case files and source lab | `open case`, then click **Rehabilitation Lab** or type `lab help`; stage local source, inspect and plan, preserve identity, propose and review candidate diffs, and approve exact hashes |
 | Keeping memory right | `What do you remember` (numbered), `Correct note 2: ...`, `Forget note 2`, `My dog is not Max`, `What did we talk about`; a new name, birthday, job, car, favourite or home replaces the old one |
 | Lesson suggestions | `Suggestions`, `Approve suggestion 1`, `Reject suggestion 1`, `Approved suggestions`, `Retire suggestion 1`; `Auto approve on/off`, `Undo lesson`; off unless the owner types it on; applies to the local agent only |
 | Identity | `Identity`, `Change personality:` (or `style:`, `role:`), `Accept identity change`, `Identity history`, `Restore identity 1`; name, values and boundaries are protected. An edit to `data/agents.json` is undone at startup until you `Accept edited identity` |
@@ -58,7 +58,7 @@ Last checked against the code on 2026-12-26.
   Chat approval does not use it.
 - Action proposals can be listed by the server but not reviewed in chat. The action executor is used only by tests.
 - Internal (functional) state estimates: read into context if present, but nothing in chat records them.
-- Rehabilitation lab pipeline and visual perception: used only by tests.
+- Rehabilitation source intake, static inspection, repair planning, candidate diff, identity comparison and exact-hash approval are reachable in the primary interface. Restricted Docker testing and reintegration remain explicitly operator-controlled CLI operations; neither static inspection nor candidate tests proves safety. Visual perception remains test-only.
 - Private state snapshot and restore, wake cycles and the supervisor: command line only (`run.py`).
 
 ## Not built
@@ -70,5 +70,5 @@ Last checked against the code on 2026-12-26.
 
 ## How it was checked
 
-Automated tests on Windows and Linux use a stand-in model. `Real model check` and `Voice check` on GitHub are
+Automated tests on Windows and Linux include stand-in model tests and a small real PyTorch training/reload test. `Real model check` and `Voice check` on GitHub are
 started by hand. Nothing here has been verified on the owner's own computer by these tests.

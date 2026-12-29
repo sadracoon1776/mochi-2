@@ -5,6 +5,7 @@ import re
 
 from mochi import continuity, links, retrieval, skills
 from mochi.governance import Registry
+from . import rehab_panel
 
 REASON = "Decided by the owner in chat."
 MAX_SHOWN = 4000  # longer items can't be approved here, so you always see all of what you approve
@@ -126,6 +127,9 @@ def _decide(application, owner, decision, code):
 
 def handle(application, owner, text):
     """Return None when the message isn't one of these commands."""
+    result = rehab_panel.handle(application, text)
+    if result is not None:
+        return result
     store = application.runtime.memory
     command = _plain(text)
     if command in ("review", "review queue"):

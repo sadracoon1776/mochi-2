@@ -110,6 +110,45 @@ class InterfaceTests(unittest.TestCase):
         lines = skills.context(app.runtime.memory, "mochi-local", "how do I build the site?")
         self.assertIn("went wrong before: write pages: the editor crashed", lines[0])
 
+    def test_rehabilitation_lab_intake_review_and_hash_bound_approval(self):
+        import re
+        help_text = self.command("lab help")
+        self.assertIn("Nothing runs here", help_text)
+        data = Path(self.application.runtime.registry_path).parent
+        source = data / "rehab_inbox" / "Visitor"
+        source.mkdir()
+        original_text = "import subprocess\n"
+        (source / "agent.py").write_text(original_text, encoding="utf-8")
+        (source / ".env").write_text("private=test", encoding="utf-8")
+        for text in ("Welcome Visitor: local agent", "Open case Visitor: needs review", "Start 1"):
+            self.post("/chat", {"prompt": text})
+        staged = self.command("Lab stage 1 Visitor")
+        wid = re.search(r"lab-[a-f0-9]{12}", staged).group()
+        self.assertIn("Nothing executed", staged)
+        self.assertIn("process_control", self.command(f"Lab inspect {wid}"))
+        self.assertIn("Original tree SHA-256", self.command(f"Lab status {wid}"))
+        self.assertIn(wid, self.command("Lab cases"))
+        self.assertIn("matches the case-opening baseline", self.command(f"Lab identity {wid}"))
+        replacement = data / "rehab_patches" / "candidate.txt"
+        replacement.write_text("value = 1\n", encoding="utf-8")
+        result = self.command(f"Lab propose {wid} agent.py candidate.txt: remove unused import")
+        edit = re.search(r"edit-[a-f0-9]{12}", result).group()
+        diff = self.command(f"Lab diff {wid} {edit}")
+        sha = re.search(r"SHA-256 ([a-f0-9]{64})", diff).group(1)
+        self.assertIn("-import subprocess", diff)
+        self.assertIn("+value = 1", diff)
+        with self.assertRaises(urllib.error.HTTPError):
+            self.command(f"Lab approve {wid} {edit} {'0' * 64}: wrong hash")
+        self.assertIn("Nothing executed", self.command(f"Lab approve {wid} {edit} {sha}: reviewed"))
+        self.assertIn("approved", self.command(f"Lab status {wid}"))
+        self.assertIn("No code runs", self.command(f"Lab validation {wid}"))
+        self.assertEqual((source / "agent.py").read_text(encoding="utf-8"), original_text)
+        self.assertFalse((data / "rehab_workspaces" / wid / "original" / ".env").exists())
+        self.assertIn("Nothing runs", self.command("Lab run anything"))
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            self.post("/panel", {"prompt": f"Lab inspect {wid}"}, {"Origin": "http://evil.example"})
+        self.assertEqual(caught.exception.code, 403)
+
     def test_expression_follows_a_chosen_mood(self):
         self.assertIsNone(json.loads(self.get("/mood"))["emotion"])
         store = self.application.emotions

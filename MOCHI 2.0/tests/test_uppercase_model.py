@@ -52,7 +52,7 @@ class UppercaseModelTrainingIntegrationTests(unittest.TestCase):
             root = Path(temporary)
             corpus_path = root / "corpus.txt"
             checkpoint_path = root / "model.pt"
-            corpus_text = ("MOCHI says hello. Curious minds learn together.\n" * 120)
+            corpus_text = ("Q: MOCHI says hello.\nA: Curious minds learn together.\n\n" * 120)
             corpus_path.write_text(corpus_text, encoding="utf-8")
 
             metadata = train(corpus_path, checkpoint_path, steps=1)
@@ -71,8 +71,23 @@ class UppercaseModelTrainingIntegrationTests(unittest.TestCase):
                     message="MOCHI says hello.",
                 )
             self.assertIsInstance(response, str)
-            self.assertTrue(response.strip())
+            self.assertEqual(response, "Curious minds learn together.")
+            self.assertEqual(adapter.generate(system_prompt="MOCHI", message="What is the weather in Tokyo?"),
+                             "I don't know that yet.")
             self.assertLessEqual(len(response), 400)
+
+
+class LauncherCheckpointTests(unittest.TestCase):
+    def test_windows_legacy_line_endings_do_not_force_retraining(self):
+        import hashlib
+        from mochi_model.launch import checkpoint_matches
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "corpus.txt"
+            path.write_bytes(b"Q: hi\nA: hello\n")
+            old_hash = hashlib.sha256(b"Q: hi\r\nA: hello\r\n").hexdigest()
+            self.assertTrue(checkpoint_matches({"corpus_sha256": old_hash}, path))
+            path.write_bytes(b"Q: hi\nA: changed\n")
+            self.assertFalse(checkpoint_matches({"corpus_sha256": old_hash}, path))
 
 
 if __name__ == "__main__":

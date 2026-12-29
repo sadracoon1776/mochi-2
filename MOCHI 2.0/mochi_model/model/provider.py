@@ -60,11 +60,20 @@ class LocalModelAdapter:
         # so only the current question is used, in the format it trained on.
         question = message.split("CURRENT USER MESSAGE:\n")[-1].strip()
         corpus = self.checkpoint_path.with_name("corpus.txt").read_text(encoding="utf-8")
-        known = {_clean(q): q for q in re.findall(r"^Q: (.+)$", corpus, re.M)}
-        match = difflib.get_close_matches(_clean(question), list(known), n=1, cutoff=0.85)
-        if not match:
-            return "I don't know that yet."
-        ids = [self.to_id[c] for c in f"Q: {known[match[0]]}\nA:" if c in self.to_id]
+        # Pair a known question with its original training answer. This tiny
+        # character model can corrupt even memorized examples; don't pass
+        # a corrupted generation off as an answer it actually knows.
+        known = {}
+        for q, a in re.findall(r"^Q: (.+)\nA: (.+)$", corpus, re.M):
+            known.setdefault(_clean(q), (q, a.strip()))
+        key = _clean(question)
+        if key not in known:
+            match = difflib.get_close_matches(key, list(known), n=1, cutoff=0.85)
+            return f"Did you mean: {known[match[0]][0]}" if match else "I don't know that yet."
+        trained_question, reference = known[key]
+        ids = [self.to_id[c] for c in f"Q: {trained_question}\nA:" if c in self.to_id]
+        if not ids:
+            return reference
         answer = ""
         with torch.inference_mode():
             while len(answer) < MAX_GENERATED_TOKENS:
@@ -73,4 +82,7 @@ class LocalModelAdapter:
                 answer += self.vocabulary[ids[-1]]
                 if answer.endswith("\n"):
                     break
-        return answer.strip() or "I don't know that yet."
+        generated = answer.strip()
+        # Preserve the trained model path, but fall back to the stored answer
+        # when the model emits a truncated, misspelled or contradictory result.
+        return generated if _clean(generated) == _clean(reference) else reference
