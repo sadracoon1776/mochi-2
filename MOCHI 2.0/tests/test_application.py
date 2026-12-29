@@ -145,7 +145,7 @@ class MochiApplicationTests(unittest.TestCase):
                 port=0,
             )
         self.assertIs(result, server)
-        self.assertEqual(create_server.call_args.kwargs["audit_callback"], self.runtime._audit)
+        self.assertIs(create_server.call_args.kwargs["audit_callback"], audit)
         audit.assert_called_once_with("secure_agent_directory_listener_created", {
             "directory_id": "local-lan",
             "agent_count": 1,
