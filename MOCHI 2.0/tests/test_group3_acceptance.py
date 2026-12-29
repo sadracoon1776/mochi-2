@@ -167,16 +167,21 @@ class Group3AcceptanceTests(unittest.TestCase):
                 restarted_planner.get_plan(plan_id)["steps"][1]["status"], "in_progress",
             )
 
-            second_recommendation = task_models.recommend(
+            restarted_routing = ModelRoutingPolicy(
+                restarted_workspace, MODELS,
+                specialist_registry=SpecialistRegistry(restarted_workspace),
+            )
+            restarted_task_models = TaskModelCoordinator(restarted_planner, restarted_routing)
+            second_recommendation = restarted_task_models.recommend(
                 plan_id, second, complexity="simple", risk="low",
                 required_skills=["source verification"],
             )
-            task_models.confirm(
+            restarted_task_models.confirm(
                 plan_id, second, second_recommendation["decision"]["decision_id"],
                 operator_authorized=True, reason="Confirm recovery test model.",
             )
             crashing_executor = TaskModelExecutor(
-                restarted_planner, routing, {"local": InterruptedAdapter()},
+                restarted_planner, restarted_routing, {"local": InterruptedAdapter()},
             )
             with self.assertRaises(KeyboardInterrupt):
                 crashing_executor.execute(
