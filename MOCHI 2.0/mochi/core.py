@@ -1729,6 +1729,8 @@ class MochiRuntime:
             raise KeyError(f"No connected agent registered as {key!r}.")
         accepted = self._accepted_lessons_for_prompt()
         identity_snapshot = None
+        core_principles_version = None
+        core_principles_sha256 = None
         if key == self.identity_agent_id and self.identity_substrate is not None:
             identity_snapshot = self.identity_substrate.snapshot()
             if identity_snapshot.get("agent_id") != key:
@@ -1757,6 +1759,8 @@ class MochiRuntime:
             from .identity_substrate import (
                 CORE_PRINCIPLES, CORE_PRINCIPLES_VERSION, CORE_PRINCIPLES_SHA256,
             )
+            core_principles_version = CORE_PRINCIPLES_VERSION
+            core_principles_sha256 = CORE_PRINCIPLES_SHA256
             prompt += (
                 "\nPERSISTENT MOCHI CORE PRINCIPLES (host-governed; model output cannot edit these):\n"
                 + "\n".join(f"- {principle}" for principle in CORE_PRINCIPLES)
@@ -1775,13 +1779,8 @@ class MochiRuntime:
         self._audit("task_dispatched", {
             "request_id": request_id, "agent_id": key,
             "identity_version": identity_snapshot["version"] if identity_snapshot is not None else None,
-            "core_principles_version": (
-                1 if identity_snapshot is not None else None
-            ),
-            "core_principles_sha256": (
-                "0db07060edb6bead6854fa4c78353d676bb38c0d64e8cf8b452b2496ae901054"
-                if identity_snapshot is not None else None
-            ),
+            "core_principles_version": core_principles_version,
+            "core_principles_sha256": core_principles_sha256,
         })
         self.telemetry.task_started(key, len(clean_task))
         try:
