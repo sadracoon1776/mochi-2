@@ -29,9 +29,10 @@ def main() -> int:
         private_key = Ed25519PrivateKey.from_private_bytes(private_bytes)
     except (ValueError, base64.binascii.Error):
         raise SystemExit("Operator signing key must be a base64-encoded 32-byte Ed25519 seed.") from None
+    permission = os.environ.get("MOCHI_OPERATOR_PERMISSION", "agent.manage").strip()
     payload = {
         "operator_id": operator_id,
-        "permission": "agent.manage",
+        "permission": permission,
         "nonce": secrets.token_urlsafe(24),
         "issued_at": datetime.now(timezone.utc).isoformat(),
     }
