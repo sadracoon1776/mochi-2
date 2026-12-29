@@ -23,6 +23,7 @@ from mochi.task_planning import AgentTaskPlanner
 from mochi.task_routing import TaskModelCoordinator
 from mochi.model_routing import ModelRoutingPolicy
 from mochi.workspace import AgentWorkspace
+from mochi.task_planning import AgentTaskPlanner
 from mochi.emotions import EmotionStore
 
 
@@ -223,6 +224,107 @@ class Group4MultiAgentAcceptanceTests(unittest.TestCase):
         events = [item.get("event") for item in audit if isinstance(item, dict)]
         self.assertIn("collective_knowledge_published", events)
         self.assertIn("collective_knowledge_reviewed", events)
+
+    def test_host_coordinator_schedules_cross_agent_dag_without_sharing_workspaces(self):
+        workflow = self.app.create_collective_workflow(
+            "Research then independent review",
+            [
+                {
+                    "task_id": "review",
+                    "agent_id": "review-agent",
+                    "title": "Independently review the research",
+                    "details": "Challenge the research finding using separate evidence.",
+                    "depends_on": ["research"],
+                },
+                {
+                    "task_id": "research",
+                    "agent_id": "research-agent",
+                    "title": "Research the question",
+                    "details": "Produce a bounded evidence-backed finding.",
+                    "depends_on": [],
+                },
+            ],
+            operator_authorized=True,
+        )
+        workflow_id = workflow["workflow_id"]
+        self.assertFalse(workflow["private_workspace_sharing"])
+        self.assertEqual(workflow["capabilities_granted"], [])
+        self.assertEqual(
+            [item["task_id"] for item in self.app.ready_collective_tasks(workflow_id)],
+            ["research"],
+        )
+        with self.assertRaises(PermissionError):
+            self.app.start_collective_task(
+                workflow_id, "review", operator_authorized=True,
+            )
+        with self.assertRaises(PermissionError):
+            self.app.start_collective_task(
+                workflow_id, "research", operator_authorized=False,
+            )
+
+        started = self.app.start_collective_task(
+            workflow_id, "research", operator_authorized=True,
+        )
+        research_planner = AgentTaskPlanner(AgentWorkspace(
+            self.app.runtime.workspace, "research-agent",
+        ))
+        research_planner.update_step(
+            started["plan_id"], started["step_id"], "completed",
+            note="Research task completed by its owner.",
+        )
+        self.assertEqual(
+            [item["task_id"] for item in self.app.ready_collective_tasks(workflow_id)],
+            ["review"],
+        )
+
+        review_task = self.app.start_collective_task(
+            workflow_id, "review", operator_authorized=True,
+        )
+        review_planner = AgentTaskPlanner(AgentWorkspace(
+            self.app.runtime.workspace, "review-agent",
+        ))
+        review_planner.update_step(
+            review_task["plan_id"], review_task["step_id"], "completed",
+            note="Independent review completed by its owner.",
+        )
+        final = self.app.get_collective_workflow(workflow_id)
+        self.assertEqual(final["status"], "completed")
+        self.assertEqual(
+            {item["task_id"]: item["status"] for item in final["tasks"]},
+            {"review": "completed", "research": "completed"},
+        )
+        research_plans = AgentTaskPlanner(AgentWorkspace(
+            self.app.runtime.workspace, "research-agent",
+        )).list_plans()
+        review_plans = AgentTaskPlanner(AgentWorkspace(
+            self.app.runtime.workspace, "review-agent",
+        )).list_plans()
+        self.assertEqual(len(research_plans), 1)
+        self.assertEqual(len(review_plans), 1)
+        self.assertNotEqual(research_plans[0]["plan_id"], review_plans[0]["plan_id"])
+
+    def test_collective_workflow_rejects_cycles_and_unconnected_assignees(self):
+        with self.assertRaises(ValueError):
+            self.app.create_collective_workflow(
+                "Cyclic workflow",
+                [
+                    {"task_id": "a", "agent_id": "research-agent", "title": "A", "depends_on": ["b"]},
+                    {"task_id": "b", "agent_id": "review-agent", "title": "B", "depends_on": ["a"]},
+                ],
+                operator_authorized=True,
+            )
+        with self.assertRaises(PermissionError):
+            self.app.create_collective_workflow(
+                "Unapproved workflow",
+                [{"task_id": "a", "agent_id": "research-agent", "title": "A"}],
+                operator_authorized=False,
+            )
+        with self.assertRaises(KeyError):
+            self.app.create_collective_workflow(
+                "Unknown agent workflow",
+                [{"task_id": "a", "agent_id": "not-connected", "title": "A"}],
+                operator_authorized=True,
+            )
 
     def test_interrupted_specialist_recovers_only_after_operator_review(self):
         adapter = InterruptOnceAgent()
