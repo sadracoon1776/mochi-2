@@ -1,5 +1,11 @@
-"""Download the newest MOCHI from GitHub, backing up any file it replaces."""
+"""Safely check, stage, back up, and install MOCHI source updates from GitHub."""
+from __future__ import annotations
+
+import argparse
 import io
+import os
+import tempfile
+import urllib.error
 import urllib.request
 import zipfile
 from datetime import datetime
@@ -8,69 +14,158 @@ from pathlib import Path, PurePosixPath
 HERE = Path(__file__).resolve().parent
 SOURCE = "https://github.com/sadracoon1776/mochi-2/archive/refs/heads/main.zip"
 FOLDER = "MOCHI 2.0"
-INTERFACE = "Mochi-2 Interface.html"  # kept beside the folder on GitHub
+INTERFACE = "Mochi-2 Interface.html"
+MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
+MAX_TOTAL_UNPACKED = 768 * 1024 * 1024
 
 
-def wanted(name):
-    """Only program files. Training text, notes and models are never replaced."""
+def wanted(name: str) -> bool:
+    """Allow program files only; never replace runtime data, models, or user notes."""
     path = PurePosixPath(name)
-    if not name or name.endswith("/") or ".." in path.parts or path.is_absolute() or ":" in name or "\\" in name:
+    if (not name or name.endswith("/") or ".." in path.parts or path.is_absolute()
+            or ":" in name or "\\" in name or not path.parts):
         return False
-    if path.parts[0] == "packs":  # knowledge packs ready to add, not their source files
+    if path.parts[0] == "packs":
         return len(path.parts) == 2 and path.suffix == ".zip"
     if path.parts[0] in ("mochi", "mochi_model"):
-        if "build" in path.parts or "data" in path.parts:
+        if any(part.lower() in {"build", "data", "__pycache__"} for part in path.parts):
             return False
-        keep_yours = path.suffix == ".txt" and (HERE / path).exists()
-        return path.suffix in (".py", ".json", ".html", ".js", ".txt") and not keep_yours
-    return name in ("run.py", "update.py", "MOCHI.bat")
+        keep_yours = path.suffix == ".txt" and (HERE / name).exists()
+        return path.suffix.lower() in {".py", ".json", ".html", ".js", ".txt"} and not keep_yours
+    if len(path.parts) == 1:
+        if name == "requirements.txt":
+            return True
+        if path.suffix.lower() in {".py", ".bat"} and name in {
+            "run.py", "update.py", "bootstrap.py", "MOCHI.bat", "UPDATE.bat"
+        }:
+            return True
+    return False
 
 
-def newer_files(data):
-    """Return {name: new contents} for program files that differ from yours."""
-    changed = {}
+def newer_files(data: bytes) -> dict[str, bytes]:
+    """Validate the archive and return only approved, changed program files."""
+    if len(data) > MAX_ARCHIVE_BYTES:
+        raise ValueError("The update archive is larger than the allowed limit.")
+    changed: dict[str, bytes] = {}
+    seen: set[str] = set()
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
-        for entry in archive.namelist():
-            parts = entry.split("/", 2)  # mochi-2-main / MOCHI 2.0 / file
+        if archive.testzip() is not None:
+            raise ValueError("The update archive failed its CRC integrity check.")
+        total = sum(item.file_size for item in archive.infolist())
+        if total > MAX_TOTAL_UNPACKED:
+            raise ValueError("The update archive expands beyond the allowed size.")
+        for entry in archive.infolist():
+            if entry.is_dir():
+                continue
+            parts = entry.filename.split("/", 2)
             if len(parts) == 2 and parts[1] == INTERFACE:
                 name = INTERFACE
             elif len(parts) == 3 and parts[1] == FOLDER and wanted(parts[2]):
                 name = parts[2]
             else:
                 continue
-            new, target = archive.read(entry), HERE / name
-            # Windows and GitHub end lines differently; that alone is not a change
+            if name in seen:
+                raise ValueError(f"The update archive contains a duplicate path: {name}")
+            seen.add(name)
+            new = archive.read(entry)
+            target = HERE / name
+            if target.is_symlink():
+                raise ValueError(f"Refusing to replace a symbolic link: {name}")
             if not target.exists() or target.read_bytes().replace(b"\r\n", b"\n") != new.replace(b"\r\n", b"\n"):
                 changed[name] = new
     return changed
 
 
-def main():
-    print("Checking GitHub for a newer MOCHI...")
+def _atomic_write(target: Path, data: bytes) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary = tempfile.mkstemp(prefix=target.name + ".", suffix=".tmp", dir=target.parent)
     try:
-        with urllib.request.urlopen(SOURCE, timeout=60) as response:
-            changed = newer_files(response.read())
-    except (OSError, zipfile.BadZipFile) as error:
-        print(f"Couldn't download the update: {error}")
-        return
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, target)
+    finally:
+        try:
+            os.unlink(temporary)
+        except FileNotFoundError:
+            pass
+
+
+def install_files(changed: dict[str, bytes]) -> Path | None:
+    """Install as one recoverable transaction; restore every touched file on failure."""
     if not changed:
-        print("You are already up to date.")
-        return
-    print("These files will change to match GitHub:")
-    print("\n".join("  " + name for name in changed))
-    if input("Close MOCHI first. Install? (y/n) ").strip().lower() != "y":
-        print("Nothing changed.")
-        return
-    backup = HERE / "backups" / datetime.now().strftime("%Y%m%d-%H%M%S")
-    for name, new in changed.items():
-        target = HERE / name
-        if target.exists():
-            (backup / name).parent.mkdir(parents=True, exist_ok=True)
-            (backup / name).write_bytes(target.read_bytes())
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(new)
-    print("Updated. Old files are in the backups folder.")
+        return None
+    backup = HERE / "backups" / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    originals: dict[str, bytes | None] = {}
+    try:
+        for name, new in changed.items():
+            if not wanted(name):
+                raise ValueError(f"Refusing to install an unapproved path: {name}")
+            target = HERE / name
+            if target.is_symlink():
+                raise ValueError(f"Refusing to replace a symbolic link: {name}")
+            old = target.read_bytes() if target.is_file() else None
+            originals[name] = old
+            if old is not None:
+                _atomic_write(backup / name, old)
+            _atomic_write(target, new)
+    except Exception:
+        for name, old in originals.items():
+            target = HERE / name
+            if old is None:
+                try:
+                    target.unlink()
+                except FileNotFoundError:
+                    pass
+            else:
+                _atomic_write(target, old)
+        raise
+    return backup if any(value is not None for value in originals.values()) else None
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--yes", action="store_true", help="Install without an interactive confirmation.")
+    args = parser.parse_args(argv)
+
+    print("Checking GitHub for MOCHI updates...")
+    request = urllib.request.Request(SOURCE, headers={"User-Agent": "MOCHI-Updater/2.0"})
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            data = response.read(MAX_ARCHIVE_BYTES + 1)
+        changed = newer_files(data)
+    except (OSError, urllib.error.URLError, zipfile.BadZipFile) as error:
+        print(f"Update check unavailable; continuing with the installed version: {error}")
+        return 0
+    except ValueError as error:
+        print(f"Update rejected; no local files were changed: {error}")
+        return 1
+
+    if not changed:
+        print("MOCHI is already up to date.")
+        return 0
+    print("Updates are available:")
+    print("\n".join("  " + name for name in sorted(changed)))
+    if not args.yes:
+        try:
+            answer = input("Install these updates? (y/n) ").strip().lower()
+        except EOFError:
+            answer = "n"
+        if answer != "y":
+            print("Update skipped; installed files were not changed.")
+            return 0
+    try:
+        backup = install_files(changed)
+    except (OSError, ValueError) as error:
+        print(f"Update failed and rollback was attempted: {error}")
+        return 1
+    print("Update installed.")
+    if backup:
+        print(f"Previous files backed up to: {backup}")
+    print("Dependencies will be checked by the launcher before MOCHI starts.")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
