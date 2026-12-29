@@ -152,3 +152,55 @@ class AgentTaskPlanner:
         plan["status"] = status
         plan["updated_at"] = __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()
         return self._save(plan)
+
+    # Group 3 orchestration methods are exposed on the existing planning
+    # capability so opt-in runtime adapters receive them without a new
+    # permission surface. These methods only update this agent's workspace.
+    def set_dependencies(self, plan_id: str, dependencies: dict[str, list[str]]) -> dict[str, Any]:
+        from .orchestration import DAGTaskOrchestrator
+        return DAGTaskOrchestrator(self).set_dependencies(plan_id, dependencies)
+
+    def ready_steps(self, plan_id: str) -> list[dict[str, Any]]:
+        from .orchestration import DAGTaskOrchestrator
+        return DAGTaskOrchestrator(self).ready_steps(plan_id)
+
+    def start_task(self, plan_id: str, step_id: str) -> dict[str, Any]:
+        from .orchestration import DAGTaskOrchestrator
+        return DAGTaskOrchestrator(self).start_task(plan_id, step_id)
+
+    def complete_task(self, plan_id: str, step_id: str, *, evidence: str) -> dict[str, Any]:
+        from .orchestration import DAGTaskOrchestrator
+        return DAGTaskOrchestrator(self).complete_task(plan_id, step_id, evidence=evidence)
+
+    def block_task(self, plan_id: str, step_id: str, *, reason: str) -> dict[str, Any]:
+        from .orchestration import DAGTaskOrchestrator
+        return DAGTaskOrchestrator(self).block_task(plan_id, step_id, reason=reason)
+
+    def checkpoint(self, plan_id: str) -> dict[str, Any]:
+        from .orchestration import DAGTaskOrchestrator
+        return DAGTaskOrchestrator(self).checkpoint(plan_id)
+
+    def resume(self, plan_id: str) -> dict[str, Any]:
+        from .orchestration import DAGTaskOrchestrator
+        return DAGTaskOrchestrator(self).resume(plan_id)
+
+    def review_failure(self, plan_id: str, step_id: str, *, review: str, retry: bool = False) -> dict[str, Any]:
+        from .orchestration import DAGTaskOrchestrator
+        return DAGTaskOrchestrator(self).review_failure(plan_id, step_id, review=review, retry=retry)
+
+    def record_skill_outcome(
+        self, skill_name: str, *, task_id: str, success: bool, evidence: str,
+        verifier: str = "operator",
+    ) -> dict[str, Any]:
+        from .competency import SkillCompetencyTracker
+        return SkillCompetencyTracker(self._workspace).record_outcome(
+            skill_name, task_id=task_id, success=success, evidence=evidence, verifier=verifier,
+        )
+
+    def skill_competency(self, skill_name: str) -> dict[str, Any]:
+        from .competency import SkillCompetencyTracker
+        return SkillCompetencyTracker(self._workspace).assess(skill_name)
+
+    def list_competencies(self) -> list[dict[str, Any]]:
+        from .competency import SkillCompetencyTracker
+        return SkillCompetencyTracker(self._workspace).list_competencies()
