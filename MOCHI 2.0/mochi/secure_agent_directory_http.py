@@ -1,8 +1,9 @@
-"""Read-only HTTP distribution for signed, trust-neutral agent directories.
+"""HTTPS distribution for signed agent directories and authenticated prekey claims.
 
-The host owns listener lifecycle and TLS configuration. The endpoint publishes
-only the signed public directory snapshot; enrollment, key rotation, and
-prekey replenishment remain local operator-controlled operations.
+The host owns listener lifecycle and TLS configuration. Discovery is read-only;
+the sole POST route releases prekeys only to an enrolled sender with a valid
+Ed25519 signature. Enrollment, key rotation, and replenishment remain local
+operator-controlled operations.
 """
 from __future__ import annotations
 
@@ -19,9 +20,10 @@ from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+    Ed25519PrivateKey,
+    Ed25519PublicKey,
+)
 
 from .secure_agent_discovery import AuthenticatedAgentDirectory, MAX_DIRECTORY_BYTES
 
