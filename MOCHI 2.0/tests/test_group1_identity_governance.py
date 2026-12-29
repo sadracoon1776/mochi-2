@@ -216,8 +216,10 @@ class RuntimeIdentityConsentIntegrationTests(unittest.TestCase):
     class Adapter:
         def __init__(self):
             self.prompts = []
+            self.messages = []
         def generate(self, *, system_prompt, message):
             self.prompts.append(system_prompt)
+            self.messages.append(message)
             return "A bounded response."
 
     def make_identity(self):
@@ -313,7 +315,7 @@ class RuntimeIdentityConsentIntegrationTests(unittest.TestCase):
                 },
             )
             self.assertFalse(result["memory_access_authorized"])
-            self.assertNotIn("PRIVATE_MEMORY_SENTINEL", model.prompts[-1])
+            self.assertNotIn("PRIVATE_MEMORY_SENTINEL", model.messages[-1])
             self.assertIn("composed_firmness", model.prompts[-1])
 
             read_grant = runtime.grant_consent(
@@ -325,7 +327,7 @@ class RuntimeIdentityConsentIntegrationTests(unittest.TestCase):
                 memory_consent_id=read_grant["consent_id"],
             )
             self.assertTrue(result["memory_access_authorized"])
-            self.assertIn("PRIVATE_MEMORY_SENTINEL", model.prompts[-1])
+            self.assertIn("PRIVATE_MEMORY_SENTINEL", model.messages[-1])
 
         with self.assertRaises(PermissionError):
             app.remember("mochi", "A private durable fact.")
