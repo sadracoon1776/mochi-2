@@ -1195,8 +1195,11 @@ class MochiRuntime:
             raise KeyError(f"Unknown agent: {agent_id!r}")
         return AgentMemory(self.memory, key)
 
-    def get_agent_record(self, agent_id: str, *, memory_limit: int = 20) -> dict[str, Any]:
-        """Return one agent's identity, recovery timeline, and private memory view."""
+    def get_agent_record(
+        self, agent_id: str, *, memory_limit: int = 20,
+        include_memories: bool = True,
+    ) -> dict[str, Any]:
+        """Return identity and recovery metadata, optionally including private memories."""
         key = agent_id.strip()
         profile = self._agents.get(key)
         if profile is None:
@@ -1206,7 +1209,10 @@ class MochiRuntime:
         if authoritative is not None:
             result["identity"] = authoritative
             result["persistent_identity"] = self.identity_substrate.snapshot()
-        result["personal_memories"] = self.memory.recall_agent(key, limit=memory_limit)
+        result["personal_memories"] = (
+            self.memory.recall_agent(key, limit=memory_limit)
+            if include_memories else []
+        )
         # Rehabilitation cases remain in their own evidence ledger; expose only
         # cases belonging to this identity instead of copying or flattening them.
         from .rehabilitation import RehabilitationManager
