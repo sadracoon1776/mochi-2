@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import threading
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -125,7 +126,7 @@ class SecureAgentMessageInbox:
             target["review"] = {
                 "decision": decision,
                 "reason": " ".join(reason.split()),
-                "reviewed_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
+                "reviewed_at": datetime.now(timezone.utc).isoformat(),
                 "reviewer": "authorized_operator",
             }
             target["trust"] = "authenticated_untrusted"
