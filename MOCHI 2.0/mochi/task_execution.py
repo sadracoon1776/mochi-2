@@ -12,6 +12,7 @@ from typing import Any
 
 from .model_provider import ModelProviderError
 from .task_planning import AgentTaskPlanner
+from .circuit_breaker import ExecutionCircuitBreaker
 
 PATH = "routing/executions.json"
 MAX_EXECUTIONS = 200
@@ -32,6 +33,8 @@ class TaskModelExecutor:
         planner: AgentTaskPlanner,
         routing: Any,
         providers: dict[str, Any],
+        *,
+        circuit_breaker_threshold: int = 3,
     ) -> None:
         if planner._workspace is not routing.workspace:
             raise ValueError("Planner and router must share the same agent workspace.")
@@ -42,6 +45,9 @@ class TaskModelExecutor:
         self.planner = planner
         self.routing = routing
         self.providers = dict(providers)
+        self.circuit_breaker = ExecutionCircuitBreaker(
+            planner._workspace, failure_threshold=circuit_breaker_threshold,
+        )
 
     def _load(self) -> dict[str, Any]:
         try:
@@ -130,6 +136,7 @@ class TaskModelExecutor:
             raise PermissionError("Provider adapter model name does not match the confirmed model profile.")
 
         data = self._load()
+        self.circuit_breaker.assert_allowed(data["executions"])
         previous = [
             item for item in data["executions"]
             if item.get("plan_id") == plan_id and item.get("step_id") == step_id
@@ -263,6 +270,18 @@ class TaskModelExecutor:
             "requires_result_verification": True,
             "tool_authorization_changed": False,
         }
+
+    def circuit_breaker_status(self) -> dict[str, Any]:
+        """Inspect whether this agent's provider execution is currently gated."""
+        return self.circuit_breaker.inspect(self._load()["executions"])
+
+    def review_circuit_breaker(
+        self, *, reason: str, reset: bool, operator_authorized: bool,
+    ) -> dict[str, Any]:
+        """Record an operator review; reset is explicit and never agent-controlled."""
+        return self.circuit_breaker.review(
+            reason, reset=reset, operator_authorized=operator_authorized,
+        )
 
     def recover_interrupted(
         self,
