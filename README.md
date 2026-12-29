@@ -319,3 +319,57 @@ The executor verifies the current task selection against routing history and the
 Provider failures are recorded without storing raw exception text or secrets, and the task is blocked for review. There is no automatic retry or provider fallback. A retry requires an explicit failure review, a task restart, and `retry_failed=True`. If the host stops during a call and leaves an execution marked `running`, an operator must explicitly recover it with `recover_interrupted(..., operator_authorized=True, reason=...)` before a reviewed retry.
 
 The executor invokes no tools and does not alter action approvals. The provider receives a bounded task context and operator input; its output remains untrusted until independently checked.
+
+### Independent result verification and competency gates
+
+Provider responses are retained as unverified model output. A model-backed task cannot be completed through either the planner or DAG completion API until a reviewer records a passed verification against the task's latest successful execution.
+
+```python
+from mochi.task_verification import TaskResultVerifier
+
+verifier = TaskResultVerifier(planner)
+review = verifier.review(
+    plan["plan_id"], task_id, execution["execution"]["execution_id"],
+    reviewer_id="release-reviewer",
+    reviewer_type="human",
+    criteria=[
+        {
+            "criterion": "Each reported finding is supported by source evidence",
+            "status": "verified",
+            "evidence": "Compared each finding with the cited primary sources.",
+        },
+        {
+            "criterion": "The test result is accurate",
+            "status": "verified",
+            "evidence": "The referenced CI run completed successfully.",
+        },
+    ],
+    claims=[
+        {
+            "claim": "All three findings are supported",
+            "classification": "verified",
+            "evidence": "Independent source comparison completed.",
+        },
+        {
+            "claim": "An additional unlisted finding exists",
+            "classification": "contradicted",
+            "evidence": "The source register contains no such finding.",
+        },
+    ],
+    operator_authorized=True,
+)
+
+if review["status"] == "passed":
+    verifier.complete_task(plan["plan_id"], task_id)
+    verifier.record_skill_outcome(
+        "source verification", plan["plan_id"], task_id,
+        success=True,
+        evidence="Independent sources support each required finding.",
+    )
+```
+
+Each criterion is classified as verified, not verified, or not applicable, with an evidence note. Each model claim is separately classified as verified, unverified, or contradicted. Unverified claims or unmet criteria prevent a pass; contradicted claims remain explicitly visible rather than being treated as facts. The reviewer must be distinct from the producing model/provider, and recording a review requires operator authorization.
+
+Reviews and their evidence notes are retained on the task. A later review can supersede a not-passed review after additional evidence is gathered. Completion checks that the passed review refers to the latest successful model execution. Skill and specialist competency records now require a completed task with a passed independent review; arbitrary task labels and model assertions do not count as demonstrated competency.
+
+This is an auditable governance record, not an automatic truth oracle: the system records who reviewed which criteria and evidence, but does not independently establish that a reviewer or cited source is truthful. Human review quality and evidence authenticity remain responsibilities of the host/operator.
