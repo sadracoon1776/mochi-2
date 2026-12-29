@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import json
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -57,6 +58,17 @@ class SignedAgentMessageTests(unittest.TestCase):
         self.gateway.verify(signed)
         with self.assertRaises(PermissionError):
             self.gateway.verify(signed)
+
+    def test_legacy_json_replay_ids_are_migrated_before_acceptance(self):
+        replay_path = Path(self.temp.name) / "legacy-replays.json"
+        signed = self.gateway.sign(self.message(), self.sender_key)
+        replay_path.write_text(json.dumps({
+            "format": "mochi-agent-replays/1",
+            "message_ids": [signed["message_id"]],
+        }), encoding="utf-8")
+        upgraded = SignedAgentMessageGateway(self.registry, replay_path)
+        with self.assertRaises(PermissionError):
+            upgraded.verify(signed)
 
     def test_two_gateways_share_atomic_replay_protection(self):
         shared_path = Path(self.temp.name) / "shared-replay.json"
