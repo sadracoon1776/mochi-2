@@ -86,8 +86,11 @@ def load_verified_task(workspace: Any, task_id: str) -> tuple[dict[str, Any], di
                     if not isinstance(reference, dict):
                         raise PermissionError("Verification evidence reference is malformed.")
                     evidence = evidence_store.resolve(reference.get("evidence_id"))
-                    if evidence.get("sha256") != reference.get("sha256"):
-                        raise PermissionError("Verification evidence digest no longer matches.")
+                    if any(
+                        evidence.get(field) != reference.get(field)
+                        for field in ("sha256", "source_uri", "source_type", "captured_at")
+                    ):
+                        raise PermissionError("Verification evidence digest or source provenance no longer matches.")
     except (KeyError, TypeError, ValueError) as exc:
         raise PermissionError("Verification evidence could not be validated.") from exc
     execution_ids = step.get("model_execution_ids", [])
