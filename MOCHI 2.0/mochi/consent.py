@@ -10,6 +10,13 @@ from .encrypted_state import EncryptedStateStore
 MEMORY_READ_PURPOSE = "include owner-scoped memories in conversation context"
 MEMORY_WRITE_PURPOSE = "save durable owner-scoped memory"
 
+
+def action_proposal_consent_purpose(proposal_id: str) -> str:
+    if not isinstance(proposal_id, str) or not proposal_id.strip() or len(proposal_id) > 128:
+        raise ValueError("A valid action proposal ID is required.")
+    return f"approve action proposal:{proposal_id.strip()}"
+
+
 ACTION_SCOPES = MappingProxyType({
     "memory.read": "memory.read", "memory.write": "memory.write",
     "memory.export": "memory.export", "identity.propose": "identity.propose",
