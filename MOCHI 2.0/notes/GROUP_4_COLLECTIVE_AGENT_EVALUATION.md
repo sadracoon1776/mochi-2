@@ -310,7 +310,8 @@ explicit rubric. Each task reference is resolved through
 evidence, invalid reviewer provenance, or an unverified task earns no rubric
 credit. The collaborative score is the union of independently verified
 criteria across specialist workspaces, so repeating the same criterion does
-not inflate the score.
+not inflate the score. A positive collaboration assessment requires a verified
+solo baseline and verified results from at least two distinct specialists.
 
 The report includes solo and collective rubric coverage, percentage-point and
 relative improvement, per-criterion comparison, verified/unverified task
