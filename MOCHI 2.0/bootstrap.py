@@ -179,7 +179,7 @@ def main(argv: list[str] | None = None) -> int:
             return venv_result
         if not args.skip_dependencies:
             _ensure_dependencies()
-    except (OSError, subprocess.CalledProcessError) as error:
+    except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
         print(f"Dependency setup failed: {error}")
         return 2
 
