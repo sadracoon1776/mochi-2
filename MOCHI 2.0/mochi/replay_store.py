@@ -25,12 +25,15 @@ class ReplayStore(Protocol):
         with self._lock, self._connect() as connection:
             try:
                 connection.execute("BEGIN IMMEDIATE")
-                existing = connection.execute("SELECT COUNT(*) FROM replay_ids").fetchone()[0]
-                if existing + len(set(message_ids)) > self.maximum:
+                present = {
+                    row[0] for row in connection.execute("SELECT message_id FROM replay_ids")
+                }
+                new_ids = set(message_ids) - present
+                if len(present) + len(new_ids) > self.maximum:
                     raise ValueError("Legacy replay IDs exceed the configured ledger limit.")
                 connection.executemany(
                     "INSERT OR IGNORE INTO replay_ids(message_id) VALUES (?)",
-                    [(item,) for item in message_ids],
+                    [(item,) for item in new_ids],
                 )
                 connection.execute("COMMIT")
             except Exception:
