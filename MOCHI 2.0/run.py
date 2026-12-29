@@ -110,6 +110,7 @@ def build_runtime(data_dir: Path | None = None) -> MochiRuntime:
                 "role": "collaborative intelligence",
                 "specialization": "evidence-led, consent-governed assistance",
             }
+            initial_identity_history = None
             registry_path = folder / "agents.json"
             if registry_path.exists():
                 try:
@@ -137,6 +138,16 @@ def build_runtime(data_dir: Path | None = None) -> MochiRuntime:
                             "manual identity review is required before encryption bootstrap."
                         )
                     initial_identity = approved
+                    legacy_record = existing[0].get("identity_record")
+                    if legacy_record is not None:
+                        if not isinstance(legacy_record, dict) or not isinstance(
+                            legacy_record.get("identity_history"), list
+                        ):
+                            raise ValueError(
+                                "Legacy identity revision history is malformed; "
+                                "manual review is required before migration."
+                            )
+                        initial_identity_history = legacy_record["identity_history"]
                     identity_bootstrap_source = "legacy_approved_identity_seal"
                 else:
                     identity_bootstrap_source = "new_identity_bootstrap"
@@ -144,6 +155,7 @@ def build_runtime(data_dir: Path | None = None) -> MochiRuntime:
                 identity_bootstrap_source = "new_identity_bootstrap"
             identity_substrate.initialize(
                 initial_identity, operator_authorized=True,
+                prior_history=initial_identity_history,
             )
         consent_ledger = ConsentLedger(
             EncryptedStateStore(
