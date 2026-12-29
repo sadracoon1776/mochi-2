@@ -2,16 +2,17 @@
 from __future__ import annotations
 import time
 from typing import Any
+from types import MappingProxyType
 from uuid import uuid4
 from .core import utc_now
 from .encrypted_state import EncryptedStateStore
 
-ACTION_SCOPES = {
+ACTION_SCOPES = MappingProxyType({
     "memory.read": "memory.read", "memory.write": "memory.write",
     "memory.export": "memory.export", "identity.propose": "identity.propose",
     "identity.change": "identity.change", "external.action": "external.action",
     "private_state.read": "private_state.read", "private_state.export": "private_state.export",
-}
+})
 
 class GovernancePolicy:
     """One authoritative action-to-scope map; unknown actions are denied."""
@@ -48,13 +49,15 @@ class ConsentLedger:
             raise ValueError("Consent purpose is required.")
         if isinstance(expires_in_seconds, bool) or not isinstance(expires_in_seconds, int) or not 1 <= expires_in_seconds <= 31536000:
             raise ValueError("Consent expiry must be between 1 second and one year.")
+        if not isinstance(one_time, bool):
+            raise TypeError("one_time must be an explicit boolean.")
         scope = self.policy.required_scope(action)
         state = self._read()
         record = {"consent_id": "consent-" + uuid4().hex[:16],
                   "subject": subject.strip(), "action": action, "scope": scope,
                   "purpose": purpose.strip(), "created_at": utc_now(),
                   "expires_at_epoch": time.time() + expires_in_seconds,
-                  "one_time": bool(one_time), "consumed": False, "revoked": False}
+                  "one_time": one_time, "consumed": False, "revoked": False}
         state["consents"].append(record)
         self.store.save(state)
         return dict(record)
