@@ -54,7 +54,7 @@ class OperatorSessionTests(unittest.TestCase):
             "operators": [{
                 "reviewer_id": "operator-1",
                 "public_key": public_b64(self.operator),
-                "permissions": ["identity.review", "consent.manage"],
+                "permissions": ["identity.review", "consent.manage", "runtime.start"],
                 "status": "active",
             }],
         }
