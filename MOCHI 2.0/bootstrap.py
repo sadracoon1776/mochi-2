@@ -14,6 +14,7 @@ import webbrowser
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
+VENV_DIR = ROOT / ".venv"
 OLLAMA_URL = "http://127.0.0.1:11434/api/tags"
 
 
@@ -94,6 +95,41 @@ def _stop_owned_process(process) -> None:
         process.wait(timeout=5)
 
 
+def _venv_python() -> Path:
+    return VENV_DIR / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+
+
+def _inside_venv() -> bool:
+    try:
+        return Path(sys.prefix).resolve() == VENV_DIR.resolve()
+    except OSError:
+        return False
+
+
+def _enter_venv(args) -> int | None:
+    """Create an isolated environment once, then continue using its interpreter."""
+    if _inside_venv():
+        return None
+    python = _venv_python()
+    if not python.is_file():
+        if VENV_DIR.exists():
+            raise RuntimeError(
+                f"The existing virtual environment is incomplete: {VENV_DIR}. "
+                "Repair or remove that folder, then launch MOCHI again."
+            )
+        print("Creating MOCHI's isolated Python environment...")
+        subprocess.run([sys.executable, "-m", "venv", str(VENV_DIR)], cwd=ROOT, check=True)
+    command = [str(python), str(Path(__file__).resolve()), "--skip-update"]
+    if args.skip_dependencies:
+        command.append("--skip-dependencies")
+    if args.no_ollama:
+        command.append("--no-ollama")
+    if args.retrain:
+        command.append("--retrain")
+    command.extend(["--steps", str(args.steps)])
+    return subprocess.run(command, cwd=ROOT, check=False).returncode
+
+
 def _ensure_dependencies() -> None:
     requirements = ROOT / "requirements.txt"
     if not requirements.is_file():
@@ -138,6 +174,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Update check skipped: {error}")
 
     try:
+        venv_result = _enter_venv(args)
+        if venv_result is not None:
+            return venv_result
         if not args.skip_dependencies:
             _ensure_dependencies()
     except (OSError, subprocess.CalledProcessError) as error:
