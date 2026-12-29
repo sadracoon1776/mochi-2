@@ -783,7 +783,7 @@ class MochiApplication:
             "integrated_services": [
                 "identity", "model_adapter", "conversation_context", "owner_memory",
                 "emotion_records", "temporary_tone_state", "functional_internal_state", "objectives", "private_task_plans",
-                "observation_gateway", "evidence_review", "learning_proposals", "knowledge_reconciliation", "knowledge_confidence", "knowledge_lifecycle", "action_proposals", "audit",
+                "observation_gateway", "evidence_review", "learning_proposals", "knowledge_reconciliation", "knowledge_confidence", "knowledge_lifecycle", "collective_knowledge", "agent_evaluation", "circuit_breaker", "action_proposals", "audit",
             ],
             "conversation_persistence": "saved_locally",
             "durable_memory": "explicit_owner_scoped",
