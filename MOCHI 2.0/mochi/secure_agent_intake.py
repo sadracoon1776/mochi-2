@@ -53,14 +53,22 @@ class SecureAgentMessageInbox:
 
     def receive(self, message: dict[str, Any]) -> dict[str, Any]:
         """Authenticate, bind to a known sender, and quarantine without execution."""
+        if not isinstance(message, dict):
+            raise TypeError("Signed message must be an object.")
+        # Reject misaddressed or unknown identities before consuming a replay ID.
+        # These fields are only used for early rejection; signature verification
+        # still authenticates them before any payload is persisted.
+        if message.get("recipient") != self.recipient_id:
+            raise PermissionError("Signed message is addressed to a different recipient.")
+        sender_hint = message.get("sender")
+        if not isinstance(sender_hint, str) or not sender_hint.strip():
+            raise PermissionError("Signed message sender is missing.")
+        profile = self.runtime.get_agent_record(sender_hint.strip())
         self.runtime._assert_audit_healthy()
         verified = self.gateway.verify(message)
         sender = verified["sender"]
-        if verified["recipient"] != self.recipient_id:
-            raise PermissionError("Signed message is addressed to a different recipient.")
-
-        # The authenticated key identity must also exist in MOCHI's own registry.
-        profile = self.runtime.get_agent_record(sender)
+        if sender != sender_hint.strip():
+            raise PermissionError("Authenticated sender does not match the requested agent identity.")
         if profile.get("status") in {"blocked", "revoked", "disconnected"}:
             raise PermissionError("Sender agent is not currently eligible for message intake.")
 
@@ -72,7 +80,7 @@ class SecureAgentMessageInbox:
             "message_type": verified["message_type"],
             "correlation_id": verified.get("correlation_id"),
             "created_at": verified.get("created_at"),
-            "received_at": self.runtime.clock() if callable(getattr(self.runtime, "clock", None)) else None,
+            "received_at": datetime.now(timezone.utc).isoformat(),
             "payload": verified["payload"],
             "trust": "authenticated_untrusted",
             "status": "pending_review",
