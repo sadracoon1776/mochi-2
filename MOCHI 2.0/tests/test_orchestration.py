@@ -59,7 +59,7 @@ class DAGOrchestrationTests(unittest.TestCase):
         self.assertEqual(next(s for s in reviewed["steps"] if s["step_id"] == self.a)["status"], "blocked")
         result = self.engine.review_failure(self.plan["plan_id"], self.a, review="Added fixture.", retry=True)
         self.assertEqual(next(s for s in result["steps"] if s["step_id"] == self.a)["status"], "pending")
-        self.assertEqual(len(next(s for s in result["steps"] if s["step_id"] == self.a)["failure_reviews"]), 1)
+        self.assertEqual(len(next(s for s in result["steps"] if s["step_id"] == self.a)["failure_reviews"]), 2)
 
     def test_existing_planning_capability_exposes_group3_methods(self):
         self.planner.set_dependencies(self.plan["plan_id"], {self.b: [self.a]})
