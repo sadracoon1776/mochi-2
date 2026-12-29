@@ -162,7 +162,12 @@ class CollectiveKnowledgeStore:
     @staticmethod
     def _verify_refs(agent_id: str, refs: list[dict[str, str]], resolver: Callable) -> None:
         for reference in refs:
-            record = resolver(agent_id, reference)
+            try:
+                record = resolver(agent_id, reference)
+            except (KeyError, ValueError) as exc:
+                raise PermissionError(
+                    "Evidence reference is not available to the reviewing agent."
+                ) from exc
             if not isinstance(record, dict):
                 raise PermissionError("Evidence resolver did not return a verified record.")
             for field in ("evidence_id", "sha256", "source_uri", "source_type", "captured_at"):
