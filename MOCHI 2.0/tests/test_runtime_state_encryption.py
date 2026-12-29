@@ -2,6 +2,8 @@
 import json
 import tempfile
 import unittest
+import os
+from unittest.mock import patch
 from pathlib import Path
 
 from cryptography.fernet import Fernet
@@ -70,6 +72,32 @@ class RuntimeStateEncryptionTests(unittest.TestCase):
             self.assertEqual(result["encrypted"], 1)
             self.assertNotIn('"identity"', path.read_text(encoding="utf-8"))
             self.assertEqual(read_json(path, []), [{"agent_id": "mochi", "identity": {"name": "Mochi"}}])
+
+    def test_secure_runtime_reopens_encrypted_memory_and_approval_store(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            keys = {
+                "MOCHI_IDENTITY_STATE_KEY": Fernet.generate_key().decode("ascii"),
+                "MOCHI_IDENTITY_RECOVERY_KEY": Fernet.generate_key().decode("ascii"),
+                "MOCHI_CONSENT_STATE_KEY": Fernet.generate_key().decode("ascii"),
+                "MOCHI_CONSENT_RECOVERY_KEY": Fernet.generate_key().decode("ascii"),
+                "MOCHI_RUNTIME_STATE_KEY": Fernet.generate_key().decode("ascii"),
+                "MOCHI_RUNTIME_RECOVERY_KEY": Fernet.generate_key().decode("ascii"),
+            }
+            with patch.dict(os.environ, keys, clear=True):
+                first = build_runtime(root)
+                first.memory.remember(
+                    "PRIVATE_RESTART_SENTINEL", agent_id="mochi",
+                    source="encrypted_runtime_test",
+                )
+                memory_path = root / "memory.json"
+                approval_path = root / "approved_lessons.sqlite3.enc"
+                self.assertNotIn("PRIVATE_RESTART_SENTINEL", memory_path.read_text(encoding="utf-8"))
+                self.assertTrue(approval_path.exists())
+                second = build_runtime(root)
+                restored = second.memory.records_for_agent("mochi")
+                self.assertEqual(restored[0]["content"], "PRIVATE_RESTART_SENTINEL")
+                self.assertTrue(second.state_encryption_enabled)
 
     def test_sqlite_approval_ledger_persists_only_ciphertext(self):
         with tempfile.TemporaryDirectory() as temporary:
