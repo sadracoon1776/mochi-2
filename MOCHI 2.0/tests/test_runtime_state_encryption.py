@@ -8,7 +8,10 @@ from pathlib import Path
 
 from cryptography.fernet import Fernet
 
-from mochi.encrypted_approval_store import EncryptedTransactionalApprovalStore\n\nfrom mochi.core import (
+from mochi.encrypted_approval_store import EncryptedTransactionalApprovalStore
+
+from mochi.application import MochiApplication
+from mochi.core import (
     atomic_json_write,
     configure_json_state_encryption,
     migrate_json_state_directory,
