@@ -360,3 +360,29 @@ prekey claims record the request ID, sender, recipient, issued bundle count,
 and directory ID; private key material and bundle contents are not written to
 the audit event. Hosts retain explicit control over listener startup and
 shutdown.
+
+
+## Durable encrypted recipient prekeys
+
+`mochi.secure_agent_transport_persistent.SQLiteEncryptedPreKeyVault` adds an
+opt-in durable prekey implementation with the same resolver/decrypt interface
+as the in-memory vault. X25519 private bytes are encrypted with AES-256-GCM
+before SQLite persistence. Each row uses a random nonce and authenticated
+associated data binding the agent ID, prekey ID, and expiry. The 256-bit
+encryption key is supplied by the host and is never stored in the database;
+hosts should source it from an OS key store or operator-managed secret. A lost
+key makes outstanding prekeys unrecoverable, and key rotation requires an
+explicit migration.
+
+SQLite `BEGIN IMMEDIATE` transactions make replenishment, public-key claims,
+and successful one-time consumption atomic across processes using the same
+local database. Failed authenticated decryption rolls back and preserves the
+prekey; successful decryption deletes it. The database file is restricted to
+owner read/write permissions where the platform supports POSIX modes.
+
+This is durable single-host custody, not distributed consensus. Do not place
+the SQLite database on a network filesystem or share it between independent
+hosts. Multi-host deployments still need a transactional service with durable
+encrypted key custody and atomic claim/consume semantics. The in-memory vault
+remains available for ephemeral/offline tests; the durable vault is opt-in and
+does not silently change existing deployments.
