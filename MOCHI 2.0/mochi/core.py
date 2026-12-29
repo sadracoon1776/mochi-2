@@ -16,6 +16,8 @@ from pathlib import Path
 from typing import Any, Protocol
 from uuid import uuid4
 
+from .policy import allow_category
+
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = ROOT / "data"
@@ -554,6 +556,7 @@ class AgentMemory:
 
     def remember(self, content: str, *, category: str = "general", source: str = "agent_experience", tags: list[str] | None = None, trust: str = "local") -> dict[str, Any]:
         self._check_active()
+        allow_category(category)
         return self._store.remember(content, category=category, agent_id=self.agent_id, source=source, tags=tags, trust=trust)
 
     def recall(self, *, limit: int = 20, category: str | None = None) -> list[dict[str, Any]]:
@@ -566,11 +569,19 @@ class AgentMemory:
 
     def update(self, memory_id: str, *, content: str | None = None, category: str | None = None, tags: list[str] | None = None) -> dict[str, Any]:
         self._check_active()
+        allow_category(category)
+        self._allow_item(memory_id)
         return self._store.update(memory_id, agent_id=self.agent_id, content=content, category=category, tags=tags)
 
     def forget(self, memory_id: str) -> bool:
         self._check_active()
+        self._allow_item(memory_id)
         return self._store.forget(memory_id, agent_id=self.agent_id)
+
+    def _allow_item(self, memory_id: str) -> None:
+        for item in self._store.recall_agent(self.agent_id, limit=1000):
+            if item["memory_id"] == memory_id:
+                allow_category(item["category"])
 
     def categories(self) -> list[str]:
         self._check_active()

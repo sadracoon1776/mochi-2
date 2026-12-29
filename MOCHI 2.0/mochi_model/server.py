@@ -11,9 +11,11 @@ if str(REPO_ROOT) not in sys.path:
 from run import build_runtime
 from mochi.core import DATA_DIR
 from mochi.application import MochiApplication
+from mochi import policy
 from mochi.emotions import EmotionStore
 from .model.provider import LocalModelAdapter
 from . import brain, datacheck, documents, packs, talk, voice
+from . import consent
 from mochi.model_provider import OpenAICompatibleAdapter
 
 HOST, DEFAULT_PORT, MAX_BODY_BYTES = "127.0.0.1", 8000, 24_000
@@ -125,6 +127,11 @@ class MochiHandler(BaseHTTPRequestHandler):
                 result = talk.respond(self.application, AGENT_ID, body["prompt"], session_id=body.get("session_id"))
             elif path == "/memory":
                 if not set(body).issubset({"content", "category", "tags"}) or "content" not in body: return self._send_json(400, {"error": "expected_content_and_optional_category_tags"})
+                policy.allow_category(body.get("category", "general"))
+                if isinstance(body["content"], str) and re.search(talk.SAFETY, body["content"], re.I):
+                    return self._send_json(400, {"error": talk.SAFETY_REPLY})
+                if isinstance(body["content"], str) and consent.sensitive(body["content"]):
+                    return self._send_json(400, {"error": "That looks sensitive, so it wasn't saved. To save it, type 'remember ...' in the chat."})
                 result = self.application.remember(AGENT_ID, body["content"], category=body.get("category", "general"), source="browser_extension_explicit_save", tags=body.get("tags", []))
             elif path == "/plans":
                 if set(body) not in ({"title", "steps"}, {"title", "steps", "rationale"}): return self._send_json(400, {"error": "expected_title_steps_and_optional_rationale"})

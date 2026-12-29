@@ -57,9 +57,9 @@ $("remember").addEventListener("click", async () => {
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || String(res.status));
     $("remember").textContent = "Saved to MOCHI memory";
-  } catch {
+  } catch (error) {
     $("remember").disabled = false;
     $("remember").textContent = "Save last exchange to memory";
-    $("out").textContent += "\n(Memory save failed. The conversation remains unsaved.)";
+    $("out").textContent += "\n(Not saved: " + error.message + ")";
   }
 });
