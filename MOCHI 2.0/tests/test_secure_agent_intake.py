@@ -109,6 +109,14 @@ class SecureAgentMessageInboxTests(unittest.TestCase):
             app.list_secure_agent_messages(owner="agent-a")[0]["inbox_id"],
             item["inbox_id"],
         )
+        review_items = app.review_queue.list_for_owner("agent-a")
+        review_item = next(entry for entry in review_items if entry["ref"] == f"agent_message/{item['inbox_id']}")
+        self.assertEqual(review_item["decision_policy"], "operator_review_no_execution_or_trust_promotion")
+        decision = app.review_queue.decide(
+            "agent-a", review_item["ref"], "accept", reason="Keep as reference only",
+            operator_authorized=True,
+        )
+        self.assertIn("no_execution", decision["effect"])
 
 
 if __name__ == "__main__":
