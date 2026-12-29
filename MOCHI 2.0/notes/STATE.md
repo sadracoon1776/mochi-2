@@ -4,7 +4,7 @@ Last checked against the code on 2026-12-26.
 
 ## What happens to one message
 
-1. `chat.html` sends it to `mochi_model/server.py` (`POST /chat`). The server only accepts this computer and its own page.
+1. `chat.html` sends it to `mochi_model/server.py` (`POST /chat`). The server only accepts this computer and its own page, plus the one browser extension named in `MOCHI_EXTENSION_ID`, if set.
 2. `talk.respond` handles conversation commands, then memory commands (`notes.py`), safety, and the other commands.
    Commands are answered from stored records. No model is involved.
 3. Anything else goes to `MochiApplication.chat`. It gathers teachings (values, notes, related lessons, accepted visitor

@@ -66,7 +66,8 @@ class MochiHandler(BaseHTTPRequestHandler):
         # The built-in chat page is served by this server, so its own address is allowed.
         if origin == f"http://{self.headers.get('Host', '')}": return None
         match = re.fullmatch(r"chrome-extension://([a-p]{32})", origin)
-        if not match or (self.extension_id and match.group(1) != self.extension_id): return ""
+        # No extension gets in unless you named it: any of them could otherwise speak as you
+        if not match or match.group(1) != self.extension_id: return ""
         return origin
     def _send_json(self, status, value):
         encoded = json.dumps(value, ensure_ascii=False).encode("utf-8")

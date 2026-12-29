@@ -43,6 +43,31 @@ class PolicyTests(unittest.TestCase):
             tools.update(mine["memory_id"], category="setting")
         self.assertTrue(tools.forget(mine["memory_id"]))
 
+    def test_only_the_page_and_a_named_extension_are_let_in(self):
+        self.app.model_info = {"provider": "local", "model": "stand-in"}
+        server.MochiHandler.application = self.app
+        host = HTTPServer(("127.0.0.1", 0), server.MochiHandler)
+        threading.Thread(target=host.serve_forever, daemon=True).start()
+        self.addCleanup(host.server_close)
+        self.addCleanup(host.shutdown)
+        self.addCleanup(setattr, server.MochiHandler, "extension_id", "")
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        base = f"http://127.0.0.1:{host.server_port}"
+
+        def status(origin):
+            request = urllib.request.Request(base + "/health", headers={"Origin": origin} if origin else {})
+            try:
+                with opener.open(request) as response:
+                    return response.status
+            except urllib.error.HTTPError as error:
+                return error.code
+
+        mine, other = "chrome-extension://" + "a" * 32, "chrome-extension://" + "b" * 32
+        server.MochiHandler.extension_id = ""
+        self.assertEqual((status(""), status(base), status(mine)), (200, 200, 403))
+        server.MochiHandler.extension_id = "a" * 32
+        self.assertEqual((status(mine), status(other), status("null")), (200, 403, 403))
+
     def test_the_direct_save_route_follows_the_same_rules(self):
         server.MochiHandler.application = self.app
         host = HTTPServer(("127.0.0.1", 0), server.MochiHandler)
