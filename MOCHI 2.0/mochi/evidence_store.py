@@ -72,7 +72,8 @@ class EvidenceStore:
         """Record the exact content returned by a host-controlled source resolver."""
         if operator_authorized is not True:
             raise PermissionError("Operator authorization is required to register evidence.")
-        content = _clean(content, "Evidence content", MAX_CONTENT_CHARS)
+        if not isinstance(content, str) or not content.strip() or len(content) > MAX_CONTENT_CHARS:
+            raise ValueError(f"Evidence content must contain 1–{MAX_CONTENT_CHARS} characters.")
         source_uri = _clean(source_uri, "Evidence source", MAX_SOURCE_CHARS)
         source_type = _clean(source_type, "Evidence source type", 80)
         captured_by = _clean(captured_by, "Evidence capture identity", 128)
