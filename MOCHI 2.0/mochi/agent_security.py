@@ -127,6 +127,11 @@ class AgentMessageKeyRegistry:
         normalized = base64.urlsafe_b64encode(raw).decode("ascii")
         with self._lock:
             data = self._load()
+            if any(
+                item["key_id"] == fingerprint and item["agent_id"] != agent_id.strip()
+                for item in data["keys"]
+            ):
+                raise ValueError("A public signing key may belong to only one agent identity.")
             matching = [
                 item for item in data["keys"]
                 if item["agent_id"] == agent_id.strip() and item["key_id"] == fingerprint
