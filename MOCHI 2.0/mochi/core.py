@@ -1586,6 +1586,12 @@ class MochiRuntime:
         consent_id: str | None = None,
     ) -> dict[str, Any]:
         """Record operator review; acceptance requires consent and never executes the action."""
+        if operator_authorized is not True:
+            raise PermissionError("Operator authorization is required to review action proposals.")
+        if not isinstance(accept, bool):
+            raise TypeError("accept must be a boolean.")
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("A review reason is required.")
         self._assert_audit_healthy()
         if accept and self.consent_ledger is not None:
             if consent_id is None:
