@@ -14,6 +14,8 @@ from mochi.agent_security import AgentMessageKeyRegistry
 from mochi.secure_agent_discovery import AuthenticatedAgentDirectory
 from mochi.secure_agent_directory_http import (
     DIRECTORY_PATH,
+    PREKEY_CLAIM_PATH,
+    claim_authenticated_prekeys,
     create_agent_directory_http_server,
     fetch_authenticated_agent_directory,
 )
@@ -36,6 +38,17 @@ class AgentDirectoryHttpTests(unittest.TestCase):
         )
         encryption.enroll(
             "local-research", X25519PrivateKey.generate().public_key(),
+            operator_authorized=True,
+        )
+        self.sender_key = Ed25519PrivateKey.generate()
+        signing.enroll(
+            "local-sender", __import__("base64").urlsafe_b64encode(
+                self.sender_key.public_key().public_bytes_raw(),
+            ).decode("ascii"),
+            operator_authorized=True,
+        )
+        encryption.enroll(
+            "local-sender", X25519PrivateKey.generate().public_key(),
             operator_authorized=True,
         )
         self.vault = OneTimePreKeyVault()
@@ -67,7 +80,8 @@ class AgentDirectoryHttpTests(unittest.TestCase):
         self.assertEqual(entries[0]["identity_state"], "discovered_untrusted")
         self.assertFalse(entries[0]["execution_authorized"])
         self.assertEqual(entries[0]["capabilities"], [])
-        self.assertEqual(len(entries[0]["one_time_prekeys"]), 2)
+        self.assertEqual(entries[0]["one_time_prekeys"], [])
+        self.assertEqual(self.vault.available_count("local-research"), 2)
 
     def test_wrong_directory_pin_is_rejected(self):
         with self.assertRaises(PermissionError):
@@ -96,7 +110,74 @@ class AgentDirectoryHttpTests(unittest.TestCase):
         request = Request(self.url, data=b"{}", method="POST")
         with self.assertRaises(HTTPError) as error:
             urlopen(request, timeout=2)
-        self.assertEqual(error.exception.code, 405)
+        self.assertEqual(error.exception.code, 404)
+
+    def test_signed_prekey_claim_returns_unique_pinned_bundles(self):
+        url = f"http://127.0.0.1:{self.server.server_port}{PREKEY_CLAIM_PATH}"
+        first = claim_authenticated_prekeys(
+            url,
+            sender_id="local-sender",
+            recipient_id="local-research",
+            sender_private_key=self.sender_key,
+            pinned_directory_key=self.directory_key.public_key(),
+            expected_directory_id="local-lan",
+            count=1,
+            request_id="http-claim-1",
+        )
+        second = claim_authenticated_prekeys(
+            url,
+            sender_id="local-sender",
+            recipient_id="local-research",
+            sender_private_key=self.sender_key,
+            pinned_directory_key=self.directory_key.public_key(),
+            expected_directory_id="local-lan",
+            count=1,
+            request_id="http-claim-2",
+        )
+        self.assertEqual(len(first), 1)
+        self.assertEqual(len(second), 1)
+        self.assertNotEqual(first[0]["key_id"], second[0]["key_id"])
+        self.assertEqual(self.vault.available_count("local-research"), 0)
+
+    def test_prekey_claim_rejects_replayed_request_id(self):
+        from urllib.error import HTTPError
+        from urllib.request import Request, urlopen
+        import base64
+        import hashlib
+        import json
+        from datetime import datetime, timezone
+
+        body = {
+            "format": "mochi-prekey-claim/1",
+            "request_id": "replay-me",
+            "sender_id": "local-sender",
+            "recipient_id": "local-research",
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "count": 1,
+        }
+        public = self.sender_key.public_key().public_bytes_raw()
+        body["authentication"] = {
+            "algorithm": "Ed25519",
+            "key_id": hashlib.sha256(public).hexdigest()[:24],
+            "signature": base64.urlsafe_b64encode(
+                self.sender_key.sign(json.dumps(
+                    body, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+                ).encode("utf-8"))
+            ).decode("ascii"),
+        }
+        url = f"http://127.0.0.1:{self.server.server_port}{PREKEY_CLAIM_PATH}"
+        payload = json.dumps(body).encode("utf-8")
+        for _ in range(2):
+            request = Request(
+                url, data=payload, headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            try:
+                with urlopen(request, timeout=2) as response:
+                    self.assertEqual(response.status, 200)
+            except HTTPError as error:
+                self.assertEqual(error.code, 403)
+        self.assertEqual(self.vault.available_count("local-research"), 1)
 
     def test_non_loopback_listener_requires_tls(self):
         with self.assertRaisesRegex(ValueError, "TLS"):
