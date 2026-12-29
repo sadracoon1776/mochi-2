@@ -1,5 +1,8 @@
 """Regression tests for the stateless GitHub wake command."""
 import argparse
+import base64
+import secrets
+from datetime import datetime, timezone
 import io
 import json
 import tempfile
@@ -10,6 +13,11 @@ from contextlib import redirect_stdout
 from unittest.mock import patch
 
 from cryptography.fernet import Fernet
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from mochi.operator_key_registry import canonical_registry_payload
+from mochi.operator_sessions import canonical_operator_attestation
 
 import run
 
@@ -70,6 +78,29 @@ class WakeCommandTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             data_dir = root / "runtime"
+            root_operator = Ed25519PrivateKey.generate()
+            operator = Ed25519PrivateKey.generate()
+            public_key = base64.b64encode(operator.public_key().public_bytes(
+                encoding=serialization.Encoding.Raw,
+                format=serialization.PublicFormat.Raw,
+            )).decode("ascii")
+            root_public = base64.b64encode(root_operator.public_key().public_bytes(
+                encoding=serialization.Encoding.Raw,
+                format=serialization.PublicFormat.Raw,
+            )).decode("ascii")
+            registry_payload = {
+                "version": 1,
+                "revision": 1,
+                "operators": [{
+                    "reviewer_id": "wake-operator",
+                    "public_key": public_key,
+                    "permissions": ["agent.manage"],
+                    "status": "active",
+                }],
+            }
+            registry_signature = base64.b64encode(
+                root_operator.sign(canonical_registry_payload(registry_payload))
+            ).decode("ascii")
             keys = {
                 "MOCHI_PRIVATE_STATE_KEY": Fernet.generate_key().decode("ascii"),
                 "MOCHI_PRIVATE_STATE_KEY_ID": "wake-test-key-v1",
@@ -81,19 +112,44 @@ class WakeCommandTests(unittest.TestCase):
                 "MOCHI_CONSENT_RECOVERY_KEY": Fernet.generate_key().decode("ascii"),
                 "MOCHI_RUNTIME_STATE_KEY": Fernet.generate_key().decode("ascii"),
                 "MOCHI_RUNTIME_RECOVERY_KEY": Fernet.generate_key().decode("ascii"),
+                "MOCHI_OPERATOR_ROOT_PUBLIC_KEY": root_public,
+                "MOCHI_OPERATOR_REGISTRY_JSON": json.dumps(registry_payload),
+                "MOCHI_OPERATOR_REGISTRY_SIGNATURE": registry_signature,
                 "GITHUB_EVENT_NAME": "schedule",
             }
+
+            def fresh_environment():
+                attestation = {
+                    "operator_id": "wake-operator",
+                    "permission": "agent.manage",
+                    "nonce": secrets.token_urlsafe(24),
+                    "issued_at": datetime.now(timezone.utc).isoformat(),
+                }
+                signature = base64.b64encode(
+                    operator.sign(canonical_operator_attestation(attestation))
+                ).decode("ascii")
+                return {
+                    **keys,
+                    "MOCHI_OPERATOR_ATTESTATION_JSON": json.dumps(
+                        {**attestation, "signature": signature},
+                    ),
+                }
+
             with patch(
                 "run.OpenAICompatibleAdapter.from_environment",
                 return_value=FakeModelAdapter(),
-            ), patch.dict("os.environ", keys, clear=True), redirect_stdout(output):
-                first_result = run.command_wake(args)
+            ), redirect_stdout(output):
+                with patch.dict("os.environ", fresh_environment(), clear=True):
+                    first_result = run.command_wake(args)
                 self.assertEqual(first_result, 0)
-                first_runtime = run.build_runtime(data_dir)
+                with patch.dict("os.environ", fresh_environment(), clear=True):
+                    first_runtime = run.build_runtime(data_dir)
                 first_identity = first_runtime.identity_substrate.snapshot()
-                second_result = run.command_wake(args)
+                with patch.dict("os.environ", fresh_environment(), clear=True):
+                    second_result = run.command_wake(args)
                 self.assertEqual(second_result, 0)
-                second_runtime = run.build_runtime(data_dir)
+                with patch.dict("os.environ", fresh_environment(), clear=True):
+                    second_runtime = run.build_runtime(data_dir)
                 second_identity = second_runtime.identity_substrate.snapshot()
 
             self.assertEqual(first_identity["identity"], second_identity["identity"])
