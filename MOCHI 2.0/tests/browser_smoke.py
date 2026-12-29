@@ -104,6 +104,17 @@ def main():
                     say("Define: bank", "financial institution")
                     say("Synonyms: happy", "Related synonyms")
                     say("Define: zzyyzziqqqq", "I found no entry")
+                    page.get_by_role("button", name="Academy", exact=True).click()
+                    reply("Household Tales")
+                    say("Book: helpful-stories 1", "Fiction: not factual evidence")
+                    say("Study: proprioception", "body position and movement")
+                    page.get_by_role("button", name="Convert", exact=True).click()
+                    reply("Offline kitchen converter")
+                    say("Convert: 250 ml flour to g", "132.1 g")
+                    say("Convert: 250 ml water to g", "250 g")
+                    say("Convert: 1 cup to ml", "236.588 ml")
+                    say("Convert: 1 cup unknown ingredient to g", "won't guess an unknown density")
+
 
                     say("remember my name is Sam", "remember that")
                     say("what is my name", "Your name is Sam.")

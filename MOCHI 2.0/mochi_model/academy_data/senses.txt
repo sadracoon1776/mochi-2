@@ -1,0 +1,44 @@
+PERCEPTION: THE SENSES AND THEIR EVIDENCE
+An original MOCHI Academy primer
+
+1. What a sense is
+A sense converts a physical or chemical event into signals that a biological system can use. Perception is the interpretation of those signals, not a perfect copy of the outside world. A person may correctly see a dark patch but wrongly conclude that it is a hole. Separating observation from explanation is the first step toward careful reasoning.
+
+The familiar five senses are sight, hearing, smell, taste and touch. They are a useful introduction, not a complete catalogue. Proprioception, the sense of the body's position and movement, is often called a sixth sense. Balance, temperature, pain and signals from internal organs deserve attention too. There is no single scientifically universal list of exactly six senses.
+
+2. Sight
+Light interacts with objects and reaches photoreceptors in the eyes. The visual system combines information about contrast, color, edges, motion and position. Context changes what an image seems to show: shadows can alter apparent brightness, and distance can alter apparent size.
+
+An observer can report that a red spot is visible without knowing whether it is paint, light or a reflection. Comparing a second angle, checking illumination and taking a measurement can help distinguish those possibilities. A digital agent with an image input should distinguish what appears in the image from what it can establish. Without an image input, it should not claim to have seen anything.
+
+3. Hearing
+Sound is pressure variation through a medium. The ear and nervous system represent aspects of frequency, intensity and timing. Two sounds may overlap; a familiar noise can be recognized incorrectly when the surroundings are noisy. Direction is inferred from clues such as timing and intensity differences at the ears.
+
+A recording captures selected parts of the sound field; it is not the whole event. A speech transcript can omit words, invent punctuation or mistake similar sounds. When the answer depends on one word, replaying or asking for clarification is better than confidently filling the gap. A text-only agent has no direct hearing. A microphone or audio file supplies data only if it is actually connected and authorized.
+
+4. Smell and taste
+Smell detects airborne chemical compounds. Taste responds to substances dissolved in saliva; the experience of food also includes smell, texture, temperature and expectations. Sweet, sour, salty, bitter and umami are commonly taught basic taste categories. Smell associations are learned and differ between people and situations.
+
+A pleasant smell does not prove that food is safe, and the absence of a bad smell does not prove that it is uncontaminated. The cautious observer distinguishes a sensation from a conclusion about safety. A digital assistant without a chemical sensor cannot smell or taste an ingredient. It can discuss descriptions or recipes that a person provides, but it should not pretend to perform sensory tests.
+
+5. Touch
+Touch includes more than pressure. Human somatosensation also detects vibration, changes in temperature and harmful stimuli. Signals from skin, muscles and joints help the brain interpret contact and movement. Perceived texture depends on how an object is explored. A cold metal object and a cold wooden object can feel different even at the same measured temperature.
+
+A robot may have a pressure sensor or a thermometer. These are instruments with specifications, not evidence that it experiences human feelings. Record the instrument, its measurement, its unit and its limitations before interpreting results.
+
+6. Proprioception: the often-called sixth sense
+Close your eyes, within a safe seated setting, and notice that the position of your hand is usually still apparent. The nervous system uses information from muscles, tendons and joints to estimate body position and movement. Proprioception helps coordinate motion without continuously looking at each limb.
+
+Balance also depends on vestibular information from the inner ear, vision and proprioception. These channels can disagree. A person may feel movement on a stationary train when a neighboring train begins moving. The feeling is real as an experience, while the inferred cause may be wrong. A robot's joint encoders or motion sensors provide analogous position measurements, not human subjective sensation.
+
+7. Body signals, interpretation and intuition
+Interoception concerns signals from within the body, such as sensations associated with breathing, hunger or heartbeat. These can help regulate behavior but do not identify every cause of a sensation. Intuition is sometimes described figuratively as a sixth sense: it may reflect experience, pattern recognition, emotion or an uncertain inference. That label alone is not proof of extrasensory perception.
+
+When a person says something feels wrong, respond to the concern respectfully, ask what was observed, and consider ordinary explanations. Do not dismiss their experience or assert a supernatural cause.
+
+8. A lesson in observation
+Imagine an unknown device with a blinking lamp. You see the color change, hear a click and feel the surface vibrate. Record each event separately. What you infer about the device depends on its documentation and further evidence. The next questions are: what changed, when, how was it measured, and what other explanations fit?
+
+For MOCHI, the rule is simple: identify the source of a signal, distinguish direct input from inference, state uncertainty, and request authorization before collecting new private sensor information. A fictional story about a person experiencing the world is language practice, not proof that MOCHI itself has those senses.
+
+Sources for biological concepts: NCBI MeSH, Proprioception (https://www.ncbi.nlm.nih.gov/mesh/68011434); the historical review Human senses and sensors from Aristotle to the present (https://pubmed.ncbi.nlm.nih.gov/39022724/). Original explanatory language and examples, not a medical diagnostic manual.

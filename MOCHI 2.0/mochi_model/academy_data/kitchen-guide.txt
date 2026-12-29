@@ -1,0 +1,34 @@
+THE PRACTICAL KITCHEN: MEASUREMENT AND RECIPE REASONING
+An original MOCHI Academy reference and workbook
+
+1. Know what the unit measures
+Millilitres and litres measure volume, whether the ingredient is liquid or dry. Grams and kilograms measure mass. An ounce by weight is not a fluid ounce. A cup of flour and a cup of water occupy the same volume, yet their masses differ. To convert a mass to a volume, you need the ingredient's density or a measured mass for a known portion.
+
+A dry measuring cup allows a dry ingredient to be leveled at its rim. A transparent liquid measuring cup has markings below the rim to make liquids easier to measure. A kitchen scale measures mass directly. For baking, prefer the recipe's specified weight and method rather than converting an imprecise scoop.
+
+2. Regional measures
+Canadian metric recipes commonly define a cup as 250 mL, a tablespoon as 15 mL and a teaspoon as 5 mL. A US customary cup is about 236.588 mL, a US tablespoon about 14.787 mL and a US teaspoon about 4.929 mL. A British imperial gallon is 4.54609 L; a US liquid gallon is about 3.78541 L. A US fluid ounce is about 29.574 mL, while an imperial fluid ounce is about 28.413 mL. Australian tablespoons may be 20 mL. Read the recipe's origin and its stated units.
+
+The converter distinguishes these units rather than quietly assuming every cup or tablespoon is the same. Unqualified region-dependent units can show alternative results. If a recipe defines its own measures, use the stated definition.
+
+3. Mass and volume examples
+The Canadian Nutrient File describes representative weights for serving portions. An example is unbleached all-purpose flour: 250 mL corresponds to approximately 132.1 g in that reference. White granulated sugar: about 211.3 g per 250 mL. Honey: about 21.5 g per 15 mL. Whole milk: about 103.1 g per 100 mL. These are estimates for named ingredients, not universal constants. Flour may be packed or spooned differently; salt crystal size differs; cooked and dry rice are different.
+
+To convert a volume of honey to mass using that reference, multiply its volume by 21.5/15 grams per mL. To convert mass back into volume, divide by the same ratio. The calculator reports the source and approximate status. If the ingredient is unknown, it should decline to guess.
+
+4. Scaling a recipe
+If four servings require 300 mL of broth, six servings require 450 mL when scaled proportionally. Multiply each ingredient by the ratio of desired to original servings. Cooking time and oven temperature do not generally scale by that factor; pan area, thickness and heat transfer affect them. Check actual doneness using the recipe's reliable guidance.
+
+5. Practice recipe: a simple vinaigrette
+For a small batch, combine 30 mL olive oil, 15 mL vinegar or lemon juice, and season to taste. Whisk together. To make a double batch, use 60 mL oil and 30 mL vinegar. The quantities are volumes; converting oil into grams uses an oil-specific reference, while a different ingredient has a different density.
+
+6. Practice recipe: fruit and yoghurt bowl
+Combine a portion of yoghurt with fruit and a little honey to taste. Use a scale if a recipe calls for a specific number of grams. A tablespoon of honey does not weigh the same as a tablespoon of flour. For an exact preparation or nutritional calculation, use the product label and your measured amount.
+
+7. Oven temperature and lengths
+Temperature conversion is not proportional in degrees Fahrenheit and Celsius because the zero points differ. Subtract 32 and multiply by 5/9 to convert Fahrenheit to Celsius. Multiply by 9/5 and add 32 to convert the other way. A 350 °F oven is approximately 177 °C. For pan dimensions, an inch is 2.54 cm. Converting length does not convert area or volume unless all relevant dimensions are included.
+
+8. Keep the calculation separate from the story
+Use MOCHI's Convert command for numerical results. The cooker may need additional information about regional units, ingredient type or the state of the ingredient. A language model should not invent missing quantities, cooking safety criteria or densities. When in doubt, measure with a scale and refer to a trusted, current recipe.
+
+References: NIST Guide to the SI conversion factors (https://www.nist.gov/pml/special-publication-811/nist-guide-si-appendix-b-conversion-factors-nist-guide-si-appendix-b8); Health Canada, Measure ingredients like a pro (https://www.canada.ca/en/health-canada/services/food-guide/eating-support/kitchen/cooking-skills/measure-ingredients-pro.html); Canadian Nutrient File food serving records 6642, 4318, 4294, 113. These are original examples, not a reproduction of a commercial cookbook.

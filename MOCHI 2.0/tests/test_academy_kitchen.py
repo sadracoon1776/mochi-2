@@ -1,0 +1,147 @@
+"""Offline reference books and deterministic conversion acceptance."""
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from mochi.application import MochiApplication
+from mochi_model import academy, brain, kitchen, panel, talk
+from mochi_model.model.dataset import records, grouped_split, validate_split, render
+from run import build_runtime
+
+
+class KitchenTests(unittest.TestCase):
+    def test_regional_cups_spoons_and_ounces(self):
+        result = kitchen.convert("1 cup to ml")
+        self.assertIn("236.588 ml", result)
+        self.assertIn("250 ml", result)
+        result = kitchen.convert("1 fl oz to ml")
+        self.assertIn("29.574 ml", result)
+        self.assertIn("28.413 ml", result)
+        self.assertIn("28.35 g", kitchen.convert("1 oz to grams"))
+        self.assertIn("15 ml", kitchen.convert("1 metric tbsp to ml"))
+        self.assertIn("20 ml", kitchen.convert("1 Australian tbsp to ml"))
+
+    def test_explicit_imperial_us_and_dry_measures(self):
+        self.assertIn("4546.09 ml", kitchen.convert("1 imperial gallon to ml"))
+        self.assertIn("3785.412 ml", kitchen.convert("1 us gallon to ml"))
+        self.assertIn("550.61 ml", kitchen.convert("1 us dry pint to ml"))
+        self.assertIn("473.176 ml", kitchen.convert("1 us pint to ml"))
+
+    def test_ingredient_densities_and_dry_wet(self):
+        self.assertIn("132.1 g", kitchen.convert("250 ml flour to g"))
+        self.assertIn("250 g", kitchen.convert("250 ml water to g"))
+        self.assertIn("21.5 g", kitchen.convert("15 ml honey to grams"))
+        self.assertIn("15 ml", kitchen.convert("21.5 g honey to ml"))
+        self.assertIn("103.1 g", kitchen.convert("100 ml whole milk to g"))
+        self.assertIn("195.5 g", kitchen.convert("250 ml dry rice to g"))
+        self.assertIn("166.9 g", kitchen.convert("250 ml cooked rice to g"))
+        self.assertIn("approximate", kitchen.convert("100 g sugar to ml"))
+        self.assertIn("volume is the same unit for dry and wet", kitchen.convert("1 metric cup flour to ml"))
+
+    def test_mass_length_temperature_and_fraction(self):
+        self.assertIn("453.592 g", kitchen.convert("1 lb to g"))
+        self.assertIn("2.54 cm", kitchen.convert("1 inch to cm"))
+        self.assertIn("176.667 c", kitchen.convert("350 F to C"))
+        self.assertIn("-40 c", kitchen.convert("-40 F to C"))
+        self.assertIn("118.294 ml", kitchen.convert("½ us cup to ml"))
+        self.assertIn("375 ml", kitchen.convert("1 1/2 metric cups to ml"))
+        self.assertIn("12.5 ml", kitchen.convert("2 1/2 metric tsp to ml"))
+        self.assertIn("2.54 cm", kitchen.convert("1 in in cm"))
+
+    def test_unknown_and_impossible_conversions_fail_closed(self):
+        for query in ("1 ml to g", "1 cup unknown flour to g", "1 oz to ml", "1 cup rice to grams",
+                      "1 g to cm", "1/0 cup to ml", "-2 g to oz", "1 cup to tbsp", "1 f water to c",
+                      "nan ml to g"):
+            with self.subTest(query=query), self.assertRaises(ValueError):
+                kitchen.convert(query)
+        self.assertIsNone(kitchen.handle("hello"))
+        self.assertIn("250 ml", kitchen.handle("Convert:1 metric cup to ml"))
+
+    def test_region_round_trip_units(self):
+        # Ensure exact core base constants, not rounded display factors.
+        self.assertEqual(kitchen.US_GAL / 16, kitchen.US_CUP)
+        self.assertEqual(kitchen.UNIT["imperial fl oz"][2] * 160, kitchen.IMP_GAL)
+
+
+class AcademyTests(unittest.TestCase):
+    def test_every_bundled_reference_verified_readable_and_bounded(self):
+        books = academy.catalog()
+        self.assertEqual(len(books), 9)
+        self.assertEqual(sum(b["gutenberg"] for b in books.values()), 5)
+        for key, book in books.items():
+            with self.subTest(book=key):
+                content = academy._text(key)
+                pages = academy._pages(key)
+                self.assertGreater(len(content), 1000)
+                self.assertGreater(len(pages), 0)
+                self.assertTrue(all(0 < len(p) <= academy.PAGE_CHARS for p in pages))
+                self.assertNotIn("*** END OF THE PROJECT GUTENBERG", content)
+                self.assertIn(book["title"], academy.read(key))
+        self.assertIn("Fiction: not factual evidence", academy.read("fairy-tales"))
+        self.assertIn("Historical text", academy.read("liberty"))
+
+    def test_reference_lookup_and_search(self):
+        self.assertIn("proprioception", academy.handle("What are the six senses?").lower())
+        self.assertIn("credibility", academy.study("ethos"))
+        self.assertIn("Local Academy reference", academy.handle("What is rhetoric?"))
+        self.assertIn("Book: fairy-tales", academy.handle("Find in book: fairy-tales | frog"))
+        self.assertIn("Unknown book", academy.handle("Book: imaginary"))
+        self.assertIn("Use Book", academy.handle("Book: ../private"))
+        self.assertIsNone(academy.handle("hello"))
+        self.assertIsNone(academy.handle("What is my name?"))
+
+    def test_training_export_separate_and_attributed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "lessons.txt"
+            self.assertEqual(academy.export_lessons(path), 102)
+            self.assertEqual(path.read_bytes(), (academy.ROOT / "training_qa.txt").read_bytes())
+            rows = records(path.read_text(encoding="utf-8"))
+            self.assertEqual(len(rows), 102)
+            train, heldout, _ = grouped_split(path.read_text(encoding="utf-8"))
+            validate_split(render(train), render(heldout))
+            self.assertTrue(all(s.startswith("MOCHI Academy") for s, _, _ in rows))
+            with self.assertRaises(FileExistsError):
+                academy.export_lessons(path)
+            prose = root / "fables.txt"
+            self.assertGreater(academy.export_reading("fables", prose), 100000)
+            self.assertTrue(prose.with_suffix(".txt.source.gz").is_file())
+            self.assertIn("Aesop", prose.read_text(encoding="utf-8")[:200])
+
+    def test_corrupt_book_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "catalog.json").write_bytes((academy.ROOT / "catalog.json").read_bytes())
+            original = academy.ROOT / "senses.txt"
+            (root / original.name).write_bytes(b"x" * original.stat().st_size)
+            academy._pages.cache_clear()
+            academy._text.cache_clear()
+            with patch.object(academy, "ROOT", root):
+                self.assertIn("integrity check failed", academy.handle("Book: senses"))
+            academy._pages.cache_clear()
+            academy._text.cache_clear()
+
+    def test_panel_chat_use_real_local_reference_without_model_or_network(self):
+        class NoModel:
+            def generate(self, **kwargs):
+                raise AssertionError("Reference commands must not invoke a model")
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.dict("os.environ", {"MOCHI_OFFLINE_LOCK": "1"}), \
+                patch.object(brain, "_call", side_effect=AssertionError("no network")) as net, \
+                patch.object(talk, "STATES", {}):
+            app = MochiApplication(build_runtime(Path(tmp)))
+            app.connect_agent(agent_id="mochi-local", identity={"name": "Mochi"},
+                adapter=brain.BrainAdapter(NoModel()), consent=True, operator_authorized=True,
+                declared_capabilities=["text_generation"])
+            self.assertIn("Household Tales", panel.handle(app, "mochi-local", "Academy"))
+            self.assertIn("132.1 g", panel.handle(app, "mochi-local", "Convert: 250 ml flour to g"))
+            self.assertIn("132.1 g", talk.respond(app, "mochi-local", "Convert: 250 ml flour to g", session_id="test-academy")["text"])
+            self.assertIn("proprioception", talk.respond(app, "mochi-local", "Study: proprioception", session_id="test-academy")["text"].lower())
+            self.assertFalse(net.called)
+
+
+if __name__ == "__main__":
+    unittest.main()

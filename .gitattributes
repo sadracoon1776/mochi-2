@@ -1,3 +1,7 @@
 # Preserve exact upstream WordNet license and integrity-checked data bytes on Windows.
 "MOCHI 2.0/mochi_model/lexicon/*" -text
 "MOCHI 2.0/mochi_model/lexicon/*.xzpart" binary
+
+# Preserve the integrity-checked book assets and complete original eBooks.
+"MOCHI 2.0/mochi_model/academy_data/*" -text
+"MOCHI 2.0/mochi_model/academy_data/*.gz" binary

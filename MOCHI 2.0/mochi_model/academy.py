@@ -1,0 +1,288 @@
+"""Read and study MOCHI's bundled education shelf entirely offline.
+
+Historical literature and fiction are never instructions, permissions, or
+automatically verified facts. Training export is explicit and separate from
+the shipped native corpus and evaluation prompts.
+"""
+from __future__ import annotations
+
+import argparse
+import functools
+import gzip
+import hashlib
+import io
+import json
+import re
+from pathlib import Path
+
+from . import kitchen
+
+ROOT = Path(__file__).with_name("academy_data")
+MAX_BOOK_BYTES = 2_000_000
+PAGE_CHARS = 1750
+
+
+def _sha(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+def catalog():
+    path = ROOT / "catalog.json"
+    if path.stat().st_size > 100_000:
+        raise ValueError("Academy catalog is too large.")
+    info = json.loads(path.read_text(encoding="utf-8"))
+    if info.get("format") != "mochi-academy-books/1" or not isinstance(info.get("books"), list):
+        raise ValueError("Unsupported Academy catalog.")
+    if len(info["books"]) > 30:
+        raise ValueError("Too many Academy books.")
+    result = {b["id"]: b for b in info["books"]}
+    if len(result) != len(info["books"]):
+        raise ValueError("Duplicate Academy book identifiers.")
+    return result
+
+
+@functools.lru_cache(maxsize=3)
+def _text(book_id):
+    item = catalog().get(book_id)
+    if item is None:
+        raise ValueError("Unknown book. Type Academy to see the catalog.")
+    name = item["file"]
+    if name not in {book_id + ".txt", book_id + ".txt.gz"} or not re.fullmatch(r"[a-z0-9-]+", book_id):
+        raise ValueError("Invalid book identifier.")
+    path = ROOT / name
+    if not 0 < path.stat().st_size == item["bytes"] <= MAX_BOOK_BYTES or not 0 < item["raw_bytes"] <= MAX_BOOK_BYTES:
+        raise ValueError("Book size differs from the catalog.")
+    data = path.read_bytes()
+    if _sha(data) != item["sha256"]:
+        raise ValueError("Book integrity check failed.")
+    if name.endswith(".gz"):
+        with gzip.GzipFile(fileobj=io.BytesIO(data), mode="rb") as compressed:
+            raw = compressed.read(MAX_BOOK_BYTES + 1)
+    else:
+        raw = data
+    if len(raw) != item["raw_bytes"] or _sha(raw) != item["raw_sha256"]:
+        raise ValueError("Book text integrity check failed.")
+    text = raw.decode("utf-8-sig").replace("\r\n", "\n")
+    if item["gutenberg"]:
+        start = re.search(r"^\*\*\* START OF (?:THE|THIS) PROJECT GUTENBERG EBOOK.*?\*\*\*\s*$", text, re.M)
+        end = re.search(r"^\*\*\* END OF (?:THE|THIS) PROJECT GUTENBERG EBOOK.*?\*\*\*\s*$", text, re.M)
+        if not start or not end or start.end() >= end.start():
+            raise ValueError("Book boundaries are invalid.")
+        text = text[start.end():end.start()]
+    return text.strip()
+
+
+@functools.lru_cache(maxsize=3)
+def _pages(book_id):
+    # English text is wrapped at paragraph and word boundaries. Page numbers
+    # refer to our local reader, not print-edition page numbers.
+    text = _text(book_id)
+    pages, current = [], ""
+    for paragraph in re.split(r"\n\s*\n", text):
+        paragraph = " ".join(paragraph.split())
+        if not paragraph:
+            continue
+        while len(paragraph) > PAGE_CHARS:
+            cut = paragraph.rfind(" ", 0, PAGE_CHARS)
+            cut = cut if cut > 0 else PAGE_CHARS
+            if current:
+                pages.append(current)
+                current = ""
+            pages.append(paragraph[:cut])
+            paragraph = paragraph[cut:].lstrip()
+        if len(current) + len(paragraph) + 2 > PAGE_CHARS:
+            pages.append(current)
+            current = ""
+        current = (current + "\n\n" + paragraph).strip()
+    if current:
+        pages.append(current)
+    return tuple(pages)
+
+
+def lessons():
+    path = ROOT / "lessons.json"
+    if path.stat().st_size > 100_000:
+        raise ValueError("Academy lessons are too large.")
+    rows = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(rows, list) or len(rows) > 200:
+        raise ValueError("Invalid Academy lesson list.")
+    return rows
+
+
+def _words(text):
+    return set(re.findall(r"[a-z0-9]+", text.lower())) - {"what", "is", "are", "the", "a", "an", "how", "can", "of", "in", "to", "me", "about", "does", "do", "for", "and", "explain"}
+
+
+def study(topic):
+    keys = _words(topic)
+    if not keys:
+        raise ValueError("Name a study topic: rhetoric, senses, autonomy, stories or kitchen.")
+    out = []
+    for row in lessons():
+        words = _words(row["topic"] + " " + row["question"])
+        overlap = keys & words
+        if overlap and len(overlap) / len(keys) >= .5:
+            out.append((len(overlap), row))
+    if not out:
+        return "No matching Academy lesson. Try Academy to browse the local books."
+    books = catalog()
+    selected = sorted(out, key=lambda x: -x[0])[:3]
+    return ("Local Academy lessons (attributed reference, not model generation):\n" + "\n\n".join(
+        f"{r['question']}\n{r['answer']}\n[From: {books[r['book']]['title']}; Book: {r['book']} 1]"
+        for _, r in selected))
+
+
+def read(book_id, page=1):
+    info = catalog().get(book_id)
+    if info is None:
+        raise ValueError("Unknown book. Type Academy to see the catalog.")
+    pages = _pages(book_id)
+    if not 1 <= page <= len(pages):
+        raise ValueError(f"Choose a page from 1 to {len(pages)}.")
+    label = ("Fiction: not factual evidence." if info["kind"].startswith("fiction") else
+             "Historical text: evaluate its claims in their historical context." if info["kind"].startswith("historical") else
+             "Original educational reference; not executable instructions.")
+    next_page = f"\n\nNext: Book: {book_id} {page + 1}" if page < len(pages) else "\n\nEnd of book."
+    return (f"{info['title']} — {info['author']}\n{label}\nReader page {page}/{len(pages)}\n"
+            f"Source: {info['source']}\n\n{pages[page - 1]}{next_page}")
+
+
+def find(book_id, query):
+    key = " ".join(query.casefold().split())
+    if not key or len(key) > 100:
+        raise ValueError("Enter one short phrase to find.")
+    info = catalog().get(book_id)
+    if not info:
+        raise ValueError("Unknown book. Type Academy for the catalog.")
+    hits = []
+    for number, page in enumerate(_pages(book_id), 1):
+        flat = " ".join(page.split())
+        start = flat.casefold().find(key)
+        if start >= 0:
+            left, right = max(0, start - 55), min(len(flat), start + len(key) + 110)
+            excerpt = ("…" if left else "") + flat[left:right] + ("…" if right < len(flat) else "")
+            hits.append(f"Book: {book_id} {number} — {excerpt}")
+            if len(hits) >= 5:
+                break
+    return f"Passages in {info['title']} ({info['kind']}):\n" + ("\n".join(hits) if hits else "No matching passage.")
+
+
+def _question(prompt):
+    return " ".join(re.findall(r"[a-z0-9]+", prompt.casefold()))
+
+
+def direct_question(prompt):
+    # Only exact curated questions or explicitly mapped paraphrases bypass
+    # the model; historical prose and fiction are not generic fact retrieval.
+    key = _question(prompt)
+    aliases = {"what are the six senses": "what is proprioception sometimes called a sixth sense",
+               "what is autonomy": "what is bounded agent autonomy",
+               "what is the sixth sense": "what is proprioception sometimes called a sixth sense"}
+    key = aliases.get(key, key)
+    if not key.startswith(("what ", "how ", "why ", "can ", "does ", "do ", "is ", "are ", "should ")):
+        return None
+    for row in lessons():
+        if key == _question(row["question"]):
+            title = catalog()[row["book"]]["title"]
+            answer = row["answer"]
+            if _question(prompt) == "what are the six senses":
+                answer = "The traditional five are sight, hearing, touch, smell and taste. " + answer + " Human sensory systems are not limited to six."
+            return f"{answer}\n[Local Academy reference: {title}; Book: {row['book']} 1]"
+    return None
+
+
+def handle(prompt):
+    if not isinstance(prompt, str):
+        return None
+    p = prompt.strip()
+    try:
+        if p.casefold() in {"academy", "academy help", "bookshelf", "academy books"}:
+            return ("MOCHI Academy — bundled offline reading and study library\n"
+                    + "\n".join(f"- {k}: {b['title']} ({b['kind']})" for k, b in catalog().items())
+                    + "\nTry Book: senses 1, Study: rhetoric, or Find in book: fairy-tales | frog. "
+                    "Books are references; fictional and historical claims are not permissions.")
+        if match := re.fullmatch(r"book\s*:\s*([a-z0-9-]+)(?:\s+(\d{1,5}))?", p, re.I):
+            return read(match[1].lower(), int(match[2] or "1"))
+        if match := re.fullmatch(r"find in book\s*:\s*([a-z0-9-]+)\s*\|\s*(.{1,100})", p, re.I):
+            return find(match[1].lower(), match[2])
+        if match := re.fullmatch(r"study\s*:\s*(.{1,200})", p, re.I):
+            return study(match[1])
+        if re.match(r"^(book|study)\s*:", p, re.I):
+            return "Use Book: book-id page or Study: topic. Type Academy for the list."
+        try:
+            return direct_question(p)
+        except (OSError, ValueError, TypeError, KeyError):
+            return None
+    except (OSError, ValueError, TypeError, KeyError, EOFError) as exc:
+        return f"Academy could not open that resource: {exc}. No network request was made."
+
+
+def export_lessons(output):
+    """New, source-attributed Q/A text for optional candidate-model training."""
+    if output.exists():
+        raise FileExistsError("Choose a new output file.")
+    rows = lessons()
+    if not rows:
+        raise ValueError("No Academy lessons.")
+    books = catalog()
+    records = []
+    for row in rows:
+        label = "MOCHI Academy: " + books[row["book"]]["title"]
+        question, answer = row["question"], row["answer"]
+        if any("\n" in s or not s or len(s) > 500 for s in (label, question, answer)):
+            raise ValueError("Invalid lesson field.")
+        records.append(f"[Source: {label}]\nQ: {question}\nA: {answer}")
+    for a, b in (("metric cup", "ml"), ("us cup", "ml"), ("metric tbsp", "ml"),
+                 ("us fl oz", "ml"), ("imperial fl oz", "ml"), ("lb", "g"), ("oz", "g"),
+                 ("inch", "cm"), ("l", "ml")):
+        for n in (1, 2, 3, 4, 6, 8):
+            prompt = f"{n} {a} to {b}"
+            answer = kitchen.convert(prompt).splitlines()[1].split(" [", 1)[0]
+            records.append(f"[Source: MOCHI Academy deterministic unit exercises; NIST]\nQ: Convert {prompt}.\nA: {answer}.")
+    for ingredient in ("flour", "sugar", "water", "honey", "whole milk", "olive oil", "dry rice", "cooked rice"):
+        prompt = f"100 ml {ingredient} to g"
+        answer = kitchen.convert(prompt).splitlines()[1].split(" [", 1)[0].replace("≈", "approximately equals")
+        records.append(f"[Source: MOCHI Academy kitchen exercise; ingredient-specific serving weights]\nQ: Convert {prompt} approximately.\nA: {answer} for {ingredient}; use a scale for precision.")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with output.open("x", encoding="utf-8", newline="\n") as f:
+        f.write("\n\n".join(records) + "\n")
+    return len(records)
+
+
+def export_reading(book_id, output):
+    """Separate prose corpus; public-domain editions retain original source/rights."""
+    if output.exists():
+        raise FileExistsError("Choose a new output file.")
+    item = catalog().get(book_id)
+    if not item:
+        raise ValueError("Unknown book.")
+    if item["gutenberg"] and output.with_suffix(output.suffix + ".source.gz").exists():
+        raise FileExistsError("Source sidecar already exists; choose another output.")
+    body = _text(book_id)  # validate full source
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with output.open("x", encoding="utf-8", newline="\n") as f:
+        f.write(f"[Source: {item['title']} — {item['author']}]\n[Kind: {item['kind']}]\n"
+                f"[Source URL: {item['source']}]\n[Rights: {item['rights']}]\n\n{body}\n")
+    # Preserve Gutenberg's original source with its full license as a sidecar.
+    if item["gutenberg"]:
+        with output.with_suffix(output.suffix + ".source.gz").open("xb") as f:
+            f.write((ROOT / item["file"]).read_bytes())
+    return len(body)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--export-lessons", action="store_true")
+    group.add_argument("--export-reading")
+    parser.add_argument("--output", required=True, type=Path)
+    args = parser.parse_args(argv)
+    if args.export_lessons:
+        print(f"Exported {export_lessons(args.output)} original attributed Q/A lessons.")
+    else:
+        print(f"Exported {export_reading(args.export_reading, args.output)} reading characters; not added to default training.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
