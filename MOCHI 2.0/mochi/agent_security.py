@@ -211,8 +211,6 @@ class SignedAgentMessageGateway:
             raise ValueError("Message is already signed.")
         body = {key: value for key, value in normalized.items() if key != "trust"}
         public_bytes = private_key.public_key().public_bytes_raw()
-        if _key_id(public_bytes) != _key_id(self._sender_key_bytes(normalized["sender"], public_bytes)):
-            raise ValueError("Unable to derive sender key identity.")
         signature = private_key.sign(_canonical(body))
         signed = dict(body)
         signed["authentication"] = {
@@ -221,13 +219,6 @@ class SignedAgentMessageGateway:
             "signature": base64.urlsafe_b64encode(signature).decode("ascii"),
         }
         return signed
-
-    @staticmethod
-    def _sender_key_bytes(sender: str, public_bytes: bytes) -> bytes:
-        # Kept as a separate seam so sender/key binding remains explicit.
-        if not sender.strip():
-            raise ValueError("Sender is required.")
-        return public_bytes
 
     def _load_replays(self) -> dict[str, Any]:
         data = read_json(self.replay_path, {"format": "mochi-agent-replays/1", "message_ids": []})
