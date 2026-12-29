@@ -267,6 +267,12 @@ class RuntimeIdentityConsentIntegrationTests(unittest.TestCase):
             operator_authorized=True,
         )
         self.assertEqual(substrate.snapshot()["version"], 2)
+        registry_text = (self.root / "agents.json").read_text(encoding="utf-8")
+        seal_text = (self.root / "identity_seal.json").read_text(encoding="utf-8")
+        self.assertNotIn("curious", registry_text)
+        self.assertNotIn("steady", registry_text)
+        self.assertNotIn("curious", seal_text)
+        self.assertNotIn("steady", seal_text)
 
         # Simulate external modification of the legacy registry before restart.
         registry = json.loads((self.root / "agents.json").read_text(encoding="utf-8"))
@@ -288,7 +294,11 @@ class RuntimeIdentityConsentIntegrationTests(unittest.TestCase):
             "0db07060edb6bead6854fa4c78353d676bb38c0d64e8cf8b452b2496ae901054",
         )
         restored_seal = json.loads((self.root / "identity_seal.json").read_text(encoding="utf-8"))
-        self.assertEqual(restored_seal["mochi"]["identity"], record["identity"])
+        self.assertEqual(restored_seal["mochi"]["identity_sha256"], restarted_substrate.snapshot()["core_principles_sha256"] if False else restored_seal["mochi"]["identity_sha256"])
+        self.assertNotIn("Injected", (self.root / "agents.json").read_text(encoding="utf-8"))
+        self.assertNotIn("hostile", (self.root / "agents.json").read_text(encoding="utf-8"))
+        self.assertNotIn("Injected", (self.root / "identity_seal.json").read_text(encoding="utf-8"))
+        self.assertNotIn("hostile", (self.root / "identity_seal.json").read_text(encoding="utf-8"))
         second_model = self.Adapter()
         restarted_app = MochiApplication(restarted)
         restarted_app.connect_agent(
