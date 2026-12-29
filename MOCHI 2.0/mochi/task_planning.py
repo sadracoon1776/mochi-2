@@ -203,9 +203,15 @@ class AgentTaskPlanner:
         from .orchestration import DAGTaskOrchestrator
         return DAGTaskOrchestrator(self).resume(plan_id)
 
-    def review_failure(self, plan_id: str, step_id: str, *, review: str, retry: bool = False) -> dict[str, Any]:
+    def review_failure(
+        self, plan_id: str, step_id: str, *, review: str, retry: bool = False,
+        operator_authorized: bool,
+    ) -> dict[str, Any]:
         from .orchestration import DAGTaskOrchestrator
-        return DAGTaskOrchestrator(self).review_failure(plan_id, step_id, review=review, retry=retry)
+        return DAGTaskOrchestrator(self).review_failure(
+            plan_id, step_id, review=review, retry=retry,
+            operator_authorized=operator_authorized,
+        )
 
     def record_skill_outcome(
         self, skill_name: str, *, task_id: str, success: bool, evidence: str,
