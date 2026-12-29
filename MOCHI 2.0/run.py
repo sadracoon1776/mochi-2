@@ -380,7 +380,7 @@ def command_wake(args: argparse.Namespace) -> int:
         state_key = None
         if persistence_enabled:
             try:
-                state_key = base64.b64decode(encoded_key, validate=True)
+                state_key = base64.b64decode(encoded_key, altchars=b'-_', validate=True)
             except (ValueError, base64.binascii.Error):
                 raise ValueError("Private-state key must be valid base64.") from None
             if len(state_key) != 32:
@@ -517,8 +517,6 @@ def command_wake(args: argparse.Namespace) -> int:
             print(json.dumps(wake_report, indent=2))
         return 0
     except Exception as exc:
-        if os.environ.get("MOCHI_WAKE_DEBUG_ERRORS", "").strip() == "1":
-            raise
         # Provider errors and model output must not leak credentials or private
         # response content into GitHub Actions logs.
         print(
