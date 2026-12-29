@@ -33,7 +33,7 @@ def wanted(name: str) -> bool:
         keep_yours = path.suffix == ".txt" and (HERE / name).exists()
         return path.suffix.lower() in {".py", ".json", ".html", ".js", ".txt"} and not keep_yours
     if len(path.parts) == 1:
-        if name == "requirements.txt":
+        if name in (INTERFACE, "requirements.txt"):
             return True
         if path.suffix.lower() in {".py", ".bat"} and name in {
             "run.py", "update.py", "bootstrap.py", "MOCHI.bat", "UPDATE.bat"
