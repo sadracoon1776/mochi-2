@@ -91,6 +91,27 @@ def main():
                         expect(control).to_be_enabled()
                         control.click()
 
+                    # Exercise the real original voice over loopback, without Vosk,
+                    # OS voices, or a model. Chromium actually plays the returned WAV.
+                    page.get_by_text("Voice settings", exact=True).click()
+                    page.get_by_role("slider", name="Pitch").fill("145")
+                    page.get_by_role("slider", name="Speed").fill("0.9")
+                    with page.expect_response(lambda r: r.url == url + "/speak" and r.status == 200) as preview:
+                        page.get_by_role("button", name="Voice preview", exact=True).click()
+                    assert preview.value.headers["content-type"] == "audio/wav"
+                    assert preview.value.request.post_data_json["pitch"] == 145
+                    assert preview.value.request.post_data_json["rate"] == .9
+                    page.wait_for_function("document.querySelector('audio[data-mochi-speech]')?.currentTime > 0.15", timeout=15000)
+                    page.get_by_role("button", name="Stop speaking", exact=True).click()
+                    expect(page.locator("audio[data-mochi-speech]")).to_have_count(0)
+                    page.get_by_text("Voice settings", exact=True).click()
+                    page.get_by_role("button", name="Read her replies aloud").click()
+                    with page.expect_response(lambda r: r.url == url + "/speak" and r.status == 200) as spoken:
+                        say("Brain status", "my own tiny model")
+                    assert "tiny model" in spoken.value.request.post_data_json["text"]
+                    page.wait_for_function("document.querySelector('audio[data-mochi-speech]')?.currentTime > 0.15", timeout=15000)
+                    page.get_by_role("button", name="Read her replies aloud").click()
+                    expect(page.locator("audio[data-mochi-speech]")).to_have_count(0)
                     # Whole-project operator paths are exercised through the same
                     # canonical page, not separate HTML mockups or direct API shortcuts.
                     page.get_by_role("button", name="Brain", exact=True).click()
@@ -253,10 +274,21 @@ def main():
                     say("what is my name", "Your name is Sam.")
                     say("Next step in herb", "add soil")
                     say("Lineage", "Cedar")
+                    # Same player in the legacy/fallback interface; the preference
+                    # survives navigation but speech remains off until requested.
+                    page.goto(url + "/classic", wait_until="domcontentloaded")
+                    page.get_by_text("Voice settings", exact=True).click()
+                    expect(page.get_by_role("slider", name="Pitch")).to_have_value("145")
+                    expect(page.get_by_role("slider", name="Speed")).to_have_value("0.9")
+                    with page.expect_response(lambda r: r.url == url + "/speak" and r.status == 200):
+                        page.get_by_role("button", name="Voice preview", exact=True).click()
+                    page.wait_for_function("document.querySelector('audio[data-mochi-speech]')?.currentTime > 0.15", timeout=15000)
+                    page.get_by_role("button", name="Stop speaking", exact=True).click()
+                    expect(page.locator("audio[data-mochi-speech]")).to_have_count(0)
                     assert adapter.calls == 0, "Operator workflow invoked the model"
                     assert not errors, errors
                     assert not unexpected, unexpected
-                    print(f"PASS: Chromium {browser.version}; canonical HTML, memory, plan, skill review, identity, "
+                    print(f"PASS: Chromium {browser.version}; canonical HTML, original voice playback, memory, plan, skill review, identity, "
                           "private workspace, lineage, guided Lab, exact-hash approval, persistence, "
                           "source preservation, no foreign execution, no page errors")
                 finally:

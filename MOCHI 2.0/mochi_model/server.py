@@ -14,7 +14,7 @@ from mochi.application import MochiApplication
 from mochi import policy
 from mochi.emotions import EmotionStore
 from .model.provider import LocalModelAdapter
-from . import brain, datacheck, documents, packs, talk, voice
+from . import brain, datacheck, documents, formant, packs, talk, voice
 from . import consent
 
 HOST, DEFAULT_PORT, MAX_BODY_BYTES = "127.0.0.1", 8000, 24_000
@@ -99,6 +99,14 @@ class MochiHandler(BaseHTTPRequestHandler):
         if not self._request_allowed(): return
         path = urlsplit(self.path).path
         if path == "/": return self._send_page()
+        if path == "/speech.js":
+            script = (Path(__file__).resolve().parent / "speech.js").read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/javascript; charset=utf-8")
+            self.send_header("Content-Length", str(len(script)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers(); self.wfile.write(script)
+            return
         if path == "/health":
             return self._send_json(200, {"status": "ready", "agent": AGENT_ID,
                 "model": self.application.model_info["model"], "provider": self.application.model_info["provider"], "protocol": "MOCHI/1.0", "offline_locked": brain._locked()})
@@ -111,7 +119,7 @@ class MochiHandler(BaseHTTPRequestHandler):
         if not self._request_allowed(): return
         path = urlsplit(self.path).path
         if path in {"/listen", "/document"}: return self._receive_file(path)
-        if path not in {"/chat", "/memory", "/plans", "/objectives", "/actions"}: return self._send_json(404, {"error": "not_found"})
+        if path not in {"/chat", "/memory", "/plans", "/objectives", "/actions", "/speak"}: return self._send_json(404, {"error": "not_found"})
         if self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/json":
             return self._send_json(415, {"error": "content_type_must_be_application_json"})
         try: size = int(self.headers.get("Content-Length", "0"))
@@ -121,6 +129,23 @@ class MochiHandler(BaseHTTPRequestHandler):
         except (UnicodeDecodeError, json.JSONDecodeError): return self._send_json(400, {"error": "invalid_json"})
         if not isinstance(body, dict): return self._send_json(400, {"error": "json_object_required"})
         try:
+            if path == "/speak":
+                # No external extension (even an authorized chat extension) may
+                # use the local synthesis endpoint. It never invokes the model.
+                if self._origin():
+                    return self._send_json(403, {"error": "origin_not_allowed"})
+                if not set(body).issubset({"text", "pitch", "rate"}) or "text" not in body:
+                    return self._send_json(400, {"error": "expected_text_and_optional_pitch_rate"})
+                audio = formant.synthesize(body["text"], pitch=body.get("pitch", formant.DEFAULT_PITCH),
+                                          rate=body.get("rate", formant.DEFAULT_RATE))
+                self.send_response(200)
+                self.send_header("Content-Type", "audio/wav")
+                self.send_header("Content-Length", str(len(audio)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                try: self.wfile.write(audio)
+                except (BrokenPipeError, ConnectionResetError): pass  # Stop speaking
+                return
             if path == "/chat":
                 if not set(body).issubset({"prompt", "session_id"}) or "prompt" not in body: return self._send_json(400, {"error": "expected_prompt_and_optional_session_id"})
                 result = talk.respond(self.application, AGENT_ID, body["prompt"], session_id=body.get("session_id"))

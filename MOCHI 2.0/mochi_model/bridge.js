@@ -43,19 +43,15 @@
       mood(data.emotion || 'comfortable');
     } catch (e) { mood('comfortable'); }
   }
-  // Reading aloud uses only voices that run on this computer.
+  // MOCHI generates her own voice, even with no microphone model installed.
   let aloud = false;
+  let recorder = null;
+  let micPending = false;
   try { aloud = localStorage.getItem('mochi_aloud') === 'on'; } catch (e) {}
-  function hush() { if (window.speechSynthesis) speechSynthesis.cancel(); }
+  const speech = new MochiSpeech.Player(error => show("Voice: " + error));
+  function hush() { speech.stop(); }
   function speak(text) {
-    if (!aloud || !window.speechSynthesis) return;
-    const voices = speechSynthesis.getVoices().filter((v) => v.localService);
-    const voice = voices.find((v) => v.lang.startsWith('en')) || voices[0];
-    if (!voice) return;
-    hush();
-    const words = new SpeechSynthesisUtterance(text.replace(/https?:\/\/\S+/g, 'link').replace(/[*#`_]/g, ''));
-    words.voice = voice;
-    speechSynthesis.speak(words);
+    if (aloud && !recorder && !micPending) speech.speak(text);
   }
   async function upload(path, body, headers) {
     const response = await fetch(path, {method: 'POST', headers, body});
@@ -184,7 +180,8 @@
     bubble.appendChild(row);
   }
   async function say(prompt, displayText) {
-    if (busy || !prompt) return false;
+    if (busy || recorder || micPending || !prompt) return false;
+    hush();
     busy = true;
     form.setAttribute('aria-busy', 'true');
     log.querySelectorAll('.lab-actions button, .memory-conflict-actions button').forEach(button => { button.disabled = true; });
@@ -216,7 +213,7 @@
   form.addEventListener('submit', (event) => {
     event.preventDefault();
     const text = box.value.trim();
-    if (busy || !text) return;
+    if (busy || recorder || micPending || !text) return;
     box.value = '';
     say(text);
   });
@@ -242,12 +239,15 @@
     return button;
   }
   const readLabel = () => 'Read aloud: ' + (aloud ? 'on' : 'off');
-  addButton(readLabel(), 'Read her replies aloud', quick, (button) => {
+  const aloudButton = addButton(readLabel(), 'Read her replies aloud', quick, (button) => {
     aloud = !aloud;
     try { localStorage.setItem('mochi_aloud', aloud ? 'on' : 'off'); } catch (e) {}
     if (!aloud) hush();
     button.textContent = readLabel();
+    button.setAttribute('aria-pressed', String(aloud));
   });
+  aloudButton.setAttribute('aria-pressed', String(aloud));
+  MochiSpeech.controls(quick, speech, () => !busy && !recorder && !micPending);
   addButton('Clear', 'Clear the screen and forget this conversation', quick, async () => {
     if (busy) return;
     busy = true;
@@ -306,14 +306,15 @@
     source.start();
     return wav((await small.startRendering()).getChannelData(0), 16000);
   }
-  let recorder = null;
   const talk = addButton('\ud83c\udfa4', 'Talk to her', form, async (button) => {
     if (recorder) return recorder.stop();
-    if (busy) return;
+    if (busy || micPending) return;
     hush();
     let stream;
+    micPending = true;
     try { stream = await navigator.mediaDevices.getUserMedia({audio: true}); }
     catch (e) { return show("I couldn't use the microphone. Allow it for this page and check one is plugged in."); }
+    finally { micPending = false; }
     const pieces = [];
     recorder = new MediaRecorder(stream);
     const limit = setTimeout(() => recorder && recorder.stop(), 60000);

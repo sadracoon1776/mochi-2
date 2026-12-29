@@ -195,8 +195,13 @@ you say `save plan`. Then `done 1`, `blocked 2: reason`, `next step`, `drop plan
 
 Type `set up voice` once. It installs the Vosk speech recognizer and downloads an English
 model of about 40 MB from alphacephei.com. After that, press **Talk**, speak, and press
-**Stop**. Your speech is turned into text on your own computer. Press **Read aloud** to hear
-replies in a Windows voice.
+**Stop**. Your speech is turned into text on your own computer.
+
+MOCHI generates her own synthetic voice offline with no setup, Windows voice,
+downloaded voice model or speech API. Press **Voice preview** to hear it, or
+**Read aloud** to speak replies automatically. **Voice settings** adjusts
+pitch and speaking speed; **Stop speaking** cancels playback.
+See [the voice design](MOCHI%202.0/notes/FORMANT_VOICE.md).
 
 ### Documents
 

@@ -344,7 +344,7 @@ def _set_up(application, what):
             documents.install_pdf()
             return "PDF reading is ready."
         voice.setup(Path(application.runtime.registry_path).parent / "voice")
-        return "Voice is ready. Press Talk, speak, then press Stop."
+        return "Microphone recognition is ready. Press Talk, speak, then press Stop. MOCHI’s synthesized voice needs no setup."
     except (OSError, subprocess.CalledProcessError, ValueError, zipfile.BadZipFile) as error:
         return f"Setup didn't finish: {error}. The MOCHI window may say more."
 

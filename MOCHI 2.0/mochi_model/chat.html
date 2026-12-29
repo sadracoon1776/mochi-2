@@ -38,12 +38,15 @@ button { cursor:pointer; }
   <input id="box" autocomplete="off" placeholder="Say something to MOCHI" autofocus>
   <button id="send">Send</button>
 </form>
+<script src="/speech.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
 const KEY = "mochi_chat";
 let state = { session: null, messages: [] };
 try { state = JSON.parse(localStorage.getItem(KEY)) || state; } catch {}
 let busy = false;
+let recorder = null;
+let micPending = false;
 
 function save() {
   state.messages = state.messages.slice(-200);
@@ -72,7 +75,8 @@ async function ask(prompt, retried) {
 }
 async function say(prompt) {
   prompt = prompt.trim();
-  if (!prompt || busy) return false;
+  if (!prompt || busy || recorder || micPending) return false;
+  hush();
   busy = true;
   add("you", prompt);
   const waiting = document.createElement("div");
@@ -89,7 +93,7 @@ async function say(prompt) {
 $("form").addEventListener("submit", (event) => {
   event.preventDefault();
   const text = $("box").value;
-  if (busy) return;
+  if (busy || recorder || micPending) return;
   $("box").value = "";
   say(text);
 });
@@ -97,6 +101,7 @@ document.querySelectorAll("[data-say]").forEach((b) => b.addEventListener("click
 $("clear").addEventListener("click", async () => {
   if (busy) return;
   busy = true;
+  hush();
   let failed = false;
   if (state.session) {
     try { await ask("forget our conversation", true); } catch { failed = true; }
@@ -107,20 +112,13 @@ $("clear").addEventListener("click", async () => {
   if (failed) show("mochi", "I cleared the screen, but couldn't delete the saved copy. Is the MOCHI window still open?");
   busy = false;
 });
-// Reading aloud uses only voices that run on this computer.
+// MOCHI generates her voice locally with no voice model or browser speech API.
 let aloud = false;
 try { aloud = localStorage.getItem("mochi_aloud") === "on"; } catch {}
-function hush() { if (window.speechSynthesis) speechSynthesis.cancel(); }
-function speak(text) {
-  if (!aloud || !window.speechSynthesis) return;
-  const voices = speechSynthesis.getVoices().filter((v) => v.localService);
-  const voice = voices.find((v) => v.lang.startsWith("en")) || voices[0];
-  if (!voice) return;
-  hush();
-  const words = new SpeechSynthesisUtterance(text.replace(/https?:\/\/\S+/g, "link").replace(/[*#`_]/g, ""));
-  words.voice = voice;
-  speechSynthesis.speak(words);
-}
+const speech = new MochiSpeech.Player(error => show("mochi", "Voice: " + error));
+function hush() { speech.stop(); }
+function speak(text) { if (aloud && !recorder && !micPending) speech.speak(text); }
+MochiSpeech.controls(document.querySelector("header"), speech, () => !busy && !recorder && !micPending);
 function labelAloud() {
   $("aloud").textContent = "Read aloud: " + (aloud ? "on" : "off");
   $("aloud").setAttribute("aria-pressed", String(aloud));
@@ -173,14 +171,15 @@ async function toWav(blob) {
   source.start();
   return wav((await small.startRendering()).getChannelData(0), 16000);
 }
-let recorder = null;
 $("talk").addEventListener("click", async () => {
   if (recorder) return recorder.stop();
-  if (busy) return;
+  if (busy || micPending) return;
   hush();
   let stream;
+  micPending = true;
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
   catch { return add("mochi", "I couldn't use the microphone. Allow it for this page and check one is plugged in."); }
+  finally { micPending = false; }
   const pieces = [];
   recorder = new MediaRecorder(stream);
   const stop = setTimeout(() => recorder && recorder.stop(), 60000);

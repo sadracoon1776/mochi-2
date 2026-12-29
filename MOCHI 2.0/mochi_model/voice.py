@@ -1,6 +1,6 @@
 """Speech to text on this computer, using Vosk. The audio never leaves it.
 
-Reading replies aloud happens in the chat page, with the voices Windows already has.
+Reading replies aloud is separate: formant.py synthesizes MOCHI’s original voice.
 """
 import io
 import json

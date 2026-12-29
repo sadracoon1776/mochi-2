@@ -23,7 +23,7 @@ class InterfaceHandler(Base):
         if not tag:
             return super()._send_page()
         scripts = b"".join(b"<script>\n" + (PACKAGE / name).read_bytes() + b"</script>"
-                           for name in ("bridge.js", "pats.js", "extras.js"))
+                           for name in ("speech.js", "bridge.js", "pats.js", "extras.js"))
         page = head + scripts + tag + tail
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
