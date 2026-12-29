@@ -1,4 +1,4 @@
-"""One-click launcher for the uppercase MOCHI model and lowercase host framework."""
+"""Prepare the model, then serve the primary Mochi-2 Interface.html chat UI."""
 from __future__ import annotations
 import argparse, json, subprocess, sys
 from pathlib import Path
