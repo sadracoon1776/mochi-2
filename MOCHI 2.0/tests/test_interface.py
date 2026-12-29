@@ -52,6 +52,15 @@ class InterfaceTests(unittest.TestCase):
     def command(self, text):
         return self.post("/panel", {"prompt": text})["text"]
 
+    def test_primary_interface_path_is_repository_root(self):
+        self.assertEqual(interface.PLACES[0], interface.PACKAGE.parent.parent / interface.NAME)
+
+    def test_health_reports_ready_backend(self):
+        health = json.loads(self.get("/health"))
+        self.assertEqual(health["status"], "ready")
+        self.assertEqual(health["agent"], "mochi-local")
+        self.assertEqual(health["protocol"], "MOCHI/1.0")
+
     def test_pages(self):
         if not any(path.is_file() for path in interface.PLACES):
             self.skipTest("interface file not present")
