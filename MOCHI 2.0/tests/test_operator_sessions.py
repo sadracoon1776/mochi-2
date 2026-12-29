@@ -1,0 +1,134 @@
+"""Tests for signed, short-lived, permission-scoped operator sessions."""
+import base64
+import copy
+import unittest
+from datetime import datetime, timedelta, timezone
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from mochi.operator_key_registry import OperatorKeyRegistry, canonical_registry_payload
+from mochi.operator_sessions import (
+    OperatorSession,
+    OperatorSessionAuthenticator,
+    canonical_operator_attestation,
+)
+
+
+def public_b64(private_key):
+    raw = private_key.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    )
+    return base64.b64encode(raw).decode()
+
+
+class MemoryNonceStore:
+    def __init__(self):
+        self.value = {"nonces": []}
+
+    def load(self, default=None):
+        return copy.deepcopy(self.value if self.value is not None else default)
+
+    def save(self, value):
+        self.value = copy.deepcopy(value)
+
+
+class OperatorSessionTests(unittest.TestCase):
+    def setUp(self):
+        self.now = datetime(2026, 12, 29, 12, 0, tzinfo=timezone.utc)
+        self.root = Ed25519PrivateKey.generate()
+        self.operator = Ed25519PrivateKey.generate()
+        self.payload = {
+            "version": 1,
+            "revision": 3,
+            "operators": [{
+                "reviewer_id": "operator-1",
+                "public_key": public_b64(self.operator),
+                "permissions": ["identity.review", "consent.manage"],
+                "status": "active",
+            }],
+        }
+        signature = base64.b64encode(
+            self.root.sign(canonical_registry_payload(self.payload))
+        ).decode()
+        registry = OperatorKeyRegistry(root_public_key=public_b64(self.root)).verify(
+            self.payload, signature,
+        )
+        self.nonces = MemoryNonceStore()
+        self.auth = OperatorSessionAuthenticator(
+            registry=registry, nonce_store=self.nonces, clock=lambda: self.now,
+        )
+
+    def attestation(self, *, permission="identity.review", nonce="0123456789abcdef"):
+        payload = {
+            "operator_id": "operator-1",
+            "permission": permission,
+            "nonce": nonce,
+            "issued_at": self.now.isoformat(),
+        }
+        signature = base64.b64encode(
+            self.operator.sign(canonical_operator_attestation(payload))
+        ).decode()
+        return {**payload, "signature": signature}
+
+    def test_valid_session_is_scoped_and_signature_verified(self):
+        session = self.auth.authenticate(self.attestation())
+        result = self.auth.authorize(session, "identity.review")
+        self.assertTrue(result["authenticated"])
+        self.assertEqual(result["operator_id"], "operator-1")
+        with self.assertRaises(PermissionError):
+            self.auth.authorize(session, "consent.manage")
+
+    def test_nonce_cannot_be_replayed(self):
+        attestation = self.attestation()
+        self.auth.authenticate(attestation)
+        with self.assertRaises(PermissionError):
+            self.auth.authenticate(attestation)
+
+    def test_modified_permission_or_signature_is_rejected(self):
+        attestation = self.attestation()
+        attestation["permission"] = "consent.manage"
+        with self.assertRaises(PermissionError):
+            self.auth.authenticate(attestation)
+        attestation = self.attestation()
+        attestation["signature"] = base64.b64encode(b"x" * 64).decode()
+        with self.assertRaises(PermissionError):
+            self.auth.authenticate(attestation)
+
+    def test_expired_and_future_attestations_are_rejected(self):
+        old = self.now - timedelta(minutes=6)
+        future = self.now + timedelta(minutes=6)
+        for stamp in (old, future):
+            payload = {
+                "operator_id": "operator-1", "permission": "identity.review",
+                "nonce": "abcdef0123456789", "issued_at": stamp.isoformat(),
+            }
+            signature = base64.b64encode(
+                self.operator.sign(canonical_operator_attestation(payload))
+            ).decode()
+            with self.assertRaises(PermissionError):
+                self.auth.authenticate({**payload, "signature": signature})
+
+    def test_plain_boolean_and_forged_session_are_not_credentials(self):
+        with self.assertRaises(PermissionError):
+            self.auth.authorize(True, "identity.review")
+        session = self.auth.authenticate(self.attestation())
+        forged = OperatorSession(
+            operator_id=session.operator_id, permission=session.permission,
+            nonce=session.nonce, issued_at=session.issued_at,
+            signature=session.signature, registry_revision=session.registry_revision,
+            session_id="0" * 64,
+        )
+        with self.assertRaises(PermissionError):
+            self.auth.authorize(forged, "identity.review")
+
+    def test_registry_permission_revocation_is_enforced(self):
+        session = self.auth.authenticate(self.attestation())
+        self.auth.permissions["operator-1"] = []
+        with self.assertRaises(PermissionError):
+            self.auth.authorize(session, "identity.review")
+
+
+if __name__ == "__main__":
+    unittest.main()
