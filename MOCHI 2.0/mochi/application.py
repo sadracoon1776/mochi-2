@@ -128,6 +128,8 @@ class MochiApplication:
         """Load bounded, owner-scoped dialogue without trusting persisted roles."""
         try:
             saved = read_json(self._session_path, {})
+        except json.JSONDecodeError:
+            return {}
         except OSError:
             return {}
         if not isinstance(saved, dict):
