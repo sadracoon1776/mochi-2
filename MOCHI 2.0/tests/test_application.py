@@ -127,6 +127,33 @@ class MochiApplicationTests(unittest.TestCase):
         with self.assertRaises(KeyError):
             self.app.agent_activity_report("unregistered-agent")
 
+    def test_secure_prekey_claim_facade_records_audit_outcome(self):
+        from unittest.mock import Mock
+
+        response = {
+            "request_id": "request-123",
+            "recipient_id": "mochi-test",
+            "directory_id": "local-lan",
+            "bundles": [{"key_id": "a" * 24}],
+        }
+        directory = Mock()
+        directory.claim_prekeys.return_value = response
+        self.app.secure_agent_directory = directory
+        request = {"sender_id": "mochi-test", "recipient_id": "mochi-test"}
+        with patch.object(self.runtime, "_audit") as audit:
+            result = self.app.claim_secure_agent_prekeys(
+                request,
+                directory_id="local-lan",
+                directory_signing_key=object(),
+            )
+        self.assertEqual(result, response)
+        audit.assert_called_once_with("secure_agent_prekeys_claimed", {
+            "request_id": "request-123",
+            "recipient_id": "mochi-test",
+            "bundle_count": 1,
+            "directory_id": "local-lan",
+        })
+
     def test_agent_evaluation_facade_is_owner_scoped_and_read_only(self):
         result = self.app.evaluate_agent("mochi-test")
         self.assertEqual(result["agent_id"], "mochi-test")
