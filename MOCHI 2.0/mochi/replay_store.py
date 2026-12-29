@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import sqlite3
 import threading
+from contextlib import closing
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
@@ -22,7 +23,7 @@ class ReplayStore(Protocol):
             raise ValueError("Legacy replay IDs exceed the configured ledger limit.")
         if any(not isinstance(item, str) or not item or len(item) > 256 for item in message_ids):
             raise ValueError("Legacy replay IDs are malformed.")
-        with self._lock, self._connect() as connection:
+        with self._lock, closing(self._connect()) as connection:
             try:
                 connection.execute("BEGIN IMMEDIATE")
                 present = {
@@ -56,7 +57,7 @@ class SQLiteReplayStore:
         self.maximum = maximum
         self._lock = threading.RLock()
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with sqlite3.connect(self.path, timeout=15) as connection:
+        with closing(sqlite3.connect(self.path, timeout=15)) as connection:
             connection.execute("PRAGMA journal_mode = WAL")
             connection.execute(
                 "CREATE TABLE IF NOT EXISTS replay_ids ("
