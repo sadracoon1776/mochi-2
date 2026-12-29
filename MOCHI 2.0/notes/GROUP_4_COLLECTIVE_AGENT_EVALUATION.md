@@ -166,3 +166,16 @@ The application facade exposes workflow creation, listing, status, ready-task
 discovery, and operator-authorized task start. The multi-agent acceptance suite
 covers dependency order, blocked starts, separate workspace ownership,
 cycle rejection, and completion propagation.
+
+
+## Confidential transport and replay protection
+
+Signed agent messages can now be wrapped in recipient-specific authenticated encryption using X25519 ephemeral key agreement, HKDF-SHA256 key derivation, and AES-256-GCM. The sender signs the canonical MachineProtocol envelope with Ed25519 first; encryption then protects the signed envelope in transit. Routing metadata is authenticated as AEAD associated data, and decrypted sender and recipient fields must match the outer packet. A receiver must still verify the inner Ed25519 signature and send the message through the ordinary quarantine path. Decryption alone never authenticates an agent, promotes trust, grants capabilities, or authorizes execution.
+
+AgentEncryptionKeyRegistry stores only operator-enrolled X25519 public keys, supports key rotation and revocation, and never persists private keys. Private keys remain in the recipient's host-managed key store and are supplied through a resolver callback. Use a fresh recipient key for rotation; revoked keys cannot be silently reactivated.
+
+Signed-message replay protection now uses a SQLite ledger with a unique message ID constraint and transactional BEGIN IMMEDIATE claims. This prevents two MOCHI processes sharing the same local database from accepting the same message concurrently. The previous JSON replay ledger is migrated on first use. For multi-host deployments, inject CallbackReplayStore backed by a globally shared atomic insert-if-absent service; SQLite on a shared network filesystem is not a distributed consensus mechanism.
+
+The application can be configured with an EncryptedAgentMessageTransport and receives encrypted packets through receive_encrypted_secure_agent_message. The method decrypts, then invokes the existing signature verification and quarantine flow. It never routes a payload to an agent or directly imports it into memory.
+
+The transport and replay tests cover confidentiality, AEAD tampering, recipient key mismatch, operator-gated key lifecycle, inner-signature verification, persistence across store recreation, and concurrent duplicate claims. Production deployment still requires secure out-of-band key exchange, host secret protection, TLS for network endpoints, and a properly shared transactional replay backend when multiple machines receive messages.
