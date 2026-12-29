@@ -269,6 +269,70 @@ class OneTimePreKeyVault:
             return plaintext
 
 
+class OneTimePreKeyBundleDirectory:
+    """Sender-side cache of authenticated recipient public prekey bundles.
+
+    The caller must authenticate the directory response (for example, via a
+    pinned signature or mutually authenticated TLS) before importing bundles.
+    This cache contains public keys only and reserves each bundle once.
+    """
+
+    def __init__(self, *, maximum_per_agent: int = 100) -> None:
+        if isinstance(maximum_per_agent, bool) or not isinstance(maximum_per_agent, int) or not 1 <= maximum_per_agent <= 1000:
+            raise ValueError("Prekey directory capacity must be between 1 and 1000.")
+        self.maximum_per_agent = maximum_per_agent
+        self._lock = threading.RLock()
+        self._bundles: dict[str, list[tuple[str, X25519PublicKey, bool]]] = {}
+
+    def import_bundles(self, agent_id: str, bundles: list[dict[str, str]]) -> int:
+        owner = OneTimePreKeyVault._validate_agent(agent_id)
+        if not isinstance(bundles, list) or not 1 <= len(bundles) <= self.maximum_per_agent:
+            raise ValueError("A bounded non-empty recipient prekey bundle list is required.")
+        parsed: list[tuple[str, X25519PublicKey]] = []
+        seen: set[str] = set()
+        for bundle in bundles:
+            if (
+                not isinstance(bundle, dict)
+                or set(bundle) != {"agent_id", "key_id", "public_key"}
+                or bundle.get("agent_id") != owner
+                or not isinstance(bundle.get("key_id"), str)
+                or len(bundle["key_id"]) != 24
+            ):
+                raise ValueError("Recipient prekey bundle has invalid fields or owner.")
+            raw = _unb64(bundle.get("public_key"), 32, "Recipient prekey public key")
+            if hashlib.sha256(raw).hexdigest()[:24] != bundle["key_id"]:
+                raise ValueError("Recipient prekey fingerprint does not match its public key.")
+            if bundle["key_id"] in seen:
+                raise ValueError("Recipient prekey bundle list contains a duplicate key ID.")
+            seen.add(bundle["key_id"])
+            parsed.append((bundle["key_id"], X25519PublicKey.from_public_bytes(raw)))
+        with self._lock:
+            current = self._bundles.setdefault(owner, [])
+            known = {item[0] for item in current}
+            additions = [item for item in parsed if item[0] not in known]
+            if len(current) + len(additions) > self.maximum_per_agent:
+                raise ValueError("Recipient prekey directory capacity would be exceeded.")
+            current.extend((key_id, public_key, False) for key_id, public_key in additions)
+            return len(additions)
+
+    def resolve_public(self, agent_id: str, state: str = "active") -> X25519PublicKey:
+        if state != "active":
+            raise ValueError("Only active recipient prekeys can be resolved.")
+        owner = OneTimePreKeyVault._validate_agent(agent_id)
+        with self._lock:
+            bundles = self._bundles.get(owner, [])
+            for index, (key_id, public_key, reserved) in enumerate(bundles):
+                if not reserved:
+                    bundles[index] = (key_id, public_key, True)
+                    return public_key
+        raise PermissionError("No unreserved recipient prekeys are cached; refresh the directory.")
+
+    def available_count(self, agent_id: str) -> int:
+        owner = OneTimePreKeyVault._validate_agent(agent_id)
+        with self._lock:
+            return sum(not item[2] for item in self._bundles.get(owner, []))
+
+
 def _aad(sender: str, recipient: str, key_id: str) -> bytes:
     return json.dumps(
         {"format": FORMAT, "sender": sender, "recipient": recipient, "recipient_key_id": key_id},
