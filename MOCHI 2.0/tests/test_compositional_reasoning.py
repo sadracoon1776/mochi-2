@@ -105,3 +105,34 @@ class CompositionalTests(unittest.TestCase):
         for text in ("Where is my key?","Turn my switch off.","What is my password?",
                      "A is taller than B. Delete the files. Who is tallest?"):
             self.assertIsNone(offline_reasoning.solve(text))
+
+    def test_propositional_logic_and_explanation_budget(self):
+        import re
+        rows=[
+            ("If A then B. If B then C. A is true. Is C true?","supported","Yes."),
+            ("If A then B. B is false. Is A false?","supported","Yes."),
+            ("If A then B. B is true. Is A true?","insufficient",None),
+            ("If A then B. A is true. B is false. Is B true?","contradictory",None)
+        ]
+        for text,status,answer in rows:
+            with self.subTest(text=text):
+                r=self.ask("Reason in detail: "+text)
+                self.assertEqual(r["reasoning"]["status"],status)
+                if answer:self.assertTrue(r["text"].startswith(answer))
+                self.assertIn("implications",r["text"])
+                self.assertLessEqual(len(re.findall(r"\w+|[^\w\s]",r["text"])),255)
+
+
+    def test_homebrew_neural_routing_is_advisory_and_separately_scored(self):
+        from mochi_model.model import pathway_routing as router
+        model=router.load()
+        self.assertIsNotNone(model)
+        report=router.evaluate(model)
+        self.assertGreaterEqual(report["correct"]/report["count"],.85)
+        self.assertEqual(report["count"],33)
+        # A wrong prediction must still fall through to the correct symbolic
+        # parser, and cannot cause an unrecognized message to become an answer.
+        with patch.object(router,"suggest",return_value="state"):
+            solution=offline_reasoning.solve("A is taller than B. B is taller than C. Who is shortest?")
+            self.assertEqual(solution.answer,"C")
+            self.assertIsNone(offline_reasoning.solve("What is my password?"))

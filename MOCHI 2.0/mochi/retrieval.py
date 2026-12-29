@@ -116,28 +116,17 @@ def context(store: Any, owner: str, message: str) -> list[str]:
     return lines
 
 
+def supersede_many(store: Any, old: list[dict[str, Any]], new: dict[str, Any]) -> None:
+    """Atomically preserve all replaced versions, outside active retrieval."""
+    if any(row["agent_id"] != new["agent_id"] for row in old):
+        raise PermissionError("Memory revision cannot cross owners.")
+    store.supersede_owned(new["agent_id"],new["memory_id"],[row["memory_id"] for row in old])
+
+
 def supersede(store: Any, old: dict[str, Any], new: dict[str, Any]) -> None:
-    """Keep the old version for history, out of retrieval."""
-    current = next(
-        (item for item in owned(store, new["agent_id"])
-         if item.get("memory_id") == new["memory_id"]),
-        new,
-    )
-    tags = list(current.get("tags", []))
-    replacement_tag = f"replaces:{old['memory_id']}"
-    if replacement_tag not in tags:
-        tags.append(replacement_tag)
-    store.update(new["memory_id"], agent_id=new["agent_id"], tags=tags[-30:])
-    store.update(old["memory_id"], agent_id=old["agent_id"], category="superseded")
+    supersede_many(store,[old],new)
 
 
 def erase(store: Any, memory_id: str, owner: str) -> None:
-    """Forget means gone: the record and every older version of it."""
-    by_id = {r["memory_id"]: r for r in owned(store, owner)}
-    pending = [memory_id]
-    while pending:
-        current = pending.pop()
-        record = by_id.pop(current, None)
-        if record:
-            pending += [t[9:] for t in record.get("tags", []) if t.startswith("replaces:")]
-            store.forget(current, agent_id=owner)
+    """Forget means gone, including all explicitly replaced versions."""
+    store.forget_lineage(memory_id,agent_id=owner)

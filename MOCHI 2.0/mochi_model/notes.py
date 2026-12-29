@@ -7,7 +7,7 @@ from datetime import datetime
 
 from mochi.ingestion import SourceScanner
 
-from . import knowledge, memory
+from . import knowledge, local_clock, memory
 from mochi import retrieval
 
 
@@ -30,11 +30,15 @@ def _calculate(node):
     raise ValueError("not simple maths")
 
 
-def _tools(command):
+def _tools(command, clock=None):
     if command in ("what time is it", "what is the time", "whats the time"):
-        return datetime.now().strftime("It is %I:%M %p.")
+        return (clock.local() if clock else datetime.now()).strftime("It is %I:%M %p.")
     if command in ("what is the date", "what is todays date", "whats todays date", "whats the date", "what day is it"):
-        return datetime.now().strftime("Today is %A, %B %d, %Y.")
+        return (clock.local() if clock else datetime.now()).strftime("Today is %A, %B %d, %Y.")
+    relative = re.fullmatch(r"what (?:day|date) (?:is|was|will be) (yesterday|today|tomorrow|\d{4}-\d{2}-\d{2})",command)
+    if relative and clock:
+        try: return clock.day(relative[1]).strftime("%A, %B %d, %Y.")
+        except ValueError: return "Please give a valid calendar date."
     sum_text = re.sub(r"^(what is|whats|calculate)\s+", "", command)
     for words, sign in (("plus", "+"), ("minus", "-"), ("times", "*"),
                         ("multiplied by", "*"), ("divided by", "/")):
@@ -289,9 +293,11 @@ def handle(application, agent_id, prompt):
         return None
     text = prompt.strip()
     command = text.lower().rstrip(".?! ")
-    answer = _tools(command.replace("'", "").replace("\u2019", ""))
+    answer = _tools(command.replace("'", "").replace("\u2019", ""), local_clock.clock_for(application))
     if answer:
         return answer
+    if (dated := local_clock.recall_on(application,agent_id,text)) is not None:
+        return dated
     store = application.runtime.memory
 
     def notes():

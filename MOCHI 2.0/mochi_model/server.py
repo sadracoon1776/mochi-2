@@ -14,7 +14,7 @@ from mochi.application import MochiApplication
 from mochi import policy
 from mochi.emotions import EmotionStore
 from .model.provider import LocalModelAdapter
-from . import brain, datacheck, documents, formant, packs, talk, voice
+from . import brain, datacheck, documents, formant, local_clock, packs, talk, voice
 from . import consent, voice_identity, neural_voice
 
 HOST, DEFAULT_PORT, MAX_BODY_BYTES = "127.0.0.1", 8000, 24_000
@@ -43,6 +43,10 @@ def build_application() -> MochiApplication:
     if provider_name == "remote":
         print("Direct remote model routing is disabled in the primary interface; use Brain help.")
     adapter = brain.BrainAdapter(LocalModelAdapter(checkpoint))
+    application.context_sources.append(
+        lambda agent_id, message: [
+            "HOST LOCAL CLOCK (computer clock, not external calendar): " + local_clock.clock_for(application).status()["local"]]
+        if agent_id == AGENT_ID else [])
     application.context_sources.append(
         lambda agent_id, message: brain.teachings(application, agent_id, message)
         if application.runtime.consent_ledger is None and brain.model(application, agent_id) else [])
@@ -82,7 +86,10 @@ class MochiHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(encoded))); self.send_header("Cache-Control", "no-store")
         origin = self._origin()
         if origin: self.send_header("Access-Control-Allow-Origin", origin); self.send_header("Vary", "Origin")
-        self.end_headers(); self.wfile.write(encoded)
+        try:
+            self.end_headers(); self.wfile.write(encoded)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass  # browser closed or cancelled an optional visual request
     def _request_allowed(self):
         host = self.headers.get("Host", "")
         if host not in {f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}"}:

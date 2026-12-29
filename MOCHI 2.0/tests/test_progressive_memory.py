@@ -52,3 +52,27 @@ class ProgressiveMemoryTests(unittest.TestCase):
         self.assertEqual(len(retrieval.owned(self.store, "a")), 2)
         retrieval.erase(self.store, new["memory_id"], "a")
         self.assertEqual(retrieval.owned(self.store, "a"), [])
+
+    def test_long_revision_history_survives_restart_and_forget(self):
+        old = [self.add(f"Routine prior wording {i}") for i in range(42)]
+        current = self.add("Routine current wording")
+        unrelated = self.add("Routine unrelated", owner="b")
+        retrieval.supersede_many(self.store, old, current)
+        reopened = MemoryStore(self.store.path)
+        rows = retrieval.owned(reopened, "a")
+        self.assertEqual(len(rows),43)
+        self.assertEqual(sum(r["category"]=="superseded" for r in rows),42)
+        self.assertIn("current wording", "\n".join(retrieval.context(reopened, "a", "routine")))
+        self.assertNotIn("prior wording", "\n".join(retrieval.context(reopened, "a", "routine")))
+        retrieval.erase(reopened,current["memory_id"],"a")
+        self.assertEqual(retrieval.owned(MemoryStore(self.store.path),"a"),[])
+        self.assertEqual(retrieval.owned(reopened,"b")[0]["memory_id"],unrelated["memory_id"])
+
+    def test_supersession_is_owner_scoped_and_rejects_missing_revision_atomically(self):
+        old = self.add("old")
+        new = self.add("new")
+        other = self.add("other", owner="b")
+        with self.assertRaises(PermissionError):
+            retrieval.supersede_many(self.store,[old,other],new)
+        self.assertEqual(len(retrieval.owned(self.store,"a")),2)
+        self.assertEqual(retrieval.owned(self.store,"a")[0]["category"],"note")

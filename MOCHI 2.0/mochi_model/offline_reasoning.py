@@ -179,6 +179,36 @@ class Deduction:
     answer: str
     evidence: tuple[str, ...]
 
+    def detail(self):
+        """Useful bounded natural-language elaboration, not a learned-token claim."""
+        methods = {
+            "transitive_order": "I represented each comparison as a directed relation, followed its transitive links, and checked for cycles. A unique extreme must be connected by the ordering to every other relevant item.",
+            "containment": "I followed the explicit container relationships outward, checking that each successive container can be placed in a unique nested order. A cycle or incomparable containers cannot justify a single route.",
+            "count": "I selected only quantities with the requested unit and added those numbers. Different unit names are not added together.",
+            "sequence": "I preserved the supplied order and used the requested one-based position. A position outside the list has no supported item.",
+            "state_transition": "I began with the supplied hypothetical state and applied each permitted transition in order. This is a simulation of the stated example, not an action on a real device.",
+            "deduction": "I applied the stated universal rule only when the subject belongs to the named class. I do not assume that a different class inherits the property.",
+            "literal_recall": "I used only the word provided in this turn, not an external source or a saved secret.",
+            "ownership": "I matched the requested description to the stated owners. If the wording identifies multiple possibilities, the owner is not uniquely determined.",
+            "constraints": "I enumerated the finite assignments allowed by the distinctness rule, discarded assignments that violate any stated condition, and checked whether every remaining assignment agrees on the requested value.",
+            "propositional_logic": "I followed the stated logical implications and their contrapositives until no further literals could be derived. I checked for both a statement and its negation; an unsupported converse is not a valid inference.",
+        }
+        # Count words and punctuation locally; this is a display token budget,
+        # distinct from the native byte tokenizer's training/generation budget.
+        sentences = [methods.get(self.operation, "I applied a bounded deterministic rule to the supplied premises.")]
+        if self.status == "supported":
+            sentences.append("The conclusion follows from the supplied premises, assuming they are true.")
+        elif self.status == "contradictory":
+            sentences.append("The premises are inconsistent, so I will not select a conclusion.")
+        else:
+            sentences.append("The premises do not establish a unique answer. Additional relevant information is needed.")
+        sentences.append("No external source was checked and no permissions or model weights were changed.")
+        kept = []
+        for sentence in sentences:
+            if len(re.findall(r"\w+|[^\w\s]", self.render()+" "+ " ".join([*kept,sentence]))) <= 255:
+                kept.append(sentence)
+        return " ".join(kept)
+
     def render(self):
         if self.status == "supported":
             return self.answer
@@ -382,6 +412,40 @@ def _constraints(text):
     return _unknown("constraints",evidence,conflict=not valid)
 
 
+def _propositional(text):
+    # Explicit atomic hypothetical logic only. Arbitrary causal language is
+    # not treated as a material implication.
+    q = re.search(r"\bis ("+_ENTITY+r") (true|false)\s*\?+$",text,re.I)
+    if not q:return None
+    prefix=text[:q.start()].strip(" .;!?")
+    statements=[x.strip() for x in re.split(r"[.;]+",prefix) if x.strip()]
+    if not statements or not any(x.lower().startswith("if ") for x in statements):return None
+    rules=[];known=set()
+    rule=re.compile(r"if (not )?("+_ENTITY+r"),? then (not )?("+_ENTITY+r")",re.I)
+    fact=re.compile(r"("+_ENTITY+r") is (true|false)",re.I)
+    def opposite(lit):return (lit[0],not lit[1])
+    for statement in statements:
+        m=rule.fullmatch(statement)
+        if m:
+            a=(m[2].casefold(),not bool(m[1])); b=(m[4].casefold(),not bool(m[3]))
+            rules.extend(((a,b),(opposite(b),opposite(a))))
+        elif (m:=fact.fullmatch(statement)):
+            known.add((m[1].casefold(),m[2].lower()=="true"))
+        else:return None
+    # Finite fixed point; each rule can add at most a single literal.
+    while True:
+        derived=known | {b for a,b in rules if a in known}
+        if derived==known:break
+        known=derived
+    op="propositional_logic"
+    if any(opposite(lit) in known for lit in known):
+        return _unknown(op,statements,conflict=True)
+    target=(q[1].casefold(),q[2].lower()=="true")
+    if target in known:return _supported(op,"Yes.",statements)
+    if opposite(target) in known:return _supported(op,"No.",statements)
+    return _unknown(op,statements)
+
+
 def solve(question):
     """Select only a fully understood, finite question grammar.
 
@@ -392,7 +456,16 @@ def solve(question):
     if not isinstance(question,str) or not 1<=len(question)<=2000:
         return None
     text=" ".join(question.strip().split())
-    for path in (_ordering,_containment,_counting,_sequence,_state,_deduce,_literal,_ownership,_constraints):
+    if len(re.split(r"[.;]+",text)) > 34:
+        return None  # bounded premise count, even on short inputs
+    paths = (_ordering,_containment,_counting,_sequence,_state,_deduce,_literal,_ownership,_constraints,_propositional)
+    # Neural routing is advisory only. Every existing parser remains available,
+    # and no score can turn an unsupported conclusion into evidence.
+    from .model.pathway_routing import suggest
+    preferred = suggest(text)
+    first = next((path for path in paths if path.__name__ == "_"+str(preferred)), None)
+    ordered = (first, *(path for path in paths if path is not first)) if first else paths
+    for path in ordered:
         result=path(text)
         if result is not None:
             return result

@@ -6,11 +6,12 @@ from . import documents
 from mochi import consolidation, retrieval
 
 # Things a person has one of, so a new value replaces the old one. Pets and friends can be several.
-ONE_ONLY = re.compile(r"(my (?:name|birthday|job|car|favou?rite \w+|preferred time for [\w -]{1,40}?)) is |(call me) |(i live) (in|at|on|near) ", re.I)
+ONE_ONLY = re.compile(r"(my (?:name|birthday|job|car|favou?rite \w+|(?:morning|evening|daily|weekly) routine|preferred time for [\w -]{1,40}?)) is |(call me) |(i live) (in|at|on|near) ", re.I)
 NAMED = re.compile(r"(?:my name is|call me) ([a-zA-Z][a-zA-Z' -]{0,30})[.!]*", re.I)
 NATURAL = re.compile(
     r"(my (?:name|birthday|job|hobby|car|favou?rite \w+|(?:dog|cat|pet|friend)(?:'s name)?"
-    r"|preferred time for [\w -]{1,40}?) is [^?]{1,60}"
+    r"|(?:morning|evening|daily|weekly) routine|preferred time for [\w -]{1,40}?) is [^?]{1,60}"
+    r"|i (?:usually|normally) [^?]{1,60}"
     r"|i (?:like|love|enjoy) (?!you\b|it\b|that\b|this\b)[^?]{1,40}"
     r"|i live (?:in|at|on|near) [^?]{1,60})", re.I)
 
@@ -114,8 +115,8 @@ def save(application, agent_id, content):
     if duplicate and old and application.runtime.consent_ledger is not None:
         raise PermissionError("Explicit memory.write consent is required.")
     new = duplicate or application.remember(agent_id, content, category="note", source="chat_command")
-    for item in old:  # only after the new one is safely written
-        retrieval.supersede(application.runtime.memory, item, new)
+    # Retire all older versions together after the new one is safely written.
+    retrieval.supersede_many(application.runtime.memory, old, new)
     return [item["content"] for item in old]
 
 

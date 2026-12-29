@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import backup, brain, face, panel, pats, portrait, rehab_panel, server
+from . import backup, brain, face, local_clock, panel, pats, portrait, rehab_panel, server
 
 PACKAGE = Path(__file__).resolve().parent
 NAME = "Mochi-2 Interface.html"
@@ -58,12 +58,12 @@ class InterfaceHandler(Base):
         found = next((path for path in PLACES if path.is_file()), None)
         if found is None:
             return super()._send_page()
-        head, tag, tail = portrait.wire_avatar_frames(wire_avatar_voice(found.read_bytes())).rpartition(b"</body>")
+        head, tag, tail = portrait.wire_sakura(portrait.wire_avatar_frames(wire_avatar_voice(found.read_bytes()))).rpartition(b"</body>")
         if not tag:
             return super()._send_page()
         scripts = b"<script>\n" + server.speech_script() + b"</script>"
         scripts += b"".join(b"<script>\n" + (PACKAGE / name).read_bytes() + b"</script>"
-                            for name in ("bridge.js", "pats.js", "extras.js"))
+                            for name in ("bridge.js", "pats.js", "extras.js", "sakura.js"))
         page = head + scripts + tag + tail
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -75,12 +75,16 @@ class InterfaceHandler(Base):
 
     def do_GET(self):
         path = urlsplit(self.path).path
-        if path not in ("/classic", "/mood", "/connectors", "/temperament"):
+        if path not in ("/classic", "/mood", "/connectors", "/temperament", "/clock"):
             return super().do_GET()
         if not self._request_allowed():
             return
         if path == "/classic":
             return Base._send_page(self)
+        if path == "/clock":
+            if self._origin():
+                return self._send_json(403, {"error":"origin_not_allowed"})
+            return self._send_json(200,local_clock.clock_for(self.application).status())
         if path == "/temperament":
             if self._origin():
                 return self._send_json(403, {"error": "origin_not_allowed"})
@@ -131,7 +135,7 @@ class InterfaceHandler(Base):
 
     def do_POST(self):
         path = urlsplit(self.path).path
-        if path not in ("/panel", "/pat", "/connectors", "/temperament"):
+        if path not in ("/panel", "/pat", "/connectors", "/temperament", "/clock"):
             return super().do_POST()
         if not self._request_allowed():
             return
@@ -139,11 +143,24 @@ class InterfaceHandler(Base):
             return self._send_json(403, {"error": "origin_not_allowed"})
         if self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/json":
             return self._send_json(415, {"error": "content_type_must_be_application_json"})
-        if path in ("/connectors", "/temperament"):
+        if path in ("/connectors", "/temperament", "/clock"):
             # Credential configuration is available only to the served primary
             # page. No extension, foreign origin, or Origin-less caller may set it.
             if self.headers.get("Origin") != f"http://{self.headers.get('Host', '')}":
                 return self._send_json(403, {"error": "same_origin_settings_required"})
+            if path == "/clock":
+                try:
+                    size = int(self.headers.get("Content-Length","0"))
+                    if not 0<size<=512:
+                        return self._send_json(413,{"error":"invalid_clock_request"})
+                    body=json.loads(self.rfile.read(size).decode("utf-8"))
+                    if not isinstance(body,dict) or set(body)!={"zone"}:
+                        raise ValueError("Expected a time zone.")
+                    return self._send_json(200,local_clock.clock_for(self.application).configure(body["zone"]))
+                except (ValueError,TypeError,UnicodeDecodeError) as error:
+                    return self._send_json(400,{"error":str(error)})
+                except OSError:
+                    return self._send_json(503,{"error":"Could not save local time zone."})
             if path == "/temperament":
                 try:
                     size = int(self.headers.get("Content-Length", "0"))

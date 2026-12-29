@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .rehabilitation import RehabilitationManager, canonical, digest
+from .rehabilitation import RehabilitationManager, canonical, digest, matching_stability
 from .core import AgentAdapter, LessonLedger
 from .rehab_workspace import RehabilitationWorkspace, _hash_file, _tree_digest, _safe_relative, _event
 
@@ -124,11 +124,17 @@ class RehabilitationPipeline:
             proposals = [payload for kind, payload in typed if kind == "repair_proposed"]
             failed = any(kind == "restricted_test_evidence" and payload.get("passed") is False
                          for kind, payload in typed)
+            # One case contributes at most once to each pattern, even if several
+            # findings or repair iterations describe the same signal.
+            counted = set()
             for proposal in proposals:
                 for finding in [item for item in findings if item.get("path") == proposal.get("path")]:
                     signal = str(finding.get("signal", "unknown"))
                     context = str(finding.get("detail") or "reviewed targeted repair")
                     key = (signal, context)
+                    if key in counted:
+                        continue
+                    counted.add(key)
                     item = aggregates.setdefault(key, {
                         "signal": signal, "repair_context": context,
                         "successful_recoveries": 0, "failed_validation_cases": 0,
@@ -276,7 +282,10 @@ class RehabilitationPipeline:
             raise PermissionError("Operator authorization is required for stability testing.")
         if not 2 <= rounds <= 10:
             raise ValueError("Stability testing requires 2–10 rounds.")
+        start_manifest, _ = self.workspace._load(workspace_id)
+        expected_hash = _tree_digest(start_manifest["files"])
         results = []
+        configs = set()
         for index in range(1, rounds + 1):
             result = self.validate(workspace_id, operator_authorized=True, timeout_seconds=timeout_seconds)
             report = result["report"]
@@ -285,13 +294,20 @@ class RehabilitationPipeline:
                             "evidence_sha256": result["evidence_sha256"],
                             "duration_seconds": report.get("duration_seconds"),
                             "error": report.get("error")})
-            if not report.get("passed"):
+            distinct = len({item["evidence_sha256"] for item in results}) == len(results)
+            configs.add((report.get("runner"),report.get("image_id"),report.get("network"),report.get("candidate_mount")))
+            if not report.get("passed") or report.get("candidate_tree_sha256") != expected_hash or not distinct or len(configs) != 1:
+                case_id = start_manifest["case_id"]
+                if self._case(case_id)["state"] == "validation":
+                    self.manager.transition(case_id,"rehabilitation",operator_authorized=True,
+                                            evidence="Stability invalidated: candidate drift or duplicate validation evidence.")
                 break
             if index < rounds:
                 self.manager.transition(manifest_case_id := self.workspace._load(workspace_id)[0]["case_id"],
                                          "rehabilitation", operator_authorized=True,
                                          evidence=f"Stability round {index} passed; returning to rehabilitation state for the next independent run.")
-        stable = len(results) == rounds and all(item["passed"] for item in results)
+        stable = (len(results) == rounds and all(item["passed"] and item["candidate_tree_sha256"] == expected_hash
+                  for item in results) and len({item["evidence_sha256"] for item in results}) == rounds and len(configs) == 1)
         manifest, _ = self.workspace._load(workspace_id)
         summary = {"workspace_id": workspace_id, "required_rounds": rounds,
                    "completed_rounds": len(results), "stable": stable, "runs": results,
@@ -532,10 +548,9 @@ class RehabilitationPipeline:
         if candidate_hash != report.get("candidate_tree_sha256"):
             raise ValueError("Validated candidate hash does not match current candidate.")
         case = self._case(manifest["case_id"])
-        stability = next((item.get("payload", {}) for item in reversed(case.get("artifacts", []))
-                          if item.get("artifact_type") == "stability_assessment"), None)
-        if not stability or not stability.get("stable") or stability.get("candidate_tree_sha256") != candidate_hash:
-            raise PermissionError("Reintegration requires repeated passing stability tests for this exact candidate.")
+        stability = matching_stability(case, workspace_id, candidate_hash, report.get("evidence_sha256"))
+        if stability is None:
+            raise PermissionError("Reintegration requires distinct passing stability tests for this exact candidate, workspace and current validation.")
         validation = case.get("validation") or {}
         if (not validation.get("passed")
                 or validation.get("workspace_id") != workspace_id

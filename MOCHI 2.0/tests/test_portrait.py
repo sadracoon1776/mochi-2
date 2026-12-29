@@ -34,3 +34,12 @@ class PortraitTests(unittest.TestCase):
         with patch.object(portrait, "_bundle", side_effect=OSError):
             self.assertEqual(portrait.wire_avatar_frames(voice), voice)
         self.assertEqual(portrait.wire_avatar_frames(b"<html>custom</html>"), b"<html>custom</html>")
+
+
+    def test_sakura_is_local_and_motion_is_optional(self):
+        original=interface.PLACES[0].read_bytes()
+        page=portrait.wire_sakura(original)
+        self.assertIn(b'id="mochiSakura"',page)
+        self.assertIn(b'id="sakuraToggle"',page)
+        self.assertIn(b'prefers-reduced-motion:reduce',page)
+        self.assertEqual(portrait.wire_sakura(b"<html>custom</html>"),b"<html>custom</html>")

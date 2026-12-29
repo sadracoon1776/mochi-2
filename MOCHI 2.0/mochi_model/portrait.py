@@ -101,6 +101,8 @@ def wire_avatar_frames(page: bytes) -> bytes:
         # on transient drawings for which a body touch map has not been authored.
         replace("if(speechFrame.shape)speaking=face(reaction?reaction.type:(idle&&IDLE[idle.name].face||''),reaction?reaction.side:0,speechFrame.shape);",
                 "if(speechFrame.shape)speaking=face(reaction&&name===reaction.pose?reaction.type:(idle&&IDLE[idle.name].face||''),reaction?reaction.side:0,speechFrame.shape);")
+        replace("requestAnimationFrame(draw);now=ms/1000;", "requestAnimationFrame(draw);if(ms/1000-last<1/30)return;now=ms/1000;")
+        replace("function fall(now){\n const dt=", "function fall(now){\n if(now-last<1000/30){requestAnimationFrame(fall);return;}\n const dt=")
         # The native body map deliberately ignores transient cels: no incorrect hitboxes.
         # Give the two repaired endpoint poses their own geometry.
         maps={
@@ -111,3 +113,28 @@ def wire_avatar_frames(page: bytes) -> bytes:
         return page
     except (ValueError, OSError, KeyError, TypeError, IndexError):
         return original
+
+
+def wire_sakura(page: bytes) -> bytes:
+    """A separate transparent tree, planted behind the original character."""
+    try:
+        art = json.loads((PACKAGE / "sakura_art.json").read_text(encoding="utf-8"))
+        raw = base64.b64decode(art["data"], validate=True)
+        if raw[:4] != b"RIFF" or raw[8:12] != b"WEBP" or len(raw) > 1_000_000:
+            return page
+        marker = b'<div aria-hidden="true" class="petals-layer petals-back" id="petalsBack">'
+        settings = b'<label class="row">Live motion <input checked id="liveToggle" type="checkbox"/></label>'
+        if page.count(marker) != 1 or page.count(settings) != 1 or page.count(b"</head>") != 1:
+            return page
+        css = b"""<style>
+#mochiSakura{position:absolute;z-index:1;inset:-2%;width:104%;height:104%;object-fit:fill;pointer-events:none;
+ transform-origin:5% 100%;opacity:.86;animation:sakura-breeze 9s ease-in-out infinite;will-change:transform}
+#mochiSakura[hidden]{display:none!important}
+@keyframes sakura-breeze{0%,100%{transform:skewX(-.45deg) rotate(-.18deg)}48%{transform:skewX(.65deg) rotate(.2deg)}72%{transform:skewX(.14deg) rotate(.03deg)}}
+@media(prefers-reduced-motion:reduce){#mochiSakura{animation:none;transform:none}}
+</style>"""
+        tree = b'<img id="mochiSakura" alt="" aria-hidden="true" src="data:image/webp;base64,'+art["data"].encode("ascii")+b'"/>'
+        toggle = b'<label class="row">Cherry tree <input checked id="sakuraToggle" type="checkbox"/></label>'
+        return page.replace(b"</head>",css+b"</head>",1).replace(marker,tree+marker,1).replace(settings,settings+toggle,1)
+    except (ValueError, KeyError, TypeError, OSError):
+        return page

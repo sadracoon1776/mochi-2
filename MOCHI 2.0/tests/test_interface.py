@@ -214,5 +214,16 @@ class InterfaceTests(unittest.TestCase):
         self.assertEqual(caught.exception.code, 400)
         self.assertEqual(json.loads(self.get("/temperament"))["emotional"]["expression"], 85)
 
+    def test_clock_settings_are_local_and_same_origin(self):
+        initial=json.loads(self.get("/clock"))
+        self.assertEqual(initial["zone"],"system")
+        with self.assertRaises(urllib.error.HTTPError):
+            self.post("/clock",{"zone":"UTC-05:00"})
+        self.assertEqual(self.post("/clock",{"zone":"UTC-05:00"},{"Origin":self.url})["zone"],"UTC-05:00")
+        self.assertEqual(json.loads(self.get("/clock"))["offset"],"-0500")
+        with self.assertRaises(urllib.error.HTTPError):
+            self.post("/clock",{"zone":"UTC-99:00"},{"Origin":self.url})
+        self.assertEqual(json.loads(self.get("/clock"))["zone"],"UTC-05:00")
+
     def test_every_mood_has_an_expression(self):
         self.assertEqual(set(face.MOODS), EMOTIONS)

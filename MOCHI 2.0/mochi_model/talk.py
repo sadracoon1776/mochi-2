@@ -581,12 +581,18 @@ def chat(application, agent_id, prompt, session_id=None):
         return say(_recall_page(application, agent_id, progress["topic"], continuing=True))
     # In-house deterministic composition is independent of provider selection.
     # It uses only explicit premises in this turn; never silently promotes data.
-    if agent_id == "mochi-local" and (deduction := offline_reasoning.solve(text)) is not None:
+    detail_request = re.fullmatch(r"reason in detail:\s*(.+)", text, re.I | re.S)
+    reasoning_question = detail_request[1] if detail_request else text
+    if agent_id == "mochi-local" and (deduction := offline_reasoning.solve(reasoning_question)) is not None:
         STATE["asked"] = STATE["missed"] = None
         STATE["private"] = True
-        return {**say(deduction.render()), "reasoning": {
+        detail = deduction.detail()
+        return {**say(deduction.render() + ("\n\n" + detail if detail_request else "")), "reasoning": {
             "operation": deduction.operation, "status": deduction.status,
-            "evidence": list(deduction.evidence), "source": "local_deterministic"}}
+            "evidence": list(deduction.evidence), "explanation": detail, "source": "local_deterministic"}}
+    if detail_request and agent_id == "mochi-local":
+        STATE["private"] = True
+        return say("I haven't recognized a supported reasoning operation for this question. Rephrase it with explicit premises, or ask normally to use my existing knowledge and model paths.")
     for reference in (kitchen.handle, academy.handle, dictionary.handle):
         if (answer := reference(text)) is not None:
             STATE["asked"] = STATE["missed"] = None

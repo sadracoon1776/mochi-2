@@ -15,3 +15,10 @@ The primary chat API and HTML expose a local reasoning trace separately from mod
 - The tests use a model adapter that raises if called; these answers are not evidence of improved model weights. The parameterized set is a synthetic development regression set, not 240 independently written hidden questions or a general-intelligence score.
 
 Next steps: enlarge separately authored free-form holdouts; improve language-to-operator interpretation without loosening proof gates; add propositional implication/negation with checked assumptions and multi-step cross-operator composition; calibrate retrieval provenance and uncertainty on unseen data. A small in-house learned routing candidate could suggest paths, but must be evaluated separately and never execute an unverified inference. Preserve the existing offline native model as default; optional provider stays optional.
+
+
+## Homebrew neural routing and detailed answers
+
+The small pure-Python classifier (256 hashed sparse features, 18 tanh hidden units, 11 output routes) was trained on 88 authored synthetic route examples. Its independently written 33-example route holdout yielded 32/33 top-1 labels. This classifier is only an advisory first-parser selector: low confidence falls back to the existing parser order, and even an incorrect high-confidence recommendation cannot bypass the full grammar or proof checks. It uses no external API, Torch inference, downloads, or live weight mutations. Its checkpoint is separate from both native language model checkpoints.
+
+The new atomic propositional path uses forward implications and their contrapositives, explicitly refusing unsupported converses and contradictions. `Reason in detail: <premises and question>` gives a conclusion with a grounded explanation rather than padding text. The normal chat result stays concise with an expandable explanation and exact supplied premises. Detailed local responses have a 255 word/punctuation display-token budget. This is deliberately distinct from the native byte-model token budget; it is not a claim the native model can generate 255 meaningful learned tokens unaided.

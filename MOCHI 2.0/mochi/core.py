@@ -620,6 +620,59 @@ class MemoryStore:
                 return json.loads(json.dumps(item, ensure_ascii=False))
         raise KeyError(f"Memory {memory_id!r} was not found for agent {agent_id!r}.")
 
+    def supersede_owned(self, agent_id: str, current_id: str, previous_ids: list[str]) -> None:
+        """Retire an explicitly selected set of versions in a single local write.
+
+        Lineage is separate from the bounded user tag list, so long-running
+        correction histories cannot silently fall out of the forget path.
+        """
+        if not isinstance(agent_id,str) or not agent_id.strip():
+            raise ValueError("Agent ID is required.")
+        if not previous_ids:
+            return
+        if current_id in previous_ids:
+            raise ValueError("A memory cannot supersede itself.")
+        records = self._records(self.path)
+        owned = {row.get("memory_id"):row for row in records if row.get("agent_id")==agent_id}
+        if current_id not in owned or any(value not in owned for value in previous_ids):
+            raise KeyError("Every memory revision must belong to the same owner.")
+        current=owned[current_id]
+        if current.get("trust")!="local" or any(owned[value].get("trust")!="local" for value in previous_ids):
+            raise PermissionError("Only local memories may be joined into active revision history.")
+        lineage=list(dict.fromkeys([*current.get("replaces_ids",[]),
+                     *(tag[9:] for tag in current.get("tags",[]) if tag.startswith("replaces:")), *previous_ids]))
+        # Keep legacy tags for compatibility, without evicting ordinary tags.
+        tags=list(current.get("tags",[]))
+        for value in previous_ids:
+            tag="replaces:"+value
+            if tag not in tags and len(tags)<30 and len(tag)<=40:
+                tags.append(tag)
+        updated=utc_now()
+        current.update(replaces_ids=lineage,tags=tags,updated_at=updated)
+        for value in previous_ids:
+            owned[value].update(category="superseded",updated_at=updated)
+        atomic_json_write(self.path,records)
+
+    def forget_lineage(self, memory_id: str, *, agent_id: str) -> int:
+        """Remove an owner's selected record and every explicitly replaced version."""
+        if not isinstance(agent_id,str) or not agent_id.strip():
+            raise ValueError("Agent ID is required.")
+        records=self._records(self.path)
+        owned={row.get("memory_id"):row for row in records if row.get("agent_id")==agent_id}
+        pending=[memory_id]; removed=set()
+        while pending:
+            value=pending.pop()
+            if value in removed or value not in owned:
+                continue
+            row=owned[value]
+            removed.add(value)
+            pending.extend(x for x in row.get("replaces_ids",[]) if isinstance(x,str))
+            pending.extend(tag[9:] for tag in row.get("tags",[]) if tag.startswith("replaces:"))
+        if removed:
+            atomic_json_write(self.path,[row for row in records if not
+                (row.get("agent_id")==agent_id and row.get("memory_id") in removed)])
+        return len(removed)
+
     def forget(self, memory_id: str, *, agent_id: str | None = None) -> bool:
         """Delete one memory; when agent_id is supplied, enforce exact ownership."""
         records = self._records(self.path)

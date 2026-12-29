@@ -8,12 +8,13 @@
   const box = form.querySelector('#chatInput');
   let session = null;
   let busy = false;
+  let turnNumber = 0;
   let pendingConflict = null;
   try { session = localStorage.getItem('mochi-session'); } catch (e) {}
 
   const NEW_COMMANDS = '\n\nReview and skills:\nSkill: name: step; step\nReview\n' +
     'Approve review CODE / Reject review CODE\nSkills\nRetire skill name\nRollback skill name\n' +
-    'Link note 1 to note 2 as supports\nLearning history\nHandoff\nBack up\nLab help — agent rehabilitation\nWorkspace help — private drafts, journal and lineage\nBrain help — choose native, local or single-use cloud inference\nDictionary — offline English vocabulary\nDefine: word / Synonyms: word\nAcademy — offline books and study\nBook: language-reasoning 1 / Study: rhetoric / Sense: word | context\nConvert: 250 ml flour to g\nMemory compiler — organize memory wordings\nMemory compile / Memory candidates';
+    'Link note 1 to note 2 as supports\nLearning history\nHandoff\nBack up\nLab help — agent rehabilitation\nWorkspace help — private drafts, journal and lineage\nBrain help — choose native, local or single-use cloud inference\nDictionary — offline English vocabulary\nDefine: word / Synonyms: word\nAcademy — offline books and study\nBook: language-reasoning 1 / Study: rhetoric / Sense: word | context\nConvert: 250 ml flour to g\nMemory compiler — organize memory wordings\nMemory compile / Memory candidates\nReason in detail: explicit premises and question';
 
   const style = document.createElement('style');
   style.textContent = '#messages{max-height:min(34vh,320px)}' +  // room to read a review
@@ -37,11 +38,15 @@
     if (typeof transitionToEmotion === 'function') transitionToEmotion(name);
   }
   // her face follows MOCHI's mood, not just whether an answer arrived
-  async function showMood() {
+  async function showMood(expectedTurn) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 3000);
     try {
-      const data = await (await fetch('/mood')).json();
-      mood(data.emotion || 'comfortable');
-    } catch (e) { mood('comfortable'); }
+      const response = await fetch('/mood', {signal: controller.signal});
+      const data = await response.json();
+      if(expectedTurn === turnNumber) mood(data.emotion || 'comfortable');
+    } catch (e) { if(expectedTurn === turnNumber) mood('comfortable'); }
+    finally { clearTimeout(timeout); }
   }
   // MOCHI generates her own voice, even with no microphone model installed.
   let aloud = false;
@@ -89,6 +94,16 @@
       tabs.appendChild(button);
     }
     panel.append(tabs, appearance, connectors, personality);
+    const clockBox=make('div'), clockLabel=make('label','Local time zone');
+    const clockZone=make('input'); clockZone.type='text'; clockZone.maxLength=64; clockZone.setAttribute('aria-label','Local time zone');
+    clockLabel.appendChild(clockZone); const clockInfo=make('p','Reading the local computer clock…');
+    const clockSave=make('button','Save time zone'); clockSave.type='button';
+    clockBox.append(clockLabel,clockSave,clockInfo,make('p','Use system for your computer clock (recommended), an installed IANA zone, or UTC-05:00. Recall on yesterday / Recall on 2026-12-29: topic.'));
+    appearance.appendChild(clockBox); clockBox.style.fontSize='12px';
+    const showClock=value=>{clockZone.value=value.zone;clockInfo.textContent=value.weekday+' '+value.date+' · '+value.time+' UTC'+value.offset;};
+    const readClock=async()=>{try{const r=await fetch('/clock',{cache:'no-store'});if(!r.ok)throw new Error('Local clock unavailable');showClock(await r.json());}catch(error){clockInfo.textContent=error.message;}};
+    clockSave.addEventListener('click',async()=>{clockSave.disabled=true;try{showClock(await post('/clock',{zone:clockZone.value.trim()}));}catch(error){clockInfo.textContent=error.message;}finally{clockSave.disabled=false;}});
+
     const status = make('p', 'Connector settings not yet checked.');
     status.id = 'mochi-connector-status'; status.setAttribute('role', 'status');
     connectors.appendChild(status);
@@ -210,6 +225,7 @@
       });
       if (index === 1) refresh(); else key.value = '';
       if (index === 2) readProfile();
+      if (index === 0) readClock();
     }
     settingsTabs.forEach((tab,i) => tab.addEventListener('click', () => selectTab(i)));
     tabs.addEventListener('keydown', event => {
@@ -351,6 +367,7 @@
   async function say(prompt, displayText) {
     if (busy || recorder || micPending || !prompt) return false;
     hush();
+    const thisTurn = ++turnNumber;
     busy = true;
     form.setAttribute('aria-busy', 'true');
     log.querySelectorAll('.lab-actions button, .memory-conflict-actions button').forEach(button => { button.disabled = true; });
@@ -373,6 +390,7 @@
         trace.appendChild(summary);
         const op = document.createElement('p'); op.textContent = 'Path: ' + reply.reasoning.operation.replaceAll('_',' ');
         trace.appendChild(op);
+        if(typeof reply.reasoning.explanation === 'string'){ const explanation = document.createElement('p'); explanation.textContent = reply.reasoning.explanation; trace.appendChild(explanation); }
         const caption = document.createElement('p'); caption.textContent = 'Premises supplied in this message (not independently verified):';
         trace.appendChild(caption);
         const list = document.createElement('ul');
@@ -381,7 +399,8 @@
       }
 
       speak(reply.text);
-      await showMood();
+      // A slow or disconnected mood request may never block ordinary chat.
+      void showMood(thisTurn);
     } catch (error) {
       waiting.textContent = "I couldn't answer (" + error.message + '). Is the MOCHI window still open?';
       mood('worried');
@@ -518,5 +537,5 @@
   });
   talk.className = 'tool';
   form.insertBefore(talk, send);
-  showMood();
+  void showMood(turnNumber);
 })();

@@ -128,6 +128,18 @@ def main():
                     expect(trace).to_contain_text("transitive order")
                     expect(trace).to_contain_text("Mira is taller than Jo")
                     expect(trace.locator("..")).to_contain_text("Sol")
+                    held_mood=[]
+                    def hold_mood(route):
+                        held_mood.append(route)
+                    page.route("**/mood",hold_mood)
+                    page.get_by_role("textbox",name="Message Mochi").fill("What is 2 + 2?")
+                    page.get_by_role("button",name="Send",exact=True).click()
+                    expect(page.locator("#chatForm")).not_to_have_attribute("aria-busy","true",timeout=10000)
+                    expect(page.locator("#messages > .msg:not(.user)").last).to_contain_text("4")
+                    page.unroute("**/mood",hold_mood)
+                    for route in held_mood:
+                        try: route.abort()
+                        except Exception: pass # the client already cancelled the optional request
                     # Settings use the existing primary dialog, and configuring a
                     # dummy key must never generate a provider request or enter chat.
                     page.get_by_role("button", name="Settings", exact=True).click()
@@ -161,6 +173,26 @@ def main():
                     expect(curiosity).to_have_value("95")
                     page.get_by_role("tab", name="Appearance", exact=True).click()
                     expect(page.get_by_text("Live motion",exact=True)).to_be_visible()
+                    clock=page.get_by_label("Local time zone",exact=True)
+                    expect(clock).to_have_value("system")
+                    clock.fill("UTC-05:00")
+                    page.get_by_role("button",name="Save time zone",exact=True).click()
+                    expect(page.get_by_text("UTC-0500",exact=False)).to_be_visible()
+                    clock.fill("system")
+                    page.get_by_role("button",name="Save time zone",exact=True).click()
+                    expect(clock).to_have_value("system")
+
+                    tree=page.locator("#mochiSakura")
+                    expect(tree).to_be_visible()
+                    assert page.evaluate("getComputedStyle(document.getElementById('mochiSakura')).animationName") == "sakura-breeze"
+                    page.get_by_label("Cherry tree",exact=True).uncheck()
+                    expect(tree).to_be_hidden()
+                    page.get_by_label("Cherry tree",exact=True).check()
+                    expect(tree).to_be_visible()
+                    page.emulate_media(reduced_motion="reduce")
+                    assert page.evaluate("getComputedStyle(document.getElementById('mochiSakura')).animationName") == "none"
+                    page.emulate_media(reduced_motion="no-preference")
+
                     page.get_by_role("button", name="Settings", exact=True).click()
                     # Exercise the real original voice over loopback, without Vosk,
                     # OS voices, or a model. Chromium actually plays the returned WAV.

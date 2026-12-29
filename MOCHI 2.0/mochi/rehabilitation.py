@@ -56,6 +56,58 @@ def digest(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
+def matching_stability(case: dict[str, Any], workspace_id: str, candidate_sha256: str,
+                       evidence_sha256: str) -> dict[str, Any] | None:
+    """Require distinct recorded passing runs of one exact candidate and workspace.
+
+    The final run must be the current validation; old or mixed-candidate reviews
+    cannot authorize a new reintegration.
+    """
+    artifacts = case.get("artifacts", [])
+    latest_index = next((i for i in range(len(artifacts)-1, -1, -1)
+                         if artifacts[i].get("artifact_type") == "stability_assessment"), None)
+    if latest_index is None:
+        return None
+    summary = artifacts[latest_index].get("payload", {})
+    runs = summary.get("runs")
+    required = summary.get("required_rounds")
+    if (summary.get("stable") is not True or summary.get("workspace_id") != workspace_id
+            or summary.get("candidate_tree_sha256") != candidate_sha256
+            or type(required) is not int or not 2 <= required <= 10
+            or not isinstance(runs, list) or len(runs) != required
+            or summary.get("completed_rounds") != required):
+        return None
+    if not all(isinstance(run, dict) for run in runs):
+        return None
+    hashes = [run.get("evidence_sha256") for run in runs]
+    if (not all(isinstance(value,str) and re.fullmatch(r"[a-f0-9]{64}",value) for value in hashes)
+            or len(set(hashes)) != required or hashes[-1] != evidence_sha256):
+        return None
+    reports = {}
+    for artifact in artifacts[:latest_index]:
+        if artifact.get("artifact_type") == "restricted_test_evidence":
+            report = artifact.get("payload", {})
+            if (report.get("workspace_id") == workspace_id
+                    and report.get("candidate_tree_sha256") == candidate_sha256
+                    and report.get("passed") is True):
+                reports[report.get("evidence_sha256")] = report
+    if not all(run.get("round") == i and run.get("passed") is True
+               and run.get("candidate_tree_sha256") == candidate_sha256 and value in reports
+               for i,(run,value) in enumerate(zip(runs,hashes),1)):
+        return None
+    configs = {(reports[value].get("runner"), reports[value].get("image_id"),
+                reports[value].get("network"), reports[value].get("candidate_mount"))
+               for value in hashes}
+    if len(configs) != 1:
+        return None
+    runner, image_id, network, mount = next(iter(configs))
+    if runner == "docker_disposable_container" and (
+            not isinstance(image_id,str) or not re.fullmatch(r"sha256:[a-f0-9]{64}",image_id)
+            or network != "disabled" or mount != "read_only"):
+        return None
+    return summary
+
+
 class RehabilitationManager:
     """Persistent case ledger with provenance, append-only events, and gates."""
 
@@ -271,6 +323,21 @@ class RehabilitationManager:
             and re.fullmatch(r"lab-[a-f0-9]{12}", str(validation.get("workspace_id", "")))
         ):
             raise PermissionError("Reintegration requires passing evidence bound to a specific tested workspace and candidate hash.")
+        if target == "reintegrated":
+            events = [event for event in data["events"] if event.get("case_id") == case_id]
+            entered = max((i for i,event in enumerate(events) if event.get("kind") == "state_transition"
+                           and event.get("details", {}).get("to") == "validation"), default=-1)
+            recorded = max((i for i,event in enumerate(events) if event.get("kind") == "validation_recorded"), default=-1)
+            stability = matching_stability(case, validation["workspace_id"],
+                                           validation["candidate_sha256"], validation["evidence_sha256"])
+            reviewed = {event.get("details", {}).get("evidence_sha256") for event in events
+                        if event.get("kind") == "validation_recorded"
+                        and event.get("details", {}).get("passed") is True
+                        and event.get("details", {}).get("workspace_id") == validation["workspace_id"]
+                        and event.get("details", {}).get("candidate_sha256") == validation["candidate_sha256"]}
+            if (recorded <= entered or stability is None
+                    or not all(run["evidence_sha256"] in reviewed for run in stability["runs"])):
+                raise PermissionError("Reintegration requires current, independently repeated passing evidence for this exact workspace and candidate.")
         case["state"] = target
         case["history"].append({"state": target, "at": now(), "evidence": evidence.strip()})
         self._event(data, case_id, "state_transition", {"from": current, "to": target, "evidence": evidence.strip()})
@@ -382,7 +449,27 @@ def self_test() -> None:
         assert repair["status"] == "proposed"
         manager.transition(cid, "validation", operator_authorized=True, evidence="Candidate reviewed; isolated test run is ready.")
         manager.record_validation(cid, isolated_workspace_attested=True, tests_passed=True, evidence="Synthetic regression suite passed.", evidence_sha256=digest("synthetic-evidence"), candidate_sha256="b" * 64, workspace_id="lab-aaaaaaaaaaaa", isolation_basis="synthetic self-test; no code executed", operator_authorized=True)
-        manager.transition(cid, "reintegrated", operator_authorized=True, evidence="Operator approved reintegration after passing validation.")
+        try:
+            manager.transition(cid, "reintegrated", operator_authorized=True, evidence="Single report is insufficient.")
+        except PermissionError:
+            pass
+        else:
+            raise AssertionError("Single validation bypassed stability.")
+        first, second = digest("synthetic-evidence"), digest("synthetic-evidence-2")
+        for value in (first,second):
+            manager.record_artifact(cid,"restricted_test_evidence",{"workspace_id":"lab-aaaaaaaaaaaa",
+                "candidate_tree_sha256":"b"*64,"evidence_sha256":value,"passed":True},operator_authorized=True)
+        manager.transition(cid,"rehabilitation",operator_authorized=True,evidence="Repeat synthetic validation.")
+        manager.transition(cid,"validation",operator_authorized=True,evidence="Current synthetic validation round.")
+        manager.record_validation(cid, isolated_workspace_attested=True, tests_passed=True,
+            evidence="Second synthetic regression suite passed.",evidence_sha256=second,
+            candidate_sha256="b"*64,workspace_id="lab-aaaaaaaaaaaa",
+            isolation_basis="synthetic self-test; no code executed",operator_authorized=True)
+        manager.record_artifact(cid,"stability_assessment",{"workspace_id":"lab-aaaaaaaaaaaa",
+            "candidate_tree_sha256":"b"*64,"stable":True,"required_rounds":2,"completed_rounds":2,
+            "runs":[{"round":i,"passed":True,"candidate_tree_sha256":"b"*64,"evidence_sha256":value}
+                    for i,value in enumerate((first,second),1)]},operator_authorized=True)
+        manager.transition(cid, "reintegrated", operator_authorized=True, evidence="Operator approved reintegration after repeated passing validation.")
         assert manager.list_cases()[0]["state"] == "reintegrated"
 
         # No current state can newly reject a case; legacy rejected records reopen.

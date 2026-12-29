@@ -239,8 +239,7 @@ def resolve(application, owner, session_id, proposal, choice):
     if not keep:
         return "That choice no longer has a current memory. Nothing changed."
     winner = _newest(keep)
-    for row in retire:
-        retrieval.supersede(application.runtime.memory, row, winner)
+    retrieval.supersede_many(application.runtime.memory, retire, winner)
     # Historical versions are not active, and no raw wording is silently erased.
     return ("Okay, I'll keep the previous memory." if choice == "yes" else
             "Got it. I've updated the active memory to the other wording.") + (
