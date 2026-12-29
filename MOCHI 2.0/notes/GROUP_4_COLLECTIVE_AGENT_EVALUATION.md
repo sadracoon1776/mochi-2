@@ -339,9 +339,10 @@ signs the response with its pinned directory identity. The client verifies the
 response signature, request ID, directory ID, recipient, and each key
 fingerprint before accepting the bundles.
 
-Claims are bounded to 1–20 keys per request. Duplicate request IDs cannot
-reissue the same bundle, and concurrent claim calls are serialized by the
-recipient vault. Prekeys are still private-key material held in the directory
+Claims are bounded to 1–20 keys per request. Retries with the same request ID and same sender/recipient/count parameters
+return the original signed response without consuming additional keys; reusing
+a request ID for different parameters is rejected. Concurrent claim calls are
+serialized by the recipient vault. Prekeys are still private-key material held in the directory
 host process memory and are consumed only after successful authenticated
 decryption by the recipient. Restarting that host invalidates unconsumed
 in-memory prekeys; clients must refresh after a restart.
