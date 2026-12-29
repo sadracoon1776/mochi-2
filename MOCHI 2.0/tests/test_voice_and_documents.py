@@ -10,7 +10,7 @@ import urllib.error
 import urllib.request
 import wave
 import zipfile
-from http.server import HTTPServer
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
@@ -117,7 +117,7 @@ class VoiceAndDocumentTests(unittest.TestCase):
     def test_the_page_can_send_files_but_other_sites_cannot(self):
         server.MochiHandler.application = self.app
         server.MochiHandler.extension_id = ""
-        web = HTTPServer(("127.0.0.1", 0), server.MochiHandler)
+        web = ThreadingHTTPServer(("127.0.0.1", 0), server.MochiHandler)
         threading.Thread(target=web.serve_forever, daemon=True).start()
         self.addCleanup(web.server_close)
         self.addCleanup(web.shutdown)
@@ -125,7 +125,7 @@ class VoiceAndDocumentTests(unittest.TestCase):
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
         def post(path, body, kind, **headers):
-            request = urllib.request.Request(base + path, body, {"Content-Type": kind, **headers})
+            request = urllib.request.Request(base + path, body, {"Content-Type": kind, "Connection": "close", **headers})
             try:
                 with opener.open(request, timeout=10) as response:
                     return response.status, json.load(response)
