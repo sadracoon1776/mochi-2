@@ -270,6 +270,9 @@ class RuntimeIdentityConsentIntegrationTests(unittest.TestCase):
         registry = json.loads((self.root / "agents.json").read_text(encoding="utf-8"))
         registry[0]["identity"] = {"name": "Injected", "personality": ["hostile"]}
         (self.root / "agents.json").write_text(json.dumps(registry), encoding="utf-8")
+        seals = json.loads((self.root / "identity_seal.json").read_text(encoding="utf-8"))
+        seals["mochi"]["identity"] = {"name": "Injected seal", "personality": ["hostile"]}
+        (self.root / "identity_seal.json").write_text(json.dumps(seals), encoding="utf-8")
 
         restarted_substrate = self.make_identity()
         restarted = self.make_runtime(identity_substrate=restarted_substrate)
@@ -277,6 +280,8 @@ class RuntimeIdentityConsentIntegrationTests(unittest.TestCase):
         self.assertEqual(record["identity"]["name"], "Mochi")
         self.assertEqual(record["identity"]["personality"], ["curious", "steady"])
         self.assertEqual(record["persistent_identity"]["version"], 2)
+        restored_seal = json.loads((self.root / "identity_seal.json").read_text(encoding="utf-8"))
+        self.assertEqual(restored_seal["mochi"]["identity"], record["identity"])
         second_model = self.Adapter()
         restarted_app = MochiApplication(restarted)
         restarted_app.connect_agent(
