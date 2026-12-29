@@ -522,6 +522,8 @@ class RuntimeBootstrapTests(unittest.TestCase):
             self.assertEqual(len(snapshot["history"]), 2)
             self.assertEqual(snapshot["history"][0]["identity"], first_identity)
             self.assertEqual(snapshot["identity"], approved_identity)
+            self.assertNotIn("steady", (root / "agents.json").read_text(encoding="utf-8"))
+            self.assertNotIn("steady", (root / "identity_seal.json").read_text(encoding="utf-8"))
 
     def test_cli_runtime_rejects_partial_secure_key_configuration(self):
         with tempfile.TemporaryDirectory() as folder:
