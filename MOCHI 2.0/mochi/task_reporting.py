@@ -1,0 +1,90 @@
+"""Verified objective completion reports for operator-reviewed plan outcomes."""
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import datetime, timezone
+from typing import Any
+
+from .task_evidence import load_verified_task
+
+MAX_STEPS = 100
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _canonical(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+class ObjectiveCompletionReporter:
+    """Build a bounded report only from a fully completed, verified plan."""
+
+    def __init__(self, workspace: Any) -> None:
+        self.workspace = workspace
+
+    def generate(self, plan_id: str, *, operator_authorized: bool) -> dict[str, Any]:
+        if operator_authorized is not True:
+            raise PermissionError("Operator authorization is required to publish an objective completion report.")
+        if not isinstance(plan_id, str) or len(plan_id) != 32:
+            raise ValueError("Plan ID is invalid.")
+        try:
+            plan = json.loads(self.workspace.read_file(f"plans/{plan_id}.json")["content"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError("A persisted plan is required to generate a completion report.") from exc
+        steps = plan.get("steps") if isinstance(plan, dict) else None
+        if (
+            plan.get("plan_id") != plan_id
+            or plan.get("status") != "completed"
+            or not isinstance(steps, list)
+            or not 1 <= len(steps) <= MAX_STEPS
+            or any(not isinstance(step, dict) or step.get("status") != "completed" for step in steps)
+        ):
+            raise PermissionError("A completion report requires every plan task to be completed.")
+        tasks = []
+        for step in steps:
+            note = step.get("note")
+            if not isinstance(note, str) or not note.strip():
+                raise PermissionError("Every completed task must include a recorded outcome.")
+            verification = step.get("result_verification")
+            if step.get("model_execution_ids"):
+                _, verified_step = load_verified_task(self.workspace, f"{plan_id}:{step.get('step_id')}")
+                verification = verified_step["result_verification"]
+            elif verification is not None and not isinstance(verification, dict):
+                raise ValueError("Task verification record is malformed.")
+            tasks.append({
+                "task_id": step.get("step_id"),
+                "title": step.get("title", ""),
+                "status": step.get("status"),
+                "outcome": " ".join(note.split())[:2000],
+                "model_execution_ids": list(step.get("model_execution_ids", [])),
+                "verification_id": verification.get("verification_id") if isinstance(verification, dict) else None,
+                "reviewer_id": verification.get("reviewer_id") if isinstance(verification, dict) else None,
+                "verified_findings": list(verification.get("verified_findings", [])) if isinstance(verification, dict) else [],
+                "evidence_refs": [
+                    ref["evidence_id"]
+                    for group in ("criteria", "claims")
+                    for item in (verification.get(group, []) if isinstance(verification, dict) else [])
+                    for ref in item.get("evidence_refs", [])
+                ] if isinstance(verification, dict) else [],
+            })
+        body = {
+            "report_id": hashlib.sha256(f"{plan_id}:{_now()}".encode("utf-8")).hexdigest()[:32],
+            "plan_id": plan_id,
+            "objective": plan.get("title", ""),
+            "rationale": plan.get("rationale", ""),
+            "status": "completed",
+            "generated_at": _now(),
+            "task_count": len(tasks),
+            "completed_task_count": len(tasks),
+            "tasks": tasks,
+        }
+        body["sha256"] = hashlib.sha256(_canonical(body).encode("utf-8")).hexdigest()
+        self.workspace.write_file(
+            f"reports/{plan_id}.json",
+            json.dumps(body, ensure_ascii=False, indent=2),
+            overwrite=True,
+        )
+        return json.loads(json.dumps(body, ensure_ascii=False))
