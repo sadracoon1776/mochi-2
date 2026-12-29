@@ -1,0 +1,158 @@
+"""Group 3 acceptance test: governed objective execution across a restart."""
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from mochi.evidence_store import EvidenceStore
+from mochi.model_routing import ModelRoutingPolicy
+from mochi.reviewer_registry import ReviewerRegistry
+from mochi.specialists import SpecialistRegistry
+from mochi.task_execution import TaskModelExecutor
+from mochi.task_planning import AgentTaskPlanner
+from mochi.task_routing import TaskModelCoordinator
+from mochi.task_verification import TaskResultVerifier
+from mochi.workspace import AgentWorkspace, AgentWorkspaceStore
+
+
+MODELS = [
+    {"model_id": "local", "provider": "local-provider", "model": "tiny",
+     "tier": "local", "capability": 1},
+]
+
+
+class FakeAdapter:
+    model = "tiny"
+
+    def generate(self, *, system_prompt, message):
+        return "The reviewed deliverable satisfies the stated research requirement."
+
+
+class Group3AcceptanceTests(unittest.TestCase):
+    def test_objective_runs_through_dag_routing_review_competency_and_restart(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = AgentWorkspaceStore(Path(directory) / "workspace.json")
+            workspace = AgentWorkspace(store, "group3-acceptance")
+            planner = AgentTaskPlanner(workspace)
+            plan = planner.create_plan(
+                "Prepare a sourced release assessment",
+                ["Assess the source material", "Prepare the final assessment"],
+                rationale="Demonstrate governed execution and safe recovery.",
+            )
+            plan_id = plan["plan_id"]
+            first, second = [step["step_id"] for step in plan["steps"]]
+            planner.set_dependencies(plan_id, {second: [first]})
+
+            specialists = SpecialistRegistry(workspace)
+            specialist = specialists.create(
+                "Research reviewer", "Source assessment",
+                ["source verification"], operator_authorized=True,
+            )
+            specialists.assign_task(
+                planner, plan_id, first, specialist["specialist_id"],
+                ["source verification"], operator_authorized=True,
+            )
+
+            routing = ModelRoutingPolicy(
+                workspace, MODELS, specialist_registry=specialists,
+            )
+            task_models = TaskModelCoordinator(planner, routing)
+            recommendation = task_models.recommend(
+                plan_id, first, complexity="simple", risk="low",
+                required_skills=["source verification"],
+                specialist_id=specialist["specialist_id"],
+            )
+            selection = task_models.confirm(
+                plan_id, first, recommendation["decision"]["decision_id"],
+                operator_authorized=True,
+                reason="Operator reviewed the task and configured model.",
+            )
+
+            started = planner.start_task(plan_id, first)
+            self.assertEqual(started["task"]["status"], "in_progress")
+            execution = TaskModelExecutor(
+                planner, routing, {"local": FakeAdapter()},
+            ).execute(
+                plan_id, first,
+                system_prompt="Analyze the task and state uncertainty.",
+                task_input="Assess the supplied source material.",
+                operator_authorized=True,
+            )
+            self.assertEqual(execution["execution"]["status"], "succeeded")
+            self.assertEqual(execution["execution"]["decision_id"], selection["decision_id"])
+
+            snapshot = EvidenceStore(workspace).capture(
+                "Primary source confirms the release assessment requirement.",
+                source_uri="test://primary-release-source",
+                source_type="test-fixture",
+                captured_by="acceptance-source-resolver",
+                operator_authorized=True,
+            )
+            ReviewerRegistry(workspace).register(
+                "acceptance-human-reviewer", "human",
+                registered_by="acceptance-operator", operator_authorized=True,
+            )
+            verifier = TaskResultVerifier(planner)
+            review = verifier.review(
+                plan_id, first, execution["execution"]["execution_id"],
+                reviewer_id="acceptance-human-reviewer",
+                reviewer_type="human",
+                criteria=[{
+                    "criterion": "Assessment is supported by the captured source",
+                    "status": "verified",
+                    "evidence": "Compared the deliverable with the captured source snapshot.",
+                    "evidence_refs": [snapshot["evidence_id"]],
+                }],
+                claims=[{
+                    "claim": "The source supports the stated requirement",
+                    "classification": "verified",
+                    "evidence": "The captured source directly states the requirement.",
+                    "evidence_refs": [snapshot["evidence_id"]],
+                }],
+                operator_authorized=True,
+            )
+            self.assertEqual(review["status"], "passed")
+            completed = verifier.complete_task(plan_id, first)
+            self.assertEqual(completed["steps"][0]["status"], "completed")
+
+            competency = verifier.record_skill_outcome(
+                "source verification", plan_id, first,
+                success=True, evidence="Independent source review passed.",
+            )
+            self.assertEqual(competency["attempts"], 1)
+            specialist_competency = specialists.record_outcome(
+                specialist["specialist_id"], "source verification",
+                task_id=f"{plan_id}:{first}", success=True,
+                evidence="The assigned task passed independent review.",
+                verifier="acceptance-human-reviewer", operator_authorized=True,
+            )
+            self.assertEqual(specialist_competency["attempts"], 1)
+
+            orchestrator = planner
+            self.assertEqual([item["step_id"] for item in orchestrator.ready_steps(plan_id)], [second])
+            orchestrator.start_task(plan_id, second)
+            checkpoint = orchestrator.checkpoint(plan_id)
+            self.assertIn(second, checkpoint["task_statuses"])
+
+            planner.set_plan_status(plan_id, "paused")
+            restarted_workspace = AgentWorkspace(
+                AgentWorkspaceStore(Path(directory) / "workspace.json"), "group3-acceptance",
+            )
+            restarted_planner = AgentTaskPlanner(restarted_workspace)
+            resumed = restarted_planner.resume(plan_id)
+            self.assertTrue(resumed["preserved"])
+            self.assertEqual(resumed["status"], "active")
+            self.assertEqual(
+                [item["step_id"] for item in resumed["in_progress"]], [second],
+            )
+            self.assertEqual(
+                restarted_planner.get_plan(plan_id)["steps"][0]["status"], "completed",
+            )
+            self.assertEqual(
+                restarted_planner.get_plan(plan_id)["steps"][1]["status"], "in_progress",
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
