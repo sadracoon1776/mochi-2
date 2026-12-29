@@ -272,6 +272,9 @@ class RuntimeIdentityConsentIntegrationTests(unittest.TestCase):
             operator_authorized=True,
         )
         self.assertEqual(substrate.snapshot()["version"], 2)
+        encrypted_identity_text = (self.root / "identity.enc").read_text(encoding="utf-8")
+        self.assertNotIn("suggested expressive refinement", encrypted_identity_text)
+        self.assertNotIn("steady", encrypted_identity_text)
         registry_text = (self.root / "agents.json").read_text(encoding="utf-8")
         seal_text = (self.root / "identity_seal.json").read_text(encoding="utf-8")
         self.assertNotIn("curious", registry_text)
