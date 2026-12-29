@@ -217,7 +217,8 @@ def build_runtime(data_dir: Path | None = None) -> MochiRuntime:
         try:
             registry_payload = json.loads(operator_env[1])
             attestation = json.loads(operator_env[3])
-            minimum_revision = int(os.environ.get("MOCHI_OPERATOR_MINIMUM_REVISION", "0"))
+            minimum_revision_text = os.environ.get("MOCHI_OPERATOR_MINIMUM_REVISION", "").strip()
+            minimum_revision = int(minimum_revision_text) if minimum_revision_text else 0
         except (TypeError, ValueError):
             raise ValueError("Operator registry, attestation, or minimum revision configuration is invalid.") from None
         verified_registry = OperatorKeyRegistry(
