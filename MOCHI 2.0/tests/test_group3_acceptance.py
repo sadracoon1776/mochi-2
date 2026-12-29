@@ -308,11 +308,7 @@ class Group3AcceptanceTests(unittest.TestCase):
             )
             restarted_verifier = TaskResultVerifier(
                 restarted_planner,
-                reviewer_authenticator=lambda reviewer_id, reviewer_type: {
-                    "authenticated": True, "subject_id": reviewer_id,
-                    "auth_method": "acceptance-host-auth",
-                    "attestation_id": "acceptance-attestation-" + reviewer_id,
-                },
+                reviewer_authenticator=reviewer_authenticator(),
             )
             second_review = restarted_verifier.review(
                 plan_id, second, retry_result["execution"]["execution_id"],
