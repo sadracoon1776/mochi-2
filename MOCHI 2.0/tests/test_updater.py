@@ -10,7 +10,7 @@ import update
 
 class UpdaterTests(unittest.TestCase):
     def test_allowed_files_and_protected_paths(self):
-        for name in ("requirements.txt", "bootstrap.py", "MOCHI.bat",
+        for name in ("requirements.txt", "bootstrap.py", "MOCHI.bat", "Mochi-2 Interface.html",
                      "mochi/core.py", "mochi_model/launch.py", "packs/basic.zip"):
             with self.subTest(name=name):
                 self.assertTrue(update.wanted(name))
@@ -52,6 +52,19 @@ class UpdaterTests(unittest.TestCase):
             with patch.object(update, "HERE", Path(folder)):
                 with self.assertRaises(ValueError):
                     update.install_files({"data/memory.json": b"do not touch"})
+
+    def test_install_refuses_symlink_parent_directories(self):
+        with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as outside:
+            root = Path(folder)
+            external = Path(outside)
+            try:
+                (root / "mochi_model").symlink_to(external, target_is_directory=True)
+            except (OSError, NotImplementedError):
+                self.skipTest("Directory symlinks are unavailable on this system.")
+            with patch.object(update, "HERE", root):
+                with self.assertRaises(ValueError):
+                    update.install_files({"mochi_model/launch.py": b"outside"})
+            self.assertFalse((external / "launch.py").exists())
 
 
 if __name__ == "__main__":
