@@ -17,6 +17,7 @@ from mochi.replay_store import CallbackReplayStore, SQLiteReplayStore
 from mochi.secure_agent_transport import (
     AgentEncryptionKeyRegistry,
     EncryptedAgentMessageTransport,
+    OneTimePreKeyVault,
     encryption_key_id,
 )
 
@@ -77,6 +78,66 @@ class EncryptedAgentTransportTests(unittest.TestCase):
         self.assertNotIn("confidential research finding", str(packet))
         self.assertEqual(packet["recipient"], "mochi-local")
         self.assertEqual(self.transport.open(packet), self.message)
+
+    def test_one_time_prekey_is_consumed_only_after_successful_decryption(self):
+        vault = OneTimePreKeyVault()
+        published = vault.replenish("mochi-local", count=2)
+        transport = EncryptedAgentMessageTransport(
+            vault.resolve_public,
+            vault,
+        )
+        packet = transport.seal(self.message)
+        self.assertEqual(packet["recipient_key_id"], published[0]["key_id"])
+        self.assertEqual(len(vault.public_bundles("mochi-local")), 1)
+        tampered = dict(packet)
+        tampered["ciphertext"] = base64.urlsafe_b64encode(b"x" * 64).decode("ascii")
+        with self.assertRaises(PermissionError):
+            transport.open(tampered)
+        self.assertEqual(len(vault.public_bundles("mochi-local")), 1)
+
+        self.assertEqual(transport.open(packet), self.message)
+        self.assertEqual(vault.public_bundles("mochi-local"), [])
+        with self.assertRaises(PermissionError):
+            transport.open(packet)
+
+    def test_one_time_prekey_allocation_is_single_use_for_outbound_messages(self):
+        vault = OneTimePreKeyVault()
+        vault.replenish("mochi-local", count=2)
+        transport = EncryptedAgentMessageTransport(vault.resolve_public, vault)
+        first = transport.seal(self.message)
+        second = transport.seal(self.message)
+        self.assertNotEqual(first["recipient_key_id"], second["recipient_key_id"])
+        self.assertEqual(len(vault.public_bundles("mochi-local")), 0)
+        with self.assertRaises(PermissionError):
+            transport.seal(self.message)
+
+    def test_one_time_prekey_decryption_allows_only_one_concurrent_winner(self):
+        vault = OneTimePreKeyVault()
+        vault.replenish("mochi-local", count=1)
+        transport = EncryptedAgentMessageTransport(vault.resolve_public, vault)
+        packet = transport.seal(self.message)
+
+        def open_packet():
+            try:
+                transport.open(packet)
+                return "accepted"
+            except PermissionError:
+                return "rejected"
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda _n: open_packet(), range(2)))
+        self.assertEqual(results.count("accepted"), 1)
+        self.assertEqual(results.count("rejected"), 1)
+
+    def test_one_time_prekey_pool_enforces_capacity_and_lifetime(self):
+        with self.assertRaises(ValueError):
+            OneTimePreKeyVault(maximum_per_agent=0)
+        with self.assertRaises(ValueError):
+            OneTimePreKeyVault(lifetime=__import__("datetime").timedelta(days=31))
+        vault = OneTimePreKeyVault(maximum_per_agent=1)
+        vault.replenish("mochi-local", count=1)
+        with self.assertRaises(ValueError):
+            vault.replenish("mochi-local", count=1)
 
     def test_packet_tampering_and_wrong_recipient_key_are_rejected(self):
         packet = self.transport.seal(self.message)
