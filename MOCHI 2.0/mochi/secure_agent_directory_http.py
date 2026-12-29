@@ -6,20 +6,38 @@ prekey replenishment remain local operator-controlled operations.
 """
 from __future__ import annotations
 
+import base64
+import hashlib
 import ipaddress
 import json
 import ssl
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.error import URLError
 from urllib.parse import urlsplit
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
+
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
 from .secure_agent_discovery import AuthenticatedAgentDirectory, MAX_DIRECTORY_BYTES
 
 DIRECTORY_PATH = "/v1/agent-directory"
+PREKEY_CLAIM_PATH = "/v1/prekeys/claim"
+MAX_PREKEY_CLAIM_BYTES = 16_384
+
+
+def _canonical(value: dict[str, Any]) -> bytes:
+    return json.dumps(
+        value, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+    ).encode("utf-8")
+
+
+def _b64(value: bytes) -> str:
+    return base64.urlsafe_b64encode(value).decode("ascii")
 
 
 def _loopback_url(host: str) -> bool:
@@ -69,7 +87,35 @@ class _DirectoryHandler(BaseHTTPRequestHandler):
             self._reply(503, {"error": "directory_unavailable"})
 
     def do_POST(self) -> None:
-        self._reply(405, {"error": "method_not_allowed"})
+        if urlsplit(self.path).path != PREKEY_CLAIM_PATH:
+            self._reply(404, {"error": "not_found"})
+            return
+        if self.headers.get("Transfer-Encoding") is not None:
+            self._reply(400, {"error": "transfer_encoding_not_supported"})
+            return
+        if self.headers.get_content_type() != "application/json":
+            self._reply(415, {"error": "application_json_required"})
+            return
+        raw_length = self.headers.get("Content-Length")
+        try:
+            length = int(raw_length) if raw_length is not None else -1
+        except ValueError:
+            length = -1
+        if not 1 <= length <= MAX_PREKEY_CLAIM_BYTES:
+            self._reply(413 if length > MAX_PREKEY_CLAIM_BYTES else 400, {"error": "invalid_content_length"})
+            return
+        try:
+            request = json.loads(self.rfile.read(length).decode("utf-8"))
+            response = self.server.directory.claim_prekeys(
+                request,
+                directory_id=self.server.directory_id,
+                directory_signing_key=self.server.directory_signing_key,
+            )
+            self._reply(200, response)
+        except PermissionError:
+            self._reply(403, {"error": "claim_not_authorized"})
+        except (ValueError, TypeError, UnicodeDecodeError, json.JSONDecodeError):
+            self._reply(400, {"error": "invalid_claim_request"})
 
 
 def create_agent_directory_http_server(
@@ -152,3 +198,127 @@ def fetch_authenticated_agent_directory(
         pinned_directory_key=pinned_directory_key,
         expected_directory_id=expected_directory_id,
     )
+
+
+def claim_authenticated_prekeys(
+    url: str,
+    *,
+    sender_id: str,
+    recipient_id: str,
+    sender_private_key: Ed25519PrivateKey,
+    pinned_directory_key: Ed25519PublicKey,
+    expected_directory_id: str,
+    count: int = 10,
+    request_id: str | None = None,
+    timeout: float = 5.0,
+) -> list[dict[str, str]]:
+    """Claim unique recipient prekeys using an enrolled sender signature.
+
+    The returned response is authenticated by the out-of-band pinned directory
+    key. The server atomically claims each prekey before releasing its public
+    bundle, and request IDs are replay-protected by its local claim ledger.
+    """
+    import uuid
+
+    if not isinstance(sender_private_key, Ed25519PrivateKey):
+        raise TypeError("An Ed25519 sender private key is required.")
+    if not isinstance(pinned_directory_key, Ed25519PublicKey):
+        raise TypeError("A pinned Ed25519 directory public key is required.")
+    for label, value in (("sender", sender_id), ("recipient", recipient_id)):
+        if not isinstance(value, str) or not value.strip() or len(value) > 128:
+            raise ValueError(f"{label.title()} ID must contain 1–128 characters.")
+    if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= 20:
+        raise ValueError("Prekey claim count must be between 1 and 20.")
+    if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or not 0.1 <= timeout <= 30:
+        raise ValueError("Directory request timeout must be between 0.1 and 30 seconds.")
+    parsed = urlsplit(url)
+    if parsed.scheme != "https" and not (
+        parsed.scheme == "http" and parsed.hostname and _loopback_url(parsed.hostname)
+    ):
+        raise ValueError("Prekey claim URLs must use HTTPS except on loopback.")
+    if parsed.path.rstrip("/") != PREKEY_CLAIM_PATH or parsed.username or parsed.password or parsed.fragment:
+        raise ValueError("Prekey claim URL must target the claim endpoint without credentials or fragments.")
+
+    body = {
+        "format": "mochi-prekey-claim/1",
+        "request_id": request_id or str(uuid.uuid4()),
+        "sender_id": sender_id.strip(),
+        "recipient_id": recipient_id.strip(),
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "count": count,
+    }
+    if not isinstance(body["request_id"], str) or not body["request_id"].strip() or len(body["request_id"]) > 128:
+        raise ValueError("Prekey claim request ID must contain 1–128 characters.")
+    public_bytes = sender_private_key.public_key().public_bytes_raw()
+    body["authentication"] = {
+        "algorithm": "Ed25519",
+        "key_id": hashlib.sha256(public_bytes).hexdigest()[:24],
+        "signature": _b64(sender_private_key.sign(_canonical(body))),
+    }
+    request = Request(
+        url,
+        data=_canonical(body),
+        headers={"Content-Type": "application/json", "Accept": "application/json"},
+        method="POST",
+    )
+    with urlopen(request, timeout=timeout) as response:
+        if response.status != 200:
+            raise URLError(f"Prekey directory returned HTTP {response.status}.")
+        raw = response.read(MAX_PREKEY_CLAIM_BYTES + 1)
+    if len(raw) > MAX_PREKEY_CLAIM_BYTES:
+        raise ValueError("Prekey claim response exceeds its size limit.")
+    try:
+        result = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError("Prekey claim response is not valid UTF-8 JSON.") from exc
+    if not isinstance(result, dict) or set(result) != {
+        "format", "request_id", "directory_id", "recipient_id", "issued_at",
+        "bundles", "authentication",
+    }:
+        raise ValueError("Prekey claim response has an invalid schema.")
+    auth = result["authentication"]
+    pinned = pinned_directory_key.public_bytes_raw()
+    if (
+        result["format"] != "mochi-prekey-claim-response/1"
+        or result["request_id"] != body["request_id"]
+        or result["directory_id"] != expected_directory_id
+        or result["recipient_id"] != recipient_id.strip()
+        or not isinstance(auth, dict)
+        or set(auth) != {"algorithm", "key_id", "signature"}
+        or auth.get("algorithm") != "Ed25519"
+        or auth.get("key_id") != hashlib.sha256(pinned).hexdigest()[:24]
+    ):
+        raise PermissionError("Prekey claim response does not match the pinned directory request.")
+    response_body = {key: value for key, value in result.items() if key != "authentication"}
+    try:
+        signature = base64.b64decode(auth["signature"].encode("ascii"), altchars=b"-_", validate=True)
+        pinned_directory_key.verify(signature, _canonical(response_body))
+    except (InvalidSignature, ValueError, KeyError, UnicodeEncodeError) as exc:
+        raise PermissionError("Prekey claim response signature verification failed.") from exc
+    bundles = result.get("bundles")
+    if not isinstance(bundles, list) or not 1 <= len(bundles) <= count:
+        raise ValueError("Prekey claim response has an invalid bundle count.")
+    seen: set[str] = set()
+    for bundle in bundles:
+        if (
+            not isinstance(bundle, dict)
+            or set(bundle) != {"agent_id", "key_id", "public_key"}
+            or bundle.get("agent_id") != recipient_id.strip()
+            or not isinstance(bundle.get("key_id"), str)
+            or len(bundle["key_id"]) != 24
+        ):
+            raise ValueError("Prekey claim response contains an invalid bundle.")
+        try:
+            public_key = base64.b64decode(
+                bundle["public_key"].encode("ascii"), altchars=b"-_", validate=True,
+            )
+        except (ValueError, UnicodeEncodeError) as exc:
+            raise ValueError("Prekey claim response contains an invalid public key.") from exc
+        if (
+            len(public_key) != 32
+            or hashlib.sha256(public_key).hexdigest()[:24] != bundle["key_id"]
+            or bundle["key_id"] in seen
+        ):
+            raise ValueError("Prekey claim response contains a duplicate or mismatched key.")
+        seen.add(bundle["key_id"])
+    return [dict(bundle) for bundle in bundles]
