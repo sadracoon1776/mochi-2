@@ -284,8 +284,8 @@ def build_supervisor(data_dir: Path | None = None) -> MochiSupervisor:
         raise RuntimeError(
             "Persistent host startup requires a root-verified registry and a signed runtime.start operator attestation."
         )
-    runtime.require_operator_sessions = True
     runtime.operator_session_authenticator.authorize(runtime.operator_session, "runtime.start")
+    runtime.enable_strict_operator_sessions()
     return MochiSupervisor(runtime)
 
 
