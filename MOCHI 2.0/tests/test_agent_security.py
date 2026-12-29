@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -56,6 +57,24 @@ class SignedAgentMessageTests(unittest.TestCase):
         self.gateway.verify(signed)
         with self.assertRaises(PermissionError):
             self.gateway.verify(signed)
+
+    def test_two_gateways_share_atomic_replay_protection(self):
+        shared_path = Path(self.temp.name) / "shared-replay.json"
+        first = SignedAgentMessageGateway(self.registry, shared_path)
+        second = SignedAgentMessageGateway(self.registry, shared_path)
+        signed = first.sign(self.message(), self.sender_key)
+
+        def verify(gateway):
+            try:
+                gateway.verify(signed)
+                return "accepted"
+            except PermissionError:
+                return "rejected"
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(verify, (first, second)))
+        self.assertEqual(results.count("accepted"), 1)
+        self.assertEqual(results.count("rejected"), 1)
 
     def test_unknown_sender_key_is_rejected(self):
         other = Ed25519PrivateKey.generate()
