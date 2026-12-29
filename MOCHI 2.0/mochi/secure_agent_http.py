@@ -32,6 +32,11 @@ class _AgentMessageHandler(BaseHTTPRequestHandler):
     server_version = "MOCHI-Agent-Intake"
     sys_version = ""
 
+    def setup(self) -> None:
+        super().setup()
+        # Bound slow clients so idle sockets cannot pin worker threads forever.
+        self.connection.settimeout(10.0)
+
     def log_message(self, format: str, *args: Any) -> None:
         # Avoid writing sender metadata or request paths to stdout by default.
         return
