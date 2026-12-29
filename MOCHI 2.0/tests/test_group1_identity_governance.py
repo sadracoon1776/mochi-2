@@ -287,6 +287,10 @@ class RuntimeIdentityConsentIntegrationTests(unittest.TestCase):
         self.assertEqual(restarted_app.status()["identity_authority"], "encrypted_substrate")
         self.assertEqual(restarted_app.status()["identity_version"], 2)
         self.assertIn("steady", second_model.prompts[-1])
+        self.assertTrue(all(
+            principle in second_model.prompts[-1] for principle in CORE_PRINCIPLES
+        ))
+        self.assertIn("PERSISTENT IDENTITY VERSION: 2", second_model.prompts[-1])
         self.assertNotIn("Injected", second_model.prompts[-1])
         self.assertTrue(restarted.verify_audit_log()["valid"])
 
