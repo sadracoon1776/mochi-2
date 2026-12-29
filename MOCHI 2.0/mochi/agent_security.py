@@ -22,6 +22,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
 )
 
 from .core import MachineProtocol, atomic_json_write, read_json
+from .replay_store import ReplayStore, SQLiteReplayStore
 
 KEYS_FILE = "agent_message_keys.json"
 REPLAY_FILE = "agent_message_replays.json"
@@ -204,11 +205,30 @@ class SignedAgentMessageGateway:
         *,
         clock: Callable[[], datetime] | None = None,
         audit_callback: Callable[[str, dict[str, Any]], None] | None = None,
+        replay_store: ReplayStore | None = None,
     ) -> None:
         if audit_callback is not None and not callable(audit_callback):
             raise TypeError("audit_callback must be callable.")
         self.keys = key_registry
         self.replay_path = replay_path or key_registry.path.with_name(REPLAY_FILE)
+        if replay_store is not None and not isinstance(replay_store, ReplayStore):
+            raise TypeError("replay_store must implement atomic claim(message_id).")
+        if replay_store is None:
+            sqlite_path = self.replay_path.with_suffix(".sqlite3")
+            replay_store = SQLiteReplayStore(sqlite_path, maximum=MAX_REPLAYS)
+            # Preserve replay protection when upgrading from the former JSON ledger.
+            if self.replay_path.exists():
+                legacy = read_json(self.replay_path, None)
+                if (
+                    not isinstance(legacy, dict)
+                    or legacy.get("format") != "mochi-agent-replays/1"
+                    or not isinstance(legacy.get("message_ids"), list)
+                    or len(legacy["message_ids"]) > MAX_REPLAYS
+                    or not all(isinstance(item, str) and item for item in legacy["message_ids"])
+                ):
+                    raise ValueError("Legacy agent message replay ledger is malformed.")
+                replay_store.seed(legacy["message_ids"])
+        self.replay_store = replay_store
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.audit_callback = audit_callback
 
@@ -271,14 +291,8 @@ class SignedAgentMessageGateway:
             raise PermissionError("Message signature verification failed.") from exc
 
         message_id = normalized["message_id"]
-        with _REPLAY_LOCK:
-            data = self._load_replays()
-            if message_id in data["message_ids"]:
-                raise PermissionError("This signed message has already been received.")
-            if len(data["message_ids"]) >= MAX_REPLAYS:
-                raise ValueError("Replay ledger is full; operator maintenance is required.")
-            data["message_ids"].append(message_id)
-            atomic_json_write(self.replay_path, data)
+        if not self.replay_store.claim(message_id):
+            raise PermissionError("This signed message has already been received.")
         if self.audit_callback is not None:
             payload_digest = hashlib.sha256(_canonical(normalized["payload"])).hexdigest()
             self.audit_callback("agent_message_authenticated", {
