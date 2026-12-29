@@ -149,7 +149,7 @@ def migrate_legacy_approval_database(
     encrypted.export_pending_proposals()
     encrypted.accepted_lessons()
 
-    for suffix in ("", "-wal", "-shm"):
+    for suffix in ("", "-wal", "-shm", "-journal"):
         candidate = Path(str(legacy_path) + suffix)
         if candidate.exists():
             candidate.unlink()
