@@ -494,7 +494,7 @@ class MochiApplication:
             raise ValueError("Correlated-failure agent IDs must be unique.")
         workspaces = {}
         for owner in owners:
-            self.runtime.get_agent_record(owner)
+            self._require_registered_agent(owner)
             workspaces[owner] = AgentWorkspace(self.runtime.workspace, owner)
         return AgentEvaluationEngine().evaluate_correlated_failures(
             workspaces, window_seconds=window_seconds,
