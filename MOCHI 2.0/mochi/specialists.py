@@ -272,6 +272,13 @@ class SpecialistRegistry:
             "assigned_by": "operator",
             "assigned_at": _now(),
         }
+        history = step.setdefault("assignment_history", [])
+        if not isinstance(history, list):
+            raise ValueError("Task assignment history is invalid.")
+        if step.get("assignment"):
+            history.append(step["assignment"])
+        history.append(assignment)
+        step["assignment_history"] = history[-20:]
         step["assignment"] = assignment
         plan["updated_at"] = _now()
         planner._save(plan)
