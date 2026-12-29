@@ -231,7 +231,10 @@ class TaskResultVerifier:
                         if not isinstance(ref, dict):
                             return False
                         record = store.resolve(ref.get("evidence_id"))
-                        if record.get("sha256") != ref.get("sha256"):
+                        if any(
+                            record.get(field) != ref.get(field)
+                            for field in ("sha256", "source_uri", "source_type", "captured_at")
+                        ):
                             return False
             return True
         except (KeyError, TypeError, ValueError, PermissionError):
