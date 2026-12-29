@@ -94,6 +94,10 @@ class OperatorSessionAuthenticator:
             "operator_id", "permission", "nonce", "issued_at", "signature"
         }:
             raise PermissionError("A complete signed operator attestation is required.")
+        if any(not isinstance(attestation[field], str) for field in (
+            "operator_id", "permission", "nonce", "issued_at", "signature",
+        )):
+            raise PermissionError("Operator attestation fields must be text.")
         operator_id = attestation["operator_id"]
         permission = attestation["permission"]
         if permission not in _ALLOWED_SESSION_PERMISSIONS:
@@ -164,9 +168,12 @@ class OperatorSessionAuthenticator:
         now = self.clock()
         if now.tzinfo is None or issued.tzinfo is None or abs(now - issued) > MAX_CLOCK_SKEW:
             raise PermissionError("Operator session has expired.")
-        key_bytes = _decode_b64(self.public_keys.get(session.operator_id, ""), expected_length=32)
-        signature_bytes = _decode_b64(session.signature, expected_length=64)
+        public_key = self.public_keys.get(session.operator_id)
+        if not isinstance(public_key, str):
+            raise PermissionError("Operator is no longer active in the verified registry.")
         try:
+            key_bytes = _decode_b64(public_key, expected_length=32)
+            signature_bytes = _decode_b64(session.signature, expected_length=64)
             Ed25519PublicKey.from_public_bytes(key_bytes).verify(signature_bytes, canonical)
         except (InvalidSignature, ValueError) as exc:
             raise PermissionError("Operator session signature is invalid.") from exc
