@@ -230,3 +230,46 @@ directory primitive, not a complete remote discovery service: production
 deployment still needs a mutually authenticated network endpoint, pinned
 directory-key rotation, durable host key custody, and globally atomic
 cross-host prekey reservation.
+
+
+## Two-host distributed acceptance
+
+`tests/test_group4_distributed_acceptance.py` exercises the real encrypted
+application intake across two independently provisioned host states. The sender
+and receiver use separate temporary data roots, signing identities, key
+registries, replay databases, recipient prekey vaults, and transport
+configuration. The receiver's actual `MochiApplication` is exposed through the
+host-controlled loopback HTTP ingress; the test does not substitute a mock
+quarantine implementation.
+
+The acceptance cases verify:
+- an encrypted, signed remote proposal crosses the HTTP boundary and enters
+  the receiver's real review inbox as `authenticated_untrusted`;
+- no capability, execution permission, or memory write is granted;
+- ciphertext tampering is rejected without consuming the valid one-time
+  prekey, allowing the untampered packet to be retried;
+- duplicate delivery is rejected and cannot create a second inbox record;
+- a temporary listener outage can be recovered by retrying the same packet
+  after the receiver listener returns;
+- a revoked sender signing key is rejected even after successful decryption.
+
+These are deterministic integration tests using loopback HTTP and isolated
+host state, not a claim of production multi-machine readiness. The deployment
+gaps remain explicit: mutually authenticated TLS client configuration,
+certificate/key lifecycle, a network directory service with authenticated
+rotation, globally atomic cross-host prekey reservation, globally atomic
+replay claims, firewalling, service supervision, and real-world provider
+quality/latency evaluation. SQLite is suitable for one host's local replay
+ledger; it must not be treated as a distributed coordination database.
+
+## Group 4 completion boundary
+
+Group 4's local implementation and deterministic integration acceptance cover
+identity pinning, trust-neutral discovery, encrypted signed delivery,
+quarantine, private workspaces, dependency scheduling, evidence-backed
+independent review, operational evaluation, failure recovery, and audit
+provenance. Production deployment readiness is a separate gate: it requires
+the distributed services listed above and tests against the actual deployment
+topology. Collaboration quality must be measured against a defined task
+rubric and a solo-agent baseline; task count or provider-reported success alone
+is not evidence that collaboration improved answer quality.
