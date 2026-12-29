@@ -90,3 +90,45 @@ class ReviewerRegistry:
         ):
             raise PermissionError("Reviewer must be enabled and registered with the declared identity type.")
         return dict(record)
+
+
+    def set_enabled(
+        self,
+        reviewer_id: str,
+        enabled: bool,
+        *,
+        changed_by: str,
+        operator_authorized: bool,
+    ) -> dict[str, Any]:
+        """Enable or revoke a reviewer identity with operator authorization."""
+        if operator_authorized is not True:
+            raise PermissionError("Operator authorization is required to change reviewer availability.")
+        if not isinstance(reviewer_id, str) or not reviewer_id.strip():
+            raise ValueError("Reviewer ID is required.")
+        if not isinstance(enabled, bool):
+            raise TypeError("Reviewer enabled state must be a boolean.")
+        if not isinstance(changed_by, str) or not changed_by.strip() or len(changed_by.strip()) > 128:
+            raise ValueError("Changing operator identity must contain 1–128 characters.")
+        data = self._load()
+        record = next(
+            (item for item in data["reviewers"]
+             if item.get("reviewer_id", "").casefold() == reviewer_id.strip().casefold()),
+            None,
+        )
+        if record is None:
+            raise KeyError(reviewer_id)
+        history = record.setdefault("status_history", [])
+        if not isinstance(history, list):
+            raise ValueError("Reviewer status history is invalid.")
+        record["enabled"] = enabled
+        record["updated_at"] = _now()
+        history.append({
+            "enabled": enabled,
+            "changed_by": changed_by.strip(),
+            "changed_at": record["updated_at"],
+        })
+        record["status_history"] = history[-20:]
+        self.workspace.write_file(
+            PATH, json.dumps(data, ensure_ascii=False, indent=2), overwrite=True,
+        )
+        return dict(record)
