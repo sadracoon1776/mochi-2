@@ -188,8 +188,9 @@ class CollectiveWorkflowCoordinator:
 
     def _refresh(self, workflow: dict[str, Any]) -> dict[str, Any]:
         tasks = workflow["tasks"]
-        by_id = {item["task_id"]: item for item in tasks}
         observed: dict[str, str] = {}
+        # Read every owner-scoped plan first; dependency order must not depend
+        # on how the operator happened to submit the task list.
         for item in tasks:
             planner = AgentTaskPlanner(self.workspace_factory(item["agent_id"]))
             plan = planner.get_plan(item["plan_id"])
@@ -200,24 +201,22 @@ class CollectiveWorkflowCoordinator:
             if step is None:
                 raise ValueError("Collective workflow task no longer exists in its owner's workspace.")
             status = step.get("status")
-            if status == "completed":
-                observed[item["task_id"]] = "completed"
-            elif status == "in_progress":
-                observed[item["task_id"]] = "in_progress"
-            elif status == "blocked":
-                observed[item["task_id"]] = "blocked"
-            elif status == "pending":
-                observed[item["task_id"]] = (
-                    "ready" if all(observed.get(dep) == "completed" for dep in item["depends_on"])
-                    else "waiting_dependencies"
-                )
-            else:
+            if status not in {"pending", "in_progress", "blocked", "completed"}:
                 raise ValueError("Collective workflow contains an unknown task state.")
+            observed[item["task_id"]] = status
+        by_id = {item["task_id"]: item for item in tasks}
         for item in tasks:
-            item["status"] = observed[item["task_id"]]
+            status = observed[item["task_id"]]
+            if status == "pending":
+                dependencies = [observed[dep] for dep in item["depends_on"]]
+                item["status"] = "ready" if all(value == "completed" for value in dependencies) else "waiting_dependencies"
+            else:
+                item["status"] = status
+        all_complete = all(item["status"] == "completed" for item in tasks)
+        has_runnable_work = any(item["status"] in {"ready", "in_progress"} for item in tasks)
         workflow["status"] = (
-            "completed" if all(item["status"] == "completed" for item in tasks)
-            else "blocked" if any(item["status"] == "blocked" for item in tasks)
+            "completed" if all_complete
+            else "blocked" if not has_runnable_work and any(item["status"] == "blocked" for item in tasks)
             else "active"
         )
         return json.loads(json.dumps(workflow, ensure_ascii=False))
