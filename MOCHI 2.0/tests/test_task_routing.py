@@ -97,7 +97,7 @@ class TaskModelCoordinatorTests(unittest.TestCase):
         self.assertEqual(confirmed["model"]["model_id"], "local")
 
     def test_no_suitable_model_cannot_be_confirmed(self):
-        self.routing.models = [dict(MODELS[0])]
+        self.routing.models = [dict(MODELS[0], enabled=True)]
         result = self.recommend(complexity="expert", risk="critical")
         self.assertEqual(result["routing"]["recommended_model"], None)
         with self.assertRaises(PermissionError):
