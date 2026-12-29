@@ -91,14 +91,13 @@ def build_runtime(data_dir: Path | None = None) -> MochiRuntime:
     runtime_recovery_key = _load_fernet_environment_key("MOCHI_RUNTIME_RECOVERY_KEY")
     secure_keys = (identity_key, recovery_key, consent_key, consent_recovery_key)
     runtime_state_keys = (runtime_state_key, runtime_recovery_key)
-    if any(runtime_state_keys):
-        if not all(runtime_state_keys) or not all(secure_keys):
+    all_host_state_keys = secure_keys + runtime_state_keys
+    if any(all_host_state_keys):
+        if not all(all_host_state_keys):
             raise ValueError(
-                "Encrypted runtime JSON requires both MOCHI_RUNTIME_STATE_KEY and "
-                "MOCHI_RUNTIME_RECOVERY_KEY, together with all four identity/consent keys."
+                "Secure runtime mode requires all six distinct identity, consent, and runtime-state keys."
             )
-        all_keys = secure_keys + runtime_state_keys
-        if len(set(all_keys)) != len(all_keys):
+        if len(set(all_host_state_keys)) != len(all_host_state_keys):
             raise ValueError("Every identity, consent, and runtime state key must be distinct.")
         configure_json_state_encryption(
             folder, runtime_state_key, recovery_key=runtime_recovery_key,
