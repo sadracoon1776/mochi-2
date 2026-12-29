@@ -861,7 +861,7 @@ class MochiRuntime:
                     "updated_at": history[-1]["at"],
                     "return_count": prior_record.get("return_count", 0),
                     "identity_history": [],
-                    "recovery_history": [],
+                    "recovery_history": prior_record.get("recovery_history", []),
                 }
                 profile.pop("identity_proposals", None)
             records.append(profile)
