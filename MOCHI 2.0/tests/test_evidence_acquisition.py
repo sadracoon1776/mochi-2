@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from mochi.evidence_acquisition import EvidenceAcquirer
+from mochi.evidence_acquisition import EvidenceAcquirer, public_https_resolver
 from mochi.evidence_store import EvidenceStore
 from mochi.workspace import AgentWorkspace, AgentWorkspaceStore
 
@@ -59,6 +59,24 @@ class EvidenceAcquirerTests(unittest.TestCase):
                 operator_authorized=True,
             )
         self.assertEqual(self.calls, [])
+
+    def test_public_https_adapter_uses_existing_safe_ingestion_fetcher(self):
+        fetches = []
+        def fake_fetcher(uri):
+            fetches.append(uri)
+            return "https://example.test/final", "Fetched public source text."
+        acquirer = EvidenceAcquirer(
+            self.workspace, {"public-https": public_https_resolver(fake_fetcher)},
+        )
+        result = acquirer.acquire(
+            "public-https", "https://example.test/start",
+            operator_authorized=True,
+        )
+        self.assertEqual(fetches, ["https://example.test/start"])
+        evidence = EvidenceStore(self.workspace).resolve(result["evidence_id"])
+        self.assertEqual(evidence["source_uri"], "https://example.test/final")
+        self.assertEqual(evidence["source_type"], "public_https")
+        self.assertEqual(evidence["content"], "Fetched public source text.")
 
     def test_empty_or_malformed_source_is_rejected(self):
         bad = EvidenceAcquirer(
