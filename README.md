@@ -419,7 +419,10 @@ reviewers.register(
     operator_authorized=True,
 )
 
-verifier = TaskResultVerifier(planner)
+verifier = TaskResultVerifier(
+    planner,
+    reviewer_authenticator=host_identity_provider.authenticate_reviewer,
+)
 review = verifier.review(
     plan["plan_id"], task_id, execution_id,
     reviewer_id="release-reviewer",
