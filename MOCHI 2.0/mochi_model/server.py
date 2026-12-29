@@ -1,4 +1,4 @@
-"""Loopback-only host: uppercase MOCHI model inside lowercase MOCHI framework."""
+"""Loopback-only backend API serving the primary Mochi-2 Interface.html chat UI."""
 from __future__ import annotations
 import json, os, re, sys, webbrowser
 from http.server import BaseHTTPRequestHandler, HTTPServer
