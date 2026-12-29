@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 from mochi.evidence_store import EvidenceStore
+from mochi.evidence_acquisition import EvidenceAcquirer
 from mochi.model_routing import ModelRoutingPolicy
 from mochi.reviewer_registry import ReviewerRegistry
 from mochi.specialists import SpecialistRegistry
@@ -27,6 +28,13 @@ class FakeAdapter:
 
     def generate(self, *, system_prompt, message):
         return "The reviewed deliverable satisfies the stated research requirement."
+
+
+class InterruptedAdapter:
+    model = "tiny"
+
+    def generate(self, *, system_prompt, message):
+        raise KeyboardInterrupt("Simulated process interruption.")
 
 
 class Group3AcceptanceTests(unittest.TestCase):
@@ -82,11 +90,17 @@ class Group3AcceptanceTests(unittest.TestCase):
             self.assertEqual(execution["execution"]["status"], "succeeded")
             self.assertEqual(execution["execution"]["decision_id"], recommendation["decision"]["decision_id"])
 
-            snapshot = EvidenceStore(workspace).capture(
-                "Primary source confirms the release assessment requirement.",
-                source_uri="test://primary-release-source",
-                source_type="test-fixture",
-                captured_by="acceptance-source-resolver",
+            acquirer = EvidenceAcquirer(
+                workspace,
+                {"acceptance-source-resolver": lambda uri: {
+                    "content": "Primary source confirms the release assessment requirement.",
+                    "canonical_uri": uri,
+                    "source_type": "test-fixture",
+                    "title": "Primary release source",
+                }},
+            )
+            snapshot = acquirer.acquire(
+                "acceptance-source-resolver", "test://primary-release-source",
                 operator_authorized=True,
             )
             ReviewerRegistry(workspace).register(
@@ -151,6 +165,41 @@ class Group3AcceptanceTests(unittest.TestCase):
             )
             self.assertEqual(
                 restarted_planner.get_plan(plan_id)["steps"][1]["status"], "in_progress",
+            )
+
+            second_recommendation = task_models.recommend(
+                plan_id, second, complexity="simple", risk="low",
+                required_skills=["source verification"],
+            )
+            task_models.confirm(
+                plan_id, second, second_recommendation["decision"]["decision_id"],
+                operator_authorized=True, reason="Confirm recovery test model.",
+            )
+            crashing_executor = TaskModelExecutor(
+                restarted_planner, routing, {"local": InterruptedAdapter()},
+            )
+            with self.assertRaises(KeyboardInterrupt):
+                crashing_executor.execute(
+                    plan_id, second,
+                    system_prompt="Complete the dependent task.",
+                    task_input="Prepare the final assessment.",
+                    operator_authorized=True,
+                )
+            running = crashing_executor.list_executions(plan_id=plan_id, step_id=second)
+            self.assertEqual(len(running), 1)
+            self.assertEqual(running[0]["status"], "running")
+            recovered = crashing_executor.recover_interrupted(
+                plan_id, second, running[0]["execution_id"],
+                operator_authorized=True,
+                reason="Operator confirmed the process stopped before a terminal result.",
+            )
+            self.assertEqual(recovered["status"], "interrupted")
+            self.assertEqual(
+                restarted_planner.get_plan(plan_id)["steps"][1]["status"], "blocked",
+            )
+            self.assertEqual(
+                len(crashing_executor.list_executions(plan_id=plan_id, step_id=second)), 1,
+                "Recovery must not silently duplicate provider execution.",
             )
 
 
