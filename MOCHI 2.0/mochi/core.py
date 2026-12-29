@@ -687,8 +687,15 @@ class MochiRuntime:
             if not isinstance(seal_data, dict):
                 seal_data = {}
             seal_entry = seal_data.get(self.identity_agent_id, {})
-            approved_seal = seal_entry.get("identity") if isinstance(seal_entry, dict) else None
-            if approved_seal != self._agents[self.identity_agent_id]["identity"]:
+            if not isinstance(seal_entry, dict):
+                seal_entry = {}
+            identity_snapshot = self.identity_substrate.snapshot()
+            expected_digest = self._identity_digest(identity_snapshot["identity"])
+            if (
+                seal_entry.get("identity_sha256") != expected_digest
+                or seal_entry.get("identity_version") != identity_snapshot["version"]
+                or seal_entry.get("core_principles_sha256") != identity_snapshot["core_principles_sha256"]
+            ):
                 atomic_json_write(seal_path, seal_data)
                 self.seal_identity(self.identity_agent_id)
                 self._identity_reconciled_on_load = True
@@ -793,25 +800,27 @@ class MochiRuntime:
                 authoritative = self.identity_substrate.snapshot()
                 if authoritative.get("agent_id") != key:
                     raise ValueError("Persistent identity substrate belongs to a different agent.")
-                if profile["identity"] != authoritative["identity"]:
-                    version = int(profile["identity_record"].get("version", 1)) + 1
-                    timestamp = utc_now()
-                    profile["identity"] = authoritative["identity"]
-                    profile["identity_record"]["identity_history"].append({
-                        "version": version, "identity": authoritative["identity"],
-                        "at": timestamp,
-                        "reason": "restored from authoritative encrypted identity substrate",
-                        "source": "identity_substrate",
-                        "substrate_version": authoritative["version"],
-                    })
-                    profile["identity_record"]["version"] = version
-                    profile["identity_record"]["updated_at"] = timestamp
-                    profile["identity_record"]["recovery_history"].append({
-                        "event": "identity_restored_from_substrate",
-                        "at": timestamp, "identity_version": version,
-                        "substrate_version": authoritative["version"],
-                    })
+                if profile.get("identity_proposals"):
+                    raise ValueError(
+                        "Legacy plaintext identity proposals must be reviewed before encrypted identity mode."
+                    )
+                is_encrypted_stub = profile["identity"] == self._identity_registry_stub()
+                if not is_encrypted_stub:
                     self._identity_reconciled_on_load = True
+                    if profile["identity"] != authoritative["identity"]:
+                        profile["identity_record"]["recovery_history"].append({
+                            "event": "identity_restored_from_encrypted_substrate",
+                            "at": utc_now(),
+                            "identity_version": authoritative["version"],
+                            "unexpected_identity_sha256": self._identity_digest(profile["identity"]),
+                        })
+                profile["identity"] = authoritative["identity"]
+                profile["identity_record"]["version"] = authoritative["version"]
+                profile["identity_record"]["identity_history"] = authoritative["history"]
+                profile["identity_record"]["updated_at"] = (
+                    authoritative["history"][-1]["at"] if authoritative["history"] else utc_now()
+                )
+                profile.pop("identity_proposals", None)
             # Adapter objects are never persisted. A prior connection becomes
             # disconnected on restart until an operator reconnects it.
             if profile.get("status") == "connected":
