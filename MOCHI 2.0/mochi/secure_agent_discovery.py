@@ -165,7 +165,7 @@ class AuthenticatedAgentDirectory:
             or snapshot.get("format") != DIRECTORY_FORMAT
             or snapshot.get("directory_id") != expected_directory_id
             or not isinstance(snapshot.get("entries"), list)
-            or len(snapshot["entries"]) > MAX_DIRECTORY_AGENTS
+            or not 1 <= len(snapshot["entries"]) <= MAX_DIRECTORY_AGENTS
             or not isinstance(auth, dict)
             or set(auth) != {"algorithm", "key_id", "public_key", "signature"}
             or auth.get("algorithm") != "Ed25519"
@@ -214,6 +214,8 @@ class AuthenticatedAgentDirectory:
                 or entry.get("capabilities") != []
                 or not isinstance(entry.get("agent_id"), str)
                 or not entry["agent_id"].strip()
+                or len(entry["agent_id"]) > 128
+                or entry["agent_id"] != entry["agent_id"].strip()
                 or entry["agent_id"] in seen
                 or not isinstance(entry.get("one_time_prekeys"), list)
                 or len(entry["one_time_prekeys"]) > 100
