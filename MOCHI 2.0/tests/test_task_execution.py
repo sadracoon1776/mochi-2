@@ -131,7 +131,7 @@ class TaskModelExecutionTests(unittest.TestCase):
         self.planner.review_failure(
             self.plan_id, self.step_id,
             review="Transient provider outage reviewed; retry approved.",
-            retry=True,
+            retry=True, operator_authorized=True,
         )
         self.planner.start_task(self.plan_id, self.step_id)
         self.planner.set_plan_status(self.plan_id, "active")
