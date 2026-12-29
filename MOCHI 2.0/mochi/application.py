@@ -378,6 +378,19 @@ class MochiApplication:
         # Host-only reader; never passed to an agent or model.
         return AgentTaskPlanner(AgentWorkspace(self.runtime.workspace, owner)).list_plans()
 
+    def _require_registered_agent(self, agent_id: str) -> dict[str, Any]:
+        """Check registry metadata only; never load the agent's private memories."""
+        owner = self._validate_text(agent_id, "agent_id", 128)
+        profile = next(
+            (item for item in self.runtime.list_agents() if item.get("agent_id") == owner),
+            None,
+        )
+        if profile is None:
+            raise KeyError(f"Unknown agent: {owner!r}")
+        if profile.get("status") in {"blocked", "revoked", "disconnected"}:
+            raise PermissionError("Agent is not eligible for this collective operation.")
+        return profile
+
     def _resolve_collective_evidence(
         self, agent_id: str, reference: dict[str, str],
     ) -> dict[str, Any]:
@@ -386,9 +399,7 @@ class MochiApplication:
         from .workspace import AgentWorkspace
 
         owner = self._validate_text(agent_id, "agent_id", 128)
-        profile = self.runtime.get_agent_record(owner)
-        if profile.get("status") in {"blocked", "revoked", "disconnected"}:
-            raise PermissionError("Agent is not eligible to contribute or review collective knowledge.")
+        self._require_registered_agent(owner)
         workspace = AgentWorkspace(self.runtime.workspace, owner)
         return EvidenceStore(workspace).resolve(reference.get("evidence_id"))
 
@@ -447,7 +458,7 @@ class MochiApplication:
         from .workspace import AgentWorkspace
 
         owner = self._validate_text(agent_id, "agent_id", 128)
-        self.runtime.get_agent_record(owner)
+        self._require_registered_agent(owner)
         workspace = AgentWorkspace(self.runtime.workspace, owner)
         return AgentEvaluationEngine().evaluate_agent(owner, workspace)
 
@@ -465,7 +476,7 @@ class MochiApplication:
             raise ValueError("Collective evaluation agent IDs must be unique.")
         workspaces = {}
         for owner in owners:
-            self.runtime.get_agent_record(owner)
+            self._require_registered_agent(owner)
             workspaces[owner] = AgentWorkspace(self.runtime.workspace, owner)
         return AgentEvaluationEngine().evaluate_collective(workspaces)
 
