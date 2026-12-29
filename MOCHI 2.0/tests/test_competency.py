@@ -27,10 +27,11 @@ class SkillCompetencyTests(unittest.TestCase):
         saved = self.planner._load(plan["plan_id"])
         saved_step = saved["steps"][0]
         saved_step["result_verification"] = {
-            "verification_id": "review-" + step["step_id"],
+            "verification_id": "a" * 32,
             "execution_id": "execution-" + step["step_id"],
             "status": "passed",
             "reviewer_id": "independent-reviewer",
+            "independent_review": True,
         }
         self.planner._save(saved)
         self.planner.update_step(plan["plan_id"], step["step_id"], "completed", note="Reviewed.")
