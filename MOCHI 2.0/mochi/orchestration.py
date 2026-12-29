@@ -156,8 +156,10 @@ class DAGTaskOrchestrator:
             "preserved": True,
         }
 
-    def review_failure(self, plan_id: str, step_id: str, *, review: str, retry: bool = False) -> dict[str, Any]:
+    def review_failure(self, plan_id: str, step_id: str, *, review: str, retry: bool = False, operator_authorized: bool) -> dict[str, Any]:
         """A blocked task is retried only after an explicit review decision."""
+        if operator_authorized is not True:
+            raise PermissionError("Operator authorization is required to review a blocked task.")
         if not isinstance(review, str) or not review.strip() or len(review) > 2000:
             raise ValueError("Failure review must contain 1–2000 characters.")
         if not isinstance(retry, bool):
@@ -169,7 +171,7 @@ class DAGTaskOrchestrator:
         if step.get("status") != "blocked":
             raise ValueError("Only blocked tasks can undergo failure review.")
         history = step.setdefault("failure_reviews", [])
-        history.append({"review": review.strip(), "retry_authorized": retry, "at": _now()})
+        history.append({"review": review.strip(), "retry_authorized": retry, "operator_authorized": True, "at": _now()})
         step["failure_reviews"] = history[-20:]
         if retry:
             step["status"] = "pending"
