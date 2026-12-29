@@ -176,6 +176,15 @@ class TaskResultVerificationTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             self.verifier.complete_task(self.plan_id, self.step_id)
 
+    def test_revoked_reviewer_cannot_complete_a_task(self):
+        self.review()
+        ReviewerRegistry(self.workspace).set_enabled(
+            "reviewer-1", False, changed_by="test-operator",
+            operator_authorized=True,
+        )
+        with self.assertRaises(PermissionError):
+            self.verifier.complete_task(self.plan_id, self.step_id)
+
     def test_reviewer_requires_host_authenticated_identity(self):
         for verifier in (
             TaskResultVerifier(self.planner),
