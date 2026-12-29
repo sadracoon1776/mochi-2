@@ -918,10 +918,17 @@ class MochiApplication:
             ],
             "host_services_started": self.supervisor.started,
             "active_conversations": len(self._sessions),
+            "agent_message_transport": (
+                "x25519_hkdf_sha256_aes256_gcm"
+                if self.secure_agent_transport is not None else "signed_only_or_not_configured"
+            ),
+            "agent_message_replay_protection": (
+                "sqlite_atomic" if self.secure_agent_inbox is not None else "not_configured"
+            ),
             "integrated_services": [
                 "identity", "model_adapter", "conversation_context", "owner_memory",
                 "emotion_records", "temporary_tone_state", "functional_internal_state", "objectives", "private_task_plans",
-                "observation_gateway", "evidence_review", "learning_proposals", "knowledge_reconciliation", "knowledge_confidence", "knowledge_lifecycle", "collective_knowledge", "collective_workflows", "agent_evaluation", "circuit_breaker", "action_proposals", "audit",
+                "observation_gateway", "evidence_review", "learning_proposals", "knowledge_reconciliation", "knowledge_confidence", "knowledge_lifecycle", "collective_knowledge", "collective_workflows", "agent_evaluation", "circuit_breaker", "signed_agent_messages", "encrypted_agent_transport", "atomic_replay_store", "action_proposals", "audit",
             ],
             "conversation_persistence": "saved_locally",
             "durable_memory": "explicit_owner_scoped",
