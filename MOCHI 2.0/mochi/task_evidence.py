@@ -96,6 +96,12 @@ def load_verified_task(workspace: Any, task_id: str) -> tuple[dict[str, Any], di
         )
         if not isinstance(execution, dict) or execution.get("status") != "succeeded":
             raise PermissionError("Competency requires a successful linked model execution.")
+        reviewer_id = review.get("reviewer_id")
+        if not isinstance(reviewer_id, str) or reviewer_id.casefold() in {
+            str(execution.get("model_id", "")).casefold(),
+            str(execution.get("provider", "")).casefold(),
+        }:
+            raise PermissionError("Competency review identity must remain separate from the producing model/provider.")
         digest = hashlib.sha256(execution.get("response", "").encode("utf-8")).hexdigest()
         if review.get("model_output_sha256") != digest:
             raise PermissionError("The independent review does not match the exact model output.")
