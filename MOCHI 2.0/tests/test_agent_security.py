@@ -92,6 +92,27 @@ class SignedAgentMessageTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             gateway.verify(signed)
 
+    def test_verified_exchange_emits_payload_free_audit_metadata(self):
+        events = []
+        gateway = SignedAgentMessageGateway(
+            self.registry,
+            Path(self.temp.name) / "audited-replays.json",
+            audit_callback=lambda event, details: events.append((event, details)),
+        )
+        signed = gateway.sign(self.message(), self.sender_key)
+        gateway.verify(signed)
+        self.assertEqual(len(events), 1)
+        event, details = events[0]
+        self.assertEqual(event, "agent_message_authenticated")
+        self.assertEqual(details["sender"], "agent-a")
+        self.assertEqual(details["trust"], "authenticated_untrusted")
+        self.assertFalse(details["execution_authorized"])
+        self.assertIn("payload_sha256", details)
+        self.assertNotIn("payload", details)
+        with self.assertRaises(PermissionError):
+            gateway.verify(signed)
+        self.assertEqual(len(events), 1)
+
     def test_signature_metadata_cannot_be_replaced(self):
         signed = self.gateway.sign(self.message(), self.sender_key)
         signed["authentication"]["key_id"] = "0" * 24
