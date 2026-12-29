@@ -1080,10 +1080,8 @@ class MochiRuntime:
     def _require_operator_session(
         self, operator_session: Any | None, permission: str, *,
         legacy_authorized: bool = False,
-    ) -> dict[str, Any]:
+    ) -> Any | None:
         """Validate cryptographic operator identity when strict host governance is enabled."""
-        if operator_session is None:
-            operator_session = self.operator_session
         if operator_session is None:
             operator_session = self.operator_session
         if self.operator_session_authenticator is not None and operator_session is not None:
@@ -1125,7 +1123,7 @@ class MochiRuntime:
         """Revoke a consent grant and preserve the decision in the audit chain."""
         if self.consent_ledger is None:
             raise PermissionError("No consent ledger is configured.")
-        self._require_operator_session(operator_session, "consent.manage", legacy_authorized=operator_authorized)
+        operator_session = self._require_operator_session(operator_session, "consent.manage", legacy_authorized=operator_authorized)
         self._assert_audit_healthy()
         record = self.consent_ledger.revoke(
             consent_id, operator_authorized=True, reason=reason,
