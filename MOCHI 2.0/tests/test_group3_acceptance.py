@@ -80,7 +80,7 @@ class Group3AcceptanceTests(unittest.TestCase):
                 operator_authorized=True,
             )
             self.assertEqual(execution["execution"]["status"], "succeeded")
-            self.assertEqual(execution["execution"]["decision_id"], selection["decision_id"])
+            self.assertEqual(execution["execution"]["decision_id"], recommendation["decision"]["decision_id"])
 
             snapshot = EvidenceStore(workspace).capture(
                 "Primary source confirms the release assessment requirement.",
