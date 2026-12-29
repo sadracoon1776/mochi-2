@@ -155,7 +155,7 @@ class WakeCommandTests(unittest.TestCase):
             self.assertEqual(first_identity["identity"], second_identity["identity"])
             self.assertEqual(first_identity["version"], second_identity["version"])
             self.assertTrue((data_dir / "identity.enc").exists())
-            self.assertTrue((data_dir / "consent.enc").exists())
+            self.assertTrue((data_dir / "operator_nonces.enc").exists())
             self.assertTrue((data_dir / "private_state.enc").exists())
             self.assertTrue((data_dir / "approved_lessons.sqlite3.enc").exists())
             self.assertNotIn("Mochi", (data_dir / "agents.json").read_text(encoding="utf-8"))
