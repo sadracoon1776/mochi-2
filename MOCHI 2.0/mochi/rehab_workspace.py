@@ -21,6 +21,8 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 from uuid import uuid4
 
+from .core import atomic_json_write, read_json
+
 DEFAULT_ROOT = Path(__file__).resolve().parents[1] / "data" / "rehab_workspaces"
 MAX_FILES = 2000
 MAX_FILE_BYTES = 2_000_000
@@ -251,7 +253,7 @@ class RehabilitationWorkspace:
 
     def _load(self, workspace_id: str) -> tuple[dict[str, Any], Path]:
         manifest_path = self._manifest_path(workspace_id)
-        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        data = read_json(manifest_path, {})
         _verify_events(data)
         folder = manifest_path.parent
         staged = next((event for event in data.get("events", []) if event["kind"] == "workspace_staged"), None)
@@ -341,9 +343,7 @@ class RehabilitationWorkspace:
 
     def _save(self, data: dict[str, Any], folder: Path) -> None:
         path = folder / "workspace.json"
-        temp = folder / "workspace.json.tmp"
-        temp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-        temp.replace(path)
+        atomic_json_write(path, data)
 
     def stage(
         self, source: Path, *, case_id: str, operator_authorized: bool
