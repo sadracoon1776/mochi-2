@@ -7,8 +7,10 @@ existing operator-governed enrollment and review flows decide otherwise.
 from __future__ import annotations
 
 import base64
+import copy
 import hashlib
 import json
+import threading
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -75,6 +77,8 @@ class AuthenticatedAgentDirectory:
             signing_registry.path.with_name("agent_prekey_claims.sqlite3"),
             maximum=10_000,
         )
+        self._claim_lock = threading.RLock()
+        self._claim_results: dict[str, dict[str, Any]] = {}
 
     def replenish_prekeys(
         self, agent_id: str, *, count: int = 10, operator_authorized: bool,
@@ -168,27 +172,33 @@ class AuthenticatedAgentDirectory:
 
         self._active_identity(sender_id)
         self._active_identity(recipient_id)
-        if not self.claim_replay_store.claim(request_id):
-            raise PermissionError("This prekey claim request has already been processed.")
-        bundles = self.prekey_vault.claim_public_bundles(recipient_id, count=count)
-        response_body = {
-            "format": "mochi-prekey-claim-response/1",
-            "request_id": request_id,
-            "directory_id": directory_id.strip(),
-            "recipient_id": recipient_id.strip(),
-            "issued_at": datetime.now(timezone.utc).isoformat(),
-            "bundles": bundles,
-        }
-        public_bytes = directory_signing_key.public_key().public_bytes_raw()
-        response_signature = directory_signing_key.sign(_canonical(response_body))
-        return {
-            **response_body,
-            "authentication": {
-                "algorithm": "Ed25519",
-                "key_id": hashlib.sha256(public_bytes).hexdigest()[:24],
-                "signature": _b64(response_signature),
-            },
-        }
+        with self._claim_lock:
+            cached = self._claim_results.get(request_id)
+            if cached is not None:
+                return copy.deepcopy(cached)
+            if not self.claim_replay_store.claim(request_id):
+                raise PermissionError("This prekey claim request was already processed by this directory instance.")
+            bundles = self.prekey_vault.claim_public_bundles(recipient_id, count=count)
+            response_body = {
+                "format": "mochi-prekey-claim-response/1",
+                "request_id": request_id,
+                "directory_id": directory_id.strip(),
+                "recipient_id": recipient_id.strip(),
+                "issued_at": datetime.now(timezone.utc).isoformat(),
+                "bundles": bundles,
+            }
+            public_bytes = directory_signing_key.public_key().public_bytes_raw()
+            response_signature = directory_signing_key.sign(_canonical(response_body))
+            response = {
+                **response_body,
+                "authentication": {
+                    "algorithm": "Ed25519",
+                    "key_id": hashlib.sha256(public_bytes).hexdigest()[:24],
+                    "signature": _b64(response_signature),
+                },
+            }
+            self._claim_results[request_id] = response
+            return copy.deepcopy(response)
 
     def create_snapshot(
         self,
