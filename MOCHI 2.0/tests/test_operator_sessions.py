@@ -2,6 +2,8 @@
 import base64
 import copy
 import unittest
+import tempfile
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
 from cryptography.hazmat.primitives import serialization
@@ -122,6 +124,34 @@ class OperatorSessionTests(unittest.TestCase):
         )
         with self.assertRaises(PermissionError):
             self.auth.authorize(forged, "identity.review")
+
+    def test_secure_runtime_rejects_boolean_consent_authorization(self):
+        attestation = self.attestation(permission="consent.manage")
+        session = self.auth.authenticate(attestation)
+        with tempfile.TemporaryDirectory() as temporary:
+            ledger = ConsentLedger(
+                EncryptedStateStore(Path(temporary) / "consent.enc", Fernet.generate_key()),
+                GovernancePolicy(),
+            )
+            runtime = MochiRuntime(
+                consent_ledger=ledger,
+                operator_session_authenticator=self.auth,
+                operator_session=session,
+                require_operator_sessions=True,
+            )
+            with self.assertRaises(PermissionError):
+                runtime.grant_consent(
+                    subject="mochi", action="memory.read", purpose="test",
+                    subject_consented=True, operator_authorized=True,
+                    operator_session=True,
+                )
+            grant = runtime.grant_consent(
+                subject="mochi", action="memory.read", purpose="test",
+                subject_consented=True, operator_authorized=True,
+            )
+            self.assertEqual(grant["subject"], "mochi")
+            self.assertTrue(runtime.verify_audit_log()["valid"])
+
 
     def test_registry_permission_revocation_is_enforced(self):
         session = self.auth.authenticate(self.attestation())
