@@ -217,6 +217,20 @@ class TaskResultVerificationTests(unittest.TestCase):
         )
         with self.assertRaises(PermissionError):
             self.verifier.complete_task(self.plan_id, self.step_id)
+        with self.assertRaises(PermissionError):
+            self.planner.update_step(self.plan_id, self.step_id, "completed", note="Tampered evidence.")
+
+    def test_unregistered_reviewer_identity_is_rejected(self):
+        with self.assertRaises(PermissionError):
+            self.verifier.review(
+                self.plan_id, self.step_id, self.execution_id,
+                reviewer_id="not-registered", reviewer_type="human",
+                criteria=[{"criterion": "Criterion", "status": "verified",
+                           "evidence": "Evidence.", "evidence_refs": ["0" * 32]}],
+                claims=[{"claim": "Claim", "classification": "verified",
+                         "evidence": "Evidence.", "evidence_refs": ["0" * 32]}],
+                operator_authorized=True,
+            )
 
     def test_verification_history_is_persistent(self):
         first = self.review(claims=[
