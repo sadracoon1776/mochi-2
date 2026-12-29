@@ -80,6 +80,7 @@ class ObjectiveCompletionReporter:
             "plan_id": plan_id,
             "objective": plan.get("title", ""),
             "rationale": plan.get("rationale", ""),
+            "objective_provenance": plan.get("objective_provenance"),
             "status": "completed",
             "generated_at": _now(),
             "task_count": len(tasks),
@@ -111,6 +112,7 @@ class ObjectiveCompletionReporter:
         steps = plan.get("steps")
         if (
             report.get("plan_id") != plan_id
+            or report.get("objective_provenance") != plan.get("objective_provenance")
             or plan.get("plan_id") != plan_id
             or plan.get("status") != "completed"
             or not isinstance(steps, list)
