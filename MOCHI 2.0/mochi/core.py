@@ -1725,9 +1725,9 @@ class MochiRuntime:
         if identity_snapshot is not None:
             from .identity_substrate import CORE_PRINCIPLES
             prompt += (
-                "\\nPERSISTENT MOCHI CORE PRINCIPLES (host-governed; model output cannot edit these):\\n"
-                + "\\n".join(f"- {principle}" for principle in CORE_PRINCIPLES)
-                + f"\\nPERSISTENT IDENTITY VERSION: {identity_snapshot['version']}"
+                "\nPERSISTENT MOCHI CORE PRINCIPLES (host-governed; model output cannot edit these):\n"
+                + "\n".join(f"- {principle}" for principle in CORE_PRINCIPLES)
+                + f"\nPERSISTENT IDENTITY VERSION: {identity_snapshot['version']}"
             )
         if expression_context is not None:
             expression = self.affect_regulator.regulate(expression_context)
