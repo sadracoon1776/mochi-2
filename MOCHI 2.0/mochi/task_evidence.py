@@ -60,10 +60,20 @@ def load_verified_task(workspace: Any, task_id: str) -> tuple[dict[str, Any], di
             if not isinstance(items, list) or not items:
                 raise PermissionError("Verification is missing structured evidence.")
             for item in items:
-                refs = item.get("evidence_refs") if isinstance(item, dict) else None
+                if not isinstance(item, dict):
+                    raise PermissionError("Verification contains a malformed criterion or claim.")
+                refs = item.get("evidence_refs")
                 if not isinstance(refs, list) or not refs:
                     raise PermissionError("Verification is missing registered evidence references.")
+                if group == "criteria" and item.get("status") not in {"verified", "not_applicable"}:
+                    raise PermissionError("A passed review contains an unmet criterion.")
+                if group == "claims" and item.get("classification") != "verified":
+                    raise PermissionError("A passed review contains an unverified or contradicted claim.")
+                if not isinstance(item.get("evidence"), str) or not item["evidence"].strip():
+                    raise PermissionError("Verification evidence notes are missing.")
                 for reference in refs:
+                    if not isinstance(reference, dict):
+                        raise PermissionError("Verification evidence reference is malformed.")
                     evidence = evidence_store.resolve(reference.get("evidence_id"))
                     if evidence.get("sha256") != reference.get("sha256"):
                         raise PermissionError("Verification evidence digest no longer matches.")
