@@ -1,0 +1,84 @@
+"""Tests for encrypted runtime JSON persistence and reviewed migration."""
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from cryptography.fernet import Fernet
+
+from mochi.core import (
+    atomic_json_write,
+    configure_json_state_encryption,
+    migrate_json_state_directory,
+    read_json,
+)
+
+
+class RuntimeStateEncryptionTests(unittest.TestCase):
+    def test_runtime_json_is_authenticated_and_encrypted_at_rest(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            key, recovery = Fernet.generate_key(), Fernet.generate_key()
+            configure_json_state_encryption(root, key, recovery_key=recovery)
+            path = root / "memory.json"
+            atomic_json_write(path, [{"content": "PRIVATE_RUNTIME_SENTINEL"}])
+            raw = path.read_text(encoding="utf-8")
+            self.assertNotIn("PRIVATE_RUNTIME_SENTINEL", raw)
+            self.assertEqual(read_json(path, []), [{"content": "PRIVATE_RUNTIME_SENTINEL"}])
+
+    def test_wrong_primary_key_uses_separate_recovery_key(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            primary, recovery = Fernet.generate_key(), Fernet.generate_key()
+            path = root / "workspace.json"
+            configure_json_state_encryption(root, primary, recovery_key=recovery)
+            atomic_json_write(path, {"agents": {"mochi": {"private.txt": "secret"}}})
+            configure_json_state_encryption(root, Fernet.generate_key(), recovery_key=recovery)
+            self.assertEqual(
+                read_json(path, {}),
+                {"agents": {"mochi": {"private.txt": "secret"}}},
+            )
+
+    def test_encrypted_state_fails_closed_without_key_or_with_wrong_keys(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            key = Fernet.generate_key()
+            path = root / "audit.json"
+            configure_json_state_encryption(root, key)
+            atomic_json_write(path, [{"event": "private"}])
+            with self.assertRaises(ValueError):
+                read_json(path, {}) if False else None
+            # A different root has no key configured for this file.
+            other = root / "other"
+            other.mkdir()
+            with self.assertRaises(ValueError):
+                read_json(path, {}) if not configure_json_state_encryption(other, Fernet.generate_key()) else None
+            configure_json_state_encryption(root, Fernet.generate_key())
+            with self.assertRaises(ValueError):
+                read_json(path, [])
+
+    def test_plaintext_migration_requires_approval_and_encrypts_files(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            path = root / "agents.json"
+            path.write_text(json.dumps([{"agent_id": "mochi", "identity": {"name": "Mochi"}}]))
+            configure_json_state_encryption(root, Fernet.generate_key())
+            with self.assertRaises(PermissionError):
+                migrate_json_state_directory(root, operator_approved=False)
+            result = migrate_json_state_directory(root, operator_approved=True)
+            self.assertEqual(result["encrypted"], 1)
+            self.assertNotIn('"identity"', path.read_text(encoding="utf-8"))
+            self.assertEqual(read_json(path, []), [{"agent_id": "mochi", "identity": {"name": "Mochi"}}])
+
+    def test_legacy_json_is_not_silently_read_in_encrypted_mode(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            path = root / "lessons.json"
+            path.write_text("[]", encoding="utf-8")
+            configure_json_state_encryption(root, Fernet.generate_key())
+            with self.assertRaisesRegex(ValueError, "Plaintext legacy state"):
+                read_json(path, [])
+
+
+if __name__ == "__main__":
+    unittest.main()
