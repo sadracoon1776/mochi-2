@@ -25,8 +25,16 @@ def load_verified_task(workspace: Any, task_id: str) -> tuple[dict[str, Any], di
     if not isinstance(step, dict) or step.get("status") != "completed":
         raise PermissionError("Competency requires a completed task.")
     review = step.get("result_verification")
-    if not isinstance(review, dict) or review.get("status") != "passed":
-        raise PermissionError("Competency requires a passed independent result verification.")
+    if (
+        not isinstance(review, dict)
+        or review.get("status") != "passed"
+        or review.get("independent_review") is not True
+        or not isinstance(review.get("verification_id"), str)
+        or len(review["verification_id"]) != 32
+        or not isinstance(review.get("reviewer_id"), str)
+        or not review["reviewer_id"].strip()
+    ):
+        raise PermissionError("Competency requires a valid passed independent result verification.")
     execution_ids = step.get("model_execution_ids", [])
     if execution_ids and review.get("execution_id") != execution_ids[-1]:
         raise PermissionError("Competency review does not cover the task's latest model execution.")
