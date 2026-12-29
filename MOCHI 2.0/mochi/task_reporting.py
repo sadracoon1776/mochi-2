@@ -108,15 +108,17 @@ class ObjectiveCompletionReporter:
         body = {key: value for key, value in report.items() if key != "sha256"}
         if not isinstance(digest, str) or hashlib.sha256(_canonical(body).encode("utf-8")).hexdigest() != digest:
             raise PermissionError("Completion report digest mismatch; the report may have been altered.")
+        steps = plan.get("steps")
         if (
             report.get("plan_id") != plan_id
             or plan.get("plan_id") != plan_id
             or plan.get("status") != "completed"
+            or not isinstance(steps, list)
             or not isinstance(report.get("tasks"), list)
-            or len(report["tasks"]) != len(plan.get("steps", []))
+            or len(report["tasks"]) != len(steps)
         ):
             raise PermissionError("Completion report no longer matches a completed source plan.")
-        by_id = {step.get("step_id"): step for step in plan["steps"] if isinstance(step, dict)}
+        by_id = {step.get("step_id"): step for step in steps if isinstance(step, dict)}
         for item in report["tasks"]:
             step = by_id.get(item.get("task_id")) if isinstance(item, dict) else None
             if (
