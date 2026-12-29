@@ -375,3 +375,66 @@ Each criterion is classified as verified, not verified, or not applicable, with 
 Reviews and their evidence notes are retained on the task. A later review can supersede a not-passed review after additional evidence is gathered. Completion checks that the passed review refers to the latest successful model execution. Skill and specialist competency records now require a completed task with a passed independent review; arbitrary task labels and model assertions do not count as demonstrated competency.
 
 This is an auditable governance record, not an automatic truth oracle: the system records who reviewed which criteria and evidence, but does not independently establish that a reviewer or cited source is truthful. Human review quality and evidence authenticity remain responsibilities of the host/operator.
+
+
+### Registered evidence and reviewer provenance
+
+Task reviews now require every criterion and model-claim classification to cite one or
+more registered evidence snapshots. The host is responsible for retrieving source material;
+`EvidenceStore.capture` records the exact supplied text, source URI/type, capture identity,
+UTC capture time and SHA-256 digest. Resolving a reference re-hashes its content, and both
+task completion and later competency checks revalidate the referenced snapshots. Altered or
+missing evidence therefore blocks completion/competency. This is tamper detection within the
+workspace record, not a cryptographic signature over the entire workspace or proof that a
+source is truthful.
+
+Reviewer identities must first be registered through `ReviewerRegistry` with explicit
+operator authorization. Reviews retain the registry provenance and still reject a reviewer
+whose ID matches the producing model or provider. Registration is an operator-maintained
+identity declaration, not cryptographic authentication or proof of reviewer competence.
+
+```python
+from mochi.evidence_store import EvidenceStore
+from mochi.reviewer_registry import ReviewerRegistry
+from mochi.task_verification import TaskResultVerifier
+
+evidence_store = EvidenceStore(workspace)
+snapshot = evidence_store.capture(
+    content=host_retrieved_source_text,
+    source_uri="https://example.org/release-checklist",
+    source_type="web_page",
+    captured_by="approved-source-resolver",
+    operator_authorized=True,
+)
+
+reviewers = ReviewerRegistry(workspace)
+reviewers.register(
+    "release-reviewer", "human",
+    registered_by="operator",
+    operator_authorized=True,
+)
+
+verifier = TaskResultVerifier(planner)
+review = verifier.review(
+    plan["plan_id"], task_id, execution_id,
+    reviewer_id="release-reviewer",
+    reviewer_type="human",
+    criteria=[{
+        "criterion": "Release checklist requirement is satisfied",
+        "status": "verified",
+        "evidence": "Compared the implementation with the captured checklist.",
+        "evidence_refs": [snapshot["evidence_id"]],
+    }],
+    claims=[{
+        "claim": "The release requirement is satisfied",
+        "classification": "verified",
+        "evidence": "The captured source and implementation agree.",
+        "evidence_refs": [snapshot["evidence_id"]],
+    }],
+    operator_authorized=True,
+)
+```
+
+The evidence store does not fetch URLs, execute checks, or decide source trust. A host-side
+resolver or test runner must acquire the content and pass the result into the store. A URL
+is provenance metadata; the captured content and digest are what the review actually binds to.
