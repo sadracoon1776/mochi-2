@@ -74,5 +74,26 @@ class SecureAgentMessageInboxTests(unittest.TestCase):
         self.assertEqual(self.inbox.list_pending(), [])
 
 
+    def test_review_is_operator_gated_and_never_authorizes_execution(self):
+        item = self.inbox.receive(self.signed())
+        with self.assertRaises(PermissionError):
+            self.inbox.review(
+                item["inbox_id"], "accept_for_reference", reason="Reviewed",
+                operator_authorized=False,
+            )
+        reviewed = self.inbox.review(
+            item["inbox_id"], "accept_for_reference", reason="Evidence only",
+            operator_authorized=True,
+        )
+        self.assertEqual(reviewed["status"], "accepted_for_reference")
+        self.assertEqual(reviewed["trust"], "authenticated_untrusted")
+        self.assertFalse(reviewed["execution_authorized"])
+        with self.assertRaises(ValueError):
+            self.inbox.review(
+                item["inbox_id"], "reject", reason="Second decision",
+                operator_authorized=True,
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
