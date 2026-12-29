@@ -513,6 +513,8 @@ class RuntimeBootstrapTests(unittest.TestCase):
                 "MOCHI_IDENTITY_RECOVERY_KEY": Fernet.generate_key().decode("ascii"),
                 "MOCHI_CONSENT_STATE_KEY": Fernet.generate_key().decode("ascii"),
                 "MOCHI_CONSENT_RECOVERY_KEY": Fernet.generate_key().decode("ascii"),
+                "MOCHI_RUNTIME_STATE_KEY": Fernet.generate_key().decode("ascii"),
+                "MOCHI_RUNTIME_RECOVERY_KEY": Fernet.generate_key().decode("ascii"),
             }
             with patch.dict(os.environ, keys, clear=True):
                 first = build_runtime(Path(folder))
@@ -551,7 +553,10 @@ class RuntimeBootstrapTests(unittest.TestCase):
                 "MOCHI_IDENTITY_RECOVERY_KEY": Fernet.generate_key().decode("ascii"),
                 "MOCHI_CONSENT_STATE_KEY": Fernet.generate_key().decode("ascii"),
                 "MOCHI_CONSENT_RECOVERY_KEY": Fernet.generate_key().decode("ascii"),
+                "MOCHI_RUNTIME_STATE_KEY": Fernet.generate_key().decode("ascii"),
+                "MOCHI_RUNTIME_RECOVERY_KEY": Fernet.generate_key().decode("ascii"),
                 "MOCHI_IDENTITY_BOOTSTRAP_APPROVED": "I_REVIEWED_MOCHI_IDENTITY",
+                "MOCHI_RUNTIME_STATE_BOOTSTRAP_APPROVED": "I_REVIEWED_MOCHI_STATE",
             }
             with patch.dict(os.environ, keys, clear=True):
                 runtime = build_runtime(root)
