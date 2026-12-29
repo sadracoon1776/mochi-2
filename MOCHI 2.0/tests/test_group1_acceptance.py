@@ -137,14 +137,15 @@ class Group1AcceptanceTests(unittest.TestCase):
                 )
 
                 workspace_store = AgentWorkspaceStore(root / "workspaces.json")
-                planner = AgentTaskPlanner(AgentWorkspace(workspace_store, "mochi"))
+                shared_workspace = AgentWorkspace(workspace_store, "mochi")
+                planner = AgentTaskPlanner(shared_workspace)
                 plan = planner.create_plan(
                     "Evidence review",
                     ["Inspect the supplied evidence", "Verify the resulting report"],
                 )
                 first_step = plan["steps"][0]
                 routing = ModelRoutingPolicy(
-                    AgentWorkspace(workspace_store, "mochi"),
+                    shared_workspace,
                     [{"model_id": "task", "provider": "local", "model": "task-model",
                       "tier": "local", "capability": 1}],
                 )
