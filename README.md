@@ -489,8 +489,9 @@ attestation, and re-resolves every cited evidence snapshot. Reviewer registratio
 revoked by an authorized operator; a revoked reviewer cannot validate a task completion. A contradicted model claim prevents a passing review; it remains visible in the
 review record for reporting. Direct completion through the planner applies the same checks.
 
-The end-to-end Group 3 acceptance test covers task dependencies, specialist assignment,
-operator-confirmed model routing, model execution, host-resolver evidence acquisition,
+The end-to-end Group 3 acceptance test covers accepted-objective handoff, task dependencies,
+specialist assignment, operator-confirmed model routing, a bounded workspace read through the
+approved action bridge, model execution, host-resolver evidence acquisition,
 independent review, competency recording, checkpoint/restart/resume, and an interrupted
 provider invocation that is marked interrupted and blocked for operator review without an
 automatic duplicate execution.
