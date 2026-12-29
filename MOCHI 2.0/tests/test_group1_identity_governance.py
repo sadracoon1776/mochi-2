@@ -294,7 +294,15 @@ class RuntimeIdentityConsentIntegrationTests(unittest.TestCase):
             "0db07060edb6bead6854fa4c78353d676bb38c0d64e8cf8b452b2496ae901054",
         )
         restored_seal = json.loads((self.root / "identity_seal.json").read_text(encoding="utf-8"))
-        self.assertEqual(restored_seal["mochi"]["identity_sha256"], restarted_substrate.snapshot()["core_principles_sha256"] if False else restored_seal["mochi"]["identity_sha256"])
+        self.assertEqual(
+            restored_seal["mochi"]["identity_sha256"],
+            restarted._identity_digest(record["identity"]),
+        )
+        self.assertEqual(restored_seal["mochi"]["identity_version"], 2)
+        self.assertEqual(
+            restored_seal["mochi"]["core_principles_sha256"],
+            restarted_substrate.snapshot()["core_principles_sha256"],
+        )
         self.assertNotIn("Injected", (self.root / "agents.json").read_text(encoding="utf-8"))
         self.assertNotIn("hostile", (self.root / "agents.json").read_text(encoding="utf-8"))
         self.assertNotIn("Injected", (self.root / "identity_seal.json").read_text(encoding="utf-8"))
