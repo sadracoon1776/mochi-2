@@ -63,8 +63,11 @@ class AgentEvaluationEngine:
             if not isinstance(plan, dict) or not isinstance(plan.get("steps"), list):
                 raise ValueError(f"Malformed plan document: {path}")
             plan_id = plan.get("plan_id")
-            if not isinstance(plan_id, str) or len(plan_id) != 32:
-                raise ValueError(f"Invalid plan identity in {path}")
+            if (
+                not isinstance(plan_id, str) or len(plan_id) != 32
+                or path != f"plans/{plan_id}.json"
+            ):
+                raise ValueError(f"Invalid or mismatched plan identity in {path}")
             for step in plan["steps"]:
                 if not isinstance(step, dict):
                     raise ValueError(f"Malformed task in {path}")
@@ -166,8 +169,11 @@ class AgentEvaluationEngine:
 
     def evaluate_collective(self, workspaces: dict[str, Any]) -> dict[str, Any]:
         """Return comparable owner-scoped assessments without pooling private content."""
-        if not isinstance(workspaces, dict) or not 1 <= len(workspaces) <= 100:
-            raise ValueError("Collective evaluation requires 1–100 agent workspaces.")
+        if (
+            not isinstance(workspaces, dict) or not 1 <= len(workspaces) <= 100
+            or any(not isinstance(agent_id, str) for agent_id in workspaces)
+        ):
+            raise ValueError("Collective evaluation requires 1–100 workspaces keyed by agent ID.")
         results = []
         for agent_id in sorted(workspaces):
             results.append(self.evaluate_agent(agent_id, workspaces[agent_id]))
