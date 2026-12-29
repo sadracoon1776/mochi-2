@@ -159,7 +159,8 @@ class AuthenticatedAgentDirectory:
             raise ValueError("Agent directory snapshot is malformed or oversized.")
         auth = snapshot.get("authentication")
         if (
-            snapshot.get("format") != DIRECTORY_FORMAT
+            set(snapshot) != {"format", "directory_id", "created_at", "entries", "authentication"}
+            or snapshot.get("format") != DIRECTORY_FORMAT
             or snapshot.get("directory_id") != expected_directory_id
             or not isinstance(snapshot.get("entries"), list)
             or len(snapshot["entries"]) > MAX_DIRECTORY_AGENTS
@@ -188,6 +189,11 @@ class AuthenticatedAgentDirectory:
         for entry in snapshot["entries"]:
             if (
                 not isinstance(entry, dict)
+                or set(entry) != {
+                    "agent_id", "identity_state", "signing_key_id", "signing_public_key",
+                    "encryption_key_id", "encryption_public_key", "one_time_prekeys",
+                    "capabilities", "execution_authorized",
+                }
                 or entry.get("identity_state") != "discovered_untrusted"
                 or entry.get("execution_authorized") is not False
                 or entry.get("capabilities") != []
