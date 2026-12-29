@@ -261,3 +261,33 @@ decision = routing.route(
 Capability levels are host-declared configuration, not benchmark claims or provider discovery. Complexity and risk establish a minimum capability floor; the policy selects the least-capable enabled configured profile that meets it. If no profile meets the floor, the result explicitly requests human review rather than inventing a model. Specialist context is checked against the specialist's enabled status and declared skills, then snapshotted with the routing decision.
 
 An operator can record an override with `routing.override(decision_id, model_id, reason=..., operator_authorized=True)`; only enabled, configured profiles are eligible. Decisions and overrides are retained in the agent workspace. Routing never calls a provider, executes a task, grants tools, or changes action approvals. The existing local/Ollama/remote provider adapters remain separate.
+
+### Operator-confirmed task model selection
+
+Use `TaskModelCoordinator` to connect a recommendation to a real plan step. The planner and router must share the same agent workspace.
+
+```python
+from mochi.task_routing import TaskModelCoordinator
+
+task_models = TaskModelCoordinator(planner, routing)
+recommendation = task_models.recommend(
+    plan["plan_id"], task_id,
+    complexity="complex",
+    risk="high",
+    required_skills=["research", "source verification"],
+    specialist_id=researcher["specialist_id"],
+)
+
+# A host UI presents the recommendation and rationale to the operator.
+# Only after review does the operator confirm the current decision.
+selection = task_models.confirm(
+    plan["plan_id"], task_id,
+    recommendation["decision"]["decision_id"],
+    operator_authorized=True,
+    reason="Reviewed task risk and selected model capability.",
+)
+```
+
+Recommendations are linked to pending or in-progress tasks. If a task already has an operator-approved specialist assignment, routing uses that specialist and rejects a conflicting specialist ID. A newer recommendation supersedes an older one; only the current decision can be confirmed. Confirmation rechecks that the selected profile is still enabled and unchanged in the router's configured model list. Missing suitable models cannot be confirmed.
+
+Confirmation records the model selection on the task but does not start the task, invoke a provider, grant tools, or change action approvals. Provider invocation and execution authorization remain separate host responsibilities.
