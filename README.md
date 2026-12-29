@@ -521,3 +521,33 @@ report_check = reporter.verify(plan_id)
 The Group 3 acceptance test now includes a simulated interruption, an operator-approved
 retry, independent verification of the retried result, completion of the dependent task,
 and generation of the final objective report.
+
+
+### Accepted objective to plan linkage
+
+`ObjectivePlanCoordinator` bridges the subject agent's accepted persistent objective to
+the task planner. It refuses to create a plan when no objective has been accepted or when
+the objective capability belongs to another agent. The plan records the accepted proposal ID,
+objective version, and objective-text digest; completion reports retain that provenance.
+
+```python
+from mochi.objectives import AgentObjectiveAccess, ObjectiveStore
+from mochi.objective_planning import ObjectivePlanCoordinator
+
+objective_access = AgentObjectiveAccess(objective_store, agent_id)
+proposal = objective_access.propose(
+    "Prepare an evidence-backed release assessment",
+    rationale="Deliver a sourced and independently reviewed result.",
+)
+accepted = objective_access.decide(
+    proposal["proposal_id"], accept=True,
+    note="The subject agent accepts this objective.",
+)
+plan = ObjectivePlanCoordinator(objective_access, planner).create_plan(
+    ["Acquire source evidence", "Prepare and verify the assessment"],
+    rationale="Break the accepted objective into dependent tasks.",
+)
+```
+
+The Group 3 acceptance test now begins with this accepted-objective handoff and finishes
+with a content-hashed report that can be independently checked against the completed plan.
