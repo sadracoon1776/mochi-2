@@ -43,6 +43,11 @@ class SkillCompetencyTests(unittest.TestCase):
             "reviewer_type": "human",
             "reviewer_registered_at": reviewer["registered_at"],
             "reviewer_registered_by": reviewer["registered_by"],
+            "reviewer_authentication": {
+                "subject_id": "independent-reviewer",
+                "auth_method": "test-host-auth",
+                "attestation_id": "competency-fixture-attestation",
+            },
             "criteria": [{"criterion": "Fixture criterion", "status": "verified", "evidence": "Checked.",
                           "evidence_refs": [{"evidence_id": evidence["evidence_id"], "sha256": evidence["sha256"]}]}],
             "claims": [{"claim": "Fixture claim", "classification": "verified", "evidence": "Checked.",
