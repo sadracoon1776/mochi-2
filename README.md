@@ -199,3 +199,37 @@ planner.complete_task(
 
 The bridge links each proposal to one task, requires an operator-issued expiring approval, and delegates execution to the existing one-shot allowlisted executor. It does not execute shell commands, arbitrary code, external requests, or workspace mutations. Successful tool execution is not treated as proof that the overall task is complete.
 
+### Specialist profiles and task assignment
+
+Specialist profiles are operator-maintained capability descriptions. Their skill records are based on verified task outcomes, not self-declared expertise alone. Recommendations show skill coverage, success history, confidence and unverified skills.
+
+```python
+from mochi.specialists import SpecialistRegistry
+
+specialists = SpecialistRegistry(workspace)
+researcher = specialists.create(
+    "Research specialist", "Source evaluation and synthesis",
+    ["research", "source verification", "writing"],
+    operator_authorized=True,
+)
+
+# Verified outcomes are recorded against the specialist and a unique task.
+specialists.record_outcome(
+    researcher["specialist_id"], "research",
+    task_id="research-task-001", success=True,
+    evidence="Claims independently checked against primary sources.",
+    verifier="operator", operator_authorized=True,
+)
+
+# Recommendations are advisory and do not assign or start work.
+ranked = specialists.recommend(["research", "source verification"])
+# Assignment requires a separate explicit operator decision.
+specialists.assign_task(
+    planner, plan["plan_id"], task_id, researcher["specialist_id"],
+    ["research", "source verification"], operator_authorized=True,
+)
+```
+
+A specialist profile does not grant tools or permissions. Only pending tasks can be assigned, every required skill must be declared by the specialist, and assignment history plus a competency snapshot are retained on the task. Disabled specialists are excluded from recommendations and cannot receive assignments.
+
+
