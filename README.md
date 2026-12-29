@@ -610,7 +610,7 @@ runtime = MochiRuntime(
 )
 ```
 
-For memory access, create a grant bound to the exact subject, action, and purpose. The application exports `MEMORY_READ_PURPOSE` and `MEMORY_WRITE_PURPOSE` constants for those exact purposes. Without a read grant, conversation memory is omitted; without a write grant, durable memory writes are denied. With a ledger configured, model-facing memory capabilities also enforce the granted scopes.
+For memory access, create a grant through `runtime.grant_consent(...)`, bound to the exact subject, action, and purpose. The application exports `MEMORY_READ_PURPOSE` and `MEMORY_WRITE_PURPOSE` constants for those exact purposes. Without a read grant, conversation memory is omitted; without a write grant, durable memory writes are denied. One-time read consent authorizes the current host-side context retrieval only; persistent read consent may also authorize model-facing read tools for that turn. Model-facing write tools require a separately granted write scope. `runtime.revoke_consent(...)` records revocation in the audit chain.
 
 The encrypted substrate is authoritative only when the host configures it on `MochiRuntime`. The older registry remains a compatibility record and is reconciled from the encrypted identity at startup. Hosts still need to provision and protect keys outside the repository. Recovery requires a separately protected recovery key; no OS keychain integration or automatic backup is included. Fernet authenticates and encrypts the state, but the caller-supplied `operator_authorized` flags remain host policy gates, not cryptographic proof of operator identity. Authenticated operator sessions are a remaining governance milestone.
 
