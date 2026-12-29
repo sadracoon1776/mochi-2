@@ -1697,9 +1697,16 @@ class MochiRuntime:
         if profile is None or adapter is None or profile.get("status") != "connected":
             raise KeyError(f"No connected agent registered as {key!r}.")
         accepted = self._accepted_lessons_for_prompt()
-        runtime_identity = self._authoritative_identity_for(key)
+        identity_snapshot = None
+        if key == self.identity_agent_id and self.identity_substrate is not None:
+            identity_snapshot = self.identity_substrate.snapshot()
+            if identity_snapshot.get("agent_id") != key:
+                raise PermissionError("Persistent identity owner does not match the runtime agent.")
+            runtime_identity = identity_snapshot["identity"]
+        else:
+            runtime_identity = profile["identity"]
         prompt = self.personality.build_prompt(
-            identity=runtime_identity or profile["identity"],
+            identity=runtime_identity,
             accepted_lessons=accepted,
             task_context=(
                 "Respond to the bounded text task. You may use only the objective, memory, private workspace, task-planning, and action-proposal tools explicitly supplied to you. Action proposals request review; they do not execute actions or grant permissions."
@@ -1715,6 +1722,13 @@ class MochiRuntime:
                 )
             ),
         )
+        if identity_snapshot is not None:
+            from .identity_substrate import CORE_PRINCIPLES
+            prompt += (
+                "\\nPERSISTENT MOCHI CORE PRINCIPLES (host-governed; model output cannot edit these):\\n"
+                + "\\n".join(f"- {principle}" for principle in CORE_PRINCIPLES)
+                + f"\\nPERSISTENT IDENTITY VERSION: {identity_snapshot['version']}"
+            )
         if expression_context is not None:
             expression = self.affect_regulator.regulate(expression_context)
             prompt += (
@@ -1723,7 +1737,10 @@ class MochiRuntime:
                 + json.dumps(expression, ensure_ascii=False, sort_keys=True)
             )
         request_id = f"req-{uuid4().hex[:12]}"
-        self._audit("task_dispatched", {"request_id": request_id, "agent_id": key})
+        self._audit("task_dispatched", {
+            "request_id": request_id, "agent_id": key,
+            "identity_version": identity_snapshot["version"] if identity_snapshot is not None else None,
+        })
         self.telemetry.task_started(key, len(clean_task))
         try:
             actions_method = getattr(adapter, "generate_with_actions", None)
