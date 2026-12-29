@@ -166,6 +166,27 @@ class TaskResultVerificationTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             self.verifier.complete_task(self.plan_id, self.step_id)
 
+    def test_tampered_review_cannot_promote_unverified_claim(self):
+        self.review(claims=[{
+            "claim": "An external reference was verified",
+            "classification": "unverified",
+            "evidence": "No independent source check was available.",
+        }])
+        plan = self.planner._load(self.plan_id)
+        step = plan["steps"][0]
+        step["result_verification"]["status"] = "passed"
+        self.planner._save(plan)
+        with self.assertRaises(PermissionError):
+            self.verifier.complete_task(self.plan_id, self.step_id)
+
+    def test_tampered_review_cannot_hide_unmet_criterion(self):
+        self.review()
+        plan = self.planner._load(self.plan_id)
+        plan["steps"][0]["result_verification"]["criteria"][0]["status"] = "not_verified"
+        self.planner._save(plan)
+        with self.assertRaises(PermissionError):
+            self.verifier.complete_task(self.plan_id, self.step_id)
+
     def test_changed_model_output_blocks_task_completion(self):
         self.review()
         ledger = json.loads(self.workspace.read_file("routing/executions.json")["content"])
