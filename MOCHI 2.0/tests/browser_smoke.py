@@ -116,6 +116,16 @@ def main():
                     say("Convert: 1 cup unknown ingredient to g", "won't guess an unknown density")
 
 
+                    page.get_by_role("button", name="Memory Compiler", exact=True).click()
+                    reply("Memory consolidation compiler")
+                    say("Remember I like coffee", "remember that")
+                    say("Remember I LIKE COFFEE.", "already have that")
+                    say("Remember I enjoy coffee", "remember that")
+                    say("Remember Coffee is something I like", "remember that")
+                    compiled = say("Memory compile", "3 current local records")
+                    concept_id = re.search(r"[a-f0-9]{16}", compiled.inner_text()).group()
+                    say("Memory concept " + concept_id, "I enjoy coffee")
+                    say("Recall: coffee", "3 wordings, not independent proof")
                     say("remember my name is Sam", "remember that")
                     say("what is my name", "Your name is Sam.")
                     say("Plan: Herb garden = buy pots; add soil", "Plan saved.")

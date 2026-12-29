@@ -1,0 +1,303 @@
+"""Reversible offline compilation of wording variants into memory concepts.
+
+The input records remain the source of truth. A concept is a retrieval index,
+not a new memory, a truth judgment, permission, or independent corroboration.
+Only narrow deterministic patterns and explicitly reviewed equivalence links
+can join records. Similarity alone produces review candidates, never merges.
+"""
+from __future__ import annotations
+
+import hashlib
+import math
+import re
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+from typing import Any
+
+from . import retrieval
+from .governance import Registry
+
+CATEGORIES = {"note", "lesson"}
+REVIEW_MAX = 160  # existing owner review UI displays at most this many characters per endpoint
+CANDIDATE_RECORDS = 1000
+CANDIDATE_CHECKS = 10_000
+
+
+def normalized(text):
+    return " ".join(text.casefold().replace("’", "'").split()).rstrip(".!? ")
+
+
+def statement_normalized(text):
+    return " ".join(text.casefold().replace("’", "'").split()).rstrip(".! ")
+
+
+def _plain_object(value):
+    """Allow modest simple phrases, not conjunctions, quotes, or negated clauses."""
+    return bool(re.fullmatch(r"[a-z0-9][a-z0-9 '-]{0,79}", value)
+                and not re.search(r"\b(?:but|not|never|except|unless|if|or|and|without|no)\b", value))
+
+
+def note_signature(text):
+    s = statement_normalized(text)
+    if s.endswith("?"):
+        return ("literal", s)  # an open question is not an asserted fact
+    for pattern in (r"i (?:like|enjoy) (.+)", r"(.+) is something i (?:like|enjoy)"):
+        found = re.fullmatch(pattern, s)
+        if found and _plain_object(found[1]):
+            return ("liking", found[1])
+    # Apply these aliases only in this exact grammatical frame, never by
+    # globally substituting synonyms or deleting negation.
+    for pattern in (r"i (?:don't|do not) like (.+)", r"(.+) is something i (?:don't|do not) like"):
+        if (found := re.fullmatch(pattern, s)) and _plain_object(found[1]):
+            return ("not-liking", found[1])
+    s = s.replace("favourite", "favorite").replace("colour", "color")
+    if (found := re.fullmatch(r"my favorite ([a-z][a-z -]{0,29}) is (.+)", s)) and _plain_object(found[2]):
+        return ("favorite", found[1], found[2])
+    if (found := re.fullmatch(r"(.+) is my favorite ([a-z][a-z -]{0,29})", s)) and _plain_object(found[1]):
+        return ("favorite", found[2], found[1])
+    for pattern in (r"my ([a-z][a-z -]{0,39})'s name is (.+)", r"my ([a-z][a-z -]{0,39}) is (?:named|called) (.+)"):
+        if (found := re.fullmatch(pattern, s)) and _plain_object(found[2]):
+            return ("named", found[1], found[2])
+    # Simple, precisely reversed geography statement: both subject and
+    # object must be uncomplicated phrases; no qualifiers are stripped.
+    if (found := re.fullmatch(r"the capital of (.+) is (.+)", s)) and all(_plain_object(t) for t in found.groups()):
+        return ("capital-of", found[1], found[2])
+    if (found := re.fullmatch(r"(.+) is the capital of (.+)", s)) and all(_plain_object(t) for t in found.groups()):
+        return ("capital-of", found[2], found[1])
+    return ("literal", statement_normalized(text))
+
+
+def question_signature(text):
+    s = normalized(text)
+    for pattern in (r"define:? (.+)", r"what does (.+) mean", r"what is the definition of (.+)"):
+        if (found := re.fullmatch(pattern, s)) and _plain_object(found[1]):
+            return ("definition", found[1])
+    s = s.replace("colour", "color")
+    for pattern in (r"what color is (.+)", r"what is the color of (.+)"):
+        if (found := re.fullmatch(pattern, s)) and _plain_object(found[1]):
+            return ("color-of", found[1])
+    return ("literal", normalized(text))
+
+
+def eligible(record, owner):
+    return (record.get("agent_id") == owner and record.get("category") in CATEGORIES
+            and record.get("trust") == "local" and isinstance(record.get("content"), str)
+            and isinstance(record.get("memory_id"), str))
+
+
+def signature(record):
+    text = record["content"]
+    if record["category"] == "lesson":
+        q, sep, a = text.partition(" = ")
+        if sep and normalized(q) and normalized(a):
+            # Conflicting answers to equivalent questions don't become one.
+            return ("lesson", question_signature(q), statement_normalized(a))
+        return ("lesson-literal", normalized(text))
+    return ("note", note_signature(text))
+
+
+def _polarity(text):
+    s = normalized(text)
+    negative = bool(re.search(r"\b(?:not|never|no longer|dislike|hate|cannot)\b|\b\w+n't\b", s))
+    return negative
+
+
+def _qualified(text):
+    # Differences in uncertainty, timing, quantities, or conditions are never
+    # silently flattened by approval candidates.
+    return tuple(re.findall(r"\b(?:maybe|probably|possibly|might|could|sometimes|always|never|yesterday|today|tomorrow|before|after|unless|if|except|only|not)\b|\b\d+(?:\.\d+)?\b", normalized(text)))
+
+
+def compatible(a, b):
+    if a.get("category") != b.get("category") or a.get("agent_id") != b.get("agent_id"):
+        return False
+    left, right = a["content"], b["content"]
+    if (statement_normalized(left).endswith("?") != statement_normalized(right).endswith("?")
+            or _polarity(left) != _polarity(right) or _qualified(left) != _qualified(right)):
+        return False
+    if a["category"] == "lesson":
+        aq, sep, aa = left.partition(" = ")
+        bq, bsep, ba = right.partition(" = ")
+        return bool(sep and bsep and statement_normalized(aa) == statement_normalized(ba))
+    x, y = note_signature(left), note_signature(right)
+    # Don't join known contradictory relation values even via a reviewed bridge.
+    if x[0] == y[0] and x[0] in {"favorite", "named", "capital-of"} and x[1] == y[1] and x[2] != y[2]:
+        return False
+    if {x[0], y[0]} == {"liking", "not-liking"}:
+        return False
+    return True
+
+
+def content_digest(record):
+    return hashlib.sha256(record["content"].encode("utf-8")).hexdigest()
+
+
+def link_matches(data, a, b):
+    return (data.get("a") == a.get("memory_id") and data.get("b") == b.get("memory_id")
+            and data.get("a_sha256") == content_digest(a) and data.get("b_sha256") == content_digest(b))
+
+
+def validate_pair(a, b, owner):
+    if not eligible(a, owner) or not eligible(b, owner) or a["memory_id"] == b["memory_id"]:
+        raise ValueError("Equivalence requires two distinct current local notes or lessons owned by you.")
+    if any(len(" ".join(r["content"].split())) > REVIEW_MAX for r in (a, b)):
+        raise ValueError("Equivalence review requires both full wordings to fit in the review panel.")
+    if not compatible(a, b):
+        raise ValueError("These records differ in category, answer, polarity, quantity or qualifier; keep them separate.")
+
+
+@dataclass
+class Concept:
+    concept_id: str
+    records: list[dict]
+    method: str
+
+    @property
+    def representative(self):
+        # Newest wording wins only as presentation, never as a claim of truth.
+        return max(self.records, key=lambda r: (str(r.get("created_at", "")), r.get("memory_id", "")))
+
+    @property
+    def variant_count(self):
+        return len(self.records)
+
+    @property
+    def source_labels(self):
+        return sorted({str(r.get("source", "unknown")) for r in self.records})
+
+
+def compile_records(records, owner, reviewed=()):
+    """Linear exact/rule grouping; only reviewed edges can further join groups."""
+    live = [r for r in records if r.get("agent_id") == owner and r.get("category") not in retrieval.HIDDEN]
+    by_id = {r.get("memory_id"): r for r in live if isinstance(r.get("memory_id"), str)}
+    groups = {}
+    for id_, record in by_id.items():
+        key = signature(record) if eligible(record, owner) else ("single", id_)
+        groups.setdefault(key, []).append(record)
+    parent = {key: key for key in groups}
+    members = {key: list(rows) for key, rows in groups.items()}
+    key_for = {r["memory_id"]: key for key, rows in groups.items() for r in rows}
+
+    def root(k):
+        while parent[k] != k:
+            parent[k] = parent[parent[k]]
+            k = parent[k]
+        return k
+
+    for item in reviewed:
+        data = item.get("data", {})
+        if not isinstance(data, dict):
+            continue
+        if (item.get("owner") != owner or item.get("kind") != "link"
+                or item.get("status") != "approved" or data.get("type") != "equivalent_to"):
+            continue
+        a, b = data.get("a"), data.get("b")
+        if not isinstance(a, str) or not isinstance(b, str) or a not in by_id or b not in by_id:
+            continue
+        try:
+            validate_pair(by_id[a], by_id[b], owner)
+            if not link_matches(data, by_id[a], by_id[b]):
+                continue  # approval was for different exact wording
+        except ValueError:
+            continue
+        left, right = root(key_for[a]), root(key_for[b])
+        if left == right:
+            continue
+        # Bound manual pairwise checks; large auto groups keep their own
+        # compiled indexes if a further bridge would be expensive or ambiguous.
+        if len(members[left]) * len(members[right]) > CANDIDATE_CHECKS:
+            continue
+        if not all(compatible(x, y) for x in members[left] for y in members[right]):
+            continue
+        parent[right] = left
+        members[left].extend(members.pop(right))
+
+    result = []
+    for key, rows in members.items():
+        signatures = sorted({repr(key_for[r["memory_id"]]) for r in rows})
+        digest = hashlib.sha256(repr((owner, signatures)).encode("utf-8")).hexdigest()[:16]
+        method = "reviewed equivalence" if len(signatures) > 1 else ("deterministic wording rule" if len(rows) > 1 else "single record")
+        result.append(Concept(digest, rows, method))
+    return result
+
+
+def compile_owned(store, owner, records=None):
+    return compile_records(retrieval.owned(store, owner) if records is None else records,
+                           owner, Registry(store).items(owner, "link", "approved"))
+
+
+def ranked(store, owner, message, *, records=None):
+    """Score one concept per slot, matching its original variants.
+
+    Document frequency counts concepts, not repeated wordings. The best
+    original variant supplies the record and source; no synthesized facts.
+    """
+    concepts = compile_owned(store, owner, records)
+    query = retrieval.words(message)
+    if not query:
+        return []
+    tokenized = []
+    seen = Counter()
+    for concept in concepts:
+        variants = [(r, retrieval.words(f"{r.get('content', '')} {' '.join(r.get('tags', []))}") & query)
+                    for r in concept.records]
+        seen.update(set().union(*(words for _, words in variants)))
+        tokenized.append((concept, variants))
+    scored = []
+    for concept, variants in tokenized:
+        best = None
+        for record, found in variants:
+            score = sum(math.log(1 + len(concepts) / seen[word]) for word in found)
+            if not score:
+                continue
+            order = (round(score, 6), record.get("trust") == "local", str(record.get("created_at", "")))
+            if best is None or order > best[0]:
+                best = (order, record)
+        if best:
+            scored.append((best[0], concept, best[1]))
+    return [(concept, record) for _, concept, record in sorted(scored, key=lambda row: row[0], reverse=True)]
+
+
+def candidates(store, owner, *, limit=10):
+    """Bounded suggestions, never automatically compiled as equivalents."""
+    concepts = compile_owned(store, owner)
+    records = [r for c in concepts for r in c.records if eligible(r, owner)
+               and len(" ".join(r["content"].split())) <= REVIEW_MAX]
+    records.sort(key=lambda r: (str(r.get("created_at", "")), r["memory_id"]), reverse=True)
+    records = records[:CANDIDATE_RECORDS]
+    concept_ids = {r["memory_id"]: c.concept_id for c in concepts for r in c.records}
+    by_id = {r["memory_id"]: r for r in records}
+    existing = set()
+    for item in Registry(store).items(owner, "link"):
+        data = item.get("data", {})
+        a, b = data.get("a"), data.get("b")
+        if data.get("type") == "equivalent_to" and a in by_id and b in by_id and link_matches(data, by_id[a], by_id[b]):
+            existing.add(frozenset((a, b)))
+    index = defaultdict(list)
+    token_sets = []
+    output, inspected = [], 0
+    for record in records:
+        tokens = retrieval.words(record["content"])
+        if len(tokens) < 2:
+            continue
+        overlap = Counter(i for word in tokens for i in index[word])
+        for i, n in overlap.most_common():
+            if inspected >= CANDIDATE_CHECKS or len(output) >= limit:
+                return output
+            inspected += 1
+            before, old_tokens = token_sets[i]
+            if concept_ids[record["memory_id"]] == concept_ids[before["memory_id"]]:
+                continue
+            pair = frozenset((record["memory_id"], before["memory_id"]))
+            if pair in existing or n < 2 or n / len(tokens | old_tokens) < .70:
+                continue
+            try:
+                validate_pair(record, before, owner)
+            except ValueError:
+                continue
+            output.append((record, before))
+        i = len(token_sets)
+        token_sets.append((record, tokens))
+        for word in tokens:
+            index[word].append(i)
+    return output

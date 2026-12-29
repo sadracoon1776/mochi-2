@@ -24,7 +24,8 @@ def _slot(content):
 
 def notes(application, agent_id):
     """Every note, oldest first, so its number stays put as new ones arrive."""
-    return list(reversed(application.runtime.memory.recall_agent(agent_id, limit=1000, category="note")))
+    return [r for r in retrieval.owned(application.runtime.memory, agent_id)
+            if r.get("category") == "note" and r.get("trust") == "local"]
 
 
 def save(application, agent_id, content):

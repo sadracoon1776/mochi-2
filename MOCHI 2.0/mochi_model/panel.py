@@ -5,7 +5,7 @@ import re
 
 from mochi import continuity, links, retrieval, skills
 from mochi.governance import Registry
-from . import academy, brain_panel, dictionary, kitchen, rehab_panel, workspace_panel
+from . import academy, brain_panel, consolidation_panel, dictionary, kitchen, memory, rehab_panel, workspace_panel
 
 REASON = "Decided by the owner in chat."
 MAX_SHOWN = 4000  # longer items can't be approved here, so you always see all of what you approve
@@ -113,6 +113,18 @@ def _decide(application, owner, decision, code):
     word = decision
     if kind == "registry":
         item = next(i for i in Registry(store).items(owner) if i["id"] == identifier)
+        if decision == "approve" and item["kind"] == "link" and item["data"].get("type") == "equivalent_to":
+            from mochi import consolidation
+            if application.runtime.consent_ledger is not None:
+                return "Equivalence review cannot bypass strict memory consent."
+            records = {r["memory_id"]: r for r in retrieval.owned(store, owner)}
+            try:
+                a, b = records[item["data"]["a"]], records[item["data"]["b"]]
+                consolidation.validate_pair(a, b, owner)
+                if not consolidation.link_matches(item["data"], a, b):
+                    raise ValueError("Wording changed.")
+            except (KeyError, ValueError):
+                return "The wording records changed or are no longer eligible. Reject the stale link."
         if decision == "approve" and item["kind"] == "skill":
             skills.approve(store, owner, identifier)  # also retires the version it replaces
             return "Approved."
@@ -140,6 +152,9 @@ def handle(application, owner, text):
     result = workspace_panel.handle(application, owner, text)
     if result is not None:
         return result
+    result = consolidation_panel.handle(application, owner, text)
+    if result is not None:
+        return result
     store = application.runtime.memory
     command = _plain(text)
     if command in ("review", "review queue"):
@@ -165,12 +180,17 @@ def handle(application, owner, text):
         item = skills.rollback(store, owner, found.group(1))
         return f"Back to version {item['data']['version']}." if item else "There's no earlier approved version."
     if found := re.fullmatch(r"link note (\d{1,4}) to note (\d{1,4}) as ([a-z_ ]+)", command):
-        saved = list(reversed(store.recall_agent(owner, limit=1000, category="note")))
+        saved = memory.notes(application, owner)
         a, b, kind = int(found.group(1)), int(found.group(2)), found.group(3).strip().replace(" ", "_")
         if not (1 <= a <= len(saved) and 1 <= b <= len(saved)) or a == b or kind not in links.TYPES:
             return "Use two different note numbers and one of: " + ", ".join(links.TYPES)
-        item = links.add(store, owner, saved[a - 1]["memory_id"], saved[b - 1]["memory_id"], kind,
-                         by="owner", why="You linked them.")
+        if kind == "equivalent_to" and application.runtime.consent_ledger is not None:
+            return "Equivalence review cannot bypass strict memory consent."
+        try:
+            item = links.add(store, owner, saved[a - 1]["memory_id"], saved[b - 1]["memory_id"], kind,
+                             by="owner", why="You linked them.")
+        except ValueError as exc:
+            return str(exc)
         return "Saved as a proposal. Say 'review'." if item else "That link already exists or was turned down."
     if command == "learning history":
         entries = Registry(store).history(owner)[-15:]

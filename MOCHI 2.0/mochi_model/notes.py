@@ -226,7 +226,8 @@ def _asked(question):
 def _from_notes(store, agent_id, question):
     """Answer a question about the user from saved notes. The newest note wins."""
     facts = [item["content"].strip().rstrip(".! ")
-             for item in store.recall_agent(agent_id, limit=1000, category="note")]
+             for item in reversed([r for r in retrieval.owned(store, agent_id)
+                                   if r.get("category") == "note" and r.get("trust") == "local"])]
     q = _plain(question)
     if re.fullmatch(r"(?:do you know )?where (?:do i live|i live)", q):
         for fact in facts:
@@ -271,7 +272,7 @@ def handle(application, agent_id, prompt):
     store = application.runtime.memory
 
     def notes():
-        return store.recall_agent(agent_id, limit=10, category="note")  # newest first
+        return list(reversed(memory.notes(application, agent_id)[-10:]))  # newest first
 
     save = re.match(r"remember(?: that)?[:,]?\s+(.+)", text, re.I | re.S)
     if save:
@@ -302,7 +303,8 @@ def handle(application, agent_id, prompt):
                 "Teach: question = answer\nWhat did I teach you?\nForget lesson: question\n"
                 "Plan: title = step; step\nShow plans\nDone 1\nNext step\nBlocked 2: reason\nHelp me plan ...\nSave plan\nDrop plan\nResume plan\nRead: https://...\nShow sources\nTrust source 1\nFact from 1 = ...\nFacts\nFind: word\n"
                 "What is 12 x 8?\nWhat time is it?\nWhat is the date?\nWhat can you do?\nWhat don't you know?\nStatus\nWhere were we?\nObjective: ... because ...\nObjectives\nSuggestions\nDocuments\nRemove document 1\nPacks\nPack info 1\nWhere did that come from?\nPack review\nRemove pack 1\nTell me about ...\nNext part\nSearch documents: word\nSet up voice\nCollective help")
-    lessons = store.recall_agent(agent_id, limit=1000, category="lesson")
+    lessons = list(reversed([r for r in retrieval.owned(store, agent_id)
+                             if r.get("category") == "lesson" and r.get("trust") == "local"]))
     if command == "what did i teach you":
         newest = {}
         for item in lessons:
@@ -325,6 +327,9 @@ def handle(application, agent_id, prompt):
         return "A lesson needs both parts: Teach: question = answer"
     if lesson:
         older = [i for i in lessons if _clean(i["content"].split(" = ", 1)[0]) == _clean(lesson.group(1))]
+        from mochi.consolidation import statement_normalized
+        if older and statement_normalized(older[0]["content"].partition(" = ")[2]) == statement_normalized(lesson.group(2)):
+            return "I already have that lesson."
         new = application.remember(
             agent_id, f"{lesson.group(1)} = {lesson.group(2)}",
             category="lesson", source="chat_command",
@@ -336,7 +341,7 @@ def handle(application, agent_id, prompt):
             return f"I updated that lesson. Before, the answer was: {before}"
         return "Thanks, I learned that."
     taught = {}
-    for item in store.recall_agent(agent_id, limit=1000, category="lesson"):
+    for item in lessons:
         question, separator, answer = item["content"].partition(" = ")
         if separator and _clean(question):  # skip a half-empty lesson saved by an older version
             taught.setdefault(_clean(question), answer)  # the newest lesson wins

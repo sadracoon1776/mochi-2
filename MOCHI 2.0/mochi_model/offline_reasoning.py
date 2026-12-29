@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 
-from mochi import retrieval, skills
+from mochi import consolidation, retrieval, skills
 from . import knowledge
 
 _ALLOWED_MEMORY = {"note", "lesson", "approved_suggestion", "shared", "general"}
@@ -46,16 +46,27 @@ def answer(application, owner, question):
     if not _terms(question):
         return None
     entries = []
-    for record in retrieval.rank(retrieval.owned(runtime.memory, owner), question):
-        if record.get("trust") != "local" or record.get("category") not in _ALLOWED_MEMORY:
-            continue
-        content = str(record.get("content", ""))
+    records = [r for r in retrieval.owned(runtime.memory, owner)
+               if r.get("trust") == "local" and r.get("category") in _ALLOWED_MEMORY]
+    for concept, matched in consolidation.ranked(runtime.memory, owner, question, records=records):
         # Match taught questions rather than unrelated answer-word coincidences.
-        target = content.partition(" = ")[0] if record["category"] == "lesson" and " = " in content else content
-        score = _matches(question, target)
-        if score:
-            entries.append((score, f"[Owner {record['category']}; {record.get('source', 'saved locally')}; "
-                            f"{record.get('memory_id', '')}] {retrieval.preview(content, question)}"))
+        # The concept may have multiple phrasings; take the best qualifying
+        # original, but allocate only one evidence slot to the whole concept.
+        candidates = []
+        for record in concept.records:
+            content = str(record.get("content", ""))
+            target = content.partition(" = ")[0] if record["category"] == "lesson" and " = " in content else content
+            score = _matches(question, target)
+            if score:
+                candidates.append((score, record is matched, record))
+        if not candidates:
+            continue
+        score, _, record = max(candidates, key=lambda row: (row[0], row[1]))
+        line = (f"[Owner {record['category']}; {record.get('source', 'saved locally')}; "
+                f"{record.get('memory_id', '')}] {retrieval.preview(record['content'], question)}")
+        if concept.variant_count > 1:
+            line += f" [compiled concept {concept.concept_id}; {concept.variant_count} wordings, not independent proof]"
+        entries.append((score, line))
     for fact in knowledge.facts(application):
         score = _matches(question, fact["statement"])
         if score:

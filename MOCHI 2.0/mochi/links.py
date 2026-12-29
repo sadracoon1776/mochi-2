@@ -7,7 +7,7 @@ from typing import Any
 from . import retrieval
 from .governance import Registry
 
-TYPES = ("related_to", "supports", "contradicts", "derived_from", "supersedes", "depends_on", "part_of")
+TYPES = ("related_to", "supports", "contradicts", "derived_from", "supersedes", "depends_on", "part_of", "equivalent_to")
 CONTRACTIONS = {
     "isn't": "is not", "aren't": "are not", "wasn't": "was not", "weren't": "were not",
     "doesn't": "does not", "don't": "do not", "didn't": "did not",
@@ -29,6 +29,14 @@ def add(store: Any, owner: str, a: str, b: str, kind: str, *, by: str, why: str)
     live = _live(store, owner)
     if kind not in TYPES or a == b or a not in live or b not in live:
         raise ValueError("A link needs two of your own current memories and a known type.")
+    if kind == "equivalent_to":
+        from . import consolidation
+        consolidation.validate_pair(live[a], live[b], owner)
+        a, b = sorted((a, b))
+        data = {"a": a, "b": b, "type": kind,
+                "a_sha256": consolidation.content_digest(live[a]),
+                "b_sha256": consolidation.content_digest(live[b])}
+        return Registry(store).propose(owner, "link", data, by=by, why=why, key=data)
     return Registry(store).propose(owner, "link", {"a": a, "b": b, "type": kind},
                                    by=by, why=why, key=[a, b, kind])
 
@@ -41,6 +49,14 @@ def active(store: Any, owner: str) -> list[dict]:
         data = item.get("data", {})
         a, b, kind = data.get("a"), data.get("b"), data.get("type")
         if isinstance(a, str) and isinstance(b, str) and kind in TYPES and a != b and a in live and b in live:
+            if kind == "equivalent_to":
+                from . import consolidation
+                try:
+                    consolidation.validate_pair(live[a], live[b], owner)
+                except ValueError:
+                    continue
+                if not consolidation.link_matches(data, live[a], live[b]):
+                    continue
             result.append(item)
     return result
 
@@ -71,6 +87,8 @@ def context(store: Any, owner: str, message: str) -> list[str]:
     for item in active(store, owner):
         data = item["data"]
         a, b = data["a"], data["b"]
+        if data["type"] == "equivalent_to":  # already folded into compiled memory context
+            continue
         if a not in selected and b not in selected:
             continue
         left, right = live[a], live[b]

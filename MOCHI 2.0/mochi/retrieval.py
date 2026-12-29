@@ -66,14 +66,17 @@ def preview(content: str, message: str, size: int = PREVIEW) -> str:
 
 
 def context(store: Any, owner: str, message: str) -> list[str]:
+    from . import consolidation
     lines, used = [], 0
-    for number, record in enumerate(rank(owned(store, owner), message)[:LIMIT]):
+    for number, (concept, record) in enumerate(consolidation.ranked(store, owner, message)[:LIMIT]):
         content = str(record.get("content", ""))
         # only the best two are expanded in full
         text = " ".join(content.split()) if number < 2 and len(content) <= 1200 else preview(content, message)
         kind = record.get("category", "general")
         line = (f"- [{record.get('trust', 'untrusted')}; {KINDS.get(kind, kind)}] {text} "
                 f"(source: {record.get('source', 'unknown')}, {record.get('memory_id')})")
+        if concept.variant_count > 1:
+            line += f" [compiled concept {concept.concept_id}; {concept.variant_count} wordings, not independent proof]"
         if used + len(line) <= BUDGET:
             lines.append(line)
             used += len(line)
