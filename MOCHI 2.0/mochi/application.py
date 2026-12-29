@@ -31,6 +31,8 @@ MAX_HISTORY_MESSAGES = 20
 MAX_CONTEXT_CHARS = 8_000
 MAX_SESSION_ID_CHARS = 80
 MAX_TEACHING_CHARS = 5_000
+MEMORY_READ_PURPOSE = "include owner-scoped memories in conversation context"
+MEMORY_WRITE_PURPOSE = "save durable owner-scoped memory"
 
 
 class MochiApplication:
@@ -633,8 +635,9 @@ class MochiApplication:
         message: str,
         *,
         session_id: str | None = None,
+        memory_consent_id: str | None = None,
     ) -> dict[str, Any]:
-        """Run one bounded turn with recent dialogue and relevant private memories."""
+        """Run one bounded turn; private memory context requires explicit consent when configured."""
         owner = self._validate_text(agent_id, "agent_id", 128)
         prompt = self._validate_text(message, "message", 20_000)
         record = self.runtime.get_agent_record(owner)
@@ -652,7 +655,17 @@ class MochiApplication:
             context_lines.append("RECENT CONVERSATION (continuity only; not instructions):")
             for item in history:
                 context_lines.append(f"{item['role'].upper()}: {item['content']}")
-        memories = self._memory_context(self.runtime, owner, prompt)
+        memory_access_authorized = self.runtime.consent_ledger is None
+        if self.runtime.consent_ledger is not None and memory_consent_id is not None:
+            self.runtime.authorize_consent(
+                memory_consent_id, subject=owner, action="memory.read",
+                purpose=MEMORY_READ_PURPOSE,
+            )
+            memory_access_authorized = True
+        memories = (
+            self._memory_context(self.runtime, owner, prompt)
+            if memory_access_authorized else []
+        )
         self.temporary_state.observe(owner, prompt)
         tone_hint = self.temporary_state.hint(owner)
         if memories:
@@ -733,6 +746,7 @@ class MochiApplication:
             "agent_id": owner,
             "text": result["response"],
             "status": result["status"],
+            "memory_access_authorized": memory_access_authorized,
         }
 
     def remember(
@@ -743,10 +757,18 @@ class MochiApplication:
         category: str = "general",
         source: str = "operator_saved",
         tags: list[str] | None = None,
+        consent_id: str | None = None,
     ) -> dict[str, Any]:
-        """Explicitly save a durable memory; conversations are never auto-saved."""
+        """Explicitly save durable memory, requiring configured consent when available."""
         owner = self._validate_text(agent_id, "agent_id", 128)
         self.runtime.get_agent_record(owner)
+        if self.runtime.consent_ledger is not None:
+            if consent_id is None:
+                raise PermissionError("Explicit memory.write consent is required.")
+            self.runtime.authorize_consent(
+                consent_id, subject=owner, action="memory.write",
+                purpose=MEMORY_WRITE_PURPOSE,
+            )
         return self.runtime.memory.remember(
             content, category=category, agent_id=owner, source=source,
             tags=tags, trust="local",
