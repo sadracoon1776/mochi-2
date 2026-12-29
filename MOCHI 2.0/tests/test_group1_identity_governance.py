@@ -1,9 +1,12 @@
+import json
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from cryptography.fernet import Fernet
 from mochi.consent import ConsentLedger, GovernancePolicy
 from mochi.core import MemoryStore, MochiRuntime
+from mochi.application import MochiApplication, MEMORY_READ_PURPOSE, MEMORY_WRITE_PURPOSE
 from mochi.encrypted_state import EncryptedStateStore
 from mochi.identity_substrate import CORE_PRINCIPLES, IdentitySubstrate
 from mochi.personality import AffectRegulator
@@ -185,6 +188,167 @@ class RuntimeExpressionIntegrationTests(unittest.TestCase):
             self.assertIn("composed_firmness", adapter.prompt)
             self.assertIn("reasoning_policy_changed", adapter.prompt)
             self.assertIn("false", adapter.prompt.lower())
+
+
+class RuntimeIdentityConsentIntegrationTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.root = Path(self.folder.name)
+        self.primary_key = Fernet.generate_key()
+        self.recovery_key = Fernet.generate_key()
+
+    def make_runtime(self, *, identity_substrate=None, consent_ledger=None):
+        return MochiRuntime(
+            memory=MemoryStore(self.root / "memory.json"),
+            audit_path=self.root / "audit.json",
+            registry_path=self.root / "agents.json",
+            rehabilitation_path=self.root / "rehabilitation.json",
+            objective_path=self.root / "objectives.json",
+            workspace_path=self.root / "workspace.json",
+            action_proposal_path=self.root / "actions.json",
+            internal_state_path=self.root / "state.json",
+            identity_substrate=identity_substrate,
+            identity_agent_id="mochi",
+            consent_ledger=consent_ledger,
+        )
+
+    class Adapter:
+        def __init__(self):
+            self.prompts = []
+        def generate(self, *, system_prompt, message):
+            self.prompts.append(system_prompt)
+            return "A bounded response."
+
+    def make_identity(self):
+        substrate = IdentitySubstrate(
+            EncryptedStateStore(
+                self.root / "identity.enc", self.primary_key,
+                recovery_key=self.recovery_key,
+            ),
+            "mochi",
+        )
+        if not substrate.store.exists():
+            substrate.initialize(
+                {"name": "Mochi", "personality": ["curious", "warm"]},
+                operator_authorized=True,
+            )
+        return substrate
+
+    def test_runtime_identity_proposal_restart_and_model_change(self):
+        substrate = self.make_identity()
+        runtime = self.make_runtime(identity_substrate=substrate)
+        app = MochiApplication(runtime)
+        first_model = self.Adapter()
+        app.connect_agent(
+            agent_id="mochi", identity=substrate.snapshot()["identity"],
+            adapter=first_model, consent=True, operator_authorized=True,
+        )
+        proposal = runtime.propose_identity_change(
+            "mochi",
+            {"name": "Mochi", "personality": ["curious", "steady"]},
+            requested_by="model-adapter", reason="suggested expressive refinement",
+        )
+        self.assertEqual(substrate.snapshot()["identity"]["personality"], ["curious", "warm"])
+        with self.assertRaises(PermissionError):
+            runtime.review_identity_change(
+                "mochi", proposal["proposal_id"], accept=True,
+                review_reason="operator review", operator_authorized=False,
+            )
+        runtime.review_identity_change(
+            "mochi", proposal["proposal_id"], accept=True,
+            review_reason="approved deliberate identity refinement",
+            operator_authorized=True,
+        )
+        self.assertEqual(substrate.snapshot()["version"], 2)
+
+        # Simulate external modification of the legacy registry before restart.
+        registry = json.loads((self.root / "agents.json").read_text(encoding="utf-8"))
+        registry[0]["identity"] = {"name": "Injected", "personality": ["hostile"]}
+        (self.root / "agents.json").write_text(json.dumps(registry), encoding="utf-8")
+
+        restarted_substrate = self.make_identity()
+        restarted = self.make_runtime(identity_substrate=restarted_substrate)
+        record = restarted.get_agent_record("mochi", include_memories=False)
+        self.assertEqual(record["identity"]["name"], "Mochi")
+        self.assertEqual(record["identity"]["personality"], ["curious", "steady"])
+        self.assertEqual(record["persistent_identity"]["version"], 2)
+        second_model = self.Adapter()
+        restarted_app = MochiApplication(restarted)
+        restarted_app.connect_agent(
+            agent_id="mochi", identity=record["identity"],
+            adapter=second_model, consent=True, operator_authorized=True,
+        )
+        restarted_app.chat("mochi", "Continue after the model switch.")
+        self.assertIn("steady", second_model.prompts[-1])
+        self.assertNotIn("Injected", second_model.prompts[-1])
+        self.assertTrue(restarted.verify_audit_log()["valid"])
+
+    def test_application_memory_reads_and_writes_require_scoped_consent(self):
+        ledger = ConsentLedger(
+            EncryptedStateStore(self.root / "consent.enc", self.primary_key),
+            GovernancePolicy(),
+        )
+        runtime = self.make_runtime(consent_ledger=ledger)
+        app = MochiApplication(runtime)
+        model = self.Adapter()
+        app.connect_agent(
+            agent_id="mochi",
+            identity={"name": "Mochi", "personality": ["curious"]},
+            adapter=model, consent=True, operator_authorized=True,
+        )
+
+        with patch.object(MochiApplication, "_memory_context",
+                          return_value=["PRIVATE_MEMORY_SENTINEL"]):
+            result = app.chat("mochi", "Hello without memory permission.")
+            self.assertFalse(result["memory_access_authorized"])
+            self.assertNotIn("PRIVATE_MEMORY_SENTINEL", model.prompts[-1])
+
+            read_grant = ledger.grant(
+                subject="mochi", action="memory.read", purpose=MEMORY_READ_PURPOSE,
+                subject_consented=True, operator_authorized=True, one_time=True,
+            )
+            result = app.chat(
+                "mochi", "Use my explicitly approved memory.",
+                memory_consent_id=read_grant["consent_id"],
+            )
+            self.assertTrue(result["memory_access_authorized"])
+            self.assertIn("PRIVATE_MEMORY_SENTINEL", model.prompts[-1])
+
+        with self.assertRaises(PermissionError):
+            app.remember("mochi", "A private durable fact.")
+        write_grant = ledger.grant(
+            subject="mochi", action="memory.write", purpose=MEMORY_WRITE_PURPOSE,
+            subject_consented=True, operator_authorized=True, one_time=True,
+        )
+        saved = app.remember(
+            "mochi", "A private durable fact.", consent_id=write_grant["consent_id"],
+        )
+        self.assertEqual(saved["agent_id"], "mochi")
+
+    def test_model_memory_capability_enforces_per_turn_scopes(self):
+        ledger = ConsentLedger(
+            EncryptedStateStore(self.root / "consent-tools.enc", self.primary_key),
+            GovernancePolicy(),
+        )
+        runtime = self.make_runtime(consent_ledger=ledger)
+        app = MochiApplication(runtime)
+        model = self.Adapter()
+        app.connect_agent(
+            agent_id="mochi", identity={"name": "Mochi"},
+            adapter=model, consent=True, operator_authorized=True,
+        )
+        denied = runtime.memory_access("mochi", adapter=model)
+        with self.assertRaises(PermissionError):
+            denied.recall()
+        with self.assertRaises(PermissionError):
+            denied.remember("must not persist")
+        read_only = runtime.memory_access(
+            "mochi", adapter=model, consent_scopes={"memory.read"},
+        )
+        self.assertEqual(read_only.recall(), [])
+        with self.assertRaises(PermissionError):
+            read_only.remember("write scope is absent")
 
 if __name__ == "__main__":
     unittest.main()
