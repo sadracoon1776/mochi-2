@@ -213,7 +213,8 @@ class AuthenticatedAgentDirectory:
         entries = []
         for agent_id in agent_ids:
             signing, encryption = self._active_identity(agent_id)
-            bundles = self.prekey_vault.public_bundles(agent_id)
+            # Directory snapshots publish identity only. Prekeys are issued
+            # separately through authenticated, replay-protected claims.
             entries.append({
                 "agent_id": agent_id,
                 "identity_state": "discovered_untrusted",
@@ -221,7 +222,7 @@ class AuthenticatedAgentDirectory:
                 "signing_public_key": signing["public_key"],
                 "encryption_key_id": encryption["key_id"],
                 "encryption_public_key": encryption["public_key"],
-                "one_time_prekeys": bundles,
+                "one_time_prekeys": [],
                 "capabilities": [],
                 "execution_authorized": False,
             })
