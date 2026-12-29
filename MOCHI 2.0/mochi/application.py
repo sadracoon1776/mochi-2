@@ -636,11 +636,12 @@ class MochiApplication:
         *,
         session_id: str | None = None,
         memory_consent_id: str | None = None,
+        memory_write_consent_id: str | None = None,
     ) -> dict[str, Any]:
-        """Run one bounded turn; private memory context requires explicit consent when configured."""
+        """Run one bounded turn with separately scoped, explicit memory consent."""
         owner = self._validate_text(agent_id, "agent_id", 128)
         prompt = self._validate_text(message, "message", 20_000)
-        record = self.runtime.get_agent_record(owner)
+        record = self.runtime.get_agent_record(owner, include_memories=False)
         if record.get("status") != "connected":
             raise PermissionError("The requested MOCHI agent is not connected.")
         key, session = self._session(owner, session_id)
@@ -656,12 +657,20 @@ class MochiApplication:
             for item in history:
                 context_lines.append(f"{item['role'].upper()}: {item['content']}")
         memory_access_authorized = self.runtime.consent_ledger is None
+        memory_scopes = None if self.runtime.consent_ledger is None else set()
         if self.runtime.consent_ledger is not None and memory_consent_id is not None:
             self.runtime.authorize_consent(
                 memory_consent_id, subject=owner, action="memory.read",
                 purpose=MEMORY_READ_PURPOSE,
             )
             memory_access_authorized = True
+            memory_scopes.add("memory.read")
+        if self.runtime.consent_ledger is not None and memory_write_consent_id is not None:
+            self.runtime.authorize_consent(
+                memory_write_consent_id, subject=owner, action="memory.write",
+                purpose=MEMORY_WRITE_PURPOSE,
+            )
+            memory_scopes.add("memory.write")
         memories = (
             self._memory_context(self.runtime, owner, prompt)
             if memory_access_authorized else []
@@ -733,7 +742,7 @@ class MochiApplication:
             f"{bounded_context}\n\nCURRENT USER MESSAGE:\n{prompt}"
             if bounded_context else prompt
         )
-        result = self.runtime.dispatch(owner, task)
+        result = self.runtime.dispatch(owner, task, memory_scopes=memory_scopes)
         session["messages"].extend([
             {"role": "user", "content": prompt},
             {"role": "assistant", "content": result["response"]},
@@ -761,7 +770,7 @@ class MochiApplication:
     ) -> dict[str, Any]:
         """Explicitly save durable memory, requiring configured consent when available."""
         owner = self._validate_text(agent_id, "agent_id", 128)
-        self.runtime.get_agent_record(owner)
+        self.runtime.get_agent_record(owner, include_memories=False)
         if self.runtime.consent_ledger is not None:
             if consent_id is None:
                 raise PermissionError("Explicit memory.write consent is required.")
