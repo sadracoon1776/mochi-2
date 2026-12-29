@@ -112,6 +112,38 @@ class AuthenticatedAgentDirectoryTests(unittest.TestCase):
                 expected_directory_id="trusted-directory",
             )
 
+    def test_snapshot_rejects_empty_directory(self):
+        snapshot = self._snapshot()
+        snapshot["entries"] = []
+        with self.assertRaises(ValueError):
+            self.directory.verify_snapshot(
+                snapshot, pinned_directory_key=self.directory_key.public_key(),
+                expected_directory_id="trusted-directory",
+            )
+
+    def test_snapshot_rejects_oversized_or_noncanonical_agent_ids(self):
+        for agent_id in ("x" * 129, " researcher"):
+            with self.subTest(agent_id=agent_id):
+                snapshot = self._snapshot()
+                body = {key: value for key, value in snapshot.items() if key != "authentication"}
+                body["entries"][0]["agent_id"] = agent_id
+                public = self.directory_key.public_key().public_bytes_raw()
+                body["authentication"] = {
+                    "algorithm": "Ed25519",
+                    "key_id": hashlib.sha256(public).hexdigest()[:24],
+                    "public_key": base64.urlsafe_b64encode(public).decode("ascii"),
+                    "signature": base64.urlsafe_b64encode(
+                        self.directory_key.sign(json.dumps(
+                            body, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+                        ).encode("utf-8"))
+                    ).decode("ascii"),
+                }
+                with self.assertRaises(ValueError):
+                    self.directory.verify_snapshot(
+                        body, pinned_directory_key=self.directory_key.public_key(),
+                        expected_directory_id="trusted-directory",
+                    )
+
     def test_directory_id_is_pinned(self):
         with self.assertRaises(ValueError):
             self.directory.verify_snapshot(
