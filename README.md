@@ -571,7 +571,7 @@ The Group 1 developer foundation is being introduced as model-independent module
 - `mochi.identity_substrate.IdentitySubstrate` stores an agent identity and version history independently of any model adapter. Model/agent changes are proposals; only an operator-authorized review can apply them. Core principles are code-owned constants, not editable profile fields.
 - `mochi.personality.AffectRegulator` maps explicit host context signals to expressive guidance. It does not use sentiment scores, infer a user's emotional state, or alter reasoning, identity, permissions, or safety policy. Runtime `dispatch(..., expression_context=...)` can supply this guidance; omit it for neutral default expression.
 - `mochi.consent.GovernancePolicy` is deny-by-default and maps known actions to scopes. `ConsentLedger` records encrypted, subject/action/purpose-bound consent with expiry, one-time use, and revocation.
-- `mochi.encrypted_state.EncryptedStateStore` encrypts and authenticates JSON state with Fernet. The host supplies the key; it is never stored beside the ciphertext.
+- `mochi.encrypted_state.EncryptedStateStore` encrypts and authenticates JSON state with Fernet. The host supplies the primary key and may supply a separately protected recovery key; neither is stored beside the ciphertext. It supports rekeying without exporting plaintext.
 
 Example host setup:
 
@@ -586,7 +586,10 @@ from mochi.consent import ConsentLedger, GovernancePolicy
 # Do not commit it or store it beside the encrypted state file.
 private_key = load_key_from_host_secret_manager()
 identity = IdentitySubstrate(
-    EncryptedStateStore(Path("private/mochi-identity.enc"), private_key),
+    EncryptedStateStore(
+        Path("private/mochi-identity.enc"), private_key,
+        recovery_key=load_recovery_key_from_separate_backup(),
+    ),
     "mochi",
 )
 identity.initialize({"name": "Mochi", "personality": ["curious", "warm"]},
@@ -602,6 +605,6 @@ grant = consent.grant(
 )
 ```
 
-The encrypted substrate is an opt-in host integration layer in this milestone; the legacy agent registry still has its existing identity record and seal path. Hosts must migrate and make the encrypted substrate authoritative before claiming all runtime identity data is encrypted. Fernet protects confidentiality and detects ciphertext tampering, but it does not provide key backup, key rotation, OS isolation, or recovery if the host loses its key. The caller-supplied authorization flags are policy gates, not cryptographic proof of the operator's identity.
+The encrypted substrate is an opt-in host integration layer in this milestone; the legacy agent registry still has its existing identity record and seal path. Hosts must migrate and make the encrypted substrate authoritative before claiming all runtime identity data is encrypted. Fernet protects confidentiality and detects ciphertext tampering. A separately stored recovery key can reopen the recovery ciphertext and rekey the store, but the host remains responsible for protecting and testing both keys; no OS keychain integration or automatic backup is included. The caller-supplied authorization flags are policy gates, not cryptographic proof of the operator's identity.
 
 The new tests cover restart/model-change continuity at the substrate boundary, proposal isolation, versioned changes, encrypted-at-rest data, wrong-key failure, consent expiry/use/revocation rules, deny-by-default policy, and affect separation. Full runtime-wide identity migration, authenticated operator sessions, key lifecycle/recovery, and broader end-to-end integration remain explicit follow-up work.
