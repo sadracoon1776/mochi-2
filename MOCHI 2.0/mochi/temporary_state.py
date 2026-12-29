@@ -16,10 +16,19 @@ CUES = {
     "curiosity": r"\b(wonder\w*|curious|what if|how does|why does)\b",
     "excitement": r"\b(excited|awesome|amazing|can't wait)\b",
     "concentration": r"\b(debug\w*|traceback|exception|stack trace|error)\b",
+    "anger": r"\b(angry|furious|pissed|livid|fed up|mad at)\b",
+    "anxiety": r"\b(anxious|anxiety|worried|worrying|nervous|scared|stressed|panick\w*|afraid)\b",
+    "grief": r"\b(passed away|funeral|griev\w+|(lost )?my (mum|mom|dad|mother|father|brother|sister|wife|husband|"
+             r"partner|son|daughter|grandma|grandpa|friend|dog|cat|pet) (has |just )?(died|passed)|"
+             r"lost my (mum|mom|dad|mother|father|brother|sister|wife|husband|partner|son|daughter|grandma|grandpa))\b",
 }
 TONE = {"frustration": "be calm and considerate", "uncertainty": "check what is meant",
         "confidence": "carry on steadily", "curiosity": "explore with interest",
-        "excitement": "share the energy", "concentration": "be careful and precise"}
+        "excitement": "share the energy", "concentration": "be careful and precise",
+        "anger": "stay level: acknowledge it and look for the cause, without escalating or brushing it off",
+        "anxiety": "don't promise outcomes: help sort what is known, what isn't, and the next step",
+        "grief": "be gentle and plain: no jokes or playfulness"}
+SERIOUS = ("grief", "anxiety", "anger")  # these come before lighter signals, in this order
 
 
 class TemporaryState:
@@ -61,4 +70,6 @@ class TemporaryState:
 
     def hint(self, owner: str) -> str:
         values = self.read(owner)
-        return TONE[max(values, key=values.get)] if values else ""
+        if not values:
+            return ""
+        return TONE[next((name for name in SERIOUS if name in values), max(values, key=values.get))]

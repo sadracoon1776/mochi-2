@@ -479,7 +479,8 @@ class MochiApplication:
             name: value for name, value in emotion["intensities"].items()
             if value is not None
         }
-        if known_emotions:
+        # A mood you set earlier, such as playful, doesn't compete with news of a loss
+        if known_emotions and "grief" not in self.temporary_state.read(owner):
             context_lines.append(
                 "EXPLICITLY RECORDED AFFECT SIGNALS (not inferred or proof of subjective experience): "
                 + ", ".join(f"{name}={value:.2f}" for name, value in sorted(known_emotions.items()))

@@ -14,14 +14,17 @@ MOODS = {
 }
 # Passing signals from your wording. Your frustration makes her concerned, not cross.
 SIGNALS = {"frustration": "worried", "uncertainty": "curious", "confidence": "happy",
-           "curiosity": "curious", "excitement": "excited", "concentration": "determined"}
+           "curiosity": "curious", "excitement": "excited", "concentration": "determined",
+           "anger": "worried", "anxiety": "worried", "grief": "sad"}
 
 
 def expression(application, owner):
-    """A mood you set wins over a passing signal. None means nothing in particular."""
+    """A mood you set wins over a passing signal, except a loss. None means nothing in particular."""
+    signals = TemporaryState(application.runtime.memory).read(owner)
+    if "grief" in signals:
+        return "sad"
     if application.emotions is not None:
         levels = {k: v for k, v in application.emotions.read(owner)["intensities"].items() if v}
         if levels:
             return MOODS.get(max(levels, key=levels.get))
-    signals = TemporaryState(application.runtime.memory).read(owner)
     return SIGNALS.get(max(signals, key=signals.get)) if signals else None

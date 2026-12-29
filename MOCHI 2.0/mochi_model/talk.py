@@ -16,6 +16,7 @@ from uuid import uuid4
 from mochi.emotions import EMOTIONS
 
 from . import brain, collective, documents, intentions, knowledge, memory, notes, packs, rehab, voice
+from . import selfhood
 
 UNKNOWN = "I don't know that yet."
 # Things MOCHI has no way to do. Answered here so no model can suggest otherwise.
@@ -507,7 +508,8 @@ def chat(application, agent_id, prompt, session_id=None):
         name = brain.model()
         return say(f"I'm using {name} through Ollama on this computer." if name
                    else "I'm using my own tiny model. Install Ollama for freer answers.")
-    reply = (intentions.handle(application, agent_id, prompt) or documents.handle(application, prompt)
+    reply = (selfhood.handle(application, agent_id, prompt)
+             or intentions.handle(application, agent_id, prompt) or documents.handle(application, prompt)
              or packs.handle(application, agent_id, prompt))
     if reply:
         return say(reply)
