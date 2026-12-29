@@ -9,6 +9,7 @@ from pathlib import Path
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from mochi.agent_security import AgentMessageKeyRegistry, SignedAgentMessageGateway
+from mochi.application import MochiApplication
 from mochi.core import LessonLedger, MemoryStore, MachineProtocol, MochiRuntime
 from mochi.secure_agent_intake import SecureAgentMessageInbox
 
@@ -93,6 +94,21 @@ class SecureAgentMessageInboxTests(unittest.TestCase):
                 item["inbox_id"], "reject", reason="Second decision",
                 operator_authorized=True,
             )
+
+
+    def test_application_facade_routes_signed_messages_to_quarantine(self):
+        app = MochiApplication(self.runtime)
+        configured = app.configure_secure_agent_messages(
+            self.inbox.gateway.keys, recipient_id="mochi-local",
+        )
+        self.assertEqual(configured["status"], "configured")
+        self.assertFalse(configured["execution_authorized"])
+        item = app.receive_secure_agent_message(self.signed())
+        self.assertEqual(item["status"], "pending_review")
+        self.assertEqual(
+            app.list_secure_agent_messages(owner="agent-a")[0]["inbox_id"],
+            item["inbox_id"],
+        )
 
 
 if __name__ == "__main__":
