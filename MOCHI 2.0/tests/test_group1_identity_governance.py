@@ -280,6 +280,8 @@ class RuntimeIdentityConsentIntegrationTests(unittest.TestCase):
             adapter=second_model, consent=True, operator_authorized=True,
         )
         restarted_app.chat("mochi", "Continue after the model switch.")
+        self.assertEqual(restarted_app.status()["identity_authority"], "encrypted_substrate")
+        self.assertEqual(restarted_app.status()["identity_version"], 2)
         self.assertIn("steady", second_model.prompts[-1])
         self.assertNotIn("Injected", second_model.prompts[-1])
         self.assertTrue(restarted.verify_audit_log()["valid"])
@@ -302,9 +304,17 @@ class RuntimeIdentityConsentIntegrationTests(unittest.TestCase):
             runtime.get_agent_record("mochi")
         with patch.object(MochiApplication, "_memory_context",
                           return_value=["PRIVATE_MEMORY_SENTINEL"]):
-            result = app.chat("mochi", "Hello without memory permission.")
+            result = app.chat(
+                "mochi", "Hello without memory permission.",
+                expression_context={
+                    "conflict_present": True, "user_needs_support": False,
+                    "urgent": False, "uncertainty_high": False,
+                    "positive_milestone": False,
+                },
+            )
             self.assertFalse(result["memory_access_authorized"])
             self.assertNotIn("PRIVATE_MEMORY_SENTINEL", model.prompts[-1])
+            self.assertIn("composed_firmness", model.prompts[-1])
 
             read_grant = runtime.grant_consent(
                 subject="mochi", action="memory.read", purpose=MEMORY_READ_PURPOSE,
