@@ -224,6 +224,74 @@ class EncryptedAgentTransportTests(unittest.TestCase):
             self.assertFalse(verified["execution_authorized"])
 
 
+    def test_encrypted_sqlite_prekeys_survive_vault_recreation_and_consume_once(self):
+        from mochi.secure_agent_transport_persistent import SQLiteEncryptedPreKeyVault
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "private-prekeys.sqlite3"
+            host_key = b"K" * 32
+            first = SQLiteEncryptedPreKeyVault(path, encryption_key=host_key)
+            first.replenish("mochi-local", count=2)
+            published = first.claim_public_bundles("mochi-local", count=1)
+            sender = EncryptedAgentMessageTransport(
+                lambda _agent, _state: X25519PublicKey.from_public_bytes(
+                    base64.urlsafe_b64decode(published[0]["public_key"].encode("ascii"))
+                )
+            )
+            packet = sender.seal(self.message)
+            restarted = SQLiteEncryptedPreKeyVault(path, encryption_key=host_key)
+            receiver = EncryptedAgentMessageTransport(lambda *_args: None, restarted)
+            self.assertEqual(receiver.open(packet), self.message)
+            with self.assertRaises(PermissionError):
+                receiver.open(packet)
+            self.assertEqual(restarted.available_count("mochi-local"), 1)
+            self.assertNotIn(
+                published[0]["public_key"].encode("ascii"),
+                path.read_bytes(),
+            )
+
+    def test_encrypted_sqlite_prekeys_fail_closed_with_wrong_host_key(self):
+        from mochi.secure_agent_transport_persistent import SQLiteEncryptedPreKeyVault
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "private-prekeys.sqlite3"
+            SQLiteEncryptedPreKeyVault(path, encryption_key=b"A" * 32).replenish(
+                "mochi-local", count=1,
+            )
+            wrong = SQLiteEncryptedPreKeyVault(path, encryption_key=b"B" * 32)
+            published = wrong.claim_public_bundles("mochi-local", count=1)
+            with self.assertRaises(Exception):
+                wrong.decrypt_once("mochi-local", published[0]["key_id"], lambda _key: b"bad")
+
+    def test_encrypted_sqlite_prekey_claims_are_atomic_across_vault_instances(self):
+        from mochi.secure_agent_transport_persistent import SQLiteEncryptedPreKeyVault
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "private-prekeys.sqlite3"
+            key = b"C" * 32
+            SQLiteEncryptedPreKeyVault(path, encryption_key=key).replenish(
+                "mochi-local", count=8,
+            )
+            vaults = [SQLiteEncryptedPreKeyVault(path, encryption_key=key) for _ in range(8)]
+            barrier = threading.Barrier(len(vaults))
+            def claim(vault):
+                barrier.wait()
+                return vault.claim_public_bundles("mochi-local", count=1)[0]["key_id"]
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                ids = list(pool.map(claim, vaults))
+            self.assertEqual(len(set(ids)), 8)
+
+    def test_encrypted_sqlite_prekey_requires_host_key_and_enforces_capacity(self):
+        from mochi.secure_agent_transport_persistent import SQLiteEncryptedPreKeyVault
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "vault.sqlite3"
+            with self.assertRaises(ValueError):
+                SQLiteEncryptedPreKeyVault(path, encryption_key=b"short")
+            vault = SQLiteEncryptedPreKeyVault(
+                path, encryption_key=b"D" * 32, maximum_per_agent=1,
+            )
+            vault.replenish("mochi-local", count=1)
+            with self.assertRaises(ValueError):
+                vault.replenish("mochi-local", count=1)
+
+
 class AtomicReplayStoreTests(unittest.TestCase):
     def test_replay_claim_survives_store_recreation(self):
         with tempfile.TemporaryDirectory() as directory:
