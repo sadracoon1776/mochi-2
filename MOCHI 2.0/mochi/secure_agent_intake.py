@@ -6,6 +6,7 @@ does not make the payload trusted or grant capabilities.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import threading
 from datetime import datetime, timezone
@@ -16,7 +17,8 @@ from uuid import uuid4
 from .agent_security import SignedAgentMessageGateway
 from .core import atomic_json_write, read_json
 
-MAX_INBOX_ITEMS = 10_000
+MAX_INBOX_ITEMS = 5_000
+MAX_PAYLOAD_BYTES = 64_000
 MAX_RECIPIENT_CHARS = 128
 _INBOX_LOCK = threading.RLock()
 
@@ -72,6 +74,12 @@ class SecureAgentMessageInbox:
         if profile.get("status") in {"blocked", "revoked", "disconnected"}:
             raise PermissionError("Sender agent is not currently eligible for message intake.")
 
+        payload_bytes = json.dumps(
+            verified["payload"], sort_keys=True, separators=(",", ":"),
+            ensure_ascii=False, allow_nan=False,
+        ).encode("utf-8")
+        if len(payload_bytes) > MAX_PAYLOAD_BYTES:
+            raise ValueError("Agent message payload exceeds the quarantine limit.")
         record = {
             "inbox_id": f"inbox-{uuid4().hex}",
             "message_id": verified["message_id"],
@@ -82,6 +90,7 @@ class SecureAgentMessageInbox:
             "created_at": verified.get("created_at"),
             "received_at": datetime.now(timezone.utc).isoformat(),
             "payload": verified["payload"],
+            "payload_sha256": hashlib.sha256(payload_bytes).hexdigest(),
             "trust": "authenticated_untrusted",
             "status": "pending_review",
             "signature_verified": True,
