@@ -38,6 +38,15 @@ def load_verified_task(workspace: Any, task_id: str) -> tuple[dict[str, Any], di
         raise PermissionError("Competency requires a valid passed independent result verification.")
     try:
         from .evidence_store import EvidenceStore
+        from .reviewer_registry import ReviewerRegistry
+        reviewer = ReviewerRegistry(workspace).require(
+            review.get("reviewer_id"), review.get("reviewer_type"),
+        )
+        if (
+            reviewer.get("registered_at") != review.get("reviewer_registered_at")
+            or reviewer.get("registered_by") != review.get("reviewer_registered_by")
+        ):
+            raise PermissionError("Review provenance no longer matches the reviewer registry.")
         evidence_store = EvidenceStore(workspace)
         for group in ("criteria", "claims"):
             items = review.get(group)
