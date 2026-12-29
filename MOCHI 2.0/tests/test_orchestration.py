@@ -45,16 +45,18 @@ class DAGOrchestrationTests(unittest.TestCase):
         restarted = DAGTaskOrchestrator(AgentTaskPlanner(AgentWorkspace(AgentWorkspaceStore(self.path), "agent-a")))
         result = restarted.resume(self.plan["plan_id"])
         self.assertTrue(result["preserved"])
-        self.assertEqual([s["step_id"] for s in result["ready"]], [self.c])
+        self.assertEqual(result["ready"], [])
         statuses = {s["step_id"]: s["status"] for s in restarted.planner.get_plan(self.plan["plan_id"])["steps"]}
         self.assertEqual(statuses[self.a], "completed")
         self.assertEqual(statuses[self.b], "in_progress")
+        restarted.complete_task(self.plan["plan_id"], self.b, evidence="Implementation verified.")
+        self.assertEqual([s["step_id"] for s in restarted.ready_steps(self.plan["plan_id"])], [self.c])
 
     def test_blocked_task_requires_review_before_retry(self):
         self.engine.start_task(self.plan["plan_id"], self.a)
         self.engine.block_task(self.plan["plan_id"], self.a, reason="Missing dependency.")
-        with self.assertRaises(ValueError):
-            self.engine.review_failure(self.plan["plan_id"], self.a, review="Investigated.")
+        reviewed = self.engine.review_failure(self.plan["plan_id"], self.a, review="Investigated; waiting for operator.", retry=False)
+        self.assertEqual(next(s for s in reviewed["steps"] if s["step_id"] == self.a)["status"], "blocked")
         result = self.engine.review_failure(self.plan["plan_id"], self.a, review="Added fixture.", retry=True)
         self.assertEqual(next(s for s in result["steps"] if s["step_id"] == self.a)["status"], "pending")
         self.assertEqual(len(next(s for s in result["steps"] if s["step_id"] == self.a)["failure_reviews"]), 1)
