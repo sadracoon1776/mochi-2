@@ -291,6 +291,173 @@ class AgentEvaluationEngine:
             "automatic_routing_change": False,
         }
 
+    def evaluate_collaboration_benchmark(
+        self,
+        benchmark_id: str,
+        expected_criteria: list[str],
+        workspaces: dict[str, Any],
+        solo_task: dict[str, str],
+        collaborative_tasks: list[dict[str, str]],
+    ) -> dict[str, Any]:
+        """Compare independently verified solo and multi-agent work on one rubric.
+
+        Each task reference is resolved through load_verified_task, which checks
+        the independent review, reviewer authentication, linked execution, and
+        evidence provenance. Collaborative credit is the union of verified
+        rubric criteria across distinct specialist workspaces; duplicate
+        coverage does not inflate the score.
+        """
+        benchmark = _safe_id(benchmark_id, "Benchmark ID")
+        if (
+            not isinstance(expected_criteria, list)
+            or not 1 <= len(expected_criteria) <= 50
+        ):
+            raise ValueError("A benchmark requires 1–50 explicit rubric criteria.")
+        criteria = []
+        for item in expected_criteria:
+            name = _safe_id(item, "Benchmark criterion")
+            if len(name) > 300 or name in criteria:
+                raise ValueError("Benchmark criteria must be unique and at most 300 characters.")
+            criteria.append(name)
+        expected = set(criteria)
+
+        if (
+            not isinstance(workspaces, dict) or not 3 <= len(workspaces) <= 100
+            or any(not isinstance(agent_id, str) for agent_id in workspaces)
+        ):
+            raise ValueError("Benchmark evaluation requires 3–100 owner-scoped workspaces.")
+        for agent_id, workspace in workspaces.items():
+            owner = _safe_id(agent_id, "Workspace agent ID")
+            if getattr(workspace, "agent_id", None) != owner:
+                raise PermissionError("Benchmark workspace must belong to its registry identity.")
+
+        def validate_task_ref(value: Any, label: str) -> tuple[str, str]:
+            if (
+                not isinstance(value, dict) or set(value) != {"agent_id", "task_id"}
+            ):
+                raise ValueError(f"{label} must contain exactly agent_id and task_id.")
+            agent_id = _safe_id(value.get("agent_id"), f"{label} agent ID")
+            task_id = value.get("task_id")
+            if not isinstance(task_id, str) or len(task_id) != 65 or task_id[32:33] != ":":
+                raise ValueError(f"{label} task ID must be a plan_id:step_id reference.")
+            if agent_id not in workspaces:
+                raise KeyError(f"{label} references an unknown workspace.")
+            return agent_id, task_id
+
+        solo_agent, solo_id = validate_task_ref(solo_task, "Solo baseline")
+        if not isinstance(collaborative_tasks, list) or not 2 <= len(collaborative_tasks) <= 100:
+            raise ValueError("A collaboration benchmark requires 2–100 specialist task references.")
+        collaborative_refs = [
+            validate_task_ref(item, "Collaborative task")
+            for item in collaborative_tasks
+        ]
+        collaborative_agents = [item[0] for item in collaborative_refs]
+        if (
+            len(set(collaborative_agents)) != len(collaborative_agents)
+            or solo_agent in set(collaborative_agents)
+        ):
+            raise ValueError("The solo baseline and each collaborative specialist must be distinct agents.")
+        if len(set(collaborative_refs)) != len(collaborative_refs):
+            raise ValueError("Collaborative task references must be unique.")
+
+        def assess(agent_id: str, task_id: str) -> dict[str, Any]:
+            try:
+                _plan, step = load_verified_task(workspaces[agent_id], task_id)
+            except (KeyError, PermissionError):
+                return {
+                    "agent_id": agent_id,
+                    "task_id": task_id,
+                    "verified": False,
+                    "covered_criteria": [],
+                    "evidence_reference_count": 0,
+                    "reviewer_id": None,
+                }
+            review = step.get("result_verification")
+            if not isinstance(review, dict) or review.get("status") != "passed":
+                raise PermissionError("Verified task loader returned a task without a passed review.")
+            reviewed_criteria = review.get("criteria")
+            if not isinstance(reviewed_criteria, list):
+                raise ValueError("Verified benchmark task has malformed rubric evidence.")
+            covered = set()
+            for item in reviewed_criteria:
+                if not isinstance(item, dict) or item.get("criterion") not in expected:
+                    raise ValueError("Verified task contains a criterion outside the benchmark rubric.")
+                if item.get("status") == "verified":
+                    covered.add(item["criterion"])
+            evidence_count = sum(
+                len(item.get("evidence_refs", []))
+                for group in ("criteria", "claims")
+                for item in review.get(group, [])
+                if isinstance(item, dict)
+            )
+            return {
+                "agent_id": agent_id,
+                "task_id": task_id,
+                "verified": True,
+                "covered_criteria": sorted(covered),
+                "evidence_reference_count": evidence_count,
+                "reviewer_id": review.get("reviewer_id"),
+            }
+
+        solo = assess(solo_agent, solo_id)
+        collaborative = [
+            assess(agent_id, task_id) for agent_id, task_id in collaborative_refs
+        ]
+        solo_covered = set(solo["covered_criteria"])
+        collective_covered = set().union(*(
+            set(item["covered_criteria"]) for item in collaborative
+        ))
+        solo_score = len(solo_covered) / len(criteria)
+        collective_score = len(collective_covered) / len(criteria)
+        enough_evidence = solo["verified"] and any(item["verified"] for item in collaborative)
+        if not enough_evidence:
+            assessment = "insufficient_evidence"
+        elif collective_score > solo_score:
+            assessment = "collaboration_improved_rubric_coverage"
+        elif collective_score < solo_score:
+            assessment = "collaboration_reduced_rubric_coverage"
+        else:
+            assessment = "no_measurable_rubric_gain"
+
+        return {
+            "benchmark_version": "mochi-collaboration-benchmark/1",
+            "benchmark_id": benchmark,
+            "rubric_criterion_count": len(criteria),
+            "solo_baseline": {
+                **solo,
+                "verified_criterion_count": len(solo_covered),
+                "score": round(solo_score, 4),
+            },
+            "collaboration": {
+                "agent_count": len(collaborative_agents),
+                "verified_task_count": sum(item["verified"] for item in collaborative),
+                "unverified_task_count": sum(not item["verified"] for item in collaborative),
+                "verified_criterion_count": len(collective_covered),
+                "evidence_reference_count": sum(item["evidence_reference_count"] for item in collaborative),
+                "covered_criteria": sorted(collective_covered),
+                "tasks": collaborative,
+                "score": round(collective_score, 4),
+            },
+            "improvement_percentage_points": round((collective_score - solo_score) * 100, 2),
+            "relative_improvement": (
+                round((collective_score - solo_score) / solo_score, 4)
+                if solo_score > 0 else None
+            ),
+            "criterion_comparison": [
+                {
+                    "criterion": item,
+                    "solo_verified": item in solo_covered,
+                    "collective_verified": item in collective_covered,
+                }
+                for item in criteria
+            ],
+            "assessment": assessment,
+            "measurement_basis": "union_of_independently_verified_rubric_criteria_with_registered_evidence",
+            "automatic_trust_change": False,
+            "automatic_memory_write": False,
+            "automatic_execution_authorization": False,
+        }
+
     def circuit_breaker_advice(
         self, agent_id: str, workspace: Any, *, failure_threshold: int = 3,
     ) -> dict[str, Any]:
