@@ -490,3 +490,31 @@ the orchestration and governance contract, not live third-party source connectiv
 production reviewer authentication. A deployed host must supply real authenticated
 reviewer identity and approved evidence resolver implementations before those integrations
 can be considered production-verified.
+
+
+### Interrupted execution retry and objective completion reports
+
+An interrupted provider call is first marked `interrupted` and the task is blocked.
+An operator must explicitly review the failure with `operator_authorized=True` and
+`retry=True`. Only then may the host restart the task and call
+`TaskModelExecutor.execute(..., retry_interrupted=True)`. The retry is linked to the
+interrupted execution ID. No automatic replay or fallback occurs.
+
+Once every task is completed, `ObjectiveCompletionReporter` can produce a persisted,
+content-hashed summary. Model-backed tasks are revalidated through the same reviewer,
+evidence, and exact-output checks before they appear as completed in the report.
+
+```python
+from mochi.task_reporting import ObjectiveCompletionReporter
+
+report = ObjectiveCompletionReporter(workspace).generate(
+    plan_id,
+    operator_authorized=True,
+)
+# The report includes completed tasks, recorded outcomes, verification IDs,
+# reviewer IDs, and evidence reference IDs; it omits the full evidence content.
+```
+
+The Group 3 acceptance test now includes a simulated interruption, an operator-approved
+retry, independent verification of the retried result, completion of the dependent task,
+and generation of the final objective report.
