@@ -49,6 +49,14 @@ class OperatorKeyRegistryTests(unittest.TestCase):
         self.assertIn("operator-1", result["reviewer_public_keys"])
         self.assertEqual(result["reviewer_permissions"]["operator-1"], [ACTION])
 
+    def test_task_review_permission_is_supported(self):
+        payload = copy.deepcopy(self.payload)
+        payload["operators"][0]["permissions"] = ["task.result.review"]
+        result = self.registry.verify(payload, self.signed(payload))
+        self.assertEqual(
+            result["reviewer_permissions"]["operator-1"], ["task.result.review"],
+        )
+
     def test_revoked_operator_is_not_authorized(self):
         payload = copy.deepcopy(self.payload)
         payload["operators"][0]["status"] = "revoked"
