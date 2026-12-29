@@ -1,0 +1,86 @@
+{
+  "format": "mochi-wordnet-sqlite/1",
+  "version": "Princeton WordNet 3.0",
+  "source": "https://wordnetcode.princeton.edu/3.0/WordNet-3.0.tar.gz",
+  "source_sha256": "640db279c949a88f61f851dd54ebbb22d003f8b90b85267042ef85a3781d3a52",
+  "license_file": "LICENSE.txt",
+  "license_sha256": "7731175a77952e259390b496fab905e57118b8d19ad3a8383c67eee724ff443f",
+  "database_sha256": "85f1f50ad68a204dbdb1c4e3a554eaaf79a4ea424b3888f337de37893fb34f5f",
+  "database_bytes": 18526208,
+  "compressed_sha256": "e6eed684e42bc32caa01dabdf94e2e217ad7ef889b41c855b875f6f3a211e9f1",
+  "compressed_bytes": 5844300,
+  "counts": {
+    "unique_lemmas": 147306,
+    "senses": 117659,
+    "word_sense_pairs": 206941,
+    "irregular_forms": 5940,
+    "unresolved": 0
+  },
+  "chunks": [
+    {
+      "file": "wordnet-00.xzpart",
+      "bytes": 480000,
+      "sha256": "7b2315bf2958fd84bce046dac7b7ec8fe5588755134fbbf82a598706c9063fe5"
+    },
+    {
+      "file": "wordnet-01.xzpart",
+      "bytes": 480000,
+      "sha256": "06b13abad3c32fd9423ab5d317d76d6615c7f9fa9a5188bfc04a37693eb065de"
+    },
+    {
+      "file": "wordnet-02.xzpart",
+      "bytes": 480000,
+      "sha256": "e4afa3039ac5277d2ca257e5fa87ebb3a5e0edf71ace629206370e1ad372140d"
+    },
+    {
+      "file": "wordnet-03.xzpart",
+      "bytes": 480000,
+      "sha256": "9f0750500db5ca831f5e7b88b5a136a45d80b02f3329558584c2572772aa2423"
+    },
+    {
+      "file": "wordnet-04.xzpart",
+      "bytes": 480000,
+      "sha256": "3f31ecc591522eaaef0cdce98da6bfbea30b4fd2051f593ef2d2af520ef32b27"
+    },
+    {
+      "file": "wordnet-05.xzpart",
+      "bytes": 480000,
+      "sha256": "88cc40350b409f5938dad86a616e1673639989da7fb8ca8e73927974aaafc6cd"
+    },
+    {
+      "file": "wordnet-06.xzpart",
+      "bytes": 480000,
+      "sha256": "5d80101e114cf120d934362ddd8faad7defa35c2762174b7358c799db003fafe"
+    },
+    {
+      "file": "wordnet-07.xzpart",
+      "bytes": 480000,
+      "sha256": "05b011f428ebbfdaf80dbbb9264cd196377006ac39c461817c6c03375c15b6b3"
+    },
+    {
+      "file": "wordnet-08.xzpart",
+      "bytes": 480000,
+      "sha256": "44c0e40257d0e7fe64f7138723f307e7098d89f30d1393e1ecb319b06820d071"
+    },
+    {
+      "file": "wordnet-09.xzpart",
+      "bytes": 480000,
+      "sha256": "516ac959066e89470f6f1910c586b4e0f401f4f67b96a13321edebb9994e9c3f"
+    },
+    {
+      "file": "wordnet-10.xzpart",
+      "bytes": 480000,
+      "sha256": "9f01048c235377bb9272407a5968aa444b547da96a73ac85957c19795424009e"
+    },
+    {
+      "file": "wordnet-11.xzpart",
+      "bytes": 480000,
+      "sha256": "831797e1cb1f71aa34106286abdd8d1264f43abd04e376624e096e3ed69d1ad8"
+    },
+    {
+      "file": "wordnet-12.xzpart",
+      "bytes": 84300,
+      "sha256": "2ab7b81844c1752aea285ddc4b47252f2c56c690eb8163bfc989ad24240d9107"
+    }
+  ]
+}

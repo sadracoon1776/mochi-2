@@ -99,6 +99,12 @@ def main():
                     say("Brain cloud prepare model:cloud: synthetic question", "Cloud consultation PREVIEW")
                     say("Brain cancel", "Nothing sent")
                     say("Brain offline", "my own tiny model")
+                    page.get_by_role("button", name="Dictionary", exact=True).click()
+                    reply("147,306 words/phrases")
+                    say("Define: bank", "financial institution")
+                    say("Synonyms: happy", "Related synonyms")
+                    say("Define: zzyyzziqqqq", "I found no entry")
+
                     say("remember my name is Sam", "remember that")
                     say("what is my name", "Your name is Sam.")
                     say("Plan: Herb garden = buy pots; add soil", "Plan saved.")

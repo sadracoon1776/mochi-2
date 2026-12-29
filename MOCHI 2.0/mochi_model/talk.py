@@ -16,7 +16,7 @@ from uuid import uuid4
 from mochi.emotions import EMOTIONS
 
 from . import brain, collective, documents, intentions, knowledge, memory, notes, packs, rehab, voice
-from . import consent, offline_reasoning, preferences, selfhood
+from . import consent, dictionary, offline_reasoning, preferences, selfhood
 
 UNKNOWN = "I don't know that yet."
 # Things MOCHI has no way to do. Answered here so no model can suggest otherwise.
@@ -516,6 +516,10 @@ def chat(application, agent_id, prompt, session_id=None):
     if re.search(SAFETY, text.lower().replace("\u2019", "'")):
         STATE["game"] = STATE["asked"] = None
         return say(SAFETY_REPLY)
+    if (lexical := dictionary.handle(text)) is not None:
+        STATE["asked"] = STATE["missed"] = None
+        STATE["private"] = True  # a reference lookup is not an automatically learned lesson
+        return say(lexical)
     command = (collective.handle(application, text) or rehab.handle(application, text)
                or _game(q) or _start(q))
     if command:

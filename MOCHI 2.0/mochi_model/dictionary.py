@@ -1,0 +1,245 @@
+"""MOCHI's bundled, offline English lexical reference (Princeton WordNet 3.0).
+
+No external API, dependency download, or model inference is involved. The data
+are unpacked lazily into a private temporary directory and queried read-only.
+Dictionary lookups are reference knowledge, not neural generation.
+"""
+from __future__ import annotations
+
+import argparse
+import functools
+import hashlib
+import json
+import lzma
+import re
+import sqlite3
+import tempfile
+import threading
+from pathlib import Path
+
+ROOT = Path(__file__).with_name("lexicon")
+MAX_DB = 64 * 1024 * 1024
+MAX_COMPRESSED = 16 * 1024 * 1024
+MAX_SENSES = 8
+SOURCE = "Princeton WordNet 3.0"
+POS = {"n": "noun", "v": "verb", "a": "adjective", "r": "adverb"}
+SUFFIXES = {
+    "n": (("s", ""), ("ses", "s"), ("xes", "x"), ("zes", "z"),
+          ("ches", "ch"), ("shes", "sh"), ("men", "man"), ("ies", "y")),
+    "v": (("s", ""), ("ies", "y"), ("es", "e"), ("es", ""), ("ed", "e"),
+          ("ed", ""), ("ing", "e"), ("ing", "")),
+    "a": (("er", ""), ("est", ""), ("er", "e"), ("est", "e")),
+    "r": (),
+}
+LOCK = threading.RLock()
+
+
+class DictionaryError(RuntimeError):
+    pass
+
+
+def _sha(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _manifest(root=ROOT):
+    path = root / "manifest.json"
+    if path.stat().st_size > 32_000:
+        raise DictionaryError("Dictionary manifest exceeds the size limit.")
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    if (manifest.get("format") != "mochi-wordnet-sqlite/1"
+            or manifest.get("version") != SOURCE
+            or not 0 < manifest.get("compressed_bytes", 0) <= MAX_COMPRESSED
+            or not 0 < manifest.get("database_bytes", 0) <= MAX_DB
+            or not isinstance(manifest.get("chunks"), list)
+            or not 1 <= len(manifest["chunks"]) <= 40):
+        raise DictionaryError("Unsupported dictionary manifest.")
+    return manifest
+
+
+def unpack(root, destination):
+    """Integrity-check the shipped asset before opening its database."""
+    manifest = _manifest(root)
+    license_file = root / "LICENSE.txt"
+    if license_file.stat().st_size > 32_000 or _sha(license_file.read_bytes()) != manifest["license_sha256"]:
+        raise DictionaryError("Dictionary license is missing or modified.")
+    compressed = bytearray()
+    for index, chunk in enumerate(manifest["chunks"]):
+        name = f"wordnet-{index:02d}.xzpart"
+        if chunk.get("file") != name or not 0 < chunk.get("bytes", 0) <= 480_000:
+            raise DictionaryError("Invalid dictionary chunk.")
+        path = root / name
+        if path.stat().st_size != chunk["bytes"]:
+            raise DictionaryError("Dictionary chunk is missing or truncated.")
+        data = path.read_bytes()
+        if _sha(data) != chunk["sha256"]:
+            raise DictionaryError("Dictionary chunk integrity check failed.")
+        compressed.extend(data)
+        if len(compressed) > MAX_COMPRESSED:
+            raise DictionaryError("Compressed dictionary exceeds limit.")
+    if len(compressed) != manifest["compressed_bytes"] or _sha(compressed) != manifest["compressed_sha256"]:
+        raise DictionaryError("Compressed dictionary integrity check failed.")
+    decoder = lzma.LZMADecompressor(memlimit=128 * 1024 * 1024)
+    raw = decoder.decompress(compressed, max_length=manifest["database_bytes"] + 1)
+    if (not decoder.eof or decoder.unused_data or len(raw) != manifest["database_bytes"]
+            or _sha(raw) != manifest["database_sha256"]):
+        raise DictionaryError("Dictionary database integrity check failed.")
+    if not raw.startswith(b"SQLite format 3\x00"):
+        raise DictionaryError("Unsupported dictionary database.")
+    destination.write_bytes(raw)
+    return manifest
+
+
+@functools.lru_cache(maxsize=1)
+def _database():
+    temp = tempfile.TemporaryDirectory(prefix="mochi-lexicon-")
+    path = Path(temp.name) / "wordnet.sqlite3"
+    try:
+        unpack(ROOT, path)
+    except Exception:
+        temp.cleanup()
+        raise
+    # Keep directory alive for this process, including on Windows.
+    return temp, path
+
+
+def _connect():
+    with LOCK:
+        _, path = _database()
+    connection = sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)
+    connection.execute("PRAGMA query_only=ON")
+    return connection
+
+
+def normalize(term):
+    if not isinstance(term, str) or len(term) > 100 or any(c in term for c in "\n\r\x00"):
+        raise ValueError("Enter a single English word or short phrase.")
+    term = " ".join(term.casefold().replace("_", " ").split())
+    if not term or not re.fullmatch(r"[\w .'-]+", term) or not any(c.isalnum() for c in term):
+        raise ValueError("Enter a single English word or short phrase.")
+    return term
+
+
+def lookup(term, *, limit=MAX_SENSES):
+    if type(limit) is not int or not 1 <= limit <= MAX_SENSES:
+        raise ValueError("Invalid dictionary result limit.")
+    term = normalize(term)
+    results = []
+    try:
+        con = _connect()
+        try:
+            def get(lemma, pos=None):
+                sql = ("SELECT w.lemma,w.pos,w.rank,s.gloss,s.synonyms,w.offset "
+                       "FROM word w JOIN sense s ON w.pos=s.pos AND w.offset=s.offset WHERE w.lemma=?")
+                args = (lemma,)
+                if pos:
+                    sql += " AND w.pos=?"
+                    args += (pos,)
+                return con.execute(sql + " ORDER BY w.rank,w.pos LIMIT ?", (*args, limit)).fetchall()
+
+            results = get(term)
+            if not results:
+                # Exceptions first; then bounded WordNet morphological rules.
+                variants = con.execute("SELECT pos,lemma FROM exception WHERE form=? ORDER BY pos,lemma LIMIT 16", (term,)).fetchall()
+                for pos, suffixes in SUFFIXES.items():
+                    for old, new in suffixes:
+                        if term.endswith(old) and len(term) > len(old):
+                            variants.append((pos, term[:-len(old)] + new))
+                for pos, variant in dict.fromkeys(variants):
+                    results.extend(get(variant, pos))
+                    if len(results) >= limit:
+                        break
+            dedup = {}
+            for lemma, pos, rank, gloss, synonyms, offset in results:
+                dedup.setdefault((pos, offset), {"lemma": lemma, "part_of_speech": POS[pos],
+                    "sense_rank": rank, "definition": gloss, "synonyms": json.loads(synonyms)})
+            return list(dedup.values())[:limit]
+        finally:
+            con.close()
+    except (OSError, ValueError, TypeError, KeyError, sqlite3.Error, lzma.LZMAError) as exc:
+        raise DictionaryError("Bundled dictionary is unavailable. Repair or update MOCHI; nothing was downloaded.") from exc
+
+
+def handle(prompt):
+    if not isinstance(prompt, str):
+        return None
+    if prompt.strip().casefold() in {"dictionary", "dictionary status"}:
+        try:
+            counts = _manifest()["counts"]
+            return (f"Offline English dictionary: {SOURCE}. {counts['unique_lemmas']:,} words/phrases, "
+                    f"{counts['senses']:,} concepts. Try Define: curious or Synonyms: curious. "
+                    "This is a local reference, not a learned model answer.")
+        except (OSError, ValueError, TypeError, KeyError, DictionaryError):
+            return "Bundled dictionary is missing or damaged. No network request was made."
+    match = re.fullmatch(r"(define|dictionary|synonyms)\s*:\s*(.+)", prompt.strip(), re.I)
+    if not match:
+        # Ordinary dictionary phrasing without commandeering other chat actions.
+        match = re.fullmatch(r"(define|synonyms (?:for|of))\s+([\w'-]{1,80})[?.!]?", prompt.strip(), re.I)
+        if not match:
+            return None
+    kind, term = match.groups()
+    try:
+        rows = lookup(term)
+    except (ValueError, DictionaryError) as exc:
+        return str(exc)
+    if not rows:
+        return f"I found no entry for {term!r} in my offline English dictionary. I won't invent one."
+    lines = [f"Local dictionary: {SOURCE} — {term}"]
+    for row in rows:
+        synonyms = ", ".join(w for w in row["synonyms"] if w.casefold() != normalize(row["lemma"]))
+        line = f"- {row['lemma']} ({row['part_of_speech']}): {row['definition']}"
+        if synonyms:
+            line += f" | Related synonyms: {synonyms}"
+        lines.append(line)
+    return "\n".join(lines) + "\nReference entries, not a model-generated answer."
+
+
+def export_terms(terms, output):
+    """Export only an explicit owner-curated term list as source-attributed Q/A."""
+    if terms.stat().st_size > 100_000 or output.exists() or output.with_suffix(".LICENSE.txt").exists():
+        raise ValueError("Use a bounded term list and a new output path.")
+    words = list(dict.fromkeys(normalize(line) for line in terms.read_text(encoding="utf-8").splitlines() if line.strip()))
+    if not 1 <= len(words) <= 1000:
+        raise ValueError("Provide 1–1,000 explicit vocabulary terms.")
+    entries, missing, too_long = [], [], []
+    for term in words:
+        rows = lookup(term, limit=2)
+        if not rows:
+            missing.append(term)
+            continue
+        for row in rows:
+            # Retain definition only, excluding optional usage quotations.
+            definition = row["definition"].split('; "', 1)[0].strip()
+            if len(definition) > 500:
+                too_long.append(term)
+                continue
+            entries.append(f"[Source: {SOURCE}]\nQ: Define {term} ({row['part_of_speech']}, sense {row['sense_rank']}).\nA: {definition}")
+    if not entries:
+        raise ValueError("No dictionary terms were found.")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    # Keep attribution and full license with redistributed derived material.
+    with output.with_suffix(".LICENSE.txt").open("xb") as license_file:
+        license_file.write((ROOT / "LICENSE.txt").read_bytes())
+    with output.open("x", encoding="utf-8", newline="\n") as handle:
+        handle.write("\n\n".join(entries) + "\n")
+    return {"records": len(entries), "missing": missing, "overlong_definitions_skipped": too_long, "source": SOURCE}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--define")
+    group.add_argument("--terms", type=Path)
+    parser.add_argument("--output", type=Path)
+    args = parser.parse_args(argv)
+    if args.terms:
+        if not args.output:
+            parser.error("--terms requires --output")
+        print(json.dumps(export_terms(args.terms, args.output), indent=2))
+    else:
+        print(handle("Define: " + args.define))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,3 @@
+# Preserve exact upstream WordNet license and integrity-checked data bytes on Windows.
+"MOCHI 2.0/mochi_model/lexicon/*" -text
+"MOCHI 2.0/mochi_model/lexicon/*.xzpart" binary
