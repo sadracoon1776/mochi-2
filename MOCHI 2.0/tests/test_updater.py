@@ -66,6 +66,21 @@ class UpdaterTests(unittest.TestCase):
                     update.install_files({"mochi_model/launch.py": b"outside"})
             self.assertFalse((external / "launch.py").exists())
 
+    def test_install_refuses_symlink_target_files(self):
+        with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as outside:
+            root = Path(folder)
+            external = Path(outside) / "launch.py"
+            external.write_bytes(b"keep outside")
+            (root / "mochi_model").mkdir()
+            try:
+                (root / "mochi_model" / "launch.py").symlink_to(external)
+            except (OSError, NotImplementedError):
+                self.skipTest("File symlinks are unavailable on this system.")
+            with patch.object(update, "HERE", root):
+                with self.assertRaises(ValueError):
+                    update.install_files({"mochi_model/launch.py": b"outside"})
+            self.assertEqual(external.read_bytes(), b"keep outside")
+
 
 if __name__ == "__main__":
     unittest.main()
