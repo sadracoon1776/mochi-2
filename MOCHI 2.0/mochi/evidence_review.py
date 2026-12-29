@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from .core import atomic_json_write
+from .core import atomic_json_write, read_json
 from .ingestion import KnowledgeLedger
 
 DEFAULT_REVIEW_PATH = Path(__file__).resolve().parents[1] / "data" / "evidence_reviews.json"
@@ -43,9 +43,7 @@ class EvidenceReviewQueue:
         self.path = path or DEFAULT_REVIEW_PATH
 
     def _load(self) -> dict[str, Any]:
-        if not self.path.exists():
-            return {"schema_version": 1, "reviews": []}
-        data = json.loads(self.path.read_text(encoding="utf-8"))
+        data = read_json(self.path, {"schema_version": 1, "reviews": []})
         if (
             not isinstance(data, dict)
             or data.get("schema_version") != 1
