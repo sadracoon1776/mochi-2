@@ -101,6 +101,7 @@ class AgentTaskPlanner:
             if (
                 not isinstance(review, dict)
                 or review.get("status") != "passed"
+                or review.get("independent_review") is not True
                 or review.get("execution_id") != step["model_execution_ids"][-1]
             ):
                 raise PermissionError(
