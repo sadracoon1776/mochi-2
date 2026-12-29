@@ -200,6 +200,18 @@ class TaskResultVerifier:
         except (KeyError, TypeError, ValueError, PermissionError):
             return False
 
+    def _reviewer_is_valid(self, review: dict[str, Any]) -> bool:
+        try:
+            record = ReviewerRegistry(self.planner._workspace).require(
+                review.get("reviewer_id"), review.get("reviewer_type"),
+            )
+            return (
+                record.get("registered_at") == review.get("reviewer_registered_at")
+                and record.get("registered_by") == review.get("reviewer_registered_by")
+            )
+        except (KeyError, TypeError, ValueError, PermissionError, AttributeError):
+            return False
+
     def complete_task(self, plan_id: str, step_id: str) -> dict[str, Any]:
         """Complete only after a passed review of the latest model execution."""
         plan = self.planner._load(plan_id)
@@ -215,6 +227,7 @@ class TaskResultVerifier:
             or not execution_ids
             or review.get("execution_id") != execution_ids[-1]
             or not self._review_evidence_is_valid(review)
+            or not self._reviewer_is_valid(review)
         ):
             raise PermissionError("Task completion requires a passed review of its latest model execution.")
         evidence = (
