@@ -93,3 +93,45 @@ class ObjectiveCompletionReporter:
             overwrite=True,
         )
         return json.loads(json.dumps(body, ensure_ascii=False))
+
+
+    def verify(self, plan_id: str) -> dict[str, Any]:
+        """Verify report digest and ensure it still matches the completed plan."""
+        try:
+            report = json.loads(self.workspace.read_file(f"reports/{plan_id}.json")["content"])
+            plan = json.loads(self.workspace.read_file(f"plans/{plan_id}.json")["content"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError("A saved completion report and source plan are required.") from exc
+        if not isinstance(report, dict) or not isinstance(plan, dict):
+            raise ValueError("Completion report or plan record is malformed.")
+        digest = report.get("sha256")
+        body = {key: value for key, value in report.items() if key != "sha256"}
+        if not isinstance(digest, str) or hashlib.sha256(_canonical(body).encode("utf-8")).hexdigest() != digest:
+            raise PermissionError("Completion report digest mismatch; the report may have been altered.")
+        if (
+            report.get("plan_id") != plan_id
+            or plan.get("plan_id") != plan_id
+            or plan.get("status") != "completed"
+            or not isinstance(report.get("tasks"), list)
+            or len(report["tasks"]) != len(plan.get("steps", []))
+        ):
+            raise PermissionError("Completion report no longer matches a completed source plan.")
+        by_id = {step.get("step_id"): step for step in plan["steps"] if isinstance(step, dict)}
+        for item in report["tasks"]:
+            step = by_id.get(item.get("task_id")) if isinstance(item, dict) else None
+            if (
+                not isinstance(step, dict)
+                or step.get("status") != "completed"
+                or item.get("outcome") != " ".join(str(step.get("note", "")).split())[:2000]
+                or item.get("model_execution_ids") != step.get("model_execution_ids", [])
+            ):
+                raise PermissionError("A reported task no longer matches the source plan.")
+            if step.get("model_execution_ids"):
+                _, verified_step = load_verified_task(self.workspace, f"{plan_id}:{step['step_id']}")
+                review = verified_step.get("result_verification", {})
+                if (
+                    item.get("verification_id") != review.get("verification_id")
+                    or item.get("reviewer_id") != review.get("reviewer_id")
+                ):
+                    raise PermissionError("Reported verification provenance no longer matches the source task.")
+        return {"valid": True, "plan_id": plan_id, "sha256": digest, "task_count": len(report["tasks"])}
