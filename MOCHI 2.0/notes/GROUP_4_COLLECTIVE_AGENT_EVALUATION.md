@@ -325,3 +325,29 @@ The benchmark provides a repeatable measurement mechanism, not a guarantee
 that collaboration will always win. Operators must run matched tasks against
 the same rubric and compare actual model/provider deployments; fixture tests
 only validate the scoring and governance logic.
+
+
+## Authenticated one-time prekey claims
+
+Reusable directory snapshots now publish enrolled signing/encryption identities
+only; they no longer expose one-time prekeys that multiple clients could copy
+and race to use. A sender obtains prekeys through `POST /v1/prekeys/claim`.
+Each claim is signed by the sender's operator-enrolled Ed25519 identity,
+timestamp-bounded, and replay-protected by the directory host's SQLite claim
+ledger. The directory atomically reserves the requested public prekeys and
+signs the response with its pinned directory identity. The client verifies the
+response signature, request ID, directory ID, recipient, and each key
+fingerprint before accepting the bundles.
+
+Claims are bounded to 1–20 keys per request. Duplicate request IDs cannot
+reissue the same bundle, and concurrent claim calls are serialized by the
+recipient vault. Prekeys are still private-key material held in the directory
+host process memory and are consumed only after successful authenticated
+decryption by the recipient. Restarting that host invalidates unconsumed
+in-memory prekeys; clients must refresh after a restart.
+
+This closes the duplicate-public-prekey race for a single directory service
+instance and supports multiple senders on a controlled LAN. It does not make
+the in-memory recipient vault multi-host durable or globally coordinated. A
+multi-replica directory requires a shared transactional prekey service and
+durable recipient key custody before being considered production-ready.
