@@ -24,6 +24,7 @@ from .supervisor import MochiSupervisor
 from . import retrieval, links, skills
 from .review_queue import UnifiedReviewQueue
 from .agent_evaluation import AgentEvaluationEngine
+from .collective_learning import CollectiveKnowledgeStore
 
 MAX_SESSIONS = 200
 MAX_HISTORY_MESSAGES = 20
@@ -61,6 +62,10 @@ class MochiApplication:
         )
         self.knowledge_confidence = KnowledgeConfidence(
             self.knowledge_reconciliation, self.knowledge_ledger, self.evidence_reviews
+        )
+        self.collective_knowledge = CollectiveKnowledgeStore(
+            data_dir / "collective_knowledge.json",
+            evidence_resolver=self._resolve_collective_evidence,
         )
         self.supervisor = MochiSupervisor(runtime)
         self.secure_agent_inbox = None
@@ -372,6 +377,70 @@ class MochiApplication:
         from .workspace import AgentWorkspace
         # Host-only reader; never passed to an agent or model.
         return AgentTaskPlanner(AgentWorkspace(self.runtime.workspace, owner)).list_plans()
+
+    def _resolve_collective_evidence(
+        self, agent_id: str, reference: dict[str, str],
+    ) -> dict[str, Any]:
+        """Resolve a package reference only inside the named agent's workspace."""
+        from .evidence_store import EvidenceStore
+        from .workspace import AgentWorkspace
+
+        owner = self._validate_text(agent_id, "agent_id", 128)
+        profile = self.runtime.get_agent_record(owner)
+        if profile.get("status") in {"blocked", "revoked", "disconnected"}:
+            raise PermissionError("Agent is not eligible to contribute or review collective knowledge.")
+        workspace = AgentWorkspace(self.runtime.workspace, owner)
+        return EvidenceStore(workspace).resolve(reference.get("evidence_id"))
+
+    def publish_collective_knowledge(
+        self, agent_id: str, claim: str, summary: str,
+        evidence_refs: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        """Publish a provenance-bound package into independent-review quarantine."""
+        self.runtime._assert_audit_healthy()
+        result = self.collective_knowledge.publish(agent_id, claim, summary, evidence_refs)
+        self.runtime._audit("collective_knowledge_published", {
+            "package_id": result["package_id"],
+            "author_agent_id": result["author_agent_id"],
+            "content_sha256": result["content_sha256"],
+            "status": result["status"],
+            "memory_write_authorized": False,
+            "execution_authorized": False,
+        })
+        return result
+
+    def review_collective_knowledge(
+        self, package_id: str, reviewer_agent_id: str,
+        reviewer_evidence_refs: list[dict[str, Any]], *,
+        decision: str, reason: str, operator_authorized: bool,
+    ) -> dict[str, Any]:
+        """Require a different registered agent and operator authorization to validate."""
+        self.runtime._assert_audit_healthy()
+        result = self.collective_knowledge.review(
+            package_id, reviewer_agent_id, reviewer_evidence_refs,
+            decision=decision, reason=reason,
+            operator_authorized=operator_authorized,
+        )
+        self.runtime._audit("collective_knowledge_reviewed", {
+            "package_id": package_id,
+            "author_agent_id": result["author_agent_id"],
+            "reviewer_agent_id": reviewer_agent_id,
+            "decision": decision,
+            "content_sha256": result["content_sha256"],
+            "status": result["status"],
+            "memory_write_authorized": False,
+            "execution_authorized": False,
+        })
+        return result
+
+    def list_collective_knowledge(
+        self, *, status: str | None = None,
+    ) -> list[dict[str, Any]]:
+        return self.collective_knowledge.list_packages(status=status)
+
+    def get_validated_collective_knowledge(self, package_id: str) -> dict[str, Any]:
+        """Return a validated package for explicit reference; never import it into memory."""
+        return self.collective_knowledge.get_validated(package_id)
 
     def evaluate_agent(self, agent_id: str) -> dict[str, Any]:
         """Return a read-only, evidence-grounded assessment for one registered agent."""
