@@ -1583,9 +1583,18 @@ class MochiRuntime:
     def review_action_proposal(
         self, agent_id: str, proposal_id: str, *, accept: bool,
         reason: str, operator_authorized: bool,
+        consent_id: str | None = None,
     ) -> dict[str, Any]:
-        """Record an operator review; accepting does not execute or grant permissions."""
+        """Record operator review; acceptance requires consent and never executes the action."""
         self._assert_audit_healthy()
+        if accept and self.consent_ledger is not None:
+            if consent_id is None:
+                raise PermissionError("Explicit external.action consent is required to accept this proposal.")
+            from .consent import action_proposal_consent_purpose
+            self.authorize_consent(
+                consent_id, subject=agent_id, action="external.action",
+                purpose=action_proposal_consent_purpose(proposal_id),
+            )
         item = self.action_proposals.review(
             agent_id, proposal_id, accept=accept, reason=reason,
             operator_authorized=operator_authorized,
