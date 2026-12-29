@@ -5,6 +5,9 @@ then state a fact in your own words. The page text is never sent to the model.
 """
 import re
 
+from mochi import retrieval
+from mochi.knowledge_reconciliation import _possible_conflict
+
 REASON = "Decided by the user in chat."
 WORDS = {
     "single_source": "one source",
@@ -18,16 +21,86 @@ WORDS = {
 def facts(application):
     """Current facts with their number, support and sources. Retired ones are left out."""
     found = []
-    for number, claim in enumerate(application.list_curated_knowledge(), 1):
+    # One confidence assessment snapshot for these records; never use a claim
+    # whose current assessment is absent (e.g. concurrent lifecycle change).
+    claims = tuple(application.list_curated_knowledge())
+    checks = {check["claim_id"]: check for check in application.assess_all_knowledge_confidence()}
+    for number, claim in enumerate(claims, 1):
         if claim["lifecycle_status"] in ("retired", "superseded"):
             continue
-        check = application.assess_knowledge_confidence(claim["claim_id"])
+        check = checks.get(claim["claim_id"])
+        if not check:
+            continue
         found.append({
             "number": number, "claim_id": claim["claim_id"], "statement": claim["statement"],
             "support": WORDS.get(check["confidence_status"], check["confidence_status"]),
+            "confidence_status": check["confidence_status"],
+            "conflicts_with": tuple(check.get("conflicts_with", ())),
             "sources": [s["source_url"] for s in check["sources"]] or [claim["source_url"]],
         })
     return found
+
+
+# Only structured, displayed reviewed-claim rows are read for these checks.
+# Review approval does not establish truth, and ordinary contextual records
+# are not treated as verified independent sources.
+_CLAIM_ROW = re.compile(r"^- (.+?) \[(one source|more than one independent source|sources may disagree|source is old|no longer verified); ([^\]\n]+)\]$")
+_OVERCONFIDENT = re.compile(r"\b(?:undeniably|incontrovertibly|guaranteed|definitively proven|independently verified|conclusively proven|proven fact)\b", re.I)
+
+
+def scrutinize_response(question, proposed, context):
+    """Identify narrow evidentiary deficiencies in a retrieval-backed draft.
+
+    No additional retrieval or model call. The text is the actual bounded
+    context sent to the selected provider, so no unseen claim becomes evidence.
+    Returned issues challenge the draft but do not establish the correct answer.
+    """
+    query = retrieval.words(question)
+    if not query:
+        return ()
+    rows = []
+    in_facts = False
+    for line in context.splitlines():
+        if line == "Facts with their sources. Name the source when you use one:":
+            in_facts = True
+            continue
+        if in_facts and not line.startswith("- "):
+            in_facts = False
+        if in_facts and (match := _CLAIM_ROW.fullmatch(line)):
+            statement, support, sources = match.groups()
+            relevant = retrieval.words(statement) & query
+            if relevant and len(relevant) >= min(2, len(query)):
+                rows.append((statement, support, sources))
+    if not rows:
+        return ()
+    issues = []
+    sentences = re.split(r"(?<=[.!?])\s+|\n+", proposed[:8000])
+    if any(_possible_conflict(statement, sentence) for statement, _, _ in rows for sentence in sentences[:60]):
+        issues.append("The draft may contradict a relevant reviewed claim. Reconcile or state the disagreement.")
+    certainty = any(not re.search(r"\b(?:not|never|hardly|isn't|aren't)\b[^.!?\n]{0,18}$",
+                                    proposed[max(0, match.start() - 30):match.start()], re.I)
+                    for match in _OVERCONFIDENT.finditer(proposed[:8000]))
+    if certainty:
+        issues.append("Source review and hostname diversity do not by themselves prove the draft's conclusion. Qualify the certainty.")
+    # Only police asserted source URLs on explicitly retrieval-grounded tasks;
+    # general knowledge questions may legitimately mention unrelated links.
+    if re.search(r"\b(?:according to|based on|from (?:my|the) (?:records|sources|notes)|cite (?:my|the) sources)\b", question, re.I):
+        known = set(re.findall(r"https?://[^\s\]<>]+", question + "\n" + "\n".join(source for _, _, source in rows)))
+        for url in re.findall(r"https?://[^\s\]<>]+", proposed):
+            if url.rstrip(".,;)") not in {item.rstrip(".,;)") for item in known}:
+                issues.append("A cited URL is not in the relevant supplied evidence. Do not invent citations.")
+                break
+        if not re.search(r"\b(?:calculate|compute|convert|sum|average|difference|multiply|divide)\b", question, re.I):
+            # An unsupported digit-based quantity in a source-bound answer
+            # warrants reconsideration. Ignore numbered list formatting and URLs.
+            def numbers(text):
+                text = re.sub(r"https?://[^\s\]<>]+", "", text)
+                text = re.sub(r"(?m)^\s*\d+[.)]\s+", "", text)
+                return {n.replace(",", "") for n in re.findall(r"(?<!\w)\d+(?:[,.]\d+)*(?!\w)", text)}
+            supplied = numbers(question + "\n" + "\n".join(statement for statement, _, _ in rows))
+            if numbers(proposed[:8000]) - supplied:
+                issues.append("The draft introduces a numerical detail not present in the cited evidence. Omit it or acknowledge it is unsupported.")
+    return tuple(issues)
 
 
 def _show(items):

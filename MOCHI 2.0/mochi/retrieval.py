@@ -21,6 +21,10 @@ LIMIT, BUDGET, PREVIEW = 5, 2000, 500
 
 
 def stem(word: str) -> str:
+    if word in {"processes", "statuses"}:
+        return word[:-2]
+    if word == "status":
+        return word
     if len(word) > 4 and word.endswith("ies"):
         return word[:-3] + "y"
     if len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
@@ -30,6 +34,32 @@ def stem(word: str) -> str:
 
 def words(text: str) -> set[str]:
     return {stem(w) for w in re.findall(r"[a-z0-9]+", text.casefold()) if len(w) > 1 and w not in STOP}
+
+
+# Small context-oriented vocabulary, not a thesaurus or equivalence table.
+# Keep task/assignment distinct from project, and process distinct from task.
+# These associations affect retrieval only: never write them into memory,
+# normalize assertions, or count them as scientific corroboration.
+_RELATED_WORK_TERMS = (
+    frozenset({"process", "procedure", "workflow", "pipeline", "method", "routine"}),
+    frozenset({"task", "assignment", "chore", "errand", "duty"}),
+)
+
+
+def associative_matches(query: set[str], record: set[str]) -> set[str]:
+    """Weak work-vocabulary cues; require shared context for multiword queries."""
+    result = set()
+    for group in _RELATED_WORK_TERMS:
+        anchors = query & group
+        missing = anchors - record
+        if not missing or not (record & (group - anchors)):
+            continue
+        remaining = query - group
+        if remaining and not remaining & record:
+            continue
+        # Do not inflate score when multiple related words repeat one idea.
+        result.add(sorted(missing)[0])
+    return result
 
 
 def owned(store: Any, owner: str) -> list[dict[str, Any]]:
@@ -45,10 +75,11 @@ def rank(records: list[dict[str, Any]], message: str) -> list[dict[str, Any]]:
     seen = Counter(w for t in tokens for w in t & query)
     scored = []
     for record, found in zip(visible, tokens):
-        score = sum(math.log(1 + len(visible) / seen[w]) for w in query & found)
-        if score:
+        direct = sum(math.log(1 + len(visible) / seen[w]) for w in query & found)
+        associated = bool(associative_matches(query, found))
+        if direct or associated:
             scored.append((
-                (round(score, 6), record.get("trust") == "local",
+                (bool(query & found), round(direct, 6), associated, record.get("trust") == "local",
                  str(record.get("created_at", ""))),
                 record,
             ))
@@ -75,6 +106,8 @@ def context(store: Any, owner: str, message: str) -> list[str]:
         kind = record.get("category", "general")
         line = (f"- [{record.get('trust', 'untrusted')}; {KINDS.get(kind, kind)}] {text} "
                 f"(source: {record.get('source', 'unknown')}, {record.get('memory_id')})")
+        if associative_matches(words(message), words(content)):
+            line += " [related work vocabulary; relevance uncertain]"
         if concept.variant_count > 1:
             line += f" [compiled concept {concept.concept_id}; {concept.variant_count} wordings, not independent proof]"
         if used + len(line) <= BUDGET:

@@ -35,6 +35,13 @@ def _tokens(value: str) -> set[str]:
 
 
 def _possible_conflict(left: str, right: str) -> bool:
+    # The existing memory compiler recognizes these unqualified relation
+    # frames. Same subject and different value merits review, not a verdict.
+    from .consolidation import note_signature, _qualified
+    x, y = note_signature(left), note_signature(right)
+    if (x[0] == y[0] == "capital-of" and x[1] == y[1] and x[2] != y[2]
+            and not _qualified(left) and not _qualified(right)):
+        return True
     a, b = _tokens(left), _tokens(right)
     a_negated, b_negated = bool(a & NEGATIONS), bool(b & NEGATIONS)
     a -= NEGATIONS

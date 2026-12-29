@@ -13,6 +13,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from mochi import consolidation, retrieval
 from . import collective, documents, intentions, knowledge, packs, preferences
 
 URL = "http://127.0.0.1:11434"  # fixed loopback endpoint; Ollama itself may relay cloud requests
@@ -189,7 +190,7 @@ def teachings(application, agent_id, message):
             for i, q, a in collective._lessons(application, "accepted")[-20:]]),
         ("Facts with their sources. Name the source when you use one", [
             f"{f['statement']} [{f['support']}; {', '.join(f['sources'])}]"
-            for f in knowledge.facts(application)[-10:]]),
+            for f in knowledge.facts(application)[-10:] if f['confidence_status'] != 'never_verified']),
         ("How you were taught to answer", [f"Q: {q} A: {a}" for q, a in _examples(message)]),
     ]
     found = documents.follow(application, agent_id, message)
@@ -291,6 +292,30 @@ def _trim_closer(text, message=""):
     return text
 
 
+def _review_draft(question, draft, context, history):
+    """Separate the meaning/progression judgment from evidence scrutiny.
+
+    Both use the already supplied turn context, not fresh memory access.
+    A repeated answer can be supported; a new answer can be unsupported.
+    """
+    visible = re.sub(r"<mochi_lesson_proposal>.*?</mochi_lesson_proposal>", "", draft, flags=re.S)
+    visible = _trim_closer(visible, question)
+    progression = ()
+    evidence_question = question
+    if consolidation.asks_for_progress(question):
+        evidence_question = next((item["content"] for item in reversed(history)
+                                  if item.get("role") == "user"
+                                  and not consolidation.asks_for_progress(item["content"])), question)
+        previous = next((item["content"] for item in reversed(history)
+                         if item.get("role") == "assistant"), "")
+        # Skip generic short chatter. This is narrow repeat recognition, not
+        # a claim to understand arbitrary paraphrases.
+        if len(retrieval.words(previous)) >= 3 and consolidation.progress_judgment(previous, visible) == "repeat":
+            progression = ("The draft repeats the previous answer. Add substantively new detail or say there is no more.",)
+    evidence = knowledge.scrutinize_response(evidence_question, visible, context)
+    return progression, evidence
+
+
 class BrainAdapter:
     """MOCHI's model provider: Ollama when it is there, otherwise the fallback."""
 
@@ -311,7 +336,33 @@ class BrainAdapter:
                 system_prompt = f"{system_prompt}\n\nCONTEXT FOR THIS TURN:\n{context}"
             # Last, so it isn't lost among everything above
             system_prompt = f"{system_prompt}\n\n{STYLE}"
-            reply = ask(name, system_prompt, said if marker else message, history)
+            question = said if marker else message
+            reply = ask(name, system_prompt, question, history)
+            if reply:
+                # Independent judgments, one bounded reconsideration with the
+                # same explicitly selected local model. The immutable strings
+                # and tuple snapshot prevent a new retrieval during revision.
+                frozen_history = tuple(dict(item) for item in history)
+                snapshot = context if marker else ""
+                progression, evidence = _review_draft(question, reply, snapshot, frozen_history)
+                if progression or evidence:
+                    revision_prompt = system_prompt + "\n\nRECONSIDER THIS TURN ONCE:\n" + "\n".join(
+                        ["Meaning/progression concerns: " + " ".join(progression)] if progression else []
+                    ) + "\n" + "\n".join(
+                        ["Evidence/justification concerns: " + " ".join(evidence)] if evidence else []
+                    ) + "\nAnswer the original user question. Do not claim verification you lack, invent evidence, or repeat the earlier response."
+                    revised = ask(name, revision_prompt, question, frozen_history)
+                    if revised:
+                        remaining = _review_draft(question, revised, snapshot, frozen_history)
+                        if not any(remaining):
+                            reply = revised
+                        elif remaining[1]:
+                            reply = "I can't justify a reliable conclusion from the available reviewed sources. The evidence may be incomplete or conflicting."
+                        else:
+                            reply = "I don't have a meaningfully new explanation to add yet."
+                    else:
+                        reply = ("I can't justify a reliable conclusion from the available reviewed sources."
+                                 if evidence else "I don't have a meaningfully new explanation to add yet.")
         if reply:
             said = message.rpartition("CURRENT USER MESSAGE:\n")[2]
             note = re.search(r"\s*<mochi_lesson_proposal>.*?</mochi_lesson_proposal>", reply, re.S)

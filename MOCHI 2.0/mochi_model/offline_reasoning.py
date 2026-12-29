@@ -7,6 +7,7 @@ lesson. Private records are owner scoped and respect strict consent mode.
 """
 from __future__ import annotations
 
+import hashlib
 import re
 
 from mochi import consolidation, retrieval, skills
@@ -24,18 +25,31 @@ def _terms(text):
 def _matches(a, b):
     left, right = _terms(a), _terms(b)
     overlap = left & right
-    if not left or not overlap:
+    if not left:
         return 0.0
-    # Require most meaningful query words, or a distinctive single-topic query.
-    if len(left) == 1:
-        return 1.0 if len(next(iter(left))) >= 4 else 0.0
-    if len(overlap) < 2 or len(overlap) / len(left) < .5:
-        return 0.0
-    return len(overlap) / len(left)
+    # Exact terms and recognized relations take precedence over associations.
+    if len(left) == 1 and overlap and len(next(iter(left))) >= 4:
+        return 1.0
+    if len(overlap) >= 2 and len(overlap) / len(left) >= .5:
+        return len(overlap) / len(left)
+    associated = retrieval.associative_matches(left, right)
+    if associated:
+        if len(left) == 1:
+            return .35
+        combined = overlap | associated
+        if len(combined) >= 2 and len(combined) / len(left) >= .5:
+            return .35 * len(combined) / len(left)
+    return 0.0
 
 
-def answer(application, owner, question):
-    """Return an attributed evidence brief, or None when support is too weak."""
+def evidence_page(application, owner, question, *, seen=()):
+    """Snapshot one bounded page of relevant original evidence.
+
+    Meaning determines relevance and concept grouping; source status determines
+    how a record is presented. Seeing multiple wordings is never corroboration.
+    The caller retains only shown concept keys, not a stale copy of evidence.
+    """
+    seen = frozenset(seen)
     if owner != "mochi-local":
         return None
     runtime = application.runtime
@@ -56,7 +70,7 @@ def answer(application, owner, question):
         for record in concept.records:
             content = str(record.get("content", ""))
             target = content.partition(" = ")[0] if record["category"] == "lesson" and " = " in content else content
-            score = _matches(question, target)
+            score = 2.0 if consolidation.eligible(record, owner) and consolidation.meaning_match(question, record) else _matches(question, target)
             if score:
                 candidates.append((score, record is matched, record))
         if not candidates:
@@ -64,22 +78,72 @@ def answer(application, owner, question):
         score, _, record = max(candidates, key=lambda row: (row[0], row[1]))
         line = (f"[Owner {record['category']}; {record.get('source', 'saved locally')}; "
                 f"{record.get('memory_id', '')}] {retrieval.preview(record['content'], question)}")
+        if score < .5:
+            line += " [related work vocabulary; relevance uncertain]"
         if concept.variant_count > 1:
             line += f" [compiled concept {concept.concept_id}; {concept.variant_count} wordings, not independent proof]"
-        entries.append((score, line))
-    for fact in knowledge.facts(application):
+        entries.append((score, "memory:" + concept.concept_id, line))
+    facts = tuple(knowledge.facts(application))
+    by_claim = {fact["claim_id"]: fact for fact in facts}
+    relevant_facts = []
+    for fact in facts:
         score = _matches(question, fact["statement"])
+        if consolidation.meaning_match(question, {"category": "note", "content": fact["statement"]}):
+            score = max(score, 2.0)
         if score:
-            sources = ", ".join(fact["sources"])[:400]
-            entries.append((score, f"[Reviewed claim; {fact['support']}; {sources}] "
-                            f"{retrieval.preview(fact['statement'], question)}"))
+            relevant_facts.append((score, fact))
+    # Include the other side of a flagged source disagreement, even if it
+    # would rank lower lexically. Conflicting claims are not resolved by age.
+    for score, fact in tuple(relevant_facts):
+        for other_id in fact.get("conflicts_with", ()):
+            if other_id in by_claim:
+                relevant_facts.append((score, by_claim[other_id]))
+    for score, fact in relevant_facts:
+        status = fact.get("confidence_status", "never_verified")
+        sources = ", ".join(sorted(set(fact["sources"])))[:400]
+        if status == "never_verified":
+            qualifier = "No current verified support; historical claim only"
+            sources = ""  # do not present a rejected/invalid URL as proof
+        elif status == "outdated":
+            qualifier = "Outdated claim; do not assume it is current"
+        elif status == "conflicting_sources":
+            qualifier = "Disputed claim; other reviewed evidence may disagree"
+        else:
+            qualifier = "Reviewed claim; " + fact["support"]
+        key_material = repr((consolidation.statement_normalized(fact["statement"]), status,
+                             tuple(sorted(set(fact["sources"])))))
+        key = "claim:" + hashlib.sha256(key_material.encode("utf-8")).hexdigest()[:24]
+        line = f"[{qualifier}{'; ' + sources if sources else ''}] {retrieval.preview(fact['statement'], question)}"
+        if score < .5:
+            line += " [related work vocabulary; relevance uncertain]"
+        entries.append((score, key, line))
     if not entries:
         return None
-    ranked = sorted(entries, key=lambda item: item[0], reverse=True)
-    evidence = list(dict.fromkeys(line for _, line in ranked))[:3]
-    return ("Here is what my local records support about that. These are related records, not a new verified conclusion:\n"
-            + "\n".join("- " + line for line in evidence)
+    # Stable, immutable page. Equivalent source claims consume only one slot;
+    # different evidence status/source sets are substantive changes.
+    ranked = sorted(tuple(entries), key=lambda item: item[0], reverse=True)
+    page = []
+    used = set(seen)
+    for _, key, line in ranked:
+        if key in used:
+            continue
+        used.add(key)
+        page.append((key, line))
+        if len(page) == 3:
+            break
+    if not page:
+        return None
+    header = ("Here is what my local records contain about that. These are related records, not a new verified conclusion:"
+              if not seen else "Here are additional related local records, not repeated wording or a new verified conclusion:")
+    text = (header + "\n" + "\n".join("- " + line for _, line in page)
             + "\nI have not checked external sources or inferred missing facts.")
+    return text, tuple(key for key, _ in page)
+
+
+def answer(application, owner, question):
+    """Backward-compatible read-only initial evidence brief."""
+    page = evidence_page(application, owner, question)
+    return page[0] if page else None
 
 
 def draft_plan(application, owner, goal):

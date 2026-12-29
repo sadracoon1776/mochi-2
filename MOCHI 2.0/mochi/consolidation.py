@@ -76,7 +76,61 @@ def question_signature(text):
     for pattern in (r"what color is (.+)", r"what is the color of (.+)"):
         if (found := re.fullmatch(pattern, s)) and _plain_object(found[1]):
             return ("color-of", found[1])
+    for pattern in (r"what is the capital of (.+)", r"which city is the capital of (.+)",
+                    r"what is (.+)'s capital", r"what's the capital of (.+)"):
+        if (found := re.fullmatch(pattern, s)) and _plain_object(found[1]):
+            return ("capital-of", found[1])
     return ("literal", normalized(text))
+
+
+def meaning_match(question, record):
+    """Exact recognized question/frame alignment, independent of word overlap.
+
+    This is a narrow deterministic relationship check, not general NLU or
+    evidence verification. Related wording alone never changes stored facts.
+    """
+    target = str(record.get("content", ""))
+    if record.get("category") == "lesson":
+        taught, sep, _ = target.partition(" = ")
+        return bool(sep and question_signature(question) == question_signature(taught))
+    if record.get("category") == "note":
+        query, statement = question_signature(question), note_signature(target)
+        return query[0] == "capital-of" and statement[:2] == query
+    return False
+
+
+def asks_for_progress(text):
+    return normalized(text) in {
+        "tell me more", "tell me more about that", "what else", "anything else",
+        "go on", "continue", "explain further", "can you elaborate",
+        "what else do you know", "more evidence", "show more evidence",
+    }
+
+
+def progress_judgment(previous, candidate):
+    """Recognize demonstrable repetition without claiming semantic certainty.
+
+    A literal or recognized equivalent single proposition is repetition.
+    Other changes remain unknown/new wording, never automatically new facts.
+    """
+    left, right = statement_normalized(previous), statement_normalized(candidate)
+    if not left or not right:
+        return "uncertain"
+    if left == right:
+        return "repeat"
+    a, b = note_signature(left), note_signature(right)
+    if a[0] != "literal" and a == b:
+        return "repeat"
+    # Reordering previously stated complete sentences is not progression.
+    # Keep qualifiers and polarity within each sentence; no bag-of-words
+    # similarity is treated as equivalent meaning.
+    def propositions(text):
+        return {note_signature(part) for part in re.split(r"(?<=[.!?])\s+|\n+", text)
+                if statement_normalized(part)}
+    prior, proposed = propositions(previous), propositions(candidate)
+    if prior and proposed and proposed <= prior:
+        return "repeat"
+    return "uncertain"
 
 
 def eligible(record, owner):
@@ -239,18 +293,21 @@ def ranked(store, owner, message, *, records=None):
     tokenized = []
     seen = Counter()
     for concept in concepts:
-        variants = [(r, retrieval.words(f"{r.get('content', '')} {' '.join(r.get('tags', []))}") & query)
+        variants = [(r, retrieval.words(f"{r.get('content', '')} {' '.join(r.get('tags', []))}"))
                     for r in concept.records]
-        seen.update(set().union(*(words for _, words in variants)))
+        seen.update(set().union(*(words & query for _, words in variants)))
         tokenized.append((concept, variants))
     scored = []
     for concept, variants in tokenized:
         best = None
-        for record, found in variants:
+        for record, tokens in variants:
+            semantic = eligible(record, owner) and meaning_match(message, record)
+            found = tokens & query
+            associated = bool(retrieval.associative_matches(query, tokens))
             score = sum(math.log(1 + len(concepts) / seen[word]) for word in found)
-            if not score:
+            if not score and not semantic and not associated:
                 continue
-            order = (round(score, 6), record.get("trust") == "local", str(record.get("created_at", "")))
+            order = (bool(semantic), bool(found), round(score, 6), associated, record.get("trust") == "local", str(record.get("created_at", "")))
             if best is None or order > best[0]:
                 best = (order, record)
         if best:

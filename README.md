@@ -116,7 +116,18 @@ into your `packs` folder if it is not already present, ready to add.
 MOCHI starts with its own transformer, not an Ollama model. It can retrieve
 owner-scoped notes, reviewed claims and taught answers without an external
 provider. `Recall: topic` shows related records and their attribution, not
-invented conclusions. Offline plans reuse a relevant approved skill or produce
+invented conclusions. After a local recall, ask `Tell me more about that` or
+`What else?` to see further distinct records, not repeats of already displayed
+concepts. Recognized question frames take precedence over word overlap; related work
+vocabulary (workflow/procedure, task/assignment) is only a weak contextual cue,
+not a declaration of equivalence. `Sense: distinction | she earned high status`
+ranks the bundled WordNet senses by surrounding context, shows a likely sense
+or leaves different plausible meanings open, without writing to memory.
+Disputed, outdated and no-longer-verified
+claims are labeled as such. With an explicitly selected local Ollama model,
+narrow checks on repetition and retrieved claim justification can request one
+reconsideration before the reply is saved. These checks do not independently
+verify truth and do not add any new engine or provider. Offline plans reuse a relevant approved skill or produce
 a clearly labeled editable planning scaffold. Nothing executes automatically.
 
 Click **Brain** or type `Brain help`:

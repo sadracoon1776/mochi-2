@@ -14,6 +14,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from mochi.emotions import EMOTIONS
+from mochi import consolidation
 
 from . import brain, collective, documents, intentions, knowledge, memory, neural_voice, notes, packs, rehab, voice
 from . import academy, consent, dictionary, kitchen, memory_conflicts, offline_reasoning, preferences, selfhood
@@ -424,6 +425,8 @@ def respond(application, agent_id, prompt, session_id=None):
         return {"session_id": session_id, "agent_id": agent_id, "status": "completed",
                 "text": "I forgot this conversation. Your notes and lessons are still saved."}
     _use(agent_id, session_id)
+    if not consolidation.asks_for_progress(prompt):
+        STATE.pop("recall_progress", None)
     STATE["modelled"] = False
     if not re.search(r"source|come from|how do you know", prompt, re.I):
         packs.USED.pop(agent_id, None)  # only the last question's look-ups can be asked about
@@ -544,6 +547,22 @@ def _respond(application, agent_id, prompt, session_id):
     return chat(application, agent_id, prompt, session_id=session_id)
 
 
+def _recall_page(application, agent_id, topic, *, continuing=False):
+    """Keep only bounded per-session IDs; always reread current authorization."""
+    previous = STATE.get("recall_progress") if continuing else None
+    seen = previous["seen"] if previous else ()
+    if len(seen) >= 60:
+        return "That is the end of this bounded local recall. Ask a more specific question to continue."
+    page = offline_reasoning.evidence_page(application, agent_id, topic, seen=seen)
+    if page is None:
+        if continuing:
+            return "I have no additional authorized local evidence on that topic. I won't repeat the same records or guess."
+        return None
+    reply, keys = page
+    STATE["recall_progress"] = {"topic": topic, "seen": (*seen, *keys)}
+    return reply
+
+
 def chat(application, agent_id, prompt, session_id=None):
     """Answer a message that wasn't a memory command."""
     _use(agent_id, session_id)
@@ -557,6 +576,9 @@ def chat(application, agent_id, prompt, session_id=None):
     if re.search(SAFETY, text.lower().replace("\u2019", "'")):
         STATE["game"] = STATE["asked"] = None
         return say(SAFETY_REPLY)
+    if consolidation.asks_for_progress(text) and (progress := STATE.get("recall_progress")):
+        STATE["asked"] = STATE["missed"] = None
+        return say(_recall_page(application, agent_id, progress["topic"], continuing=True))
     for reference in (kitchen.handle, academy.handle, dictionary.handle):
         if (answer := reference(text)) is not None:
             STATE["asked"] = STATE["missed"] = None
@@ -615,7 +637,7 @@ def chat(application, agent_id, prompt, session_id=None):
     if q == "status":
         return say(_status(application, agent_id))
     if found := re.fullmatch(r"recall:\s*(.+)", text, re.I | re.S):
-        result = offline_reasoning.answer(application, agent_id, found[1])
+        result = _recall_page(application, agent_id, found[1])
         return say(result or "No sufficiently relevant authorized local evidence. I won't guess.")
     if q in ("what is your mood", "whats your mood", "mood"):
         return say(_mood(application, agent_id))
@@ -634,13 +656,13 @@ def chat(application, agent_id, prompt, session_id=None):
     STATE["modelled"] = True
     if result.get("text") != UNKNOWN:
         if not brain.model(application, agent_id) and str(result.get("text", "")).startswith("Did you mean:"):
-            related = offline_reasoning.answer(application, agent_id, text)
+            related = _recall_page(application, agent_id, text)
             if related:
                 return {**result, "text": related}
         return result
     reply = _small_talk(application, agent_id, text, q)
     if not reply:
-        reply = offline_reasoning.answer(application, agent_id, text)
+        reply = _recall_page(application, agent_id, text)
     if not reply and not brain.model(application, agent_id):
         hit = documents.passages(application, text, limit=1)
         if hit:  # without a bigger model, show the passage instead of guessing

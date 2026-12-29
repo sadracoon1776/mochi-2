@@ -58,6 +58,8 @@ class KnowledgeConfidence:
         self.clock = clock or (lambda: datetime.now(timezone.utc))
 
     def _evidence(self, claim: dict[str, Any]) -> dict[str, Any]:
+        if claim.get("lifecycle_status") in {"retired", "superseded"}:
+            return {"valid": False, "reason": "claim_not_active"}
         observation_id = claim.get("observation_id")
         observation = next(
             (item for item in self.ledger.list_observations()

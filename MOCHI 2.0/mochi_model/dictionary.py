@@ -17,6 +17,13 @@ import tempfile
 import threading
 from pathlib import Path
 
+# Preserve the existing direct CLI as well as package imports.
+if __package__ in (None, ""):
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from mochi import retrieval
+
 ROOT = Path(__file__).with_name("lexicon")
 MAX_DB = 64 * 1024 * 1024
 MAX_COMPRESSED = 16 * 1024 * 1024
@@ -160,14 +167,72 @@ def lookup(term, *, limit=MAX_SENSES):
         raise DictionaryError("Bundled dictionary is unavailable. Repair or update MOCHI; nothing was downloaded.") from exc
 
 
+def contextual_senses(term: str, sentence: str) -> dict:
+    """Rank the bundled senses by supplied context, without silently choosing.
+
+    Definitions/synonyms are stronger cues than usage examples. This bounded
+    lexical check is an aid, not trained word-sense disambiguation or a memory
+    equivalence decision. Ties and weak evidence remain unresolved.
+    """
+    term = normalize(term)
+    if not isinstance(sentence, str) or not sentence.strip() or len(sentence) > 500:
+        raise ValueError("Enter a context sentence of up to 500 characters.")
+    senses = lookup(term)
+    generic = {"he", "she", "they", "him", "her", "thing"}
+    context = retrieval.words(sentence) - retrieval.words(term) - generic
+    ranked = []
+    for row in senses:
+        definition, _, examples = row["definition"].partition('; "')
+        # A sense's own spelling is not a discriminating clue.
+        lexical = retrieval.words(definition + " " + " ".join(row["synonyms"])) - retrieval.words(term)
+        usage = retrieval.words(examples) - retrieval.words(term) - lexical
+        primary, secondary = lexical & context, usage & context
+        score = 3 * len(primary) + len(secondary)
+        ranked.append((score, tuple(sorted(primary | secondary)), row))
+    ranked.sort(key=lambda item: -item[0])
+    plausible = ranked[:3]
+    if not plausible:
+        return {"status": "not_found", "senses": []}
+    # Require a strong clue and a meaningful margin over the next sense.
+    top = plausible[0][0]
+    resolved = (top >= 3 or (top >= 2 and len(plausible[0][1]) >= 2)) and (
+        len(plausible) == 1 or top - plausible[1][0] >= 2)
+    return {"status": "likely" if resolved else "uncertain",
+            "senses": [{"score": score, "cues": cues, **row} for score, cues, row in plausible]}
+
+
 def handle(prompt):
     if not isinstance(prompt, str):
         return None
+    sense = re.fullmatch(r"(?:sense|meaning)\s*:\s*([^|]{1,100})\s*\|\s*(.{1,500})", prompt.strip(), re.I)
+    if sense:
+        term, sentence = sense.groups()
+        try:
+            result = contextual_senses(term, sentence)
+        except (ValueError, DictionaryError) as exc:
+            return str(exc)
+        if not result["senses"]:
+            return f"I found no entry for {term.strip()!r} in my offline English dictionary."
+        rows = result["senses"]
+        if result["status"] == "likely":
+            lead = "Likely sense from the surrounding words (not certain):"
+            rows = rows[:1]
+        else:
+            lead = "The surrounding words do not identify one clear sense. Possible meanings:"
+        lines = [lead]
+        for row in rows:
+            definition = row["definition"].split('; "', 1)[0]
+            cues = ", ".join(row["cues"])
+            lines.append(f"- {row['lemma']} ({row['part_of_speech']}): {definition}" +
+                         (f" [context clues: {cues}]" if cues else ""))
+        return "\n".join(lines) + f"\nLocal reference: {SOURCE}. No memory was changed."
+    if re.match(r"(?:sense|meaning)\s*:", prompt.strip(), re.I):
+        return "Use Sense: word | context sentence (up to 500 characters)."
     if prompt.strip().casefold() in {"dictionary", "dictionary status"}:
         try:
             counts = _manifest()["counts"]
             return (f"Offline English dictionary: {SOURCE}. {counts['unique_lemmas']:,} words/phrases, "
-                    f"{counts['senses']:,} concepts. Try Define: curious or Synonyms: curious. "
+                    f"{counts['senses']:,} concepts. Try Define: curious, Synonyms: curious, or Sense: bank | river currents. "
                     "This is a local reference, not a learned model answer.")
         except (OSError, ValueError, TypeError, KeyError, DictionaryError):
             return "Bundled dictionary is missing or damaged. No network request was made."

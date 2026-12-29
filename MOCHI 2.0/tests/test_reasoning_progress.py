@@ -1,0 +1,208 @@
+"""Existing memory, evidence and response paths distinguish meaning and support."""
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from mochi import consolidation, retrieval
+from mochi.application import MochiApplication
+from mochi.knowledge_reconciliation import _possible_conflict
+from mochi_model import brain, knowledge, offline_reasoning, talk
+from run import build_runtime
+
+
+class NoAnswer:
+    def generate(self, **kwargs):
+        return talk.UNKNOWN
+
+
+class ReasoningProgressTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.data = Path(folder.name)
+        self.env = patch.dict("os.environ", {"MOCHI_BRAIN": "off", "MOCHI_OFFLINE_LOCK": "1",
+                                              "MOCHI_OLLAMA_MODEL": ""})
+        self.env.start()
+        self.addCleanup(self.env.stop)
+        self.app = MochiApplication(build_runtime(self.data))
+        self.adapter = brain.BrainAdapter(NoAnswer())
+        self.app.connect_agent(agent_id="mochi-local", identity={"name":"Mochi"}, adapter=self.adapter,
+                               consent=True, operator_authorized=True, declared_capabilities=["text_generation"])
+        talk.STATES.clear()
+
+    def ask(self, prompt, session="reasoning-test"):
+        return talk.respond(self.app, "mochi-local", prompt, session_id=session)["text"]
+
+    def add(self, content, category="note"):
+        return self.app.remember("mochi-local", content, category=category)
+
+    def curate(self, url, statement):
+        self.app.knowledge_ledger.ingest(source_url=url, content=statement)
+        number = len(self.app.knowledge_ledger.list_observations())
+        self.assertIn("Trusted", self.ask(f"trust source {number}"))
+        self.assertIn("Fact saved", self.ask(f"fact from {number} = {statement}"))
+
+    def test_meaning_match_prioritizes_taught_question(self):
+        self.add("Define: gleam = A little light.", "lesson")
+        self.add("Why does gleam mean a different thing in this story? = Fiction.", "lesson")
+        self.add("Gleam meaning definition history", "note")
+        self.add("Paris is the capital of France.")
+        ranked = consolidation.ranked(self.app.runtime.memory, "mochi-local", "What does gleam mean?")
+        self.assertIn("A little light", ranked[0][1]["content"])
+        self.assertTrue(consolidation.meaning_match("What is France's capital?",
+                        {"category":"note", "content":"Paris is the capital of France."}))
+        self.assertFalse(consolidation.meaning_match("What is Spain's capital?",
+                        {"category":"note", "content":"Paris is the capital of France."}))
+        self.assertIn("Paris", self.ask("Recall: Which city is the capital of France?"))
+
+    def test_work_vocabulary_is_contextual_retrieval_not_equivalence(self):
+        self.add("The garden procedure has three steps.")
+        self.add("The office procedure has two steps.")
+        self.add("The garden assignment is to prune trees.")
+        self.add("The garden project lasts three months.")
+        self.add("The garden workflow needs review.")
+        direct = consolidation.ranked(self.app.runtime.memory, "mochi-local", "garden workflow")
+        self.assertIn("garden workflow", direct[0][1]["content"])
+        reply = self.ask("Recall: garden workflow")
+        self.assertIn("garden procedure", reply)
+        self.assertIn("relevance uncertain", reply)
+        self.assertNotIn("office procedure", reply)
+        self.assertNotIn("garden assignment", reply)
+        task_reply = self.ask("Recall: garden task")
+        self.assertIn("garden assignment", task_reply)
+        self.assertNotIn("garden project", task_reply)
+        self.assertEqual(len(consolidation.compile_owned(self.app.runtime.memory,"mochi-local")),5)
+        self.assertEqual(retrieval.words("processes"), {"process"})
+
+    def test_progression_is_not_truth_or_word_overlap(self):
+        self.assertEqual(consolidation.progress_judgment("I enjoy coffee.", "Coffee is something I like."), "repeat")
+        self.assertEqual(consolidation.progress_judgment("The door is red. The roof is blue.",
+                                                        "The roof is blue. The door is red."), "repeat")
+        self.assertEqual(consolidation.progress_judgment("I like coffee.", "I do not like coffee."), "uncertain")
+        self.assertEqual(consolidation.progress_judgment("I like coffee.", "I like coffee sometimes."), "uncertain")
+        self.assertEqual(consolidation.progress_judgment("The fence has 3 boards.", "The fence has 4 boards."), "uncertain")
+
+    def test_recall_progress_is_bounded_distinct_and_session_scoped(self):
+        for text in ("I like coffee", "I enjoy coffee", "Coffee is something I like",
+                     "Coffee grinder is clean", "Coffee beans are in the pantry",
+                     "Coffee kettle is blue", "Coffee mug has a chip"):
+            self.add(text)
+        with patch.object(brain, "_call", side_effect=AssertionError("native only")):
+            first = self.ask("Recall: coffee")
+            second = self.ask("Tell me more about that")
+            third = self.ask("What else?")
+            fourth = self.ask("Anything else?")
+            self.assertIn("additional related local records", second)
+            self.assertIn("no additional authorized local evidence", third)
+            self.assertIn("no additional authorized local evidence", fourth)
+            self.assertIn("3 wordings, not independent proof", first + second)
+            lines = [line for line in (first + "\n" + second).splitlines() if line.startswith("- ")]
+            self.assertEqual(len(lines), 5)
+            self.assertEqual(len(set(lines)), 5)
+            self.assertNotIn("Coffee", self.ask("Tell me more about that", session="other-session"))
+            self.ask("forget our conversation")
+            self.assertNotIn("Coffee", self.ask("Tell me more about that"))
+
+    def test_recall_rechecks_live_records_and_strict_consent(self):
+        added = [self.add(f"Telescope lens observation number {i}") for i in range(5)]
+        first = offline_reasoning.evidence_page(self.app, "mochi-local", "telescope lens")
+        self.assertEqual(len(first[1]), 3)
+        for record in added:
+            self.app.runtime.memory.forget(record["memory_id"], agent_id="mochi-local")
+        self.assertIsNone(offline_reasoning.evidence_page(self.app, "mochi-local", "telescope lens", seen=first[1]))
+        self.add("Telescope lens was polished.")
+        with patch.object(self.app.runtime, "consent_ledger", object()):
+            self.assertIsNone(offline_reasoning.evidence_page(self.app, "mochi-local", "telescope lens"))
+
+    def test_conflicting_capital_claims_are_not_resolved_by_recency(self):
+        self.curate("https://one.example/capital", "The capital of France is Paris.")
+        self.curate("https://two.example/capital", "Lyon is the capital of France.")
+        facts = knowledge.facts(self.app)
+        self.assertTrue(all(f["confidence_status"] == "conflicting_sources" for f in facts))
+        reply = self.ask("Recall: what is the capital of France?")
+        self.assertIn("Disputed claim", reply)
+        self.assertIn("Paris", reply)
+        self.assertIn("Lyon", reply)
+        self.assertNotIn("verified conclusion", reply.replace("not a new verified conclusion", ""))
+        self.assertIn("Retired", self.ask("retire fact 2"))
+        fresh = self.ask("Recall: what is the capital of France?")
+        self.assertNotIn("Disputed", fresh)
+        self.assertNotIn("Lyon", fresh)
+        self.assertIn("one source", fresh)
+        self.assertFalse(_possible_conflict("The capital of France is Paris.", "The capital of France is Paris today."))
+        self.assertFalse(_possible_conflict("The capital of France is Paris.", "The capital of Spain is Madrid."))
+
+    def test_reviewed_claim_duplicates_are_one_evidence_slot(self):
+        self.curate("https://one.example/reef", "Coral reefs support marine biodiversity.")
+        self.curate("https://two.example/reef", "Coral reefs support marine biodiversity.")
+        reply, keys = offline_reasoning.evidence_page(self.app, "mochi-local", "coral reefs")
+        self.assertEqual(len(keys), 1)
+        self.assertIn("more than one independent source", reply)
+        self.assertIn("one.example", reply)
+        self.assertIn("two.example", reply)
+        self.assertIn("Retired", self.ask("retire fact 2"))
+        refreshed, _ = offline_reasoning.evidence_page(self.app, "mochi-local", "coral reefs")
+        self.assertIn("one source", refreshed)
+        self.assertNotIn("two.example", refreshed)
+
+    def test_narrow_scrutiny_checks_without_determining_truth(self):
+        context = ("Facts with their sources. Name the source when you use one:\n"
+                   "- The capital of France is Paris. [one source; https://one.example/capital]")
+        q = "According to my records, what is the capital of France?"
+        self.assertTrue(knowledge.scrutinize_response(q, "The capital of France is Lyon.", context))
+        self.assertTrue(knowledge.scrutinize_response(q, "This is a proven fact.", context))
+        self.assertFalse(knowledge.scrutinize_response(q, "This is not a proven fact.", context))
+        self.assertTrue(knowledge.scrutinize_response(q, "See https://fabricated.example/capital", context))
+        self.assertTrue(knowledge.scrutinize_response(q, "The city has 12345 residents.", context))
+        self.assertFalse(knowledge.scrutinize_response(q, "1. The capital of France is Paris.", context))
+        self.assertFalse(knowledge.scrutinize_response("Why are birds singing?", "They may communicate.", context))
+        self.assertFalse(knowledge.scrutinize_response(q, "The capital of France is Paris. See https://one.example/capital", context))
+
+    def test_existing_local_provider_reconsiders_once_before_history(self):
+        self.curate("https://one.example/capital", "The capital of France is Paris.")
+        self.app.context_sources.append(lambda a, m: brain.teachings(self.app, a, m))
+        outputs = iter(["The capital of France is Lyon.", "The capital of France is Paris."])
+        calls = []
+        def fake(path, body=None, timeout=2):
+            if path == "/api/tags":
+                return {"models":[{"name":"local-model","size":100}]}
+            calls.append(body)
+            return {"message":{"content":next(outputs)}}
+        with patch.dict("os.environ", {"MOCHI_OFFLINE_LOCK":"", "MOCHI_BRAIN":"ollama"}), patch.object(brain, "_call", fake):
+            self.assertEqual(self.ask("According to my records, what is the capital of France?"), "The capital of France is Paris.")
+        self.assertEqual(len(calls), 2)
+        self.assertIn("Evidence/justification concerns", calls[1]["messages"][0]["content"])
+        self.assertNotIn("Lyon", json.loads((self.data / "sessions.json").read_text())["reasoning-test"]["messages"][-1]["content"])
+
+    def test_local_progression_and_evidence_judgments_are_separate(self):
+        previous = "The rain falls when droplets grow heavy."
+        progression, evidence = brain._review_draft("Tell me more", previous, "", [{"role":"assistant","content":previous}])
+        self.assertTrue(progression)
+        self.assertFalse(evidence)
+        progression, evidence = brain._review_draft("Tell me more", "Air temperature can affect droplet formation.", "", [{"role":"assistant","content":previous}])
+        self.assertFalse(progression)
+        self.assertFalse(evidence)
+        context = ("Facts with their sources. Name the source when you use one:\n"
+                   "- The capital of France is Paris. [one source; https://one.example/capital]")
+        history = [{"role":"user","content":"What is the capital of France?"}, {"role":"assistant","content":"The capital of France is Paris."}]
+        progression, evidence = brain._review_draft("Tell me more", "The capital of France is Lyon.", context, history)
+        self.assertFalse(progression)
+        self.assertTrue(evidence)
+
+    def test_unsolved_scrutiny_does_not_loop_or_save_rejected_draft(self):
+        self.curate("https://one.example/capital", "The capital of France is Paris.")
+        self.app.context_sources.append(lambda a,m: brain.teachings(self.app,a,m))
+        calls = []
+        def fake(path, body=None, timeout=2):
+            if path == "/api/tags":
+                return {"models":[{"name":"local-model","size":100}]}
+            calls.append(body)
+            return {"message":{"content":"The capital of France is Lyon. <mochi_lesson_proposal>{\"lesson\":\"Rejected draft\"}</mochi_lesson_proposal>"}}
+        with patch.dict("os.environ", {"MOCHI_OFFLINE_LOCK":"", "MOCHI_BRAIN":"ollama"}), patch.object(brain, "_call", fake):
+            result = self.ask("According to my records, what is the capital of France?")
+        self.assertIn("can't justify", result)
+        self.assertEqual(len(calls), 2)
+        self.assertNotIn("Rejected draft", (self.data / "sessions.json").read_text())
+        self.assertNotIn("Lyon", result)

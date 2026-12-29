@@ -36,6 +36,29 @@ class DictionaryTests(unittest.TestCase):
         self.assertEqual(dictionary.lookup("dogs")[0]["lemma"], "dog")
         self.assertTrue(dictionary.lookup("ice cream"))
 
+    def test_contextual_senses_distinguish_prestige_and_difference(self):
+        prestige = dictionary.contextual_senses("distinction", "She earned distinction and high status through her eminence.")
+        self.assertEqual(prestige["status"], "likely")
+        self.assertIn("high status", prestige["senses"][0]["definition"])
+        difference = dictionary.contextual_senses("distinction", "A distinction between two different things.")
+        self.assertEqual(difference["status"], "likely")
+        self.assertIn("discrimination between", difference["senses"][0]["definition"])
+        self.assertEqual(dictionary.contextual_senses("distinction", "They made a distinction.")["status"], "uncertain")
+        self.assertEqual(dictionary.contextual_senses("zzyyzziqqqq", "This is a mystery.")["status"], "not_found")
+        self.assertIn("Possible meanings", dictionary.handle("Sense: distinction | they made a distinction."))
+        self.assertIn("up to 500", dictionary.handle("Sense: distinction"))
+        bank = dictionary.contextual_senses("bank", "The river currents flow past the bank.")
+        self.assertEqual(bank["status"], "likely")
+        self.assertIn("sloping land", bank["senses"][0]["definition"])
+        physical = dictionary.contextual_senses("structure", "The structure is a building constructed from stone.")
+        self.assertEqual(physical["status"], "likely")
+        self.assertIn("thing constructed", physical["senses"][0]["definition"])
+        organized = dictionary.contextual_senses("structure", "The structure is the arrangement of parts in a complex organization.")
+        self.assertEqual(organized["status"], "uncertain")
+        implied = dictionary.contextual_senses("connotation", "The connotation is an implied meaning or suggestion beyond the literal word.")
+        self.assertEqual(implied["status"], "likely")
+        self.assertIn("implied or suggested", implied["senses"][0]["definition"])
+
     def test_invalid_or_unknown_words_not_guessed(self):
         self.assertEqual(dictionary.lookup("zzyyzziqqqq"), [])
         self.assertIn("won't invent", dictionary.handle("Define: zzyyzziqqqq"))
@@ -88,6 +111,10 @@ class DictionaryTests(unittest.TestCase):
             self.assertIn("financial institution", result["text"])
             self.assertIn("Princeton WordNet 3.0", result["text"])
             self.assertNotIn("Teach:", result["text"])
+            sense = talk.respond(app, "mochi-local", "Sense: distinction | she earned high status and eminence.", session_id="lexicon-test")
+            self.assertIn("Likely sense", sense["text"])
+            self.assertIn("high status", sense["text"])
+            self.assertIn("No memory was changed", sense["text"])
             self.assertFalse(net.called)
 
 
