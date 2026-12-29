@@ -1,7 +1,7 @@
 """Single application facade joining MOCHI's runtime subsystems.
 
-Conversation continuity is intentionally in-memory only. Durable memories remain
-explicitly saved in the existing owner-scoped MemoryStore.
+Conversation history is persisted in an owner-scoped session store. Secure persistent
+hosts encrypt that store at rest; durable memories remain a separate consent-gated MemoryStore.
 """
 from __future__ import annotations
 
@@ -128,7 +128,7 @@ class MochiApplication:
         """Load bounded, owner-scoped dialogue without trusting persisted roles."""
         try:
             saved = read_json(self._session_path, {})
-        except (OSError, ValueError):
+        except OSError:
             return {}
         if not isinstance(saved, dict):
             return {}
