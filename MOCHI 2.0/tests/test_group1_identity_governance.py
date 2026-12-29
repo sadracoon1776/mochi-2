@@ -5,7 +5,7 @@ from cryptography.fernet import Fernet
 from mochi.consent import ConsentLedger, GovernancePolicy
 from mochi.encrypted_state import EncryptedStateStore
 from mochi.identity_substrate import CORE_PRINCIPLES, IdentitySubstrate
-from mochi.personality import PersonalityEngine
+from mochi.personality import AffectRegulator
 
 class EncryptedStateTests(unittest.TestCase):
     def test_ciphertext_contains_no_plaintext_and_wrong_key_fails_closed(self):
@@ -91,7 +91,7 @@ class ConsentAndPolicyTests(unittest.TestCase):
 
 class PersonalityRegulationTests(unittest.TestCase):
     def setUp(self):
-        self.engine = PersonalityEngine()
+        self.engine = AffectRegulator()
     def context(self, **overrides):
         values = {"conflict_present": False, "user_needs_support": False, "urgent": False,
                   "uncertainty_high": False, "positive_milestone": False}
