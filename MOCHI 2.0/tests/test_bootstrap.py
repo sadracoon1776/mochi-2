@@ -1,6 +1,7 @@
+import json
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from mochi_model import bootstrap
 
@@ -32,6 +33,33 @@ class BootstrapTests(unittest.TestCase):
     def test_existing_ollama_is_not_duplicated(self, popen, which, ready):
         self.assertIsNone(bootstrap._start_ollama())
         popen.assert_not_called()
+
+    @patch("mochi_model.bootstrap.webbrowser.open")
+    @patch("mochi_model.bootstrap.urllib.request.build_opener")
+    def test_existing_mochi_opens_only_a_ready_instance(self, build_opener, open_browser):
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.status = 200
+        response.read.return_value = json.dumps({"status": "ready"}).encode()
+        build_opener.return_value.open.return_value = response
+
+        self.assertTrue(bootstrap._existing_mochi(8123))
+        build_opener.return_value.open.assert_called_once_with(
+            "http://127.0.0.1:8123/health", timeout=0.6
+        )
+        open_browser.assert_called_once_with("http://127.0.0.1:8123")
+
+    @patch("mochi_model.bootstrap.webbrowser.open")
+    @patch("mochi_model.bootstrap.urllib.request.build_opener")
+    def test_unready_service_is_not_mistaken_for_mochi(self, build_opener, open_browser):
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.status = 200
+        response.read.return_value = json.dumps({"status": "starting"}).encode()
+        build_opener.return_value.open.return_value = response
+
+        self.assertFalse(bootstrap._existing_mochi(8123))
+        open_browser.assert_not_called()
 
     def test_invalid_port_is_rejected_before_startup(self):
         with patch.dict("os.environ", {"MOCHI_LOCAL_PORT": "not-a-port"}):
