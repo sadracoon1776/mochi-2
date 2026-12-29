@@ -397,6 +397,43 @@ class RuntimeBootstrapTests(unittest.TestCase):
                 self.assertEqual(second.identity_substrate.snapshot(), identity_before)
                 self.assertTrue(second.verify_audit_log()["valid"])
 
+    def test_cli_bootstrap_preserves_approved_legacy_identity_history(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            first_identity = {"name": "Mochi", "personality": ["curious"]}
+            approved_identity = {"name": "Mochi", "personality": ["curious", "steady"]}
+            (root / "agents.json").write_text(json.dumps([{
+                "agent_id": "mochi", "identity": approved_identity,
+                "declared_capabilities": ["text_generation"],
+                "status": "disconnected", "evaluation": None,
+                "identity_record": {
+                    "version": 2,
+                    "identity_history": [
+                        {"version": 1, "identity": first_identity,
+                         "at": "2026-01-01T00:00:00+00:00", "reason": "original"},
+                        {"version": 2, "identity": approved_identity,
+                         "at": "2026-02-01T00:00:00+00:00", "reason": "approved refinement"},
+                    ],
+                    "recovery_history": [],
+                },
+            }]), encoding="utf-8")
+            (root / "identity_seal.json").write_text(json.dumps({
+                "mochi": {"identity": approved_identity},
+            }), encoding="utf-8")
+            keys = {
+                "MOCHI_IDENTITY_STATE_KEY": Fernet.generate_key().decode("ascii"),
+                "MOCHI_IDENTITY_RECOVERY_KEY": Fernet.generate_key().decode("ascii"),
+                "MOCHI_CONSENT_STATE_KEY": Fernet.generate_key().decode("ascii"),
+                "MOCHI_CONSENT_RECOVERY_KEY": Fernet.generate_key().decode("ascii"),
+            }
+            with patch.dict(os.environ, keys, clear=True):
+                runtime = build_runtime(root)
+            snapshot = runtime.identity_substrate.snapshot()
+            self.assertEqual(snapshot["version"], 2)
+            self.assertEqual(len(snapshot["history"]), 2)
+            self.assertEqual(snapshot["history"][0]["identity"], first_identity)
+            self.assertEqual(snapshot["identity"], approved_identity)
+
     def test_cli_runtime_rejects_partial_secure_key_configuration(self):
         with tempfile.TemporaryDirectory() as folder:
             with patch.dict(os.environ, {
