@@ -20,6 +20,8 @@ from pathlib import Path
 from typing import Callable, Any
 from uuid import uuid4
 
+from .core import atomic_json_write, read_json
+
 DEFAULT_LEDGER = Path(__file__).resolve().parents[1] / "data" / "knowledge.json"
 MAX_BYTES = 1_000_000
 TIMEOUT_SECONDS = 10
@@ -200,18 +202,13 @@ class KnowledgeLedger:
         self.path = path or DEFAULT_LEDGER
 
     def _load(self) -> dict[str, Any]:
-        if not self.path.exists():
-            return {"sources": [], "observations": []}
-        data = json.loads(self.path.read_text(encoding="utf-8"))
+        data = read_json(self.path, {"sources": [], "observations": []})
         if not isinstance(data, dict) or not isinstance(data.get("sources"), list) or not isinstance(data.get("observations"), list):
             raise ValueError("Knowledge ledger has an invalid structure.")
         return data
 
     def _save(self, data: dict[str, Any]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self.path.with_name(self.path.name + ".tmp")
-        temporary.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-        temporary.replace(self.path)
+        atomic_json_write(self.path, data)
 
     def ingest(self, *, source_url: str, content: str, fetched_at: str | None = None, extractor: str = "plain-text-v1", case_id: str | None = None) -> dict[str, Any]:
         if not isinstance(source_url, str) or not source_url.strip():
