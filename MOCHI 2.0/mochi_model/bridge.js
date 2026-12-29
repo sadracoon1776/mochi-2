@@ -95,15 +95,36 @@
     }
     panel.append(tabs, appearance, connectors, personality);
     const clockBox=make('div'), clockLabel=make('label','Local time zone');
-    const clockZone=make('input'); clockZone.type='text'; clockZone.maxLength=64; clockZone.setAttribute('aria-label','Local time zone');
+    const clockZone=make('input'); clockZone.type='text'; clockZone.maxLength=64; clockZone.value='system'; clockZone.setAttribute('aria-label','Local time zone');
     clockLabel.appendChild(clockZone); const clockInfo=make('p','Reading the local computer clock…');
+    clockInfo.id='mochi-clock-status';clockInfo.setAttribute('role','status');
     const clockSave=make('button','Save time zone'); clockSave.type='button';
     clockBox.append(clockLabel,clockSave,clockInfo,make('p','Use system for your computer clock (recommended), an installed IANA zone, or UTC-05:00. Recall on yesterday / Recall on 2026-12-29: topic.'));
     appearance.appendChild(clockBox); clockBox.style.fontSize='12px';
-    const showClock=value=>{clockZone.value=value.zone;clockInfo.textContent=value.weekday+' '+value.date+' · '+value.time+' UTC'+value.offset;};
-    const readClock=async()=>{try{const r=await fetch('/clock',{cache:'no-store'});if(!r.ok)throw new Error('Local clock unavailable');showClock(await r.json());}catch(error){clockInfo.textContent=error.message;}};
-    clockSave.addEventListener('click',async()=>{clockSave.disabled=true;try{showClock(await post('/clock',{zone:clockZone.value.trim()}));}catch(error){clockInfo.textContent=error.message;}finally{clockSave.disabled=false;}});
-
+    let clockRevision=0,clockDirty=false,clockSaving=false;
+    clockZone.addEventListener('input',()=>{clockDirty=true;});
+    function showClock(value,{preserveDraft=false}={}){
+      if(!preserveDraft)clockZone.value=value.zone;
+      clockInfo.textContent=value.weekday+' '+value.date+' · '+value.time+' UTC'+value.offset;
+    }
+    async function readClock(){
+      if(clockSaving)return;
+      const revision=++clockRevision;
+      try{
+        const r=await fetch('/clock',{cache:'no-store'});if(!r.ok)throw new Error('Local clock unavailable');
+        const value=await r.json();if(revision===clockRevision)showClock(value,{preserveDraft:clockDirty});
+      }catch(error){if(revision===clockRevision)clockInfo.textContent=error.message;}
+    }
+    clockSave.addEventListener('click',async()=>{
+      if(clockSaving)return;
+      const draft=clockZone.value.trim(),revision=++clockRevision;
+      clockSaving=true;clockSave.disabled=clockZone.disabled=true;
+      try{
+        const value=await post('/clock',{zone:draft});
+        if(revision===clockRevision){clockDirty=false;showClock(value);}
+      }catch(error){if(revision===clockRevision)clockInfo.textContent=error.message;}
+      finally{clockSaving=false;clockSave.disabled=clockZone.disabled=false;}
+    });
     const status = make('p', 'Connector settings not yet checked.');
     status.id = 'mochi-connector-status'; status.setAttribute('role', 'status');
     connectors.appendChild(status);

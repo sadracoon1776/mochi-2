@@ -63,7 +63,7 @@ class InterfaceHandler(Base):
             return super()._send_page()
         scripts = b"<script>\n" + server.speech_script() + b"</script>"
         scripts += b"".join(b"<script>\n" + (PACKAGE / name).read_bytes() + b"</script>"
-                            for name in ("bridge.js", "pats.js", "extras.js", "sakura.js"))
+                            for name in ("bridge.js", "pats.js", "extras.js", "sakura.js", "layout.js"))
         page = head + scripts + tag + tail
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")

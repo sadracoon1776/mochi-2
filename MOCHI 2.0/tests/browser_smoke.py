@@ -140,6 +140,24 @@ def main():
                     for route in held_mood:
                         try: route.abort()
                         except Exception: pass # the client already cancelled the optional request
+                    # Desktop tools live beside the stage without duplicating handlers.
+                    page.set_viewport_size({"width":1280,"height":850})
+                    rail=page.get_by_role("complementary",name="MOCHI tools and voice")
+                    expect(rail).to_be_visible()
+                    expect(rail.get_by_role("button",name="Academy",exact=True)).to_be_visible()
+                    assert page.evaluate("document.querySelectorAll('.mochi-control-rail .quick').length") == 1
+                    page.get_by_role("button",name="Gaming",exact=True).click()
+                    gaming=page.get_by_role("dialog",name="Gaming interface")
+                    expect(gaming).to_contain_text("Not connected")
+                    gaming.get_by_role("button",name="Close").click()
+                    expect(gaming).to_be_hidden()
+                    page.set_viewport_size({"width":850,"height":900})
+                    expect(page.get_by_text("Tools & voice",exact=True)).to_be_visible()
+                    expect(rail).to_be_hidden()
+                    page.get_by_text("Tools & voice",exact=True).click()
+                    expect(page.get_by_role("button",name="Academy",exact=True)).to_be_visible()
+                    page.set_viewport_size({"width":1280,"height":850})
+                    expect(rail).to_be_visible()
                     # Settings use the existing primary dialog, and configuring a
                     # dummy key must never generate a provider request or enter chat.
                     page.get_by_role("button", name="Settings", exact=True).click()
@@ -177,10 +195,13 @@ def main():
                     expect(clock).to_have_value("system")
                     clock.fill("UTC-05:00")
                     page.get_by_role("button",name="Save time zone",exact=True).click()
-                    expect(page.get_by_text("UTC-0500",exact=False)).to_be_visible()
+                    expect(page.locator("#mochi-clock-status")).to_contain_text("UTC-0500",timeout=15000)
+                    expect(clock).to_have_value("UTC-05:00")
                     clock.fill("system")
                     page.get_by_role("button",name="Save time zone",exact=True).click()
+                    expect(page.get_by_role("button",name="Save time zone",exact=True)).to_be_enabled(timeout=15000)
                     expect(clock).to_have_value("system")
+                    assert page.evaluate("fetch('/clock').then(r=>r.json()).then(x=>x.zone)") == "system"
 
                     tree=page.locator("#mochiSakura")
                     expect(tree).to_be_visible()
