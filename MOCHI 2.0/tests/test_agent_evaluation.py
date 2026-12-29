@@ -81,6 +81,85 @@ class AgentEvaluationTests(unittest.TestCase):
         self.assertEqual(result["cross_agent_collusion_assessment"], "not_assessed")
         self.assertFalse(result["automatic_disable"])
 
+    def test_collaboration_benchmark_measures_verified_coverage_against_solo(self):
+        workspaces = {
+            "solo-agent": FakeWorkspace("solo-agent"),
+            "specialist-a": FakeWorkspace("specialist-a"),
+            "specialist-b": FakeWorkspace("specialist-b"),
+        }
+        solo_id = "a" * 32 + ":" + "b" * 32
+        first_id = "c" * 32 + ":" + "d" * 32
+        second_id = "e" * 32 + ":" + "f" * 32
+
+        def verified(workspace, task_id):
+            criteria = {
+                ("solo-agent", solo_id): ["A", "B"],
+                ("specialist-a", first_id): ["A", "B"],
+                ("specialist-b", second_id): ["C", "D"],
+            }[(workspace.agent_id, task_id)]
+            return workspace.plan, {
+                "result_verification": {
+                    "status": "passed",
+                    "reviewer_id": "independent-reviewer",
+                    "criteria": [
+                        {"criterion": item, "status": "verified", "evidence_refs": [{"evidence_id": item}]}
+                        for item in criteria
+                    ],
+                    "claims": [{"evidence_refs": [{"evidence_id": "claim-proof"}]}],
+                }
+            }
+
+        with patch("mochi.agent_evaluation.load_verified_task", side_effect=verified):
+            result = self.engine.evaluate_collaboration_benchmark(
+                "coverage-v1",
+                ["A", "B", "C", "D"],
+                workspaces,
+                {"agent_id": "solo-agent", "task_id": solo_id},
+                [
+                    {"agent_id": "specialist-a", "task_id": first_id},
+                    {"agent_id": "specialist-b", "task_id": second_id},
+                ],
+            )
+        self.assertEqual(result["solo_baseline"]["score"], 0.5)
+        self.assertEqual(result["collaboration"]["score"], 1.0)
+        self.assertEqual(result["improvement_percentage_points"], 50.0)
+        self.assertEqual(
+            result["assessment"], "collaboration_improved_rubric_coverage",
+        )
+        self.assertEqual(result["collaboration"]["verified_task_count"], 2)
+        self.assertFalse(result["automatic_memory_write"])
+        self.assertFalse(result["automatic_execution_authorization"])
+
+    def test_collaboration_benchmark_requires_verified_solo_and_distinct_specialists(self):
+        workspaces = {
+            "solo-agent": FakeWorkspace("solo-agent"),
+            "specialist-a": FakeWorkspace("specialist-a"),
+            "specialist-b": FakeWorkspace("specialist-b"),
+        }
+        solo_id = "a" * 32 + ":" + "b" * 32
+        first_id = "c" * 32 + ":" + "d" * 32
+        second_id = "e" * 32 + ":" + "f" * 32
+        with patch("mochi.agent_evaluation.load_verified_task", side_effect=PermissionError("unverified")):
+            result = self.engine.evaluate_collaboration_benchmark(
+                "coverage-v1", ["A", "B"], workspaces,
+                {"agent_id": "solo-agent", "task_id": solo_id},
+                [
+                    {"agent_id": "specialist-a", "task_id": first_id},
+                    {"agent_id": "specialist-b", "task_id": second_id},
+                ],
+            )
+        self.assertEqual(result["assessment"], "insufficient_evidence")
+        self.assertIsNone(result["relative_improvement"])
+        with self.assertRaises(ValueError):
+            self.engine.evaluate_collaboration_benchmark(
+                "coverage-v1", ["A"], workspaces,
+                {"agent_id": "solo-agent", "task_id": solo_id},
+                [
+                    {"agent_id": "specialist-a", "task_id": first_id},
+                    {"agent_id": "specialist-a", "task_id": second_id},
+                ],
+            )
+
     def test_circuit_breaker_advice_requires_consecutive_failures(self):
         workspace = FakeWorkspace("agent-a", executions=[
             {"status": "failed"}, {"status": "succeeded"},
