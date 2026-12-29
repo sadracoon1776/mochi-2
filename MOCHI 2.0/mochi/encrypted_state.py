@@ -1,8 +1,8 @@
 """Authenticated encrypted storage for private MOCHI state.
 
 Encryption keys are supplied by the host and are never written beside the
-ciphertext. This module does not provide OS keychain integration or key
-recovery; hosts must provision and back up keys securely.
+ciphertext. An optional second recovery ciphertext supports recovery and rekeying;
+the host remains responsible for storing both keys outside this file.
 """
 from __future__ import annotations
 
@@ -35,7 +35,6 @@ class EncryptedStateStore:
         try:
             self._cipher = Fernet(key)
             self._recovery_cipher = Fernet(recovery_key) if recovery_key is not None else None
-            self._recovery_key = recovery_key
         except (TypeError, ValueError) as exc:
             raise ValueError("A valid Fernet key supplied by the host is required.") from exc
 
