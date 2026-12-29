@@ -26,6 +26,7 @@ _ALLOWED_SESSION_PERMISSIONS = frozenset({
     "action.review",
     "runtime.start",
     "task.result.review",
+    "lesson.review",
 })
 _NONCE_LOCK = Lock()
 
