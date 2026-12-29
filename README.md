@@ -133,7 +133,7 @@ from mochi.orchestration import DAGTaskOrchestrator
 from mochi.competency import SkillCompetencyTracker
 from mochi.workspace import AgentWorkspace, AgentWorkspaceStore
 
-workspace = AgentWorkspace(AgentWorkspaceStore(), "my-agent")
+workspace_store = AgentWorkspaceStore()\nworkspace = AgentWorkspace(workspace_store, "my-agent")
 planner = AgentTaskPlanner(workspace)
 engine = DAGTaskOrchestrator(planner)
 
