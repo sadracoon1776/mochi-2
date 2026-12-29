@@ -152,10 +152,12 @@ engine.checkpoint(plan["plan_id"])
 # After a restart, resume() preserves completed, in-progress and blocked tasks.
 state = engine.resume(plan["plan_id"])
 
-# Record measured outcomes only after a result has been verified.
+# Record measured outcomes only for a completed task with a passed
+# independent result review. The ID is plan_id:step_id.
+completed_step_id = "the-32-character-id-of-the-verified-step"
 competency = SkillCompetencyTracker(workspace)
 competency.record_outcome(
-    "Release verification", task_id="release-2026-001",
+    "Release verification", task_id=f"{plan['plan_id']}:{completed_step_id}",
     success=True, evidence="All required tests passed.", verifier="operator",
 )
 print(competency.assess("Release verification"))
@@ -213,7 +215,7 @@ researcher = specialists.create(
     operator_authorized=True,
 )
 
-# Verified outcomes are recorded against the specialist and a unique task.
+# Outcomes require a completed task with a passed independent result review.
 specialists.record_outcome(
     researcher["specialist_id"], "research",
     task_id="research-task-001", success=True,
