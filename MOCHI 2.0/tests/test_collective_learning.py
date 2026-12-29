@@ -128,6 +128,15 @@ class CollectiveKnowledgeTests(unittest.TestCase):
                 operator_authorized=True,
             )
 
+    def test_status_tampering_cannot_promote_unreviewed_package(self):
+        item = self.publish()
+        data = json.loads(self.path.read_text())
+        data["packages"][0]["status"] = "validated_for_reference"
+        data["packages"][0]["trust"] = "validated_reference"
+        self.path.write_text(json.dumps(data))
+        with self.assertRaises(PermissionError):
+            self.store.get_validated(item["package_id"])
+
     def test_provenance_chain_tampering_is_detected_on_read(self):
         item = self.publish()
         self.store.review(
