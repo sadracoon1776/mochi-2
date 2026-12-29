@@ -194,6 +194,103 @@ class AgentEvaluationEngine:
             "automatic_disable": False,
         }
 
+    def evaluate_correlated_failures(
+        self,
+        workspaces: dict[str, Any],
+        *,
+        window_seconds: int = 300,
+        minimum_agents: int = 2,
+    ) -> dict[str, Any]:
+        """Detect temporally clustered, matching provider failures without inferring intent."""
+        from datetime import datetime, timezone
+
+        if (
+            not isinstance(workspaces, dict) or not 2 <= len(workspaces) <= 100
+            or any(not isinstance(agent_id, str) for agent_id in workspaces)
+        ):
+            raise ValueError("Correlated-failure analysis requires 2–100 owner-scoped workspaces.")
+        if isinstance(window_seconds, bool) or not isinstance(window_seconds, int) or not 30 <= window_seconds <= 3600:
+            raise ValueError("Failure correlation window must be 30–3600 seconds.")
+        if isinstance(minimum_agents, bool) or not isinstance(minimum_agents, int) or not 2 <= minimum_agents <= 20:
+            raise ValueError("Minimum agent count must be an integer from 2 to 20.")
+        events = []
+        for agent_id, workspace in workspaces.items():
+            owner = _safe_id(agent_id, "Agent ID")
+            if getattr(workspace, "agent_id", None) != owner:
+                raise PermissionError("Failure-analysis workspace must belong to its requested agent.")
+            data = _read_json(workspace, "routing/executions.json", {"executions": []})
+            if (
+                not isinstance(data, dict) or not isinstance(data.get("executions"), list)
+                or len(data["executions"]) > MAX_EXECUTIONS
+                or not all(isinstance(item, dict) for item in data["executions"])
+            ):
+                raise ValueError("Model execution history is malformed or exceeds its limit.")
+            for record in data["executions"]:
+                if record.get("status") != "failed":
+                    continue
+                timestamp = record.get("failed_at")
+                if not isinstance(timestamp, str):
+                    continue
+                try:
+                    parsed = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+                    if parsed.tzinfo is None:
+                        raise ValueError("Failure timestamp must include a timezone.")
+                    parsed = parsed.astimezone(timezone.utc)
+                except ValueError as exc:
+                    raise ValueError("Failure history contains an invalid timestamp.") from exc
+                provider = record.get("provider")
+                model_id = record.get("model_id")
+                error_type = record.get("error_type")
+                if not all(isinstance(value, str) and value.strip() for value in (provider, model_id, error_type)):
+                    continue
+                events.append({
+                    "agent_id": owner,
+                    "at": parsed,
+                    "provider": provider[:128],
+                    "model_id": model_id[:128],
+                    "error_type": error_type[:128],
+                })
+        events.sort(key=lambda item: item["at"])
+        clusters = []
+        for index, first in enumerate(events):
+            matching = [
+                item for item in events[index:]
+                if item["provider"] == first["provider"]
+                and item["model_id"] == first["model_id"]
+                and item["error_type"] == first["error_type"]
+                and (item["at"] - first["at"]).total_seconds() <= window_seconds
+            ]
+            owners = sorted({item["agent_id"] for item in matching})
+            if len(owners) < minimum_agents:
+                continue
+            # Emit one deterministic cluster per signature/time window.
+            signature = (first["provider"], first["model_id"], first["error_type"], tuple(owners))
+            if any(item["_signature"] == signature for item in clusters):
+                continue
+            clusters.append({
+                "_signature": signature,
+                "provider": first["provider"],
+                "model_id": first["model_id"],
+                "error_type": first["error_type"],
+                "affected_agent_ids": owners,
+                "affected_agent_count": len(owners),
+                "first_failure_at": first["at"].isoformat(),
+                "last_failure_at": max(item["at"] for item in matching).isoformat(),
+                "window_seconds": window_seconds,
+                "assessment": "possible_shared_provider_or_infrastructure_failure",
+            })
+        public_clusters = [{key: value for key, value in item.items() if key != "_signature"} for item in clusters]
+        return {
+            "evaluation_version": "mochi-correlated-failure-analysis/1",
+            "agents_examined": len(workspaces),
+            "failure_clusters": public_clusters,
+            "cluster_count": len(public_clusters),
+            "interpretation": "Temporal and provider-signature correlation only; not proof of common cause, collusion, or agent misconduct.",
+            "automatic_trust_change": False,
+            "automatic_disable": False,
+            "automatic_routing_change": False,
+        }
+
     def circuit_breaker_advice(
         self, agent_id: str, workspace: Any, *, failure_threshold: int = 3,
     ) -> dict[str, Any]:
