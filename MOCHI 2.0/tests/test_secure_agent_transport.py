@@ -15,6 +15,7 @@ from mochi.agent_security import AgentMessageKeyRegistry, SignedAgentMessageGate
 from mochi.core import MachineProtocol
 from mochi.replay_store import CallbackReplayStore, SQLiteReplayStore
 from mochi.secure_agent_transport import (
+    AgentEncryptionKeyRegistry,
     EncryptedAgentMessageTransport,
     encryption_key_id,
 )
@@ -41,6 +42,35 @@ class EncryptedAgentTransportTests(unittest.TestCase):
             "payload": {"claim": "confidential research finding"},
             "authentication": {"algorithm": "Ed25519", "key_id": "fixture", "signature": "fixture"},
         }
+
+    def test_encryption_key_registry_is_operator_gated_and_revocable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            registry = AgentEncryptionKeyRegistry(Path(directory) / "encryption-keys.json")
+            key = X25519PrivateKey.generate()
+            with self.assertRaises(PermissionError):
+                registry.enroll("mochi-local", key.public_key(), operator_authorized=False)
+            enrolled = registry.enroll(
+                "mochi-local", key.public_key(), operator_authorized=True,
+            )
+            self.assertEqual(
+                encryption_key_id(registry.resolve_public("mochi-local")),
+                enrolled["key_id"],
+            )
+            with self.assertRaises(PermissionError):
+                registry.revoke(
+                    "mochi-local", enrolled["key_id"],
+                    operator_authorized=False, reason="No approval",
+                )
+            registry.revoke(
+                "mochi-local", enrolled["key_id"],
+                operator_authorized=True, reason="Key rotation",
+            )
+            with self.assertRaises(PermissionError):
+                registry.resolve_public("mochi-local")
+            with self.assertRaises(PermissionError):
+                registry.enroll(
+                    "mochi-local", key.public_key(), operator_authorized=True,
+                )
 
     def test_sealed_packet_hides_plaintext_and_recipient_can_open(self):
         packet = self.transport.seal(self.message)
