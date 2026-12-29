@@ -39,6 +39,16 @@ class UpdaterTests(unittest.TestCase):
                 changed = update.newer_files(buffer.getvalue())
             self.assertEqual(set(changed), {"requirements.txt", "mochi_model/launch.py", "Mochi-2 Interface.html", "packs/new.zip"})
 
+    def test_newer_files_rejects_archive_symbolic_links(self):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            entry = zipfile.ZipInfo("repo/MOCHI 2.0/mochi_model/launch.py")
+            entry.create_system = 3
+            entry.external_attr = (0o120777 << 16)
+            archive.writestr(entry, "outside-target")
+        with self.assertRaisesRegex(ValueError, "symbolic link"):
+            update.newer_files(buffer.getvalue())
+
     def test_install_creates_backup_and_replaces_file(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
