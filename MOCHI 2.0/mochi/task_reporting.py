@@ -34,7 +34,9 @@ class ObjectiveCompletionReporter:
             plan = json.loads(self.workspace.read_file(f"plans/{plan_id}.json")["content"])
         except (KeyError, TypeError, ValueError) as exc:
             raise ValueError("A persisted plan is required to generate a completion report.") from exc
-        steps = plan.get("steps") if isinstance(plan, dict) else None
+        if not isinstance(plan, dict):
+            raise ValueError("Persisted plan record is malformed.")
+        steps = plan.get("steps")
         if (
             plan.get("plan_id") != plan_id
             or plan.get("status") != "completed"
@@ -49,7 +51,10 @@ class ObjectiveCompletionReporter:
             if not isinstance(note, str) or not note.strip():
                 raise PermissionError("Every completed task must include a recorded outcome.")
             verification = step.get("result_verification")
-            if step.get("model_execution_ids"):
+            execution_ids = step.get("model_execution_ids", [])
+            if not isinstance(execution_ids, list):
+                raise ValueError("Task model execution history is malformed.")
+            if execution_ids:
                 _, verified_step = load_verified_task(self.workspace, f"{plan_id}:{step.get('step_id')}")
                 verification = verified_step["result_verification"]
             elif verification is not None and not isinstance(verification, dict):
@@ -59,7 +64,7 @@ class ObjectiveCompletionReporter:
                 "title": step.get("title", ""),
                 "status": step.get("status"),
                 "outcome": " ".join(note.split())[:2000],
-                "model_execution_ids": list(step.get("model_execution_ids", [])),
+                "model_execution_ids": list(execution_ids),
                 "verification_id": verification.get("verification_id") if isinstance(verification, dict) else None,
                 "reviewer_id": verification.get("reviewer_id") if isinstance(verification, dict) else None,
                 "verified_findings": list(verification.get("verified_findings", [])) if isinstance(verification, dict) else [],
