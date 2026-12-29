@@ -15,6 +15,8 @@ from pathlib import Path
 from typing import Any, Callable
 from uuid import uuid4
 
+from .core import atomic_json_write, read_json
+
 MAX_PACKAGES = 2_000
 MAX_CLAIM_CHARS = 2_000
 MAX_SUMMARY_CHARS = 8_000
@@ -134,9 +136,7 @@ class CollectiveKnowledgeStore:
 
     def _load(self) -> dict[str, Any]:
         try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            return {"schema_version": 1, "packages": []}
+            data = read_json(self.path, {"schema_version": 1, "packages": []})
         except (OSError, TypeError, ValueError) as exc:
             raise ValueError("Collective knowledge store is unreadable.") from exc
         if (
@@ -151,13 +151,7 @@ class CollectiveKnowledgeStore:
         return data
 
     def _save(self, data: dict[str, Any]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self.path.with_name(self.path.name + ".tmp")
-        temporary.write_text(
-            json.dumps(data, ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8",
-        )
-        temporary.replace(self.path)
+        atomic_json_write(self.path, data)
 
     @staticmethod
     def _verify_refs(agent_id: str, refs: list[dict[str, str]], resolver: Callable) -> None:
