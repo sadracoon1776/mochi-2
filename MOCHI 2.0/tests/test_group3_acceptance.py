@@ -107,7 +107,14 @@ class Group3AcceptanceTests(unittest.TestCase):
                 "acceptance-human-reviewer", "human",
                 registered_by="acceptance-operator", operator_authorized=True,
             )
-            verifier = TaskResultVerifier(planner)
+            verifier = TaskResultVerifier(
+                planner,
+                reviewer_authenticator=lambda reviewer_id, reviewer_type: {
+                    "authenticated": True, "subject_id": reviewer_id,
+                    "auth_method": "acceptance-host-auth",
+                    "attestation_id": "acceptance-attestation-" + reviewer_id,
+                },
+            )
             review = verifier.review(
                 plan_id, first, execution["execution"]["execution_id"],
                 reviewer_id="acceptance-human-reviewer",
