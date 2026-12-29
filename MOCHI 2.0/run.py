@@ -83,6 +83,7 @@ def build_runtime(data_dir: Path | None = None) -> MochiRuntime:
     secure_keys = (identity_key, recovery_key, consent_key, consent_recovery_key)
     identity_substrate = None
     consent_ledger = None
+    identity_bootstrap_source = None
     if any(secure_keys):
         if not all(secure_keys):
             raise ValueError(
