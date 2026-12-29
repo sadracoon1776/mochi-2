@@ -1,4 +1,10 @@
 @echo off
 cd /d "%~dp0"
-python mochi_model\launch.py
+where py >nul 2>nul
+if %errorlevel%==0 (
+  py -3 bootstrap.py %*
+) else (
+  python bootstrap.py %*
+)
+if errorlevel 1 echo MOCHI stopped with an error. See the message above.
 pause
