@@ -21,7 +21,7 @@ REGISTRY_VERSION = 1
 ALLOWED_PERMISSIONS = frozenset({
     ACTION, "quarantine.lesson.accept", "quarantine.lesson.reject", "task.result.review",
     "agent.manage", "identity.review", "consent.manage", "action.review",
-    "runtime.start",
+    "runtime.start", "lesson.review",
 })
 MAX_OPERATORS = 1000
 
