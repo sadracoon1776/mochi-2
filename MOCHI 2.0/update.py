@@ -162,7 +162,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     except ValueError as error:
         print(f"Update rejected; no local files were changed: {error}")
-        return 1
+        return 0
 
     if not changed:
         print("MOCHI is already up to date.")
