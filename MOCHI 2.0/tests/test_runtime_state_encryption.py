@@ -48,7 +48,7 @@ class RuntimeStateEncryptionTests(unittest.TestCase):
             atomic_json_write(path, [{"event": "private"}])
             raw = path.read_text(encoding="utf-8")
             # A different root has no key configured for this file.
-            other = root / "other"
+            other = root.parent / (root.name + "-unconfigured")
             other.mkdir()
             unconfigured_path = other / "audit.json"
             unconfigured_path.write_text(raw, encoding="utf-8")
