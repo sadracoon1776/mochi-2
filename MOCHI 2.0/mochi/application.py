@@ -71,6 +71,7 @@ class MochiApplication:
         )
         self.supervisor = MochiSupervisor(runtime)
         self.secure_agent_inbox = None
+        self.secure_agent_transport = None
         self._session_path = data_dir / "sessions.json"
         self._sessions: dict[str, dict[str, Any]] = self._load_sessions()
         self._adapters: dict[str, Any] = {}
@@ -84,11 +85,18 @@ class MochiApplication:
 
     def configure_secure_agent_messages(
         self, key_registry: Any, *, recipient_id: str = "mochi-local",
+        encrypted_transport: Any | None = None,
     ) -> dict[str, Any]:
         """Enable signed remote-message intake without granting payload capabilities."""
         from .agent_security import SignedAgentMessageGateway
         from .secure_agent_intake import SecureAgentMessageInbox
 
+        from .secure_agent_transport import EncryptedAgentMessageTransport
+
+        if encrypted_transport is not None and not isinstance(
+            encrypted_transport, EncryptedAgentMessageTransport,
+        ):
+            raise TypeError("encrypted_transport must be an EncryptedAgentMessageTransport.")
         self.runtime._assert_audit_healthy()
         gateway = SignedAgentMessageGateway(
             key_registry,
@@ -97,14 +105,17 @@ class MochiApplication:
         self.secure_agent_inbox = SecureAgentMessageInbox(
             self.runtime, gateway, recipient_id=recipient_id,
         )
+        self.secure_agent_transport = encrypted_transport
         self.runtime._audit("secure_agent_message_intake_configured", {
             "recipient_id": recipient_id,
             "execution_authorized": False,
+            "encryption_enabled": encrypted_transport is not None,
         })
         return {
             "status": "configured",
             "recipient_id": recipient_id,
             "trust_policy": "authenticated_untrusted",
+            "encryption_enabled": encrypted_transport is not None,
             "execution_authorized": False,
         }
 
@@ -113,6 +124,15 @@ class MochiApplication:
         if self.secure_agent_inbox is None:
             raise RuntimeError("Secure agent messaging has not been configured.")
         return self.secure_agent_inbox.receive(message)
+
+    def receive_encrypted_secure_agent_message(self, packet: dict[str, Any]) -> dict[str, Any]:
+        """Decrypt recipient-confidential transport, then authenticate and quarantine its inner message."""
+        if self.secure_agent_inbox is None:
+            raise RuntimeError("Secure agent messaging has not been configured.")
+        if self.secure_agent_transport is None:
+            raise RuntimeError("Encrypted agent transport has not been configured.")
+        signed_message = self.secure_agent_transport.open(packet)
+        return self.secure_agent_inbox.receive(signed_message)
 
     def list_secure_agent_messages(self, *, owner: str | None = None) -> list[dict[str, Any]]:
         if self.secure_agent_inbox is None:
