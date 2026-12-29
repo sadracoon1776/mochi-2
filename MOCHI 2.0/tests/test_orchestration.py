@@ -70,6 +70,15 @@ class DAGOrchestrationTests(unittest.TestCase):
         self.planner.record_skill_outcome("Inspection", task_id="task-001", success=True, evidence="Inspection report accepted.")
         self.assertEqual(self.planner.skill_competency("Inspection")["attempts"], 1)
 
+    def test_dependencies_freeze_after_plan_leaves_draft_and_paused_plan_cannot_start(self):
+        self.planner.set_plan_status(self.plan["plan_id"], "paused")
+        with self.assertRaises(PermissionError):
+            self.engine.start_task(self.plan["plan_id"], self.a)
+        self.engine.resume(self.plan["plan_id"])
+        self.engine.start_task(self.plan["plan_id"], self.a)
+        with self.assertRaises(ValueError):
+            self.engine.set_dependencies(self.plan["plan_id"], {self.c: [self.a]})
+
     def test_completion_requires_verified_evidence(self):
         self.engine.start_task(self.plan["plan_id"], self.a)
         with self.assertRaises(ValueError):
