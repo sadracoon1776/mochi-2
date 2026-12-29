@@ -90,13 +90,27 @@ class RuntimeStateEncryptionTests(unittest.TestCase):
                     "PRIVATE_RESTART_SENTINEL", agent_id="mochi",
                     source="encrypted_runtime_test",
                 )
+                first_app = MochiApplication(first)
+                first_app.record_turn(
+                    "mochi", "session-encrypted-1",
+                    "PRIVATE_SESSION_USER_SENTINEL", "PRIVATE_SESSION_ASSISTANT_SENTINEL",
+                )
                 memory_path = root / "memory.json"
+                sessions_path = root / "sessions.json"
                 approval_path = root / "approved_lessons.sqlite3.enc"
                 self.assertNotIn("PRIVATE_RESTART_SENTINEL", memory_path.read_text(encoding="utf-8"))
+                self.assertNotIn("PRIVATE_SESSION_USER_SENTINEL", sessions_path.read_text(encoding="utf-8"))
+                self.assertNotIn("PRIVATE_SESSION_ASSISTANT_SENTINEL", sessions_path.read_text(encoding="utf-8"))
                 self.assertTrue(approval_path.exists())
                 second = build_runtime(root)
                 restored = second.memory.records_for_agent("mochi")
                 self.assertEqual(restored[0]["content"], "PRIVATE_RESTART_SENTINEL")
+                second_app = MochiApplication(second)
+                self.assertIn("session-encrypted-1", second_app._sessions)
+                self.assertEqual(
+                    second_app._sessions["session-encrypted-1"]["messages"][0]["content"],
+                    "PRIVATE_SESSION_USER_SENTINEL",
+                )
                 self.assertTrue(second.state_encryption_enabled)
 
     def test_sqlite_approval_ledger_persists_only_ciphertext(self):
