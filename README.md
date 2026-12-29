@@ -126,7 +126,7 @@ or leaves different plausible meanings open, without writing to memory.
 The Academy book **Language, Meaning and Reasoning** consolidates the owner's
 vocabulary families with original examples and explicit distinctions. Open
 `Book: language-reasoning 1`, search with `Find in book: language-reasoning | prediction`,
-or use `Study: observation inference`. Its 58 new attributed Q/A lessons expand the
+or use `Study: observation inference`. Its 71 new attributed Q/A lessons expand the
 optional Academy training export; no private memories, native training weights,
 or additional engines are changed by adding this book.
 Disputed, outdated and no-longer-verified
@@ -143,6 +143,14 @@ Click **Brain** or type `Brain help`:
   default. Both use the same persistent identity and local agent stores.
 - `Brain offline` returns ordinary chat to MOCHI's native model and cancels a
   pending external request.
+- **Settings → Connectors** selects an installed local Ollama model or the native
+  brain; local Ollama needs no key. The optional direct Ollama cloud API uses a
+  session-only key entered here (or `OLLAMA_API_KEY`); disabling it removes the
+  key from MOCHI's process and cancels any pending cloud preview. No key is
+  stored in the repository, conversation, browser storage or backups. The
+  locked offline mode prohibits cloud use. See [Ollama's official setup](https://docs.ollama.com/quickstart).
+  Every external consultation requires its own explicit question preview and
+  single-use send code; ordinary chat never uses the cloud API automatically.
 - `MOCHI.bat --offline` locks the instance offline, disables update checks, web
   reads and optional downloads/providers, and checks installed packages without
   a network index. Install dependencies once before using this mode.
@@ -216,7 +224,10 @@ model of about 40 MB from alphacephei.com. After that, press **Talk**, speak, an
 
 MOCHI generates her own synthetic voice offline with no setup, Windows voice,
 downloaded voice model or speech API. Press **Voice preview** to hear it, or
-**Read aloud** to speak replies automatically. **Voice settings** adjusts
+**Read aloud** to speak replies automatically. The illustrated interface uses
+the actual local WAV playback clock and amplitude envelope for open/closed
+mouth shapes, including pauses and stop; it does not claim phoneme-perfect
+visemes. Live motion can still be turned off. **Voice settings** adjusts
 pitch, formant depth, resonance, breathiness, vocal weight, expression,
 articulation speed, glottal fry, brightness, upper-formant presence, syllable lilt, cycle jitter and cycle shimmer. **Reset voice identity**
 restores the warm synthetic alto starting profile (175 Hz); **Stop speaking**

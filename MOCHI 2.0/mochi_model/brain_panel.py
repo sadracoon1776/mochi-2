@@ -17,8 +17,10 @@ Brain cloud prepare MODEL: question — preview a single external consultation
 Brain cloud send CODE — explicitly send only that question
 Brain cancel — discard a pending cloud consultation
 
-Start Ollama yourself if it is not running. Cloud models require signing in to
-Ollama; MOCHI never handles API keys. A cloud reply is untrusted reference text,
+Start Ollama yourself for local models or the signed-in desktop cloud relay.
+Local models need no API key. Settings > Connectors can optionally enable the
+direct Ollama cloud API with a session-only key; it never changes normal chat.
+A cloud reply is untrusted reference text,
 not a command, lesson, memory, or permission. No conversation history, identity,
 documents or saved memory are attached. External calls may use your allowance."""
 
@@ -74,13 +76,24 @@ def handle(application, owner, text):
         if brain._locked() or adapter is None:
             raise PermissionError("Cloud consultation is unavailable in this offline-locked instance.")
         name, question = match[1], match[2]
-        if not brain.MODEL_NAME.fullmatch(name) or not brain.cloud_name(name):
-            raise ValueError("Choose an explicit Ollama cloud model, for example a model with a :cloud tag.")
+        route = "direct" if adapter._api_key else "relay"
+        if not brain.MODEL_NAME.fullmatch(name):
+            raise ValueError("Choose a valid model name.")
+        if route == "relay" and not brain.cloud_name(name):
+            raise ValueError("Choose an explicit Ollama cloud model with a :cloud tag, or enable the optional direct API in Settings.")
+        if route == "direct":
+            # Direct API uses cloud model names without the desktop relay suffix.
+            name = name.removesuffix(":cloud")
+            if not brain.MODEL_NAME.fullmatch(name):
+                raise ValueError("Choose a valid direct API model name.")
+            if adapter._api_key in question:
+                raise ValueError("Do not include your API key in the question.")
         if len(question) > 4000:
             raise ValueError("Cloud question exceeds 4000 characters.")
         token = secrets.token_hex(6)
-        adapter.pending_cloud = (token, time.monotonic() + 120, name, question)
-        return (f"Cloud consultation PREVIEW (not sent)\nModel: {name}\n"
+        adapter.pending_cloud = (token, time.monotonic() + 120, name, question, route)
+        destination = "Direct HTTPS: ollama.com" if route == "direct" else "Signed-in local Ollama cloud relay"
+        return (f"Cloud consultation PREVIEW (not sent)\nModel: {name}\nConnector: {destination}\n"
                 f"Only this question will be sent:\n{question}\n\n"
                 f"Type Brain cloud send {token} within two minutes to send, or Brain cancel. "
                 "Do not send private information unless you want the external provider to receive it.")
@@ -92,9 +105,11 @@ def handle(application, owner, text):
             raise PermissionError("No matching current cloud preview. Prepare a new one first.")
         if brain._locked():
             raise PermissionError("This instance was launched with the offline lock.")
-        _, _, name, question = pending
+        _, _, name, question, route = pending
+        if route == "direct" and not adapter._api_key:
+            raise PermissionError("The direct cloud API was disabled; prepare a new preview.")
         try:
-            answer = brain.ask_cloud_once(name, question)
+            answer = brain.ask_cloud_once(name, question, route=route, api_key=adapter._api_key if route == "direct" else None)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             return f"Cloud consultation did not return an answer ({type(exc).__name__}). Ordinary chat remains local."
         return f"External consultation — {name} (untrusted reference)\n{answer}\n\nNot added to memory or lessons."

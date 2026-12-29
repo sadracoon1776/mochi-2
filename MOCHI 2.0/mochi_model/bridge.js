@@ -13,7 +13,7 @@
 
   const NEW_COMMANDS = '\n\nReview and skills:\nSkill: name: step; step\nReview\n' +
     'Approve review CODE / Reject review CODE\nSkills\nRetire skill name\nRollback skill name\n' +
-    'Link note 1 to note 2 as supports\nLearning history\nHandoff\nBack up\nLab help — agent rehabilitation\nWorkspace help — private drafts, journal and lineage\nBrain help — choose native, local or single-use cloud inference\nDictionary — offline English vocabulary\nDefine: word / Synonyms: word\nAcademy — offline books and study\nBook: senses 1 / Study: rhetoric\nConvert: 250 ml flour to g\nMemory compiler — organize memory wordings\nMemory compile / Memory candidates';
+    'Link note 1 to note 2 as supports\nLearning history\nHandoff\nBack up\nLab help — agent rehabilitation\nWorkspace help — private drafts, journal and lineage\nBrain help — choose native, local or single-use cloud inference\nDictionary — offline English vocabulary\nDefine: word / Synonyms: word\nAcademy — offline books and study\nBook: language-reasoning 1 / Study: rhetoric / Sense: word | context\nConvert: 250 ml flour to g\nMemory compiler — organize memory wordings\nMemory compile / Memory candidates';
 
   const style = document.createElement('style');
   style.textContent = '#messages{max-height:min(34vh,320px)}' +  // room to read a review
@@ -67,6 +67,123 @@
     if (!response.ok) throw new Error(data.error || response.status);
     return data;
   }
+  // Extend the existing appearance settings with local connector controls.
+  // Secrets never go through /chat, into localStorage, or into reply text.
+  function installConnectorSettings() {
+    const panel = document.getElementById('settingsPanel');
+    if (!panel) return;
+    const heading = panel.querySelector('h2');
+    if (!heading) return;
+    const make = (tag, text) => { const el = document.createElement(tag); if (text) el.textContent = text; return el; };
+    const tabs = make('div'); tabs.className = 'mochi-settings-tabs'; tabs.setAttribute('role', 'tablist');
+    const appearance = make('div'), connectors = make('div');
+    appearance.id = 'mochi-appearance-settings'; connectors.id = 'mochi-connector-settings';
+    appearance.setAttribute('role', 'tabpanel'); connectors.setAttribute('role', 'tabpanel');
+    for (const child of [...panel.children]) if (child !== heading) appearance.appendChild(child);
+    const appearanceTab = make('button', 'Appearance'), connectorTab = make('button', 'Connectors');
+    for (const [button, region] of [[appearanceTab, appearance], [connectorTab, connectors]]) {
+      button.type = 'button'; button.id = region.id + '-tab';
+      button.setAttribute('role', 'tab'); button.setAttribute('aria-controls', region.id);
+      region.setAttribute('aria-labelledby', button.id);
+      tabs.appendChild(button);
+    }
+    panel.append(tabs, appearance, connectors);
+    const status = make('p', 'Connector settings not yet checked.');
+    status.id = 'mochi-connector-status'; status.setAttribute('role', 'status');
+    connectors.appendChild(status);
+    const explain = make('p', 'MOCHI’s native model works without any key. Local Ollama is optional; cloud consultations always require a separate preview and send code.');
+    connectors.appendChild(explain);
+    const modelLabel = make('label', 'Installed Ollama model');
+    const model = make('input'); model.type = 'text'; model.placeholder = 'e.g. qwen3.5:4b';
+    model.maxLength = 200; model.autocomplete = 'off'; model.setAttribute('aria-label','Installed Ollama model');
+    modelLabel.appendChild(model); connectors.appendChild(modelLabel);
+    const local = make('button','Use local Ollama'), native = make('button','Use native brain');
+    local.type = native.type = 'button'; connectors.append(local, native);
+    const keyLabel = make('label','Ollama cloud API key');
+    const key = make('input'); key.type = 'password'; key.autocomplete = 'new-password';
+    key.maxLength = 512; key.setAttribute('aria-label','Ollama cloud API key');
+    key.placeholder = 'Session-only, never in chat';
+    keyLabel.appendChild(key); connectors.appendChild(keyLabel);
+    const enable = make('button','Enable cloud API key'), disable = make('button','Disable cloud API key');
+    enable.type = disable.type = 'button'; connectors.append(enable, disable);
+    connectors.appendChild(make('p', 'Key is kept only in the local server process, cleared on disable or restart. Blank uses OLLAMA_API_KEY if configured locally. Setting a key sends nothing to Ollama.'));
+    connectors.appendChild(make('p', 'For a cloud question: Brain cloud prepare MODEL: your question. Review the exact destination and question, then use the single-use send code. Direct cloud calls use https://ollama.com.'));
+    const refreshButton = make('button','Refresh connector status'); refreshButton.type = 'button'; connectors.appendChild(refreshButton);
+    let config = null, busySettings = false;
+    function render(value) {
+      config = value;
+      status.textContent = value.offline_locked ? 'Offline lock active. Native brain only.' :
+        ('Ordinary chat: ' + (value.ordinary_mode === 'local' ? 'local Ollama' + (value.local_model ? ' · ' + value.local_model : '') : 'native MOCHI') +
+         '. Direct cloud API: ' + (value.api_enabled ? 'enabled (key configured, not verified)' : 'disabled') + '.');
+      if (value.local_model && !model.value) model.value = value.local_model;
+      const locked = value.offline_locked || busySettings;
+      model.disabled = local.disabled = key.disabled = enable.disabled = locked;
+      native.disabled = disable.disabled = refreshButton.disabled = busySettings;
+    }
+    function report(error) {
+      status.textContent = error.message || 'Connector settings unavailable.';
+    }
+    async function refresh() {
+      try {
+        const r = await fetch('/connectors', {cache:'no-store'});
+        const value = await r.json();
+        if (!r.ok) throw new Error(value.error || 'Connector status unavailable.');
+        render(value);
+      } catch (error) { report(error); }
+    }
+    async function change(payload) {
+      if (busySettings) return;
+      busySettings = true;
+      if (config) render(config);
+      try { render(await post('/connectors', payload)); }
+      catch (error) { report(error); }
+      finally {
+        busySettings = false;
+        if (config) {
+          const current = status.textContent;
+          render(config);
+          if (current !== status.textContent) status.textContent = current;
+        }
+      }
+    }
+    local.addEventListener('click', () => change({action:'select_local', model:model.value.trim()}));
+    native.addEventListener('click', () => change({action:'native'}));
+    enable.addEventListener('click', () => {
+      const credential = key.value; key.value = '';
+      change(credential ? {action:'enable_api_key', key:credential} : {action:'enable_api_key'});
+    });
+    disable.addEventListener('click', () => { key.value = ''; change({action:'disable_api_key'}); });
+    refreshButton.addEventListener('click', refresh);
+    new MutationObserver(() => { if(panel.hidden) key.value = ''; }).observe(panel,{attributes:true,attributeFilter:['hidden']});
+    const selectTab = isConnectors => {
+      appearance.hidden = isConnectors; connectors.hidden = !isConnectors;
+      appearanceTab.setAttribute('aria-selected', String(!isConnectors));
+      connectorTab.setAttribute('aria-selected', String(isConnectors));
+      appearanceTab.tabIndex = isConnectors ? -1 : 0;
+      connectorTab.tabIndex = isConnectors ? 0 : -1;
+      if (isConnectors) refresh(); else key.value = '';
+    };
+    appearanceTab.addEventListener('click', () => selectTab(false));
+    connectorTab.addEventListener('click', () => selectTab(true));
+    tabs.addEventListener('keydown', event => {
+      if (!['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) return;
+      event.preventDefault();
+      const next = event.key === 'End' || (event.key !== 'Home' && connectorTab.getAttribute('aria-selected') !== 'true');
+      selectTab(next); (next ? connectorTab : appearanceTab).focus();
+    });
+    selectTab(false);
+    const css = document.createElement('style');
+    css.textContent = '#settingsPanel{width:min(330px,calc(100% - 24px));max-height:calc(100vh - 90px);overflow:auto}' +
+      '.mochi-settings-tabs{display:flex;gap:6px;margin:0 0 8px}.mochi-settings-tabs button{flex:1;padding:6px;font-size:12px}' +
+      '.mochi-settings-tabs [aria-selected="true"]{background:#7b5b91;color:white}' +
+      '#mochi-connector-settings p{font-size:12px;line-height:1.4;margin:8px 0;overflow-wrap:anywhere}' +
+      '#mochi-connector-settings input{border:1px solid #d7c5df;border-radius:7px;padding:7px;font:inherit;color:#30263a;background:white;box-sizing:border-box}' +
+      '#mochi-connector-settings button{margin:5px 4px 0 0;font-size:12px;padding:6px 9px}' +
+      '#mochi-connector-settings button:disabled{opacity:.45;cursor:default}';
+    document.head.appendChild(css);
+  }
+  installConnectorSettings();
+
   // A refreshed page must not make a bare "yes" silently answer
   // a question whose buttons are no longer visible.
   const clearInvisibleConflict = session

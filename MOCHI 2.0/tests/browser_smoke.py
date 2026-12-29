@@ -53,7 +53,7 @@ def main():
         worker.start()
         try:
             with sync_playwright() as playwright:
-                launch = {"headless": True}
+                launch = {"headless": True, "args":["--enable-unsafe-swiftshader"]}
                 if binary := os.environ.get("MOCHI_TEST_CHROMIUM"):
                     launch["executable_path"] = binary
                 browser = playwright.chromium.launch(**launch)
@@ -93,6 +93,31 @@ def main():
                         expect(control).to_be_enabled()
                         control.click()
 
+                    # Settings use the existing primary dialog, and configuring a
+                    # dummy key must never generate a provider request or enter chat.
+                    page.get_by_role("button", name="Settings", exact=True).click()
+                    page.get_by_role("tab", name="Connectors", exact=True).click()
+                    expect(page.locator("#mochi-connector-status")).to_contain_text("native MOCHI")
+                    expect(page.locator("#mochi-connector-status")).to_contain_text("disabled")
+                    dummy_key = "fake-ui-key-not-real"
+                    page.get_by_label("Ollama cloud API key").fill(dummy_key)
+                    with patch.object(brain, "_direct_cloud_call", side_effect=AssertionError("No provider call on enable")):
+                        page.get_by_role("button", name="Enable cloud API key", exact=True).click()
+                        expect(page.locator("#mochi-connector-status")).to_contain_text("enabled (key configured, not verified)")
+                        expect(page.get_by_label("Ollama cloud API key")).to_have_value("")
+                        assert not page.evaluate("(key) => JSON.stringify(localStorage).includes(key)", dummy_key)
+                        assert dummy_key not in page.locator("#messages").inner_text()
+                        page.get_by_role("button", name="Disable cloud API key", exact=True).click()
+                        expect(page.locator("#mochi-connector-status")).to_contain_text("disabled")
+                    with patch.object(brain, "_call", return_value={"models":[{"name":"test-local:latest","size":100}]}):
+                        page.get_by_role("textbox", name="Installed Ollama model").fill("test-local:latest")
+                        page.get_by_role("button", name="Use local Ollama", exact=True).click()
+                        expect(page.locator("#mochi-connector-status")).to_contain_text("test-local:latest")
+                        page.get_by_role("button", name="Use native brain", exact=True).click()
+                        expect(page.locator("#mochi-connector-status")).to_contain_text("native MOCHI")
+                    page.get_by_role("tab", name="Appearance", exact=True).click()
+                    expect(page.get_by_text("Live motion",exact=True)).to_be_visible()
+                    page.get_by_role("button", name="Settings", exact=True).click()
                     # Exercise the real original voice over loopback, without Vosk,
                     # OS voices, or a model. Chromium actually plays the returned WAV.
                     page.get_by_text("Voice settings", exact=True).click()
@@ -115,7 +140,10 @@ def main():
                         assert neural.value.request.post_data_json["noise"] == .1
                         assert neural.value.request.post_data_json["engine"] == "openvoice"
                         page.wait_for_function("document.querySelector('audio[data-mochi-speech]')?.currentTime > 0.15", timeout=15000)
+                        page.wait_for_function("window.MochiSpeech.lipFrame().active && !!window.MochiSpeech.lipFrame().shape", timeout=15000)
+                        page.wait_for_function("['talk1','talk2'].includes(document.getElementById('character').dataset.mochiLip)", timeout=15000)
                         page.get_by_role("button", name="Stop speaking", exact=True).click()
+                        page.wait_for_function("!window.MochiSpeech.lipFrame().active && document.getElementById('character').dataset.mochiLip === 'closed'", timeout=15000)
                         engine.select_option("piper")
                         expect(page.get_by_role("slider", name="Conversion noise")).to_be_disabled()
                         expect(page.get_by_role("slider", name="Speed", exact=True)).to_have_value("0.95")
@@ -128,7 +156,9 @@ def main():
                         assert set(clean.value.request.post_data_json) == {"engine", "text", "rate"}
                         assert clean.value.request.post_data_json["engine"] == "piper"
                         assert clean.value.request.post_data_json["rate"] == .95
+                        page.wait_for_function("window.MochiSpeech.lipFrame().active && !!window.MochiSpeech.lipFrame().shape", timeout=15000)
                         page.get_by_role("button", name="Stop speaking", exact=True).click()
+                        page.wait_for_function("!window.MochiSpeech.lipFrame().active", timeout=10000)
                         with page.expect_response(lambda r: r.url == url + "/speak" and r.status == 200) as vowel:
                             page.get_by_role("button", name="Vowels in sentences").click()
                         assert vowel.value.request.post_data_json["text"] == neural_voice.CLEAR_VOICE_PRACTICE

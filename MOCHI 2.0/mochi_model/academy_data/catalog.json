@@ -135,10 +135,10 @@
       "source": "Original educational explanations based on owner-supplied vocabulary notes; bundled Princeton WordNet provides separate lexical entries. Quantum reference: University of Waterloo Quantum 101 glossary, https://uwaterloo.ca/institute-for-quantum-computing/outreach/quantum-101/glossary.",
       "rights": "Original educational text and examples written for MOCHI; no externally downloaded thesaurus entries or articles reproduced.",
       "file": "language-reasoning.txt",
-      "bytes": 28792,
-      "sha256": "05b666a5667a6d8130340d68a2f024a0045d96472ccbcd13af40c464d20634a1",
-      "raw_sha256": "05b666a5667a6d8130340d68a2f024a0045d96472ccbcd13af40c464d20634a1",
-      "raw_bytes": 28792,
+      "bytes": 42477,
+      "sha256": "5b697310d2c8c428e6c07cce5779ef93a00ed250bdfc506c8c992d20059d1954",
+      "raw_sha256": "5b697310d2c8c428e6c07cce5779ef93a00ed250bdfc506c8c992d20059d1954",
+      "raw_bytes": 42477,
       "gutenberg": false
     }
   ]

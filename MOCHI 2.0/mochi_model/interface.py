@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import backup, face, panel, pats, rehab_panel, server
+from . import backup, brain, face, panel, pats, rehab_panel, server
 
 PACKAGE = Path(__file__).resolve().parent
 NAME = "Mochi-2 Interface.html"
@@ -14,12 +14,51 @@ PLACES = (PACKAGE.parent.parent / NAME, PACKAGE.parent / NAME)
 Base = server.MochiHandler
 
 
+# The canonical illustrated HTML embeds a large sprite collection and its own
+# avatar renderer. Integrate the shared audio clock at the existing mouth
+# animation hook when serving that page; never replace its art or renderer.
+_TEXT_MOUTH = b"""   // syllables: closed, small, wide, small... swapped instantly, like a blink
+   let speaking=null;
+   if(now<talkUntil&&!reaction&&['resting','serene','curious_thought'].includes(name)){
+    const step=['talk1','talk2','talk1',null,'talk1',null][Math.floor((now-talkFrom)*8)%6];
+    if(step)speaking=face(idle&&IDLE[idle.name].face||'',0,step);}"""
+_AUDIO_MOUTH = b"""   // Real local WAV playback clock: lip shapes follow audible amplitude,
+   // never the appearance of a text bubble or the time spent generating audio.
+   let speaking=null;
+   const speechFrame=window.MochiSpeech?.lipFrame?.();
+   if(speechFrame){
+    if(speechFrame.shape)speaking=face(reaction?reaction.type:(idle&&IDLE[idle.name].face||''),reaction?reaction.side:0,speechFrame.shape);
+   }else if(now<talkUntil&&!reaction&&['resting','serene','curious_thought'].includes(name)){
+    const step=['talk1','talk2','talk1',null,'talk1',null][Math.floor((now-talkFrom)*8)%6];
+    if(step)speaking=face(idle&&IDLE[idle.name].face||'',0,step);}
+   const lipState=speaking?(speechFrame?.shape||'talk1'):'closed';
+   if(wrap.dataset.mochiLip!==lipState)wrap.dataset.mochiLip=lipState;"""
+
+
+def wire_avatar_voice(page: bytes) -> bytes:
+    """Apply the single reviewed hook to the served illustration.
+
+    Only a matching canonical renderer is modified. A changed/custom HTML
+    retains its original behavior rather than applying an unreviewed patch.
+    """
+    source, target = _TEXT_MOUTH, _AUDIO_MOUTH
+    if page.count(source) != 1:
+        source, target = source.replace(b"\n", b"\r\n"), target.replace(b"\n", b"\r\n")
+        if page.count(source) != 1:
+            return page
+    return (page.replace(source, target, 1)
+                .replace(b"if(!on){reaction=null;canvas.style.transform='';return;}",
+                         b"if(!on){reaction=null;canvas.style.transform='';if(wrap.dataset.mochiLip!=='closed')wrap.dataset.mochiLip='closed';return;}", 1)
+                .replace(b"else if(now<talkUntil){if(idle&&idle.name!=='doze')idle=null;}",
+                         b"else if((window.MochiSpeech?.lipFrame?.().active??(now<talkUntil))){if(idle)idle=null;}", 1))
+
+
 class InterfaceHandler(Base):
     def _send_page(self):
         found = next((path for path in PLACES if path.is_file()), None)
         if found is None:
             return super()._send_page()
-        head, tag, tail = found.read_bytes().rpartition(b"</body>")
+        head, tag, tail = wire_avatar_voice(found.read_bytes()).rpartition(b"</body>")
         if not tag:
             return super()._send_page()
         scripts = b"<script>\n" + server.speech_script() + b"</script>"
@@ -36,21 +75,59 @@ class InterfaceHandler(Base):
 
     def do_GET(self):
         path = urlsplit(self.path).path
-        if path not in ("/classic", "/mood"):
+        if path not in ("/classic", "/mood", "/connectors"):
             return super().do_GET()
         if not self._request_allowed():
             return
         if path == "/classic":
             return Base._send_page(self)
+        if path == "/connectors":
+            if self._origin():
+                return self._send_json(403, {"error": "origin_not_allowed"})
+            try:
+                return self._send_json(200, brain.connector_status(self.application, server.AGENT_ID))
+            except (ValueError, AttributeError):
+                return self._send_json(503, {"error": "connector_status_unavailable"})
         try:
             emotion = face.expression(self.application, server.AGENT_ID)
         except Exception:  # a face is never worth failing a reply over
             emotion = None
         return self._send_json(200, {"emotion": emotion})
 
+    def _configure_connectors(self):
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+            if not 0 < size <= 2048:
+                return self._send_json(413, {"error": "connector_request_too_large_or_empty"})
+            body = json.loads(self.rfile.read(size).decode("utf-8"))
+            if not isinstance(body, dict):
+                raise ValueError("Expected a connector settings object.")
+            action = body.get("action")
+            if action == "enable_api_key" and set(body) <= {"action", "key"}:
+                return self._send_json(200, brain.configure_api_key(self.application, server.AGENT_ID, True, body.get("key")))
+            if action == "disable_api_key" and set(body) == {"action"}:
+                return self._send_json(200, brain.configure_api_key(self.application, server.AGENT_ID, False))
+            if action == "select_local" and set(body) == {"action", "model"}:
+                model = body["model"]
+                if not isinstance(model, str) or not brain.MODEL_NAME.fullmatch(model):
+                    raise ValueError("Enter the name of an installed local model.")
+                brain.select(self.application, server.AGENT_ID, model)
+            elif action == "native" and set(body) == {"action"}:
+                brain.select(self.application, server.AGENT_ID)
+            else:
+                raise ValueError("Unknown connector settings operation.")
+            return self._send_json(200, brain.connector_status(self.application, server.AGENT_ID))
+        except PermissionError:
+            return self._send_json(403, {"error": "Connector is disabled or offline lock is active."})
+        except (ValueError, KeyError, TypeError, UnicodeDecodeError):
+            # Avoid echoing malformed payloads or secrets to a browser or log.
+            return self._send_json(400, {"error": "Connector settings rejected. Check the local model name or API key."})
+        except Exception:
+            return self._send_json(503, {"error": "Connector configuration unavailable."})
+
     def do_POST(self):
         path = urlsplit(self.path).path
-        if path not in ("/panel", "/pat"):
+        if path not in ("/panel", "/pat", "/connectors"):
             return super().do_POST()
         if not self._request_allowed():
             return
@@ -58,6 +135,12 @@ class InterfaceHandler(Base):
             return self._send_json(403, {"error": "origin_not_allowed"})
         if self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/json":
             return self._send_json(415, {"error": "content_type_must_be_application_json"})
+        if path == "/connectors":
+            # Credential configuration is available only to the served primary
+            # page. No extension, foreign origin, or Origin-less caller may set it.
+            if self.headers.get("Origin") != f"http://{self.headers.get('Host', '')}":
+                return self._send_json(403, {"error": "same_origin_settings_required"})
+            return self._configure_connectors()
         try:
             size = int(self.headers.get("Content-Length", "0"))
             if not 0 < size <= server.MAX_BODY_BYTES:

@@ -16,6 +16,7 @@ from pathlib import Path
 from mochi import consolidation, retrieval
 from . import collective, documents, intentions, knowledge, packs, preferences
 
+CLOUD_API = "https://ollama.com/api/chat"  # fixed official HTTPS endpoint
 URL = "http://127.0.0.1:11434"  # fixed loopback endpoint; Ollama itself may relay cloud requests
 PREFERRED = "qwen3.5:4b"
 HERE = Path(__file__).resolve().parent
@@ -136,22 +137,88 @@ def select(application, agent_id, name=None):
     return status(application, agent_id)
 
 
-def ask_cloud_once(name, question):
-    """Explicit one-shot cloud consultation. No context, memory or history is attached."""
-    if _locked() or not MODEL_NAME.fullmatch(name) or not cloud_name(name):
-        raise PermissionError("Cloud consultation is not enabled for this model or offline lock is set.")
+def _valid_api_key(key):
+    return isinstance(key, str) and bool(re.fullmatch(r"[!-~]{8,512}", key))
+
+
+def connector_status(application, owner="mochi-local"):
+    """Read configuration only, never probe a provider or return credentials."""
+    adapter = _adapter(application, owner)
+    if adapter is None:
+        raise ValueError("This agent has no local provider adapter.")
+    mode, model_name = adapter.choice if adapter.choice is not None else _environment_choice()
+    locked = _locked()
+    return {"offline_locked": locked, "ordinary_mode": "tiny" if locked else mode,
+            "local_model": model_name if not locked and mode == "local" else None,
+            "api_enabled": bool(not locked and adapter._api_key),
+            "environment_key_available": bool(_valid_api_key(os.environ.get("OLLAMA_API_KEY"))),
+            "api_host": "ollama.com", "api_credentials_persisted": False}
+
+
+def configure_api_key(application, owner, enabled, key=None):
+    """Store the owner's optional direct-cloud credential in process memory.
+
+    A configured key is not a consent to send anything. No discovery, request,
+    disk write or verification is performed here; it is a separate one-shot
+    provider choice and never the normal chat route.
+    """
+    adapter = _adapter(application, owner)
+    if owner != "mochi-local" or adapter is None:
+        raise PermissionError("Only the local owner can configure connectors.")
+    if type(enabled) is not bool:
+        raise ValueError("Expected a boolean connector setting.")
+    if enabled:
+        if _locked():
+            raise PermissionError("Offline lock prevents enabling the cloud API.")
+        candidate = key if key is not None else os.environ.get("OLLAMA_API_KEY")
+        if not _valid_api_key(candidate):
+            raise ValueError("Enter a valid Ollama API key or configure OLLAMA_API_KEY locally.")
+        adapter._api_key = candidate
+    else:
+        adapter._api_key = None
+    adapter.pending_cloud = None  # a preview cannot survive a changed connector
+    return connector_status(application, owner)
+
+
+def _direct_cloud_call(body, key):
+    if _locked() or not _valid_api_key(key):
+        raise PermissionError("Direct cloud API is disabled.")
+    request = urllib.request.Request(CLOUD_API, json.dumps(body).encode("utf-8"),
+        {"Content-Type": "application/json", "Authorization": "Bearer " + key})
+    # Same redirect-refusing opener. TLS validation remains enabled, no proxy
+    # or arbitrary URL; do not print provider errors or credentials.
+    with _opener.open(request, timeout=300) as response:
+        data = response.read(2_000_001)
+    if not data or len(data) > 2_000_000:
+        raise ValueError("Ollama response exceeds the size limit.")
+    return json.loads(data.decode("utf-8"))
+
+
+def ask_cloud_once(name, question, *, route="relay", api_key=None):
+    """Explicit one-shot consultation. No context, memory or history attached."""
+    if _locked() or not isinstance(name, str) or not MODEL_NAME.fullmatch(name):
+        raise PermissionError("Cloud consultation is unavailable or offline lock is set.")
+    if route == "relay":
+        if not cloud_name(name):
+            raise PermissionError("Choose an explicitly cloud-tagged Ollama model.")
+    elif route == "direct":
+        if not _valid_api_key(api_key):
+            raise PermissionError("Direct cloud API is disabled.")
+    else:
+        raise PermissionError("Unknown cloud connector.")
     if not isinstance(question, str) or not question.strip() or len(question) > 4000:
         raise ValueError("Cloud question must contain 1–4000 characters.")
+    if api_key and api_key in question:
+        raise ValueError("Do not include the API key in a question.")
     body = {"model": name, "stream": False, "messages": [{"role": "user", "content": question}],
             "options": {"num_predict": 500}}
-    result = _call("/api/chat", body, timeout=300)
+    result = _direct_cloud_call(body, api_key) if route == "direct" else _call("/api/chat", body, timeout=300)
     answer = result["message"]["content"]
     if not isinstance(answer, str) or not answer.strip():
         raise ValueError("The cloud model returned no text.")
-    # Provider text is shown as untrusted reference only; no tool call or internal
-    # learning tag is passed into MOCHI's normal conversation or learning path.
+    if api_key:
+        answer = answer.replace(api_key, "[credential redacted]")
     return re.sub(r"<think>.*?</think>", "", answer, flags=re.S).strip()[:8000]
-
 
 def _words(text):
     return set(re.findall(r"[a-z0-9']{3,}", text.lower()))
@@ -324,6 +391,7 @@ class BrainAdapter:
         self.history = []  # MOCHI's application fills this in before each turn
         self.choice = None  # explicit owner selection applies only to this process
         self.pending_cloud = None
+        self._api_key = None  # process memory only; never returned or serialized
 
     def generate(self, *, system_prompt, message):
         history, self.history = self.history, []

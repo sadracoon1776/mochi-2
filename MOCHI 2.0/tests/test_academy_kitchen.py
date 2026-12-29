@@ -100,7 +100,7 @@ class AcademyTests(unittest.TestCase):
                      "rehabilitation, control and governance", "observation, inference, evidence and assumption",
                      "intent, objective, capability and allowance", "adaptation, learning, skills and competencies",
                      "meaningful, justified, depth and fairness", "scope, intellect, reliance and dependency",
-                     "quantum entanglement", "communication and analysis", "work in progress", "pathing, computing and ai decisions"):
+                     "quantum entanglement", "communication and analysis", "work in progress", "pathing, computing and ai decisions", "neural computation, propagation, convergence and source", "independent thinking, spirit, awareness and values"):
             self.assertIn(pair, content)
         self.assertIn("Language, Meaning and Reasoning", academy.handle("Academy"))
         self.assertIn("difference", academy.handle("Study: observation inference").lower())
@@ -114,10 +114,10 @@ class AcademyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             path = root / "lessons.txt"
-            self.assertEqual(academy.export_lessons(path), 160)
+            self.assertEqual(academy.export_lessons(path), 173)
             self.assertEqual(path.read_bytes(), (academy.ROOT / "training_qa.txt").read_bytes())
             rows = records(path.read_text(encoding="utf-8"))
-            self.assertEqual(len(rows), 160)
+            self.assertEqual(len(rows), 173)
             train, heldout, _ = grouped_split(path.read_text(encoding="utf-8"))
             validate_split(render(train), render(heldout))
             self.assertTrue(all(s.startswith("MOCHI Academy") for s, _, _ in rows))

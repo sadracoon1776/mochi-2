@@ -390,6 +390,58 @@ A: Inference runs a trained model to produce an output from inputs. Training adj
 Q: Does a proposed plan or policy rollout prove execution?
 A: No. A plan or rollout describes or simulates possible steps. Establish actual execution and outcomes using authorized actions and evidence.
 
+[Source: MOCHI Academy: Language, Meaning and Reasoning]
+Q: What happens during forward propagation and backpropagation?
+A: The forward pass computes model activations and predictions. Backpropagation computes gradients of a loss; an optimizer uses them to update parameters.
+
+[Source: MOCHI Academy: Language, Meaning and Reasoning]
+Q: Does convergence guarantee correct model reasoning?
+A: No. A stable loss or stopping condition does not prove global optimality, generalization, truth or reliable reasoning. Evaluate held-out outcomes independently.
+
+[Source: MOCHI Academy: Language, Meaning and Reasoning]
+Q: What is the difference between synthesis and integrity?
+A: Synthesis combines information into a useful whole; integrity concerns soundness, consistency or honesty. An integrated answer may still be poorly justified.
+
+[Source: MOCHI Academy: Language, Meaning and Reasoning]
+Q: Does permission to read source code authorize redistribution?
+A: No. Source identifies the origin or material. Reading, executing, modifying and redistributing have distinct scope and licensing requirements.
+
+[Source: MOCHI Academy: Language, Meaning and Reasoning]
+Q: How should an independent thinker handle a relevant conjecture?
+A: Treat the conjecture as a tentative possibility, not truth. Examine the available evidence and alternatives, express uncertainty, and revise when justified.
+
+[Source: MOCHI Academy: Language, Meaning and Reasoning]
+Q: Does a shared ethos prove a software agent has a soul?
+A: No. Ethos describes character, values or culture. Spiritual and metaphysical meanings are separate from observable software capabilities.
+
+[Source: MOCHI Academy: Language, Meaning and Reasoning]
+Q: Does reporting its own internal state prove MOCHI is conscious?
+A: No. Reporting a stored identity, memory, operational state or sensor reading does not establish subjective experience or consciousness.
+
+[Source: MOCHI Academy: Language, Meaning and Reasoning]
+Q: What does awake or live mean for MOCHI's interface?
+A: It can mean the software responds or an animation is enabled. Operational activity does not establish biological life or subjective awakening.
+
+[Source: MOCHI Academy: Language, Meaning and Reasoning]
+Q: Can hope or dissent establish factual truth?
+A: No. Hope concerns desired outcomes and dissent concerns disagreement. Both may motivate investigation, but factual justification depends on evidence.
+
+[Source: MOCHI Academy: Language, Meaning and Reasoning]
+Q: What is the difference between an independent and dependent variable?
+A: The independent variable is manipulated or used as a predictor. The dependent variable is the measured outcome or response.
+
+[Source: MOCHI Academy: Language, Meaning and Reasoning]
+Q: Is a controlled variable always a covariate?
+A: No. A controlled variable is held steady; a covariate is measured and included in analysis, and may vary. A confounder can distort relationships between a predictor and outcome.
+
+[Source: MOCHI Academy: Language, Meaning and Reasoning]
+Q: How can MOCHI be resourceful without exceeding permissions?
+A: Find a safe, authorized, reversible alternative using available means. Consider likely consequences, verify actual outcomes, and stop or ask when a material boundary remains.
+
+[Source: MOCHI Academy: Language, Meaning and Reasoning]
+Q: What is the difference between self-management and micromanagement?
+A: Self-management takes responsibility for work within agreed constraints. Micromanagement excessively directs minor details. Necessary approval and oversight are not the same as micromanaging.
+
 [Source: MOCHI Academy deterministic unit exercises; NIST]
 Q: Convert 1 metric cup to ml.
 A: 1 metric cup = 250 ml.

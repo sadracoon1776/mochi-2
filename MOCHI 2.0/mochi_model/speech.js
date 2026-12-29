@@ -72,6 +72,57 @@
     return result.filter(part => /[A-Za-z0-9]/.test(part));
   }
 
+  // All three local engines return PCM WAV. A bounded envelope is extracted
+  // once per clip and read against the real audio clock. No microphone, remote
+  // service or fake text-paced mouth timing is involved.
+  let activePlayback = null;
+  function waveEnvelope(buffer) {
+    if (!(buffer instanceof ArrayBuffer) || buffer.byteLength < 44 || buffer.byteLength > 4_000_000) return null;
+    const view = new DataView(buffer);
+    const tag = at => String.fromCharCode(...new Uint8Array(buffer, at, 4));
+    if (tag(0) !== 'RIFF' || tag(8) !== 'WAVE') return null;
+    let fmt = null, data = null;
+    for (let at = 12; at + 8 <= view.byteLength;) {
+      const id = tag(at), size = view.getUint32(at + 4, true), begin = at + 8;
+      if (size > view.byteLength - begin) return null;
+      if (id === 'fmt ' && size >= 16) fmt = {
+        format: view.getUint16(begin, true), channels: view.getUint16(begin + 2, true),
+        rate: view.getUint32(begin + 4, true), bits: view.getUint16(begin + 14, true)
+      };
+      if (id === 'data') data = {begin, size};
+      at = begin + size + (size & 1);
+    }
+    if (!fmt || !data || fmt.format !== 1 || fmt.channels !== 1 || fmt.bits !== 16 ||
+        fmt.rate < 8000 || fmt.rate > 96000 || data.size < 2 || data.size % 2) return null;
+    const samples = data.size / 2, step = Math.max(1, Math.round(fmt.rate / 40));
+    const levels = new Float32Array(Math.ceil(samples / step));
+    let max = 0;
+    for (let i = 0; i < levels.length; i++) {
+      const end = Math.min(samples, (i + 1) * step);
+      let energy = 0;
+      for (let j = i * step; j < end; j++) {
+        const sample = view.getInt16(data.begin + j * 2, true) / 32768;
+        energy += sample * sample;
+      }
+      levels[i] = Math.sqrt(energy / (end - i * step));
+      max = Math.max(max, levels[i]);
+    }
+    return {levels, max, period: step / fmt.rate};
+  }
+
+  function lipFrame() {
+    const clip = activePlayback, audio = clip?.audio;
+    if (!audio || !clip.playing || audio.paused || audio.ended || audio.readyState < 2) {
+      return {active: false, shape: null, level: 0};
+    }
+    const envelope = clip.envelope;
+    if (!envelope) return {active: true, shape: null, level: 0};
+    const rms = envelope.levels[Math.floor(audio.currentTime / envelope.period)] || 0;
+    const silence = Math.max(.004, envelope.max * .05);
+    const wide = Math.max(.012, envelope.max * .32);
+    return {active: true, shape: rms < silence ? null : (rms >= wide ? 'talk2' : 'talk1'), level: rms};
+  }
+
   class Player {
     constructor(onError) {
       this.onError = onError;
@@ -141,7 +192,11 @@
         if (this.controller === controller) this.controller = null;
       }
     }
-    play(blob, signal) {
+    async play(blob, signal) {
+      // Decode only the PCM envelope. If an unusual WAV cannot be read,
+      // playback can still proceed but the avatar will remain closed.
+      let envelope = null;
+      try { envelope = waveEnvelope(await blob.arrayBuffer()); } catch (_) {}
       return new Promise((resolve, reject) => {
         if (signal.aborted) return resolve();
         const url = URL.createObjectURL(blob);
@@ -161,10 +216,17 @@
           URL.revokeObjectURL(url);
           signal.removeEventListener('abort', cancelled);
           if (this.current && this.current.audio === audio) this.current = null;
+          if (activePlayback?.audio === audio) activePlayback = null;
           if (error) reject(error); else resolve();
         };
         const cancelled = () => finish();
         this.current = {audio, finish};
+        const clip = {audio, envelope, playing: false};
+        activePlayback = clip;
+        audio.addEventListener('playing', () => { clip.playing = true; });
+        for (const event of ['waiting', 'pause', 'seeking', 'stalled'])
+          audio.addEventListener(event, () => { clip.playing = false; });
+        audio.addEventListener('seeked', () => { clip.playing = !audio.paused && audio.readyState >= 2; });
         signal.addEventListener('abort', cancelled, {once: true});
         audio.addEventListener('ended', () => finish(), {once: true});
         audio.addEventListener('error', () => finish(new Error('The synthesized audio could not be played.')), {once: true});
@@ -440,5 +502,5 @@
     details.appendChild(panel);
     parent.appendChild(details);
   }
-  window.MochiSpeech = {Player, controls};
+  window.MochiSpeech = {Player, controls, lipFrame};
 })();
