@@ -15,7 +15,7 @@ from uuid import uuid4
 from .competency import SkillCompetencyTracker
 from .orchestration import DAGTaskOrchestrator
 from .task_planning import AgentTaskPlanner
-from .task_evidence import load_verified_task
+from .task_evidence import load_verified_task\nfrom .evidence_store import EvidenceStore
 
 EXECUTIONS_PATH = "routing/executions.json"
 MAX_CRITERIA = 50
@@ -148,6 +148,25 @@ class TaskResultVerifier:
         plan["updated_at"] = _now()
         self.planner._save(plan)
         return json.loads(json.dumps(review, ensure_ascii=False))
+
+    def _review_evidence_is_valid(self, review: dict[str, Any]) -> bool:
+        try:
+            store = EvidenceStore(self.planner._workspace)
+            for group in ("criteria", "claims"):
+                items = review.get(group)
+                if not isinstance(items, list) or not items:
+                    return False
+                for item in items:
+                    refs = item.get("evidence_refs") if isinstance(item, dict) else None
+                    if not isinstance(refs, list) or not refs:
+                        return False
+                    for ref in refs:
+                        record = store.resolve(ref.get("evidence_id"))
+                        if record.get("sha256") != ref.get("sha256"):
+                            return False
+            return True
+        except (KeyError, TypeError, ValueError, PermissionError):
+            return False
 
     def complete_task(self, plan_id: str, step_id: str) -> dict[str, Any]:
         """Complete only after a passed review of the latest model execution."""
