@@ -60,6 +60,8 @@ class DAGTaskOrchestrator:
         if not isinstance(dependencies, dict):
             raise TypeError("Dependencies must map step IDs to lists of prerequisite IDs.")
         plan = self.planner._load(plan_id)
+        if plan.get("status") != "draft" or any(step.get("status", "pending") != "pending" for step in plan.get("steps", [])):
+            raise ValueError("Dependencies can only be changed while every task is pending in a draft plan.")
         by_id = {step["step_id"]: step for step in plan["steps"]}
         unknown = set(dependencies) - set(by_id)
         if unknown:
@@ -88,6 +90,8 @@ class DAGTaskOrchestrator:
 
     def start_task(self, plan_id: str, step_id: str) -> dict[str, Any]:
         plan = self.planner._load(plan_id)
+        if plan.get("status") in {"paused", "completed"}:
+            raise PermissionError("A paused or completed plan cannot start new tasks; resume it first.")
         ready_ids = {step["step_id"] for step in self.ready_steps(plan_id)}
         if step_id not in ready_ids:
             raise PermissionError("Task is not ready: prerequisites must be completed first.")
