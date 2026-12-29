@@ -56,7 +56,6 @@ class SkillCompetencyTracker:
         verifier: str = "operator",
     ) -> dict[str, Any]:
         name = _clean_name(skill_name)
-        load_verified_task(self.workspace, task_id)
         if not isinstance(task_id, str) or not task_id.strip() or len(task_id) > 128:
             raise ValueError("A unique task ID of 1–128 characters is required.")
         if not isinstance(success, bool):
@@ -65,6 +64,7 @@ class SkillCompetencyTracker:
             raise ValueError("Evidence must contain 1–2000 characters.")
         if not isinstance(verifier, str) or not verifier.strip() or len(verifier) > 128:
             raise ValueError("Verifier must contain 1–128 characters.")
+        load_verified_task(self.workspace, task_id)
         data = self._load()
         key = name.casefold()
         record = data["skills"].setdefault(key, {"name": name, "outcomes": []})
