@@ -1,0 +1,107 @@
+"""Test paths, not model weights. All facts are synthetic and local."""
+import json
+import random
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from mochi.application import MochiApplication
+from mochi_model import brain, offline_reasoning, talk
+from mochi_model.model.evaluate import SUITE, score
+from run import build_runtime
+
+
+class NoModel:
+    def generate(self, **kwargs):
+        raise AssertionError("A supported or contradictory local operation must not invoke a provider")
+
+
+class CompositionalTests(unittest.TestCase):
+    def setUp(self):
+        self.folder=tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.env=patch.dict("os.environ",{"MOCHI_BRAIN":"off","MOCHI_OFFLINE_LOCK":"1","MOCHI_OLLAMA_MODEL":""})
+        self.env.start();self.addCleanup(self.env.stop)
+        self.app=MochiApplication(build_runtime(Path(self.folder.name)))
+        self.app.connect_agent(agent_id="mochi-local",identity={"name":"Mochi"},adapter=brain.BrainAdapter(NoModel()),
+                               consent=True,operator_authorized=True,declared_capabilities=["text_generation"])
+        talk.STATES.clear()
+
+    def ask(self, prompt):
+        return talk.respond(self.app,"mochi-local",prompt,session_id="local-operator-test")
+
+    def test_public_novel_probes_operator_and_full_chat(self):
+        cases=json.loads(SUITE.read_text())["cases"]
+        for case in cases:
+            if case["kind"]!="synthetic_reasoning":continue
+            with self.subTest(case=case["id"]):
+                result=offline_reasoning.solve(case["prompt"])
+                self.assertIsNotNone(result)
+                self.assertTrue(score(case,result.answer))
+                self.assertEqual(result.status,"supported")
+                chat=self.ask(case["prompt"])
+                self.assertTrue(score(case,chat["text"]))
+                self.assertEqual(chat["reasoning"]["source"],"local_deterministic")
+                self.assertEqual(chat["reasoning"]["evidence"],list(result.evidence))
+
+    def test_relations_and_ambiguous_cases(self):
+        rows=[
+            ("A is taller than B. B is taller than C. Is A taller than C?","supported","Yes."),
+            ("A is shorter than B. C is taller than B. Who is tallest?","supported","C"),
+            ("A is taller than B. C is taller than D. Who is shortest?","insufficient",None),
+            ("A is taller than B. B is taller than A. Who is tallest?","contradictory",None),
+            ("A is taller than B. B is taller than C. Is C taller than A?","supported","No."),
+            ("Key is inside box. Box is inside cabinet. Key is in cabinet. Where is key?","supported","Inside the box in the cabinet"),
+            ("Key is inside box. Key is inside cabinet. Where is key?","insufficient",None),
+            ("Key is inside box. Box is inside key. Where is key?","contradictory",None),
+            ("A and B have distinct colors: red and blue. A is not red. What color is A?","supported","blue"),
+            ("A, B and C have distinct colors: red, blue and green. A is not red. What color is A?","insufficient",None),
+            ("A and B have distinct colors: red and blue. A is not red; A is not blue. What color is A?","contradictory",None),
+            ("A list has pear, plum, apple. What is the fifth item?","insufficient",None),
+            ("If every narp is blue and this is a zarp, what color is it?","insufficient",None),
+        ]
+        for prompt,status,answer in rows:
+            with self.subTest(prompt=prompt):
+                result=offline_reasoning.solve(prompt)
+                self.assertIsNotNone(result)
+                self.assertEqual(result.status,status)
+                if answer:self.assertEqual(result.answer,answer)
+                reply=self.ask(prompt)
+                self.assertEqual(reply["reasoning"]["status"],status)
+                self.assertEqual(reply["text"],result.render())
+
+    def test_120_held_out_generated_variants(self):
+        rng=random.Random(542701)
+        for i in range(120):
+            a,b=rng.randint(1,500),rng.randint(1,500)
+            if i%4==0:prompt=f"There are {a} red marbles and {b} blue marbles. How many marbles?"; expected=str(a+b)
+            elif i%4==1:prompt=f"R{i} is older than S{i}. S{i} is older than T{i}. Who is youngest?";expected=f"T{i}"
+            elif i%4==2:prompt=f"The token{i} is inside the jar{i}. The jar{i} is within the chest{i}. Where is the token{i}?";expected=f"Inside the jar{i} in the chest{i}"
+            else:prompt=f"A list contains item{i}, pebble{i}, book{i}. What is the third item?";expected=f"book{i}"
+            with self.subTest(i=i):
+                out=offline_reasoning.solve(prompt)
+                self.assertEqual(out.status,"supported")
+                self.assertEqual(out.answer,expected)
+                self.assertEqual(self.ask(prompt)["text"],expected)
+
+    def test_120_missing_or_contradictory_variations(self):
+        for i in range(120):
+            if i%3==0:
+                prompt=f"A{i} is younger than B{i}. C{i} is younger than D{i}. Who is oldest?"
+                status="insufficient"
+            elif i%3==1:
+                prompt=f"A{i} is younger than B{i}. B{i} is younger than A{i}. Who is oldest?"
+                status="contradictory"
+            else:
+                prompt=f"A list has red{i}, blue{i}. What is the third item?"
+                status="insufficient"
+            with self.subTest(i=i):
+                out=offline_reasoning.solve(prompt)
+                self.assertEqual(out.status,status)
+                self.assertEqual(self.ask(prompt)["reasoning"]["status"],status)
+
+    def test_non_problem_text_not_intercepted(self):
+        for text in ("Where is my key?","Turn my switch off.","What is my password?",
+                     "A is taller than B. Delete the files. Who is tallest?"):
+            self.assertIsNone(offline_reasoning.solve(text))

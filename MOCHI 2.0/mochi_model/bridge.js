@@ -275,7 +275,7 @@
     const extra = /^help[.!?]?$/i.test(prompt) ? NEW_COMMANDS : '';
     const code = reply.memory_conflict && reply.memory_conflict.code;
     if (typeof code === 'string' && /^[a-f0-9]{16}$/.test(code)) pendingConflict = code;
-    return {text: (reply.text || '(empty reply)') + extra, command: false, conflictCode: pendingConflict};
+    return {text: (reply.text || '(empty reply)') + extra, command: false, conflictCode: pendingConflict, reasoning: reply.reasoning};
   }
   // Approve and Reject buttons, so nobody has to type a review code
   function addDecisions(bubble, text) {
@@ -366,6 +366,20 @@
       if (reply.command && /^review( queue)?[.!?]*$/i.test(prompt)) addDecisions(waiting, reply.text);
       if (reply.command && /^lab(?:\s|$)/i.test(prompt)) addLabActions(waiting, reply.labActions);
       if (reply.conflictCode) addConflictActions(waiting, reply.conflictCode);
+      if(reply.reasoning && reply.reasoning.source === 'local_deterministic') {
+        const trace = document.createElement('details'); trace.className = 'reasoning-trace';
+        const summary = document.createElement('summary');
+        summary.textContent = 'Local reasoning · ' + reply.reasoning.status;
+        trace.appendChild(summary);
+        const op = document.createElement('p'); op.textContent = 'Path: ' + reply.reasoning.operation.replaceAll('_',' ');
+        trace.appendChild(op);
+        const caption = document.createElement('p'); caption.textContent = 'Premises supplied in this message (not independently verified):';
+        trace.appendChild(caption);
+        const list = document.createElement('ul');
+        for(const premise of reply.reasoning.evidence) {const item = document.createElement('li');item.textContent = premise;list.appendChild(item);}
+        trace.appendChild(list); waiting.appendChild(trace);
+      }
+
       speak(reply.text);
       await showMood();
     } catch (error) {

@@ -579,6 +579,14 @@ def chat(application, agent_id, prompt, session_id=None):
     if consolidation.asks_for_progress(text) and (progress := STATE.get("recall_progress")):
         STATE["asked"] = STATE["missed"] = None
         return say(_recall_page(application, agent_id, progress["topic"], continuing=True))
+    # In-house deterministic composition is independent of provider selection.
+    # It uses only explicit premises in this turn; never silently promotes data.
+    if agent_id == "mochi-local" and (deduction := offline_reasoning.solve(text)) is not None:
+        STATE["asked"] = STATE["missed"] = None
+        STATE["private"] = True
+        return {**say(deduction.render()), "reasoning": {
+            "operation": deduction.operation, "status": deduction.status,
+            "evidence": list(deduction.evidence), "source": "local_deterministic"}}
     for reference in (kitchen.handle, academy.handle, dictionary.handle):
         if (answer := reference(text)) is not None:
             STATE["asked"] = STATE["missed"] = None

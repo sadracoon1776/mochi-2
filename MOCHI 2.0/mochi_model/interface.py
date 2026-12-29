@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import backup, brain, face, panel, pats, rehab_panel, server
+from . import backup, brain, face, panel, pats, portrait, rehab_panel, server
 
 PACKAGE = Path(__file__).resolve().parent
 NAME = "Mochi-2 Interface.html"
@@ -58,7 +58,7 @@ class InterfaceHandler(Base):
         found = next((path for path in PLACES if path.is_file()), None)
         if found is None:
             return super()._send_page()
-        head, tag, tail = wire_avatar_voice(found.read_bytes()).rpartition(b"</body>")
+        head, tag, tail = portrait.wire_avatar_frames(wire_avatar_voice(found.read_bytes())).rpartition(b"</body>")
         if not tag:
             return super()._send_page()
         scripts = b"<script>\n" + server.speech_script() + b"</script>"

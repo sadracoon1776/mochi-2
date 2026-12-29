@@ -93,6 +93,41 @@ def main():
                         expect(control).to_be_enabled()
                         control.click()
 
+                    # The canonical art is unchanged; the local served renderer plays
+                    # independently drawn intermediate frames in and out of every base pose.
+                    page.wait_for_function("window.MochiPortrait && MochiPortrait.getCurrentCel")
+                    page.evaluate("MochiPortrait.setPose('resting')")
+                    page.wait_for_function("MochiPortrait.getCurrentCel() === 'resting'")
+                    # Disable WebGL motion for deterministic cel sampling; the same
+                    # stack still drives the WebGL renderer when enabled.
+                    page.evaluate("document.querySelector('#liveToggle').click()")
+                    for pose in ["joyful_bounce","curious_thought","bashful","playful_point","serene","thinking","dreamy"]:
+                        page.evaluate("(pose) => MochiPortrait.setPose(pose)",pose)
+                        page.wait_for_function("(pose) => MochiPortrait.getCurrentCel() === pose",arg=pose)
+                        assert page.evaluate("MochiPortrait.getAnimationPhase()") == "hold"
+                        page.evaluate("MochiPortrait.setPose('resting')")
+                        page.wait_for_function("MochiPortrait.getCurrentCel() === 'resting'")
+                        assert page.evaluate("MochiPortrait.getAnimationPhase()") == "rest"
+                    page.evaluate("MochiPortrait.setPose('joyful_bounce')")
+                    page.wait_for_function("MochiPortrait.getCurrentCel() === 'joyful_bounce_01'")
+                    page.evaluate("MochiPortrait.setPose('dreamy')")
+                    page.wait_for_function("MochiPortrait.getCurrentCel() === 'dreamy'")
+                    page.wait_for_function("MochiPortrait.getCurrentCel() === 'resting'",timeout=10000)
+                    page.evaluate("MochiPortrait.playRestingIdle()")
+                    page.wait_for_function("MochiPortrait.getCurrentCel() === 'resting'")
+                    assert page.evaluate("MochiPortrait.poseNames.length") == 8
+                    assert page.evaluate("Array.from(document.querySelectorAll('[data-cel]')).every(i=>i.complete && i.naturalWidth===307 && i.naturalHeight===621)")
+                    page.evaluate("document.querySelector('#liveToggle').click()")
+                    # Real chat reaches the hand-coded logic, and its premises are
+                    # separately inspectable rather than credited to model weights.
+                    page.get_by_role("textbox", name="Message Mochi").fill("Mira is taller than Jo. Jo is taller than Sol. Who is shortest?")
+                    page.get_by_role("button", name="Send", exact=True).click()
+                    trace = page.locator("details.reasoning-trace").last
+                    expect(trace).to_be_visible()
+                    trace.locator("summary").click()
+                    expect(trace).to_contain_text("transitive order")
+                    expect(trace).to_contain_text("Mira is taller than Jo")
+                    expect(trace.locator("..")).to_contain_text("Sol")
                     # Settings use the existing primary dialog, and configuring a
                     # dummy key must never generate a provider request or enter chat.
                     page.get_by_role("button", name="Settings", exact=True).click()
