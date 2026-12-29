@@ -12,6 +12,7 @@ from mochi.reviewer_registry import ReviewerRegistry
 from mochi.specialists import SpecialistRegistry
 from mochi.task_execution import TaskModelExecutor
 from mochi.task_planning import AgentTaskPlanner
+from mochi.objective_planning import ObjectivePlanCoordinator
 from mochi.task_routing import TaskModelCoordinator
 from mochi.task_verification import TaskResultVerifier
 from mochi.task_reporting import ObjectiveCompletionReporter
@@ -44,10 +45,25 @@ class Group3AcceptanceTests(unittest.TestCase):
             store = AgentWorkspaceStore(Path(directory) / "workspace.json")
             workspace = AgentWorkspace(store, "group3-acceptance")
             planner = AgentTaskPlanner(workspace)
-            plan = planner.create_plan(
+            objective_access = AgentObjectiveAccess(
+                ObjectiveStore(Path(directory) / "objectives.json"), "group3-acceptance",
+            )
+            proposal = objective_access.propose(
                 "Prepare a sourced release assessment",
+                rationale="Produce a verifiable release assessment from source material.",
+            )
+            accepted_objective = objective_access.decide(
+                proposal["proposal_id"], accept=True,
+                note="The subject agent accepts the measurable objective.",
+            )
+            plan = ObjectivePlanCoordinator(objective_access, planner).create_plan(
                 ["Assess the source material", "Prepare the final assessment"],
                 rationale="Demonstrate governed execution and safe recovery.",
+            )
+            self.assertEqual(plan["title"], accepted_objective["objective"])
+            self.assertEqual(
+                plan["objective_provenance"]["accepted_proposal_id"],
+                accepted_objective["proposal_id"],
             )
             plan_id = plan["plan_id"]
             first, second = [step["step_id"] for step in plan["steps"]]
