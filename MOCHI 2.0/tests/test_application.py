@@ -2,6 +2,7 @@
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from mochi.core import MochiRuntime, MemoryStore, PersonalityEngine, LessonLedger
@@ -153,6 +154,44 @@ class MochiApplicationTests(unittest.TestCase):
             self.app.evaluate_collective(["unknown-agent"])
         with self.assertRaises(ValueError):
             self.app.evaluate_collective(["mochi-test", "mochi-test"])
+
+    def test_collaboration_benchmark_facade_uses_only_registered_owner_workspaces(self):
+        for agent_id in ("mochi-solo", "mochi-specialist-a", "mochi-specialist-b"):
+            self.app.connect_agent(
+                agent_id=agent_id,
+                identity={"name": agent_id, "role": "specialist", "specialization": "benchmark"},
+                adapter=RecordingAdapter(),
+                consent=True,
+                operator_authorized=True,
+            )
+        report = {"assessment": "collaboration_improved_rubric_coverage"}
+        with patch(
+            "mochi.application.AgentEvaluationEngine.evaluate_collaboration_benchmark",
+            return_value=report,
+        ) as evaluate:
+            result = self.app.evaluate_collaboration_benchmark(
+                "coverage-v1", ["A", "B"],
+                {"agent_id": "mochi-solo", "task_id": "a" * 32 + ":" + "b" * 32},
+                [
+                    {"agent_id": "mochi-specialist-a", "task_id": "c" * 32 + ":" + "d" * 32},
+                    {"agent_id": "mochi-specialist-b", "task_id": "e" * 32 + ":" + "f" * 32},
+                ],
+            )
+        self.assertEqual(result, report)
+        workspaces = evaluate.call_args.args[2]
+        self.assertEqual(
+            set(workspaces),
+            {"mochi-solo", "mochi-specialist-a", "mochi-specialist-b"},
+        )
+        with self.assertRaises(ValueError):
+            self.app.evaluate_collaboration_benchmark(
+                "coverage-v1", ["A", "B"],
+                {"agent_id": "mochi-solo", "task_id": "a" * 32 + ":" + "b" * 32},
+                [
+                    {"agent_id": "mochi-specialist-a", "task_id": "c" * 32 + ":" + "d" * 32},
+                    {"agent_id": "mochi-specialist-a", "task_id": "e" * 32 + ":" + "f" * 32},
+                ],
+            )
 
     def test_circuit_breaker_facade_only_returns_advice(self):
         advice = self.app.circuit_breaker_advice("mochi-test")
