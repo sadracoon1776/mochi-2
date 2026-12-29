@@ -176,6 +176,24 @@ class TaskResultVerificationTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             self.verifier.complete_task(self.plan_id, self.step_id)
 
+    def test_reviewer_requires_host_authenticated_identity(self):
+        for verifier in (
+            TaskResultVerifier(self.planner),
+            TaskResultVerifier(
+                self.planner,
+                reviewer_authenticator=lambda reviewer_id, reviewer_type: {
+                    "authenticated": True, "subject_id": "different-person",
+                    "auth_method": "test-host-auth", "attestation_id": "wrong-subject",
+                },
+            ),
+        ):
+            with self.assertRaises(PermissionError):
+                verifier.review(
+                    self.plan_id, self.step_id, self.execution_id,
+                    reviewer_id="reviewer-1", reviewer_type="human",
+                    criteria=[], claims=[], operator_authorized=True,
+                )
+
     def test_reviewer_must_be_distinct_and_operator_authorized(self):
         with self.assertRaises(PermissionError):
             self.review(authorized=False)
