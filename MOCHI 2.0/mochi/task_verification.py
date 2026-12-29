@@ -151,7 +151,7 @@ class TaskResultVerifier:
 
         passed = (
             all(item["status"] in {"verified", "not_applicable"} for item in clean_criteria)
-            and all(item["classification"] != "unverified" for item in clean_claims)
+            and all(item["classification"] == "verified" for item in clean_claims)
         )
         review = {
             "verification_id": uuid4().hex,
@@ -200,6 +200,28 @@ class TaskResultVerifier:
         except (KeyError, TypeError, ValueError, PermissionError):
             return False
 
+    def _review_execution_is_valid(self, plan_id: str, step_id: str, review: dict[str, Any]) -> bool:
+        try:
+            executions = json.loads(
+                self.planner._workspace.read_file(EXECUTIONS_PATH)["content"]
+            )["executions"]
+            execution = next(
+                (item for item in executions
+                 if item.get("execution_id") == review.get("execution_id")
+                 and item.get("plan_id") == plan_id
+                 and item.get("step_id") == step_id),
+                None,
+            )
+            if not isinstance(execution, dict) or execution.get("status") != "succeeded":
+                return False
+            response = execution.get("response")
+            if not isinstance(response, str):
+                return False
+            digest = hashlib.sha256(response.encode("utf-8")).hexdigest()
+            return digest == review.get("model_output_sha256")
+        except (KeyError, TypeError, ValueError):
+            return False
+
     def _reviewer_is_valid(self, review: dict[str, Any]) -> bool:
         try:
             record = ReviewerRegistry(self.planner._workspace).require(
@@ -228,6 +250,7 @@ class TaskResultVerifier:
             or review.get("execution_id") != execution_ids[-1]
             or not self._review_evidence_is_valid(review)
             or not self._reviewer_is_valid(review)
+            or not self._review_execution_is_valid(plan_id, step_id, review)
         ):
             raise PermissionError("Task completion requires a passed review of its latest model execution.")
         evidence = (
