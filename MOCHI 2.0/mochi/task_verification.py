@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import hashlib
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Callable
 from uuid import uuid4
 
 from .competency import SkillCompetencyTracker
@@ -41,8 +41,14 @@ def _clean(value: str, label: str, limit: int = MAX_TEXT) -> str:
 class TaskResultVerifier:
     """Record independent result reviews and gate model-backed task completion."""
 
-    def __init__(self, planner: AgentTaskPlanner) -> None:
+    def __init__(
+        self,
+        planner: AgentTaskPlanner,
+        *,
+        reviewer_authenticator: Callable[[str, str], dict[str, Any]] | None = None,
+    ) -> None:
         self.planner = planner
+        self.reviewer_authenticator = reviewer_authenticator
 
     def _resolve_evidence(self, references: Any) -> list[dict[str, str]]:
         if not isinstance(references, list) or not 1 <= len(references) <= 10:
@@ -82,6 +88,19 @@ class TaskResultVerifier:
         if reviewer_type not in {"human", "independent_system"}:
             raise ValueError("Reviewer type must be human or independent_system.")
         reviewer_record = ReviewerRegistry(self.planner._workspace).require(reviewer_id, reviewer_type)
+        if not callable(self.reviewer_authenticator):
+            raise PermissionError("A host-authenticated reviewer identity provider is required.")
+        authentication = self.reviewer_authenticator(reviewer_id, reviewer_type)
+        if (
+            not isinstance(authentication, dict)
+            or authentication.get("authenticated") is not True
+            or authentication.get("subject_id") != reviewer_id
+            or not isinstance(authentication.get("auth_method"), str)
+            or not authentication["auth_method"].strip()
+            or not isinstance(authentication.get("attestation_id"), str)
+            or not authentication["attestation_id"].strip()
+        ):
+            raise PermissionError("The host could not authenticate the independent reviewer identity.")
         if not isinstance(criteria, list) or not 1 <= len(criteria) <= MAX_CRITERIA:
             raise ValueError(f"Provide 1–{MAX_CRITERIA} verification criteria.")
         if not isinstance(claims, list) or not 1 <= len(claims) <= MAX_CLAIMS:
@@ -162,6 +181,12 @@ class TaskResultVerifier:
             "reviewer_type": reviewer_type,
             "reviewer_registered_at": reviewer_record["registered_at"],
             "reviewer_registered_by": reviewer_record["registered_by"],
+            "reviewer_authentication": {
+                "subject_id": authentication["subject_id"],
+                "auth_method": authentication["auth_method"].strip()[:128],
+                "attestation_id": authentication["attestation_id"].strip()[:256],
+                "authenticated_at": _now(),
+            },
             "status": "passed" if passed else "not_passed",
             "criteria": clean_criteria,
             "claims": clean_claims,
@@ -227,9 +252,16 @@ class TaskResultVerifier:
             record = ReviewerRegistry(self.planner._workspace).require(
                 review.get("reviewer_id"), review.get("reviewer_type"),
             )
+            authentication = review.get("reviewer_authentication")
             return (
                 record.get("registered_at") == review.get("reviewer_registered_at")
                 and record.get("registered_by") == review.get("reviewer_registered_by")
+                and isinstance(authentication, dict)
+                and authentication.get("subject_id") == review.get("reviewer_id")
+                and isinstance(authentication.get("auth_method"), str)
+                and bool(authentication.get("auth_method").strip())
+                and isinstance(authentication.get("attestation_id"), str)
+                and bool(authentication.get("attestation_id").strip())
             )
         except (KeyError, TypeError, ValueError, PermissionError, AttributeError):
             return False
