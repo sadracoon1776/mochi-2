@@ -227,6 +227,13 @@ class TaskModelExecutor:
         })
         data["executions"][-1] = execution
         self._save(data)
+        completed_plan = self.planner._load(plan_id)
+        completed_step = next(item for item in completed_plan["steps"] if item.get("step_id") == step_id)
+        execution_ids = completed_step.setdefault("model_execution_ids", [])
+        execution_ids.append(execution["execution_id"])
+        completed_step["model_execution_ids"] = execution_ids[-20:]
+        completed_plan["updated_at"] = _now()
+        self.planner._save(completed_plan)
         return {
             "execution": dict(execution),
             "status": "succeeded",
