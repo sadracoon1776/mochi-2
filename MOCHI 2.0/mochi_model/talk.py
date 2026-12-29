@@ -16,7 +16,7 @@ from uuid import uuid4
 from mochi.emotions import EMOTIONS
 
 from . import brain, collective, documents, intentions, knowledge, memory, notes, packs, rehab, voice
-from . import academy, consent, dictionary, kitchen, offline_reasoning, preferences, selfhood
+from . import academy, consent, dictionary, kitchen, memory_conflicts, offline_reasoning, preferences, selfhood
 
 UNKNOWN = "I don't know that yet."
 # Things MOCHI has no way to do. Answered here so no model can suggest otherwise.
@@ -453,8 +453,29 @@ def respond(application, agent_id, prompt, session_id=None):
 
 def _confirm(application, agent_id, prompt, session_id):
     """Hold back a sensitive save until you say yes, then carry it out as you typed it."""
-    held = STATE.pop("held", None)
     q = _plain(prompt)
+    conflict = STATE.get("memory_conflict")
+    token = memory_conflicts.DECISION.fullmatch(prompt.strip())
+    if prompt.strip().casefold() == "memory conflict cancel":
+        STATE.pop("memory_conflict", None)
+        STATE.pop("held", None)  # reload also discards an invisible sensitive-save question
+        STATE["private"] = True
+        return {"text": "Memory question cleared. Nothing changed.", "session_id": session_id}
+    plain_choice = {"yes": "yes", "y": "yes", "no": "no", "n": "no", "cancel": "cancel"}.get(q)
+    if token or (conflict and plain_choice):
+        STATE["private"] = True
+        if not conflict or (token and token[1].lower() != conflict["code"]):
+            STATE.pop("memory_conflict", None)  # fail closed on stale controls
+            return {"text": "That memory question is no longer current. Nothing changed.", "session_id": session_id}
+        STATE.pop("memory_conflict", None)
+        STATE["asked"] = STATE["missed"] = None
+        choice = token[2].lower() if token else plain_choice
+        return {"text": memory_conflicts.resolve(application, agent_id, session_id, conflict, choice),
+                "session_id": session_id}
+    if conflict:
+        # Moving on cancels the pending decision. Do not save incoming text.
+        STATE.pop("memory_conflict", None)
+    held = STATE.pop("held", None)
 
     def say(reply):
         STATE["private"] = True
@@ -479,6 +500,8 @@ def _confirm(application, agent_id, prompt, session_id):
     result = _respond(application, agent_id, prompt, session_id)
     if held and result.get("text"):
         result = {**result, "text": f"{result['text']}\n(I didn't save the sensitive thing from before.)"}
+    if conflict and result.get("text"):
+        result = {**result, "text": f"{result['text']}\n(I left the earlier memory conflict unresolved.)"}
     return result
 
 
@@ -486,6 +509,29 @@ def _respond(application, agent_id, prompt, session_id):
     _use(agent_id, session_id)
     # "can you remember that ..." and "help me remember to ..." mean "remember ..."
     prompt = re.sub(r"^\s*(?:(?:can|could|will) you |please |help me )+(?=remember\b)", "", prompt, flags=re.I)
+    if len(prompt) <= 8000 and (proposal := memory_conflicts.propose_new(application, agent_id, session_id, prompt)):
+        # The opening assertion and proposed decision are not written to
+        # chat history until an explicit answer. Sensitive saves have already
+        # passed _confirm before reaching this point.
+        application._session(agent_id, session_id)
+        STATE["private"] = True
+        STATE["asked"] = STATE["missed"] = None
+        if "code" in proposal:
+            STATE["memory_conflict"] = proposal
+        return memory_conflicts.response(proposal, session_id)
+    if (len(prompt) <= 8000 and not re.search(SAFETY, prompt.lower().replace("’", "'"))
+            and (proposal := memory_conflicts.existing(application, agent_id, session_id, prompt))):
+        application._session(agent_id, session_id)
+        STATE["private"] = True
+        STATE["asked"] = STATE["missed"] = None
+        if "code" in proposal:
+            STATE["memory_conflict"] = proposal
+        context = None
+        if match := re.fullmatch(r"recall:\s*(.+)", prompt.strip(), re.I):
+            context = offline_reasoning.answer(application, agent_id, match[1])
+        elif re.fullmatch(r"(?:do you know )?what (?:do i like|i like)", _plain(prompt)):
+            context = notes._from_notes(application.runtime.memory, agent_id, prompt)
+        return memory_conflicts.response(proposal, session_id, context=context)
     extra = _memory_talk(application, agent_id, _plain(prompt))
     STATE["previous"] = prompt.strip()[:200]
     if extra:

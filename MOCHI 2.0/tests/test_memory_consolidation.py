@@ -180,8 +180,9 @@ class LiveHostTests(unittest.TestCase):
 
     def test_recall_slots_origin_and_last_alias_removed_on_restart(self):
         for text in ("I like dark coffee", "I enjoy dark coffee", "Dark coffee is something I like",
-                     "My preferred time for coffee is after lunch", "I dislike dark coffee"):
+                     "My preferred time for coffee is after lunch"):
             self.say("Remember " + text)
+        self.app.remember(self.owner,"I dislike dark coffee",category="note")  # preexisting conflict
         self.say("Remember I LIKE DARK COFFEE.")
         self.app.runtime.memory.remember("Dark coffee belongs to another owner", category="note", agent_id="other")
         groups = consolidation.compile_owned(self.app.runtime.memory, self.owner)

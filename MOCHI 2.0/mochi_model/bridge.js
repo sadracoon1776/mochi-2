@@ -8,6 +8,7 @@
   const box = form.querySelector('#chatInput');
   let session = null;
   let busy = false;
+  let pendingConflict = null;
   try { session = localStorage.getItem('mochi-session'); } catch (e) {}
 
   const NEW_COMMANDS = '\n\nReview and skills:\nSkill: name: step; step\nReview\n' +
@@ -70,9 +71,32 @@
     if (!response.ok) throw new Error(data.error || response.status);
     return data;
   }
+  // A refreshed page must not make a bare "yes" silently answer
+  // a question whose buttons are no longer visible.
+  const clearInvisibleConflict = session
+    ? post('/chat', {prompt: 'Memory conflict cancel', session_id: session}).catch(() => { session = null; })
+    : Promise.resolve();
   async function ask(prompt) {
-    const command = await post('/panel', {prompt});
-    if (typeof command.text === 'string') return {text: command.text, command: true, labActions: command.lab_actions};
+    await clearInvisibleConflict;
+    // Bind typed Yes/No and buttons to the precise host-generated question.
+    // A different command cancels the pending question before the panel can
+    // process it without going through /chat.
+    const previous = pendingConflict;
+    pendingConflict = null;
+    const typedChoice = /^(yes|no|y|n|cancel)[.!?]?$/i.exec(prompt.trim());
+    const tokenCommand = /^memory conflict [a-f0-9]{16} (yes|no|cancel)$/i.test(prompt);
+    if (previous && !tokenCommand) {
+      if (typedChoice) {
+        const word = typedChoice[1].toLowerCase();
+        prompt = 'Memory conflict ' + previous + ' ' + (word === 'y' ? 'yes' : word === 'n' ? 'no' : word);
+      } else {
+        await post('/chat', {prompt: 'Memory conflict ' + previous + ' cancel', session_id: session});
+      }
+    }
+    if (!/^memory conflict [a-f0-9]{16} (yes|no|cancel)$/i.test(prompt)) {
+      const command = await post('/panel', {prompt});
+      if (typeof command.text === 'string') return {text: command.text, command: true, labActions: command.lab_actions};
+    }
     let reply;
     try {
       reply = await post('/chat', {prompt, session_id: session});
@@ -84,7 +108,9 @@
     session = reply.session_id || session;
     try { if (session) localStorage.setItem('mochi-session', session); } catch (e) {}
     const extra = /^help[.!?]?$/i.test(prompt) ? NEW_COMMANDS : '';
-    return {text: (reply.text || '(empty reply)') + extra, command: false};
+    const code = reply.memory_conflict && reply.memory_conflict.code;
+    if (typeof code === 'string' && /^[a-f0-9]{16}$/.test(code)) pendingConflict = code;
+    return {text: (reply.text || '(empty reply)') + extra, command: false, conflictCode: pendingConflict};
   }
   // Approve and Reject buttons, so nobody has to type a review code
   function addDecisions(bubble, text) {
@@ -135,12 +161,34 @@
     }
     if (row.childElementCount) bubble.appendChild(row);
   }
-  async function say(prompt) {
+  function addConflictActions(bubble, code) {
+    if (typeof code !== 'string' || !/^[a-f0-9]{16}$/.test(code)) return;
+    const row = document.createElement('div');
+    row.className = 'quick memory-conflict-actions';
+    row.setAttribute('aria-label', 'Choose which memory is current');
+    for (const [label, choice, title] of [
+      ['Yes', 'yes', 'Yes — keep the previous memory'],
+      ['No', 'no', 'No — update to the other wording']
+    ]) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = label;
+      button.title = title;
+      button.addEventListener('click', () => {
+        if (busy || pendingConflict !== code) return;
+        row.querySelectorAll('button').forEach(b => { b.disabled = true; });
+        say('Memory conflict ' + code + ' ' + choice, label);
+      });
+      row.appendChild(button);
+    }
+    bubble.appendChild(row);
+  }
+  async function say(prompt, displayText) {
     if (busy || !prompt) return false;
     busy = true;
     form.setAttribute('aria-busy', 'true');
-    log.querySelectorAll('.lab-actions button').forEach(button => { button.disabled = true; });
-    show(prompt, 'user');
+    log.querySelectorAll('.lab-actions button, .memory-conflict-actions button').forEach(button => { button.disabled = true; });
+    show(displayText || prompt, 'user');
     const waiting = show('Thinking…');
     mood('thinking');
     try {
@@ -151,6 +199,7 @@
       // never from the model's own words, only from MOCHI's review list
       if (reply.command && /^review( queue)?[.!?]*$/i.test(prompt)) addDecisions(waiting, reply.text);
       if (reply.command && /^lab(?:\s|$)/i.test(prompt)) addLabActions(waiting, reply.labActions);
+      if (reply.conflictCode) addConflictActions(waiting, reply.conflictCode);
       speak(reply.text);
       await showMood();
     } catch (error) {

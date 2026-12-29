@@ -110,3 +110,39 @@ See the natural-memory regression tests for restart retention, explicit
 consent/decline, spelling correction, alias retraction and general conversation
 history boundaries. These features still use local records and deterministic
 rules, not learned general semantic understanding.
+
+## Interactive conflict confirmation
+
+When normal chat or an explicit `Remember` introduces an incompatible
+recognized preference, single-value field, or simple positive/negative fact,
+MOCHI pauses before writing the incoming note. For example:
+
+> I like coffee.
+> I dislike coffee.
+> Oh? I thought you liked coffee. Is that still true?
+> **Yes** — keep the previous memory. **No** — keep the other wording as current.
+
+The primary HTML interface uses real Yes and No buttons supplied as structured
+host response metadata, not inferred from model-generated text. Yes rejects an
+unsaved conflicting note (or retires the contradictory active legacy wording);
+No saves or reuses the alternate note and supersedes the opposed original
+variants. Superseded records remain available as history, not active recall.
+
+Reads that encounter two opposed existing preferences or matching conflicting
+notes (including `Recall: coffee` and `What do I like?`) can offer the same
+decision. A related fact such as coffee timing is unaffected. More than two
+distinct values are too ambiguous for a single binary choice; review the
+numbered notes instead.
+
+Each decision is bound to the exact session, owner, live application, active
+record snapshot and random code, and expires after three minutes. A stale or
+wrong-session button must not write anything. Other requests and a refreshed
+chat cancel invisible decisions. Pending text is held in process memory only,
+not appended to conversation history. A sensitive save still requires its
+separate consent first; the conflict decision selects the value, not permission
+to bypass consent. Explicit corrections (e.g. `Actually, my favourite colour is
+amber`, `Call me Alex`, `Correct note N: ...`) and unambiguous retractions
+(`I no longer like ...`, `I don't like ... anymore`) retain their existing
+direct semantics. `Teach:` remains an explicit lesson-authoring command.
+This is bounded factual/personal conflict recognition, not open-ended
+semantic contradiction detection.

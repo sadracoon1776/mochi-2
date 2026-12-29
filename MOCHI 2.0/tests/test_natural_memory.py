@@ -77,10 +77,12 @@ class NaturalMemoryTests(unittest.TestCase):
 
     def test_negated_or_uncertain_slot_does_not_replace_assertion(self):
         self.say("Remember my favorite color is amber")
-        self.say("Remember my favorite colour is not amber")
+        self.assertIn("Is that still true?",self.say("Remember my favorite colour is not amber"))
+        self.assertEqual(len(self.active()),1)
+        self.assertIn("unresolved",self.say("cancel"))
         self.say("Remember my favorite color is maybe green")
-        self.assertEqual(len(self.active()),3)
-        self.assertEqual(len(consolidation.compile_owned(self.app.runtime.memory,self.owner)),3)
+        self.assertEqual(len(self.active()),2)
+        self.assertEqual(len(consolidation.compile_owned(self.app.runtime.memory,self.owner)),2)
 
     def test_natural_preferred_time_retains_general_fact(self):
         self.assertIn("remember that", self.say("My preferred time for coffee is after lunch."))
@@ -103,7 +105,7 @@ class NaturalMemoryTests(unittest.TestCase):
 
     def test_compiled_preference_conflict_not_presented_as_settled(self):
         self.say("I enjoy dark coffee.")
-        self.say("Remember I dislike dark coffee.")
+        self.app.remember(self.owner,"I dislike dark coffee.",category="note")  # legacy conflict
         reply=self.say("What do I like?")
         self.assertIn("conflicting saved preferences",reply)
         self.assertNotIn("You like: dark coffee",reply)

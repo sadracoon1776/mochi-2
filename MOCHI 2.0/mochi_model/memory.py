@@ -71,7 +71,7 @@ def natural_note(text):
     if not clean or re.search(r"\b(is not|is no longer|isn't)\b", clean, re.I):
         return None
     signature = consolidation.note_signature(clean)
-    if signature[0] == "liking":
+    if signature[0] in {"liking", "not-liking"}:
         # Preserve the user's wording (including safe reversed aliases), but
         # avoid automatically recording casual praise addressed to the agent.
         if not re.match(r"^(you|it|that|this)\b", signature[1]):
@@ -79,6 +79,11 @@ def natural_note(text):
         return None
     if signature[0] == "favorite":
         return clean
+    if (negative := re.fullmatch(r"i (?:dislike|hate) (.+)", clean, re.I)):
+        target = consolidation.statement_normalized(negative[1])
+        if consolidation._plain_object(target) and not re.match(r"^(you|it|that|this)\b", target):
+            return clean
+        return None
     if NATURAL.fullmatch(clean):
         return clean
     return None
