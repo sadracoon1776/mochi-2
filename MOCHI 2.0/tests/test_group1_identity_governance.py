@@ -338,6 +338,41 @@ class RuntimeIdentityConsentIntegrationTests(unittest.TestCase):
         self.assertNotIn("Injected", second_model.prompts[-1])
         self.assertTrue(restarted.verify_audit_log()["valid"])
 
+    def test_encrypted_identity_recovers_malformed_legacy_registry_fields(self):
+        substrate = self.make_identity()
+        runtime = self.make_runtime(identity_substrate=substrate)
+        runtime.introduce_agent(
+            "mochi", substrate.snapshot()["identity"],
+            introduction_source="identity recovery test",
+        )
+        registry = json.loads((self.root / "agents.json").read_text(encoding="utf-8"))
+        registry[0]["identity"] = "corrupted identity field"
+        registry[0]["identity_record"] = {"broken": True}
+        (self.root / "agents.json").write_text(json.dumps(registry), encoding="utf-8")
+
+        restarted = self.make_runtime(
+            identity_substrate=IdentitySubstrate(
+                EncryptedStateStore(
+                    self.root / "identity.enc", self.primary_key,
+                    recovery_key=self.recovery_key,
+                ),
+                "mochi",
+            ),
+        )
+        restored = restarted.get_agent_record("mochi", include_memories=False)
+        self.assertEqual(restored["identity"], substrate.snapshot()["identity"])
+        self.assertEqual(restored["identity_record"]["version"], 1)
+        self.assertEqual(
+            json.loads((self.root / "agents.json").read_text(encoding="utf-8"))[0]["identity"],
+            {"name": "Mochi", "role": "Identity is stored in encrypted state."},
+        )
+        restarted._agents["mochi"]["identity"] = {"name": "in-memory tamper"}
+        self.assertTrue(restarted.check_identity("mochi"))
+        self.assertEqual(
+            restarted.get_agent_record("mochi", include_memories=False)["identity"],
+            substrate.snapshot()["identity"],
+        )
+
     def test_application_memory_reads_and_writes_require_scoped_consent(self):
         ledger = ConsentLedger(
             EncryptedStateStore(self.root / "consent.enc", self.primary_key),
