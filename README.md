@@ -336,6 +336,7 @@ verifier = TaskResultVerifier(
     planner,
     reviewer_authenticator=host_identity_provider.authenticate_reviewer,
 )
+# evidence is a registered snapshot returned by EvidenceAcquirer.acquire(...).
 review = verifier.review(
     plan["plan_id"], task_id, execution["execution"]["execution_id"],
     reviewer_id="release-reviewer",
