@@ -78,7 +78,7 @@ class AuthenticatedAgentDirectory:
             maximum=10_000,
         )
         self._claim_lock = threading.RLock()
-        self._claim_results: dict[str, dict[str, Any]] = {}
+        self._claim_results: dict[str, tuple[str, dict[str, Any]]] = {}
 
     def replenish_prekeys(
         self, agent_id: str, *, count: int = 10, operator_authorized: bool,
@@ -172,10 +172,19 @@ class AuthenticatedAgentDirectory:
 
         self._active_identity(sender_id)
         self._active_identity(recipient_id)
+        claim_fingerprint = hashlib.sha256(_canonical({
+            "format": request["format"],
+            "request_id": request_id,
+            "sender_id": sender_id.strip(),
+            "recipient_id": recipient_id.strip(),
+            "count": count,
+        })).hexdigest()
         with self._claim_lock:
             cached = self._claim_results.get(request_id)
             if cached is not None:
-                return copy.deepcopy(cached)
+                if cached[0] != claim_fingerprint:
+                    raise PermissionError("A prekey claim request ID cannot be reused for different claim parameters.")
+                return copy.deepcopy(cached[1])
             if not self.claim_replay_store.claim(request_id):
                 raise PermissionError("This prekey claim request was already processed by this directory instance.")
             bundles = self.prekey_vault.claim_public_bundles(recipient_id, count=count)
@@ -197,7 +206,7 @@ class AuthenticatedAgentDirectory:
                     "signature": _b64(response_signature),
                 },
             }
-            self._claim_results[request_id] = response
+            self._claim_results[request_id] = (claim_fingerprint, response)
             return copy.deepcopy(response)
 
     def create_snapshot(
