@@ -56,7 +56,8 @@ class SQLiteReplayStore:
         self.maximum = maximum
         self._lock = threading.RLock()
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self._connect() as connection:
+        with sqlite3.connect(self.path, timeout=15) as connection:
+            connection.execute("PRAGMA journal_mode = WAL")
             connection.execute(
                 "CREATE TABLE IF NOT EXISTS replay_ids ("
                 "message_id TEXT PRIMARY KEY, claimed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"
@@ -65,7 +66,6 @@ class SQLiteReplayStore:
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.path, timeout=15, isolation_level=None)
         connection.execute("PRAGMA busy_timeout = 15000")
-        connection.execute("PRAGMA journal_mode = WAL")
         return connection
 
     def claim(self, message_id: str) -> bool:
