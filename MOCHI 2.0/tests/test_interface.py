@@ -10,7 +10,8 @@ from unittest.mock import patch
 
 from mochi import skills
 from mochi.application import MochiApplication
-from mochi_model import interface
+from mochi.emotions import EMOTIONS, EmotionStore
+from mochi_model import face, interface
 from run import build_runtime
 
 
@@ -99,3 +100,14 @@ class InterfaceTests(unittest.TestCase):
         app = self.application
         lines = skills.context(app.runtime.memory, "mochi-local", "how do I build the site?")
         self.assertIn("went wrong before: write pages: the editor crashed", lines[0])
+
+    def test_expression_follows_a_chosen_mood(self):
+        self.assertIsNone(json.loads(self.get("/mood"))["emotion"])
+        store = self.application.emotions
+        if store is None:
+            store = self.application.emotions = EmotionStore(self.application.runtime.memory.path.with_name("e.json"))
+        store.update("mochi-local", {"playful": 0.7}, source="test", rationale="test")
+        self.assertEqual(json.loads(self.get("/mood"))["emotion"], "playful")
+
+    def test_every_mood_has_an_expression(self):
+        self.assertEqual(set(face.MOODS), EMOTIONS)

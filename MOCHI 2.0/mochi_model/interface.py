@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import backup, panel, server
+from . import backup, face, panel, server
 
 PACKAGE = Path(__file__).resolve().parent
 NAME = "Mochi-2 Interface.html"
@@ -32,10 +32,18 @@ class InterfaceHandler(Base):
         self.wfile.write(page)
 
     def do_GET(self):
-        if urlsplit(self.path).path != "/classic":
+        path = urlsplit(self.path).path
+        if path not in ("/classic", "/mood"):
             return super().do_GET()
-        if self._request_allowed():
-            Base._send_page(self)
+        if not self._request_allowed():
+            return
+        if path == "/classic":
+            return Base._send_page(self)
+        try:
+            emotion = face.expression(self.application, server.AGENT_ID)
+        except Exception:  # a face is never worth failing a reply over
+            emotion = None
+        return self._send_json(200, {"emotion": emotion})
 
     def do_POST(self):
         if urlsplit(self.path).path != "/panel":

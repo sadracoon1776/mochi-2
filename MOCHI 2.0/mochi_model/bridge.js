@@ -19,6 +19,7 @@
     '#messages .msg{white-space:pre-wrap;overflow-wrap:anywhere}' +
     '.quick{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}' +
     '.quick button:disabled{opacity:.4;cursor:default}' +
+    '#chatForm .tool{flex:none;width:auto;padding:0 9px}' +
     '.quick button,.quick a{font:inherit;font-size:12px;color:inherit;background:transparent;' +
     'border:1px solid currentColor;border-radius:999px;padding:3px 10px;cursor:pointer;text-decoration:none}';
   document.head.appendChild(style);
@@ -33,6 +34,33 @@
   }
   function mood(name) {
     if (typeof transitionToEmotion === 'function') transitionToEmotion(name);
+  }
+  // her face follows MOCHI's mood, not just whether an answer arrived
+  async function showMood() {
+    try {
+      const data = await (await fetch('/mood')).json();
+      mood(data.emotion || 'comfortable');
+    } catch (e) { mood('comfortable'); }
+  }
+  // Reading aloud uses only voices that run on this computer.
+  let aloud = false;
+  try { aloud = localStorage.getItem('mochi_aloud') === 'on'; } catch (e) {}
+  function hush() { if (window.speechSynthesis) speechSynthesis.cancel(); }
+  function speak(text) {
+    if (!aloud || !window.speechSynthesis) return;
+    const voices = speechSynthesis.getVoices().filter((v) => v.localService);
+    const voice = voices.find((v) => v.lang.startsWith('en')) || voices[0];
+    if (!voice) return;
+    hush();
+    const words = new SpeechSynthesisUtterance(text.replace(/https?:\/\/\S+/g, 'link').replace(/[*#`_]/g, ''));
+    words.voice = voice;
+    speechSynthesis.speak(words);
+  }
+  async function upload(path, body, headers) {
+    const response = await fetch(path, {method: 'POST', headers, body});
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || response.status);
+    return data.text;
   }
   async function post(path, body) {
     const response = await fetch(path, {
@@ -88,7 +116,8 @@
       waiting.textContent = reply.text;
       // never from the model's own words, only from MOCHI's review list
       if (reply.command && /^review( queue)?[.!?]*$/i.test(prompt)) addDecisions(waiting, reply.text);
-      mood('happy');
+      speak(reply.text);
+      await showMood();
     } catch (error) {
       waiting.textContent = "I couldn't answer (" + error.message + '). Is the MOCHI window still open?';
       mood('worried');
@@ -116,9 +145,108 @@
     button.addEventListener('click', () => say(command));
     quick.appendChild(button);
   }
-  const classic = document.createElement('a');
-  classic.href = '/classic';
-  classic.textContent = 'Voice and files';
-  quick.appendChild(classic);
+  function addButton(label, title, parent, onClick) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = label;
+    button.title = title;
+    button.setAttribute('aria-label', title);
+    button.addEventListener('click', () => onClick(button));
+    parent.appendChild(button);
+    return button;
+  }
+  const readLabel = () => 'Read aloud: ' + (aloud ? 'on' : 'off');
+  addButton(readLabel(), 'Read her replies aloud', quick, (button) => {
+    aloud = !aloud;
+    try { localStorage.setItem('mochi_aloud', aloud ? 'on' : 'off'); } catch (e) {}
+    if (!aloud) hush();
+    button.textContent = readLabel();
+  });
+  addButton('Clear', 'Clear the screen and forget this conversation', quick, async () => {
+    if (busy) return;
+    busy = true;
+    hush();
+    let failed = false;
+    if (session) {
+      try { await post('/chat', {prompt: 'forget our conversation', session_id: session}); }
+      catch (e) { failed = true; }
+    }
+    session = null;
+    try { localStorage.removeItem('mochi-session'); } catch (e) {}
+    log.textContent = '';
+    if (failed) show("I cleared the screen, but couldn't delete the saved copy. Is the MOCHI window still open?");
+    busy = false;
+  });
   form.before(quick);
+
+  const picker = document.createElement('input');
+  picker.type = 'file';
+  picker.accept = '.txt,.md,.csv,.log,.docx,.pdf,.zip';
+  picker.hidden = true;
+  form.appendChild(picker);
+  picker.addEventListener('change', async () => {
+    const file = picker.files[0];
+    picker.value = '';
+    if (!file) return;
+    try {
+      show(await upload('/document', file,
+        {'Content-Type': 'application/octet-stream', 'X-Filename': encodeURIComponent(file.name)}));
+    } catch (error) { show(error.message); }
+  });
+  const send = box.nextElementSibling;
+  const attach = addButton('\ud83d\udcce', 'Add a document', form, () => picker.click());
+  attach.className = 'tool';
+  form.insertBefore(attach, box);
+
+  // The recording becomes a 16 kHz WAV here, then MOCHI reads it on this computer.
+  function wav(samples, rate) {
+    const view = new DataView(new ArrayBuffer(44 + samples.length * 2));
+    const text = (at, s) => [...s].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
+    text(0, 'RIFF'); view.setUint32(4, 36 + samples.length * 2, true); text(8, 'WAVE');
+    text(12, 'fmt '); view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+    view.setUint32(24, rate, true); view.setUint32(28, rate * 2, true); view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true); text(36, 'data'); view.setUint32(40, samples.length * 2, true);
+    samples.forEach((s, i) => view.setInt16(44 + i * 2, Math.max(-1, Math.min(1, s)) * 32767, true));
+    return new Blob([view], {type: 'audio/wav'});
+  }
+  async function toWav(blob) {
+    const context = new AudioContext();
+    const sound = await context.decodeAudioData(await blob.arrayBuffer());
+    context.close();
+    const small = new OfflineAudioContext(1, Math.ceil(sound.duration * 16000), 16000);
+    const source = small.createBufferSource();
+    source.buffer = sound;
+    source.connect(small.destination);
+    source.start();
+    return wav((await small.startRendering()).getChannelData(0), 16000);
+  }
+  let recorder = null;
+  const talk = addButton('\ud83c\udfa4', 'Talk to her', form, async (button) => {
+    if (recorder) return recorder.stop();
+    if (busy) return;
+    hush();
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({audio: true}); }
+    catch (e) { return show("I couldn't use the microphone. Allow it for this page and check one is plugged in."); }
+    const pieces = [];
+    recorder = new MediaRecorder(stream);
+    const limit = setTimeout(() => recorder && recorder.stop(), 60000);
+    recorder.ondataavailable = (event) => pieces.push(event.data);
+    recorder.onstop = async () => {
+      clearTimeout(limit);
+      stream.getTracks().forEach((track) => track.stop());
+      recorder = null;
+      button.textContent = '\ud83c\udfa4';
+      try {
+        const heard = await upload('/listen', await toWav(new Blob(pieces)), {'Content-Type': 'audio/wav'});
+        if (heard) await say(heard);
+        else show("I didn't catch any words. Try again, a bit closer to the microphone.");
+      } catch (error) { show(error.message); }
+    };
+    recorder.start();
+    button.textContent = '\u25a0';  // press again to stop
+  });
+  talk.className = 'tool';
+  form.insertBefore(talk, send);
+  showMood();
 })();

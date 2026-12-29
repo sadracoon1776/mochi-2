@@ -1,0 +1,27 @@
+"""Which expression the interface should show. Read-only: it sets no feelings."""
+from mochi.temporary_state import TemporaryState
+
+# MOCHI's mood names -> the interface's expression names
+MOODS = {
+    "happy": "happy", "proud": "happy", "grateful": "happy", "excited": "excited", "affectionate": "love",
+    "caring": "love", "curious": "curious", "confused": "curious", "surprised": "surprised", "awe": "amazed",
+    "calm": "comfortable", "content": "comfortable", "satisfied": "comfortable", "relieved": "comfortable",
+    "playful": "playful", "nostalgic": "dreamy", "hopeful": "hopeful", "determined": "determined",
+    "sad": "sad", "lonely": "sad", "regretful": "sad", "disappointed": "sad", "angry": "angry",
+    "frustrated": "pouty", "jealous": "pouty", "disgusted": "pouty", "anxious": "worried",
+    "afraid": "worried", "overwhelmed": "worried", "guilty": "embarrassed", "embarrassed": "embarrassed",
+    "bored": "tired",
+}
+# Passing signals from your wording. Your frustration makes her concerned, not cross.
+SIGNALS = {"frustration": "worried", "uncertainty": "curious", "confidence": "happy",
+           "curiosity": "curious", "excitement": "excited", "concentration": "determined"}
+
+
+def expression(application, owner):
+    """A mood you set wins over a passing signal. None means nothing in particular."""
+    if application.emotions is not None:
+        levels = {k: v for k, v in application.emotions.read(owner)["intensities"].items() if v}
+        if levels:
+            return MOODS.get(max(levels, key=levels.get))
+    signals = TemporaryState(application.runtime.memory).read(owner)
+    return SIGNALS.get(max(signals, key=signals.get)) if signals else None
