@@ -146,6 +146,43 @@ class MochiApplication:
             "execution_authorized": False,
         }
 
+    def create_secure_agent_directory_http_server(
+        self,
+        agent_ids: list[str],
+        *,
+        directory_id: str,
+        directory_signing_key: Any,
+        host: str = "127.0.0.1",
+        port: int = 0,
+        tls_certfile: str | None = None,
+        tls_keyfile: str | None = None,
+    ) -> Any:
+        """Build a host-controlled directory listener with runtime audit hooks."""
+        if self.secure_agent_directory is None:
+            raise RuntimeError("Secure agent discovery has not been configured.")
+        from .secure_agent_directory_http import create_agent_directory_http_server
+
+        self.runtime._assert_audit_healthy()
+        server = create_agent_directory_http_server(
+            self.secure_agent_directory,
+            agent_ids,
+            directory_id=directory_id,
+            directory_signing_key=directory_signing_key,
+            host=host,
+            port=port,
+            tls_certfile=tls_certfile,
+            tls_keyfile=tls_keyfile,
+            audit_callback=self.runtime._audit,
+        )
+        self.runtime._audit("secure_agent_directory_listener_created", {
+            "directory_id": directory_id,
+            "agent_count": len(agent_ids),
+            "bind_host": host,
+            "bind_port": server.server_port,
+            "tls_enabled": bool(tls_certfile and tls_keyfile),
+        })
+        return server
+
     def create_secure_agent_discovery_snapshot(
         self, agent_ids: list[str], *, directory_id: str, directory_signing_key: Any,
     ) -> dict[str, Any]:
