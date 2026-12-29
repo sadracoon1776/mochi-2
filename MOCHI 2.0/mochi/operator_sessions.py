@@ -128,10 +128,24 @@ class OperatorSessionAuthenticator:
             if not isinstance(state, dict) or not isinstance(state.get("nonces"), list):
                 raise ValueError("Operator nonce ledger is malformed.")
             nonces = state["nonces"]
+            cutoff = now - timedelta(days=1)
+            retained = []
+            for item in nonces:
+                if not isinstance(item, dict):
+                    raise ValueError("Operator nonce ledger contains a malformed record.")
+                try:
+                    used_at = datetime.fromisoformat(str(item.get("used_at", "")).replace("Z", "+00:00"))
+                except ValueError:
+                    raise ValueError("Operator nonce ledger contains an invalid timestamp.") from None
+                if used_at.tzinfo is None:
+                    raise ValueError("Operator nonce ledger timestamps must include a timezone.")
+                if used_at >= cutoff:
+                    retained.append(item)
+            state["nonces"] = nonces = retained
             if len(nonces) >= MAX_NONCES:
-                raise ValueError("Operator nonce ledger is full; rotate it through an authorized maintenance process.")
+                raise ValueError("Operator nonce ledger reached its active-record limit.")
             if any(item.get("operator_id") == operator_id and item.get("nonce") == payload["nonce"]
-                   for item in nonces if isinstance(item, dict)):
+                   for item in nonces):
                 raise PermissionError("Operator attestation nonce has already been used.")
             nonces.append({
                 "operator_id": operator_id,
