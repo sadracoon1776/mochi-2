@@ -128,6 +128,19 @@ class CollectiveKnowledgeTests(unittest.TestCase):
                 operator_authorized=True,
             )
 
+    def test_provenance_chain_tampering_is_detected_on_read(self):
+        item = self.publish()
+        self.store.review(
+            item["package_id"], "agent-b", [self.review_ref],
+            decision="validate", reason="Independent review.",
+            operator_authorized=True,
+        )
+        data = json.loads(self.path.read_text())
+        data["packages"][0]["provenance"][0]["agent_id"] = "forged-agent"
+        self.path.write_text(json.dumps(data))
+        with self.assertRaises(PermissionError):
+            self.store.get_validated(item["package_id"])
+
     def test_review_is_single_use_and_store_survives_restart(self):
         item = self.publish()
         self.store.review(
