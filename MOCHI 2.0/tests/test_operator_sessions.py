@@ -139,6 +139,12 @@ class OperatorSessionTests(unittest.TestCase):
                 operator_session=session,
                 require_operator_sessions=True,
             )
+            runtime.enable_strict_operator_sessions()
+            with self.assertRaises(PermissionError):
+                ledger.grant(
+                    subject="mochi", action="memory.read", purpose="direct",
+                    subject_consented=True, operator_authorized=True,
+                )
             with self.assertRaises(PermissionError):
                 runtime.grant_consent(
                     subject="mochi", action="memory.read", purpose="test",
