@@ -1,6 +1,7 @@
 """Tests for completion reporting from persisted objective plans."""
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -47,8 +48,18 @@ class ObjectiveCompletionReporterTests(unittest.TestCase):
         self.assertEqual(report["completed_task_count"], 1)
         self.assertEqual(report["tasks"][0]["status"], "completed")
         self.assertTrue(report["sha256"])
+        verification = self.reporter.verify(self.plan["plan_id"])
+        self.assertTrue(verification["valid"])
         saved = self.workspace.read_file(f"reports/{self.plan['plan_id']}.json")
         self.assertIn(report["report_id"], saved["content"])
+        altered = json.loads(saved["content"])
+        altered["objective"] = "tampered"
+        self.workspace.write_file(
+            f"reports/{self.plan['plan_id']}.json",
+            json.dumps(altered), overwrite=True,
+        )
+        with self.assertRaises(PermissionError):
+            self.reporter.verify(self.plan["plan_id"])
 
 
 if __name__ == "__main__":
