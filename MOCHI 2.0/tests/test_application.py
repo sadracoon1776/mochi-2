@@ -115,6 +115,17 @@ class MochiApplicationTests(unittest.TestCase):
         self.assertFalse(self.app.status()["agents"][0]["emotion_state_recorded"])
         self.assertIsNotNone(self.app.status()["agents"][0]["functional_state_updated_at"])
 
+    def test_activity_report_is_owner_scoped_and_contains_no_task_content(self):
+        self.runtime.telemetry.task_started("mochi-test", 37)
+        self.runtime.telemetry.task_finished("mochi-test", outcome="completed")
+        report = self.app.agent_activity_report("mochi-test")
+        self.assertEqual(report["agent_id"], "mochi-test")
+        self.assertEqual(report["metrics"]["completed_tasks"], 1)
+        self.assertEqual(len(report["recent_events"]), 2)
+        self.assertFalse(report["automatic_trust_change"])
+        with self.assertRaises(KeyError):
+            self.app.agent_activity_report("unregistered-agent")
+
     def test_agent_evaluation_facade_is_owner_scoped_and_read_only(self):
         result = self.app.evaluate_agent("mochi-test")
         self.assertEqual(result["agent_id"], "mochi-test")
