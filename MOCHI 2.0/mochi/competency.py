@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from .workspace import AgentWorkspace
+from .task_evidence import load_verified_task
 
 MAX_RECORDS_PER_SKILL = 500
 MAX_SKILL_NAME = 100
@@ -55,6 +56,7 @@ class SkillCompetencyTracker:
         verifier: str = "operator",
     ) -> dict[str, Any]:
         name = _clean_name(skill_name)
+        load_verified_task(self.workspace, task_id)
         if not isinstance(task_id, str) or not task_id.strip() or len(task_id) > 128:
             raise ValueError("A unique task ID of 1–128 characters is required.")
         if not isinstance(success, bool):
