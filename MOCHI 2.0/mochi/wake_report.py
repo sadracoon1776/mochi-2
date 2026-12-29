@@ -50,7 +50,11 @@ def build_wake_report(
         raise ValueError("Invalid completed cycle count.")
     if not isinstance(pending_learning_proposals, int) or not 0 <= pending_learning_proposals <= 500:
         raise ValueError("Invalid proposal count.")
-    allowed_runtime_states = {"encrypted_snapshot_saved", "temporary_and_discarded"}
+    allowed_runtime_states = {
+        "encrypted_snapshot_saved",
+        "encrypted_identity_consent_runtime_and_snapshot_saved",
+        "temporary_and_discarded",
+    }
     if runtime_state not in allowed_runtime_states:
         raise ValueError("Invalid runtime state.")
     if event not in {"workflow_dispatch", "schedule", "local", "unknown"}:
