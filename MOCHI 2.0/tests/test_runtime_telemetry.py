@@ -1,6 +1,9 @@
 """Tests for privacy-minimal runtime task telemetry."""
 
+import json
+import tempfile
 import unittest
+from pathlib import Path
 
 from mochi.runtime_telemetry import RuntimeTelemetryCollector
 
@@ -42,6 +45,44 @@ class RuntimeTelemetryCollectorTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.collector.task_started("agent-a", 1)
             self.collector.task_finished("agent-a", outcome="unknown")
+
+    def test_persists_owner_scoped_privacy_minimal_events(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "telemetry.json"
+            collector = RuntimeTelemetryCollector(path)
+            collector.task_started("agent-a", 42)
+            collector.task_finished("agent-a", outcome="completed")
+            collector.task_started("agent-b", 9)
+            restarted = RuntimeTelemetryCollector(path)
+
+            report = restarted.reflection_snapshot("agent-a")
+            self.assertEqual(report["metrics"]["completed_tasks"], 1)
+            self.assertEqual(len(report["recent_events"]), 2)
+            self.assertTrue(all(item["agent_id"] == "agent-a" for item in report["recent_events"]))
+            self.assertEqual(
+                report["privacy_policy"],
+                "no_task_text_prompts_model_responses_memories_or_evidence_contents",
+            )
+            self.assertFalse(report["automatic_trust_change"])
+            self.assertNotIn("agent-b", json.dumps(report))
+            raw = path.read_text(encoding="utf-8")
+            for secret in ("private prompt text", "model response", "memory contents"):
+                self.assertNotIn(secret, raw)
+
+    def test_persisted_telemetry_rejects_malformed_owner_records(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "telemetry.json"
+            path.write_text(json.dumps({
+                "schema_version": 1,
+                "agents": {"agent-a": {"active_tasks": -1}},
+                "events": [],
+            }), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                RuntimeTelemetryCollector(path)
+
+    def test_recent_event_limit_is_bounded(self):
+        with self.assertRaises(ValueError):
+            self.collector.recent_events("agent-a", limit=201)
 
     def test_rejects_unbalanced_completion(self):
         with self.assertRaises(ValueError):
