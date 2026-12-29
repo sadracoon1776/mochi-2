@@ -1,0 +1,175 @@
+"""Recipient-confidential agent transport using X25519, HKDF-SHA256 and AES-256-GCM.
+
+Callers sign the MachineProtocol envelope with Ed25519 before sealing it. The
+transport encrypts that signed envelope for one recipient. Opening a packet
+only decrypts bytes: the caller must still verify the inner Ed25519 signature
+and quarantine the message. Encryption does not grant trust or capabilities.
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import os
+from typing import Any, Callable
+
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric.x25519 import (
+    X25519PrivateKey,
+    X25519PublicKey,
+)
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+FORMAT = "mochi-encrypted-agent-message/1"
+MAX_PACKET_BYTES = 96_000
+
+
+def _b64(value: bytes) -> str:
+    return base64.urlsafe_b64encode(value).decode("ascii")
+
+
+def _unb64(value: Any, length: int, label: str) -> bytes:
+    if not isinstance(value, str) or not value or len(value) > 2_000_000:
+        raise ValueError(f"{label} encoding is invalid.")
+    try:
+        raw = base64.b64decode(value.encode("ascii"), altchars=b"-_", validate=True)
+    except (ValueError, UnicodeEncodeError) as exc:
+        raise ValueError(f"{label} encoding is invalid.") from exc
+    if len(raw) != length:
+        raise ValueError(f"{label} must decode to exactly {length} bytes.")
+    return raw
+
+
+def _public_bytes(key: X25519PublicKey) -> bytes:
+    return key.public_bytes_raw()
+
+
+def encryption_key_id(public_key: X25519PublicKey) -> str:
+    """Stable non-secret identifier used to select a recipient encryption key."""
+    return hashlib.sha256(_public_bytes(public_key)).hexdigest()[:24]
+
+
+def _aad(sender: str, recipient: str, key_id: str) -> bytes:
+    return json.dumps(
+        {"format": FORMAT, "sender": sender, "recipient": recipient, "recipient_key_id": key_id},
+        sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+    ).encode("utf-8")
+
+
+def _derive(shared_secret: bytes, nonce: bytes, aad: bytes) -> bytes:
+    return HKDF(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=nonce,
+        info=b"MOCHI-2 agent transport v1\x00" + aad,
+    ).derive(shared_secret)
+
+
+class EncryptedAgentMessageTransport:
+    """Seal signed envelopes for one recipient and decrypt only with its private key."""
+
+    def __init__(
+        self,
+        recipient_public_key_resolver: Callable[[str, str], X25519PublicKey],
+        recipient_private_key_resolver: Callable[[str, str], X25519PrivateKey] | None = None,
+    ) -> None:
+        if not callable(recipient_public_key_resolver):
+            raise TypeError("A recipient public-key resolver is required.")
+        if recipient_private_key_resolver is not None and not callable(recipient_private_key_resolver):
+            raise TypeError("Recipient private-key resolver must be callable.")
+        self._public_resolver = recipient_public_key_resolver
+        self._private_resolver = recipient_private_key_resolver
+
+    def seal(self, signed_message: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(signed_message, dict):
+            raise TypeError("Signed message must be an object.")
+        sender = signed_message.get("sender")
+        recipient = signed_message.get("recipient")
+        if not isinstance(sender, str) or not sender.strip() or len(sender) > 128:
+            raise ValueError("Signed message sender is invalid.")
+        if not isinstance(recipient, str) or not recipient.strip() or len(recipient) > 128:
+            raise ValueError("Signed message recipient is invalid.")
+        recipient_key = self._public_resolver(recipient, "active")
+        if not isinstance(recipient_key, X25519PublicKey):
+            raise TypeError("Recipient resolver must return an X25519 public key.")
+        recipient_key_id = encryption_key_id(recipient_key)
+        ephemeral = X25519PrivateKey.generate()
+        ephemeral_public = ephemeral.public_key()
+        nonce = os.urandom(12)
+        aad = _aad(sender, recipient, recipient_key_id)
+        plaintext = json.dumps(
+            signed_message, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False,
+        ).encode("utf-8")
+        if len(plaintext) > MAX_PACKET_BYTES:
+            raise ValueError("Signed message exceeds encrypted transport size limit.")
+        shared = ephemeral.exchange(recipient_key)
+        key = _derive(shared, nonce, aad)
+        ciphertext = AESGCM(key).encrypt(nonce, plaintext, aad)
+        return {
+            "format": FORMAT,
+            "sender": sender,
+            "recipient": recipient,
+            "recipient_key_id": recipient_key_id,
+            "ephemeral_public_key": _b64(_public_bytes(ephemeral_public)),
+            "nonce": _b64(nonce),
+            "ciphertext": _b64(ciphertext),
+        }
+
+    def open(self, packet: dict[str, Any]) -> dict[str, Any]:
+        if self._private_resolver is None:
+            raise PermissionError("This transport instance has no recipient private-key resolver.")
+        if not isinstance(packet, dict) or set(packet) != {
+            "format", "sender", "recipient", "recipient_key_id",
+            "ephemeral_public_key", "nonce", "ciphertext",
+        }:
+            raise ValueError("Encrypted agent packet has an invalid shape.")
+        if packet.get("format") != FORMAT:
+            raise ValueError("Encrypted agent packet format is unsupported.")
+        sender, recipient, key_id = (
+            packet.get("sender"), packet.get("recipient"), packet.get("recipient_key_id")
+        )
+        if (
+            not isinstance(sender, str) or not sender.strip() or len(sender) > 128
+            or not isinstance(recipient, str) or not recipient.strip() or len(recipient) > 128
+            or not isinstance(key_id, str) or len(key_id) != 24
+        ):
+            raise ValueError("Encrypted agent packet routing metadata is invalid.")
+        ephemeral_bytes = _unb64(packet.get("ephemeral_public_key"), 32, "Ephemeral public key")
+        nonce = _unb64(packet.get("nonce"), 12, "Transport nonce")
+        ciphertext_text = packet.get("ciphertext")
+        if not isinstance(ciphertext_text, str) or len(ciphertext_text) > 2 * MAX_PACKET_BYTES:
+            raise ValueError("Encrypted packet ciphertext is invalid or too large.")
+        try:
+            ciphertext = base64.b64decode(
+                ciphertext_text.encode("ascii"), altchars=b"-_", validate=True,
+            )
+        except (ValueError, UnicodeEncodeError) as exc:
+            raise ValueError("Encrypted packet ciphertext encoding is invalid.") from exc
+        if len(ciphertext) < 16 or len(ciphertext) > MAX_PACKET_BYTES + 16:
+            raise ValueError("Encrypted packet ciphertext size is invalid.")
+        private_key = self._private_resolver(recipient, key_id)
+        if not isinstance(private_key, X25519PrivateKey):
+            raise TypeError("Recipient resolver must return an X25519 private key.")
+        if encryption_key_id(private_key.public_key()) != key_id:
+            raise PermissionError("Recipient encryption key ID does not match the packet.")
+        aad = _aad(sender, recipient, key_id)
+        shared = private_key.exchange(X25519PublicKey.from_public_bytes(ephemeral_bytes))
+        key = _derive(shared, nonce, aad)
+        try:
+            plaintext = AESGCM(key).decrypt(nonce, ciphertext, aad)
+        except InvalidTag as exc:
+            raise PermissionError("Encrypted agent packet authentication failed.") from exc
+        try:
+            message = json.loads(plaintext.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ValueError("Decrypted agent message is not valid JSON.") from exc
+        if (
+            not isinstance(message, dict)
+            or message.get("sender") != sender
+            or message.get("recipient") != recipient
+        ):
+            raise PermissionError("Decrypted message routing does not match authenticated transport metadata.")
+        return message
