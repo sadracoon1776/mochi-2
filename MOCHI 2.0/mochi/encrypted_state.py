@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from cryptography.fernet import Fernet, InvalidToken
+from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 
 from .core import atomic_json_write, read_json
 
@@ -22,14 +22,22 @@ ENCRYPTION_ALGORITHM = "fernet"
 class EncryptedStateStore:
     """Store one JSON object as authenticated ciphertext using a host-held key."""
 
-    def __init__(self, path: Path, key: bytes | str) -> None:
+    def __init__(self, path: Path, key: bytes | str, *, recovery_key: bytes | str | None = None) -> None:
         self.path = Path(path)
         if isinstance(key, str):
             key = key.encode("ascii")
         if not isinstance(key, bytes):
             raise TypeError("Encryption key must be bytes or an ASCII Fernet key.")
+        if isinstance(recovery_key, str):
+            recovery_key = recovery_key.encode("ascii")
+        if recovery_key is not None and not isinstance(recovery_key, bytes):
+            raise TypeError("Recovery key must be bytes or an ASCII Fernet key.")
         try:
-            self._cipher = Fernet(key)
+            keys = [Fernet(key)]
+            if recovery_key is not None and recovery_key != key:
+                keys.append(Fernet(recovery_key))
+            self._cipher = MultiFernet(keys)
+            self._recovery_key = recovery_key
         except (TypeError, ValueError) as exc:
             raise ValueError("A valid Fernet key supplied by the host is required.") from exc
 
@@ -62,6 +70,32 @@ class EncryptedStateStore:
         if not isinstance(value, dict):
             raise ValueError("Decrypted private state must be a JSON object.")
         return value
+
+    def rekey(self, new_key: bytes | str) -> None:
+        """Re-encrypt existing state under a new primary key without plaintext export.
+
+        Keep the old/recovery key in a separate protected backup until the host
+        has verified that the new key can reopen the file.
+        """
+        if isinstance(new_key, str):
+            new_key = new_key.encode("ascii")
+        if not isinstance(new_key, bytes):
+            raise TypeError("New encryption key must be bytes or an ASCII Fernet key.")
+        try:
+            new_primary = Fernet(new_key)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("A valid new Fernet key is required.") from exc
+        value = self.load()
+        previous_cipher, previous_recovery = self._cipher, self._recovery_key
+        keys = [new_primary]
+        if previous_recovery is not None and previous_recovery != new_key:
+            keys.append(Fernet(previous_recovery))
+        self._cipher = MultiFernet(keys)
+        try:
+            self.save(value)
+        except Exception:
+            self._cipher, self._recovery_key = previous_cipher, previous_recovery
+            raise
 
     def save(self, value: dict[str, Any]) -> None:
         if not isinstance(value, dict):
