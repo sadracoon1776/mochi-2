@@ -24,16 +24,20 @@ class UpdaterTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             (root / "mochi_model").mkdir()
+            (root / "packs").mkdir()
             (root / "mochi_model" / "my_notes.txt").write_text("keep me", encoding="utf-8")
+            (root / "packs" / "custom.zip").write_bytes(b"my pack")
             with patch.object(update, "HERE", root):
                 buffer = io.BytesIO()
                 with zipfile.ZipFile(buffer, "w") as archive:
                     archive.writestr("repo/MOCHI 2.0/requirements.txt", "cryptography==45.0.7\ntorch>=2.6,<3.0\n")
                     archive.writestr("repo/MOCHI 2.0/mochi_model/my_notes.txt", "replace me")
+                    archive.writestr("repo/MOCHI 2.0/packs/custom.zip", b"replace my pack")
+                    archive.writestr("repo/MOCHI 2.0/packs/new.zip", b"new pack")
                     archive.writestr("repo/MOCHI 2.0/mochi_model/launch.py", "print('new')")
                     archive.writestr("repo/Mochi-2 Interface.html", "<html></html>")
                 changed = update.newer_files(buffer.getvalue())
-            self.assertEqual(set(changed), {"requirements.txt", "mochi_model/launch.py", "Mochi-2 Interface.html"})
+            self.assertEqual(set(changed), {"requirements.txt", "mochi_model/launch.py", "Mochi-2 Interface.html", "packs/new.zip"})
 
     def test_install_creates_backup_and_replaces_file(self):
         with tempfile.TemporaryDirectory() as folder:
