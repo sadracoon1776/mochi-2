@@ -15,7 +15,7 @@ from mochi.agent_security import AgentMessageKeyRegistry, SignedAgentMessageGate
 from mochi.application import MochiApplication
 from mochi.core import LessonLedger, MemoryStore, MachineProtocol, MochiRuntime
 from mochi.secure_agent_intake import SecureAgentMessageInbox
-from mochi.secure_agent_transport import EncryptedAgentMessageTransport
+from mochi.secure_agent_transport import EncryptedAgentMessageTransport, OneTimePreKeyVault
 
 
 class SecureAgentMessageInboxTests(unittest.TestCase):
@@ -129,6 +129,23 @@ class SecureAgentMessageInboxTests(unittest.TestCase):
         self.assertEqual(item["trust"], "authenticated_untrusted")
         self.assertFalse(item["execution_authorized"])
         self.assertEqual(item["payload"]["claim"], "untrusted claim")
+
+    def test_application_quarantines_message_after_single_use_prekey_decryption(self):
+        app = MochiApplication(self.runtime)
+        vault = OneTimePreKeyVault()
+        vault.replenish("mochi-local", count=1)
+        transport = EncryptedAgentMessageTransport(vault.resolve_public, vault)
+        app.configure_secure_agent_messages(
+            self.inbox.gateway.keys,
+            recipient_id="mochi-local",
+            encrypted_transport=transport,
+        )
+        packet = transport.seal(self.signed())
+        item = app.receive_encrypted_secure_agent_message(packet)
+        self.assertEqual(item["status"], "pending_review")
+        self.assertFalse(item["execution_authorized"])
+        with self.assertRaises(PermissionError):
+            app.receive_encrypted_secure_agent_message(packet)
 
     def test_application_facade_routes_signed_messages_to_quarantine(self):
         app = MochiApplication(self.runtime)
