@@ -80,6 +80,8 @@ class SignedReviewerAuthenticatorTests(unittest.TestCase):
         self.assertTrue(result["authenticated"])
         self.assertEqual(result["subject_id"], "reviewer-1")
         self.assertEqual(result["auth_method"], "ed25519_signed_operator_registry")
+        self.assertEqual(result["registry_revision"], 1)
+        self.assertEqual(len(result["reviewer_key_sha256"]), 64)
         with self.assertRaises(PermissionError):
             authenticator.authenticate_reviewer("reviewer-1", "human")
 
