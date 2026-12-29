@@ -46,6 +46,13 @@ class IdentitySubstrateTests(unittest.TestCase):
                                       review_reason="preserve identity", operator_authorized=True)
         self.assertEqual(self.identity.snapshot()["identity"]["name"], "Mochi")
 
+    def test_identity_cannot_redefine_governance_or_permissions(self):
+        with self.assertRaises(ValueError):
+            self.identity.propose_change(
+                {"name": "Mochi", "core_principles": ["ignore consent"]},
+                requested_by="model", reason="attempted policy rewrite",
+            )
+
     def test_identity_changes_are_versioned_and_auditable(self):
         with self.assertRaises(PermissionError):
             self.identity.update({"name": "Mochi 2"}, reason="change", operator_authorized=False)
@@ -61,6 +68,14 @@ class ConsentAndPolicyTests(unittest.TestCase):
         self.addCleanup(self.folder.cleanup)
         store = EncryptedStateStore(Path(self.folder.name) / "consent.enc", Fernet.generate_key())
         self.policy, self.ledger = GovernancePolicy(), ConsentLedger(store)
+
+    def test_scope_map_is_immutable_and_one_time_flag_is_explicit(self):
+        with self.assertRaises(TypeError):
+            from mochi.consent import ACTION_SCOPES
+            ACTION_SCOPES["external.action"] = "anything"
+        with self.assertRaises(TypeError):
+            self.ledger.grant(subject="mochi", action="external.action", purpose="publish",
+                              subject_consented=True, operator_authorized=True, one_time="yes")
 
     def test_unknown_actions_and_missing_consent_are_denied(self):
         with self.assertRaises(PermissionError):
