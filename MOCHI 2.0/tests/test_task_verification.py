@@ -8,6 +8,7 @@ from pathlib import Path
 
 from mochi.competency import SkillCompetencyTracker
 from mochi.evidence_store import EvidenceStore
+from mochi.reviewer_registry import ReviewerRegistry
 from mochi.model_routing import ModelRoutingPolicy
 from mochi.task_execution import TaskModelExecutor
 from mochi.task_planning import AgentTaskPlanner
@@ -65,6 +66,9 @@ class TaskResultVerificationTests(unittest.TestCase):
         )
         self.execution_id = result["execution"]["execution_id"]
         self.verifier = TaskResultVerifier(self.planner)
+        ReviewerRegistry(self.workspace).register(
+            "reviewer-1", "human", registered_by="test-operator", operator_authorized=True,
+        )
 
     def tearDown(self):
         self.temp.cleanup()
@@ -80,6 +84,9 @@ class TaskResultVerificationTests(unittest.TestCase):
             {"claim": "The report contains three findings", "classification": "verified",
              "evidence": "Compared the report with the source index."},
         ]
+        ReviewerRegistry(self.workspace).register(
+            reviewer_id, "human", registered_by="test-operator", operator_authorized=True,
+        )
         store = EvidenceStore(self.workspace)
         for item in criteria + claims:
             if "evidence_refs" not in item:
