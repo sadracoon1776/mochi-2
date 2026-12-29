@@ -298,6 +298,8 @@ class RuntimeIdentityConsentIntegrationTests(unittest.TestCase):
             adapter=model, consent=True, operator_authorized=True,
         )
 
+        with self.assertRaises(PermissionError):
+            runtime.get_agent_record("mochi")
         with patch.object(MochiApplication, "_memory_context",
                           return_value=["PRIVATE_MEMORY_SENTINEL"]):
             result = app.chat("mochi", "Hello without memory permission.")
@@ -347,6 +349,14 @@ class RuntimeIdentityConsentIntegrationTests(unittest.TestCase):
             denied.recall()
         with self.assertRaises(PermissionError):
             denied.remember("must not persist")
+        persistent_grant = runtime.grant_consent(
+            subject="mochi", action="memory.read", purpose=MEMORY_READ_PURPOSE,
+            subject_consented=True, operator_authorized=True, one_time=False,
+        )
+        runtime.authorize_consent(
+            persistent_grant["consent_id"], subject="mochi",
+            action="memory.read", purpose=MEMORY_READ_PURPOSE,
+        )
         read_only = runtime.memory_access(
             "mochi", adapter=model, consent_scopes={"memory.read"},
         )
