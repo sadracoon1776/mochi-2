@@ -214,10 +214,20 @@ class TaskResultVerifier:
                 if not isinstance(items, list) or not items:
                     return False
                 for item in items:
-                    refs = item.get("evidence_refs") if isinstance(item, dict) else None
+                    if not isinstance(item, dict):
+                        return False
+                    refs = item.get("evidence_refs")
                     if not isinstance(refs, list) or not refs:
                         return False
+                    if group == "criteria" and item.get("status") not in {"verified", "not_applicable"}:
+                        return False
+                    if group == "claims" and item.get("classification") != "verified":
+                        return False
+                    if not isinstance(item.get("evidence"), str) or not item["evidence"].strip():
+                        return False
                     for ref in refs:
+                        if not isinstance(ref, dict):
+                            return False
                         record = store.resolve(ref.get("evidence_id"))
                         if record.get("sha256") != ref.get("sha256"):
                             return False
