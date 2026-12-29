@@ -79,6 +79,35 @@ class CollectiveKnowledgeStore:
         self.path = Path(path)
         self.evidence_resolver = evidence_resolver
 
+    @staticmethod
+    def _validate_package(record: dict[str, Any]) -> None:
+        payload = {
+            "author_agent_id": record.get("author_agent_id"),
+            "claim": record.get("claim"),
+            "summary": record.get("summary"),
+            "evidence_refs": record.get("evidence_refs"),
+        }
+        digest = hashlib.sha256(_canonical(payload)).hexdigest()
+        if digest != record.get("content_sha256"):
+            raise PermissionError("Collective knowledge package digest mismatch.")
+        events = record.get("provenance")
+        if not isinstance(events, list) or not events:
+            raise PermissionError("Collective knowledge provenance chain is missing.")
+        previous = None
+        for index, event in enumerate(events):
+            if not isinstance(event, dict):
+                raise PermissionError("Collective knowledge provenance event is malformed.")
+            unsigned = {key: value for key, value in event.items() if key != "event_sha256"}
+            if index == 0:
+                if "previous_event_sha256" in unsigned:
+                    raise PermissionError("Initial provenance event has an invalid predecessor.")
+            elif unsigned.get("previous_event_sha256") != previous:
+                raise PermissionError("Collective knowledge provenance chain is broken.")
+            event_digest = hashlib.sha256(_canonical(unsigned)).hexdigest()
+            if event.get("event_sha256") != event_digest:
+                raise PermissionError("Collective knowledge provenance event digest mismatch.")
+            previous = event_digest
+
     def _load(self) -> dict[str, Any]:
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
@@ -93,6 +122,8 @@ class CollectiveKnowledgeStore:
             or not all(isinstance(item, dict) for item in data["packages"])
         ):
             raise ValueError("Collective knowledge store has an invalid structure.")
+        for record in data["packages"]:
+            self._validate_package(record)
         return data
 
     def _save(self, data: dict[str, Any]) -> None:
@@ -133,19 +164,22 @@ class CollectiveKnowledgeStore:
             "evidence_refs": refs,
         }
         digest = hashlib.sha256(_canonical(payload)).hexdigest()
+        published_at = _now()
+        initial_event = {
+            "event": "published",
+            "agent_id": author,
+            "at": published_at,
+            "content_sha256": digest,
+        }
+        initial_event["event_sha256"] = hashlib.sha256(_canonical(initial_event)).hexdigest()
         record = {
             "package_id": "knowledge-" + uuid4().hex,
             "schema_version": 1,
             **payload,
             "content_sha256": digest,
-            "created_at": _now(),
+            "created_at": published_at,
             "status": "pending_independent_review",
-            "provenance": [{
-                "event": "published",
-                "agent_id": author,
-                "at": _now(),
-                "content_sha256": digest,
-            }],
+            "provenance": [initial_event],
             "review": None,
             "trust": "untrusted",
             "execution_authorized": False,
@@ -206,13 +240,16 @@ class CollectiveKnowledgeStore:
                 "reviewed_at": at,
                 "operator_authorized": True,
             }
-            target["provenance"].append({
+            review_event = {
                 "event": "independently_reviewed",
                 "agent_id": reviewer,
                 "at": at,
                 "decision": decision,
                 "evidence_refs": refs,
-            })
+                "previous_event_sha256": target["provenance"][-1]["event_sha256"],
+            }
+            review_event["event_sha256"] = hashlib.sha256(_canonical(review_event)).hexdigest()
+            target["provenance"].append(review_event)
             # Validation is deliberately reference-only, never an authority grant.
             target["trust"] = "validated_reference" if decision == "validate" else "untrusted"
             target["execution_authorized"] = False
