@@ -55,6 +55,27 @@ class UnifiedReviewQueue:
                 "decision_policy": "operator_review_no_execution",
             })
 
+        # Signed remote messages remain quarantined until an explicit operator
+        # disposition. They are listed only for their authenticated sender.
+        if app.secure_agent_inbox is not None:
+            for item in app.list_secure_agent_messages(owner=owner):
+                items.append({
+                    "ref": f"agent_message/{item['inbox_id']}", "kind": "agent_message",
+                    "title": f"Remote {item.get('message_type', 'message')} from {owner}"[:160],
+                    "status": "pending", "scope": "agent", "owner": owner,
+                    "summary": "Authenticated sender; payload remains untrusted and quarantined.",
+                    "provenance": {
+                        "message_id": item.get("message_id"),
+                        "key_id": item.get("key_id"),
+                        "created_at": item.get("created_at"),
+                    },
+                    "evidence": {
+                        "payload": item.get("payload"),
+                        "trust": item.get("trust"),
+                    },
+                    "decision_policy": "operator_review_no_execution_or_trust_promotion",
+                })
+
         for item in app.runtime.objectives.proposals_for(owner):
             if item.get("status") != "pending_agent_decision":
                 continue
@@ -133,6 +154,20 @@ class UnifiedReviewQueue:
         if not identifier or "/" in identifier:
             raise ValueError("Invalid review reference.")
         app = self.application
+
+        if kind == "agent_message":
+            decisions = {"accept": "accept_for_reference", "reject": "reject"}
+            if decision not in decisions:
+                raise ValueError("Agent messages can only be accepted for reference or rejected.")
+            result = app.review_secure_agent_message(
+                identifier, decisions[decision], reason=reason,
+                operator_authorized=True,
+            )
+            return {
+                "ref": item_ref,
+                "status": result["status"],
+                "effect": "quarantine_disposition_only_no_execution_or_trust_promotion",
+            }
 
         if kind == "registry":
             target = next((item for item in Registry(app.runtime.memory).items(owner)

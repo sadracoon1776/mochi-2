@@ -62,11 +62,60 @@ class MochiApplication:
             self.knowledge_reconciliation, self.knowledge_ledger, self.evidence_reviews
         )
         self.supervisor = MochiSupervisor(runtime)
+        self.secure_agent_inbox = None
         self._session_path = data_dir / "sessions.json"
         self._sessions: dict[str, dict[str, Any]] = self._load_sessions()
         self._adapters: dict[str, Any] = {}
         # Callables (agent_id, message) -> list of reference lines for that agent's turn
         self.context_sources: list[Any] = []
+
+    def configure_secure_agent_messages(
+        self, key_registry: Any, *, recipient_id: str = "mochi-local",
+    ) -> dict[str, Any]:
+        """Enable signed remote-message intake without granting payload capabilities."""
+        from .agent_security import SignedAgentMessageGateway
+        from .secure_agent_intake import SecureAgentMessageInbox
+
+        self.runtime._assert_audit_healthy()
+        gateway = SignedAgentMessageGateway(
+            key_registry,
+            audit_callback=self.runtime._audit,
+        )
+        self.secure_agent_inbox = SecureAgentMessageInbox(
+            self.runtime, gateway, recipient_id=recipient_id,
+        )
+        self.runtime._audit("secure_agent_message_intake_configured", {
+            "recipient_id": recipient_id,
+            "execution_authorized": False,
+        })
+        return {
+            "status": "configured",
+            "recipient_id": recipient_id,
+            "trust_policy": "authenticated_untrusted",
+            "execution_authorized": False,
+        }
+
+    def receive_secure_agent_message(self, message: dict[str, Any]) -> dict[str, Any]:
+        """Receive a signed message into quarantine; never dispatch its payload."""
+        if self.secure_agent_inbox is None:
+            raise RuntimeError("Secure agent messaging has not been configured.")
+        return self.secure_agent_inbox.receive(message)
+
+    def list_secure_agent_messages(self, *, owner: str | None = None) -> list[dict[str, Any]]:
+        if self.secure_agent_inbox is None:
+            raise RuntimeError("Secure agent messaging has not been configured.")
+        return self.secure_agent_inbox.list_pending(owner=owner)
+
+    def review_secure_agent_message(
+        self, inbox_id: str, decision: str, *, reason: str,
+        operator_authorized: bool,
+    ) -> dict[str, Any]:
+        if self.secure_agent_inbox is None:
+            raise RuntimeError("Secure agent messaging has not been configured.")
+        return self.secure_agent_inbox.review(
+            inbox_id, decision, reason=reason,
+            operator_authorized=operator_authorized,
+        )
 
     def _load_sessions(self) -> dict[str, dict[str, Any]]:
         """Load bounded, owner-scoped dialogue without trusting persisted roles."""
