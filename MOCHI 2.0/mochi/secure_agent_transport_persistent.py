@@ -10,6 +10,7 @@ import hashlib
 import os
 import sqlite3
 import threading
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
@@ -52,7 +53,7 @@ class SQLiteEncryptedPreKeyVault:
         self.maximum_per_agent = maximum_per_agent
         self.lifetime = lifetime
         self._lock = threading.RLock()
-        with self._connect() as db:
+        with self._connection() as db:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS recipient_prekeys (
                     agent_id TEXT NOT NULL,
@@ -74,12 +75,16 @@ class SQLiteEncryptedPreKeyVault:
             # containing directory and supplied key through their OS facility.
             pass
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def _connection(self):
         db = sqlite3.connect(str(self.path), timeout=15, isolation_level=None)
-        db.execute("PRAGMA busy_timeout=15000")
-        db.execute("PRAGMA foreign_keys=ON")
-        db.execute("PRAGMA synchronous=FULL")
-        return db
+        try:
+            db.execute("PRAGMA busy_timeout=15000")
+            db.execute("PRAGMA foreign_keys=ON")
+            db.execute("PRAGMA synchronous=FULL")
+            yield db
+        finally:
+            db.close()
 
     @staticmethod
     def _owner(agent_id: str) -> str:
