@@ -27,7 +27,7 @@ class DAGTaskOrchestrator:
         if not isinstance(steps, list):
             raise ValueError("Plan steps must be a list.")
         ids = [step.get("step_id") for step in steps if isinstance(step, dict)]
-        if len(ids) != len(steps) or len(ids) != len(set(ids)) or any(not isinstance(x, str) for x in ids):
+        if len(ids) != len(steps) or any(not isinstance(x, str) or not x for x in ids) or len(ids) != len(set(ids)):
             raise ValueError("Plan contains invalid or duplicate step IDs.")
         known = set(ids)
         graph: dict[str, set[str]] = {}
@@ -113,6 +113,12 @@ class DAGTaskOrchestrator:
     def block_task(self, plan_id: str, step_id: str, *, reason: str) -> dict[str, Any]:
         if not isinstance(reason, str) or not reason.strip():
             raise ValueError("A failure or blocking reason is required.")
+        plan = self.planner._load(plan_id)
+        step = next((item for item in plan["steps"] if item["step_id"] == step_id), None)
+        if step is None:
+            raise KeyError(step_id)
+        if step.get("status") != "in_progress":
+            raise ValueError("Only an in-progress task can be marked blocked.")
         return self.planner.update_step(plan_id, step_id, "blocked", note=reason[:2000])
 
     def checkpoint(self, plan_id: str) -> dict[str, Any]:
