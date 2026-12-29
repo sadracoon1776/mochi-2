@@ -11,6 +11,8 @@ import base64
 import hashlib
 import json
 import os
+import threading
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
@@ -59,6 +61,7 @@ class AgentEncryptionKeyRegistry:
 
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
+        self._lock = threading.RLock()
 
     def _load(self) -> dict[str, Any]:
         data = read_json(self.path, {"format": "mochi-agent-encryption-keys/1", "keys": []})
@@ -101,31 +104,32 @@ class AgentEncryptionKeyRegistry:
         raw = _public_bytes(public_key)
         key_id = hashlib.sha256(raw).hexdigest()[:24]
         normalized = _b64(raw)
-        data = self._load()
-        for item in data["keys"]:
-            if item["key_id"] == key_id and item["agent_id"] != agent_id.strip():
-                raise ValueError("A recipient encryption key may belong to only one agent identity.")
-        existing = next((
-            item for item in data["keys"]
-            if item["agent_id"] == agent_id.strip() and item["key_id"] == key_id
-        ), None)
-        if existing is not None:
-            if existing["active"] is not True:
-                raise PermissionError("A revoked encryption key cannot be silently reactivated.")
-            return dict(existing)
-        if len(data["keys"]) >= 500 or sum(
-            item["agent_id"] == agent_id.strip() for item in data["keys"]
-        ) >= 10:
-            raise ValueError("Recipient encryption key registry capacity has been reached.")
-        record = {
-            "agent_id": agent_id.strip(),
-            "key_id": key_id,
-            "public_key": normalized,
-            "active": True,
-        }
-        data["keys"].append(record)
-        atomic_json_write(self.path, data)
-        return dict(record)
+        with self._lock:
+            data = self._load()
+            for item in data["keys"]:
+                if item["key_id"] == key_id and item["agent_id"] != agent_id.strip():
+                    raise ValueError("A recipient encryption key may belong to only one agent identity.")
+            existing = next((
+                item for item in data["keys"]
+                if item["agent_id"] == agent_id.strip() and item["key_id"] == key_id
+            ), None)
+            if existing is not None:
+                if existing["active"] is not True:
+                    raise PermissionError("A revoked encryption key cannot be silently reactivated.")
+                return dict(existing)
+            if len(data["keys"]) >= 500 or sum(
+                item["agent_id"] == agent_id.strip() for item in data["keys"]
+            ) >= 10:
+                raise ValueError("Recipient encryption key registry capacity has been reached.")
+            record = {
+                "agent_id": agent_id.strip(),
+                "key_id": key_id,
+                "public_key": normalized,
+                "active": True,
+            }
+            data["keys"].append(record)
+            atomic_json_write(self.path, data)
+            return dict(record)
 
     def revoke(
         self, agent_id: str, key_id: str, *,
@@ -135,20 +139,19 @@ class AgentEncryptionKeyRegistry:
             raise PermissionError("Operator authorization is required to revoke an encryption key.")
         if not isinstance(reason, str) or not reason.strip() or len(reason) > 1000:
             raise ValueError("A revocation reason of 1–1000 characters is required.")
-        data = self._load()
-        record = next((
-            item for item in data["keys"]
-            if item["agent_id"] == agent_id and item["key_id"] == key_id
-        ), None)
-        if record is None:
-            raise KeyError(key_id)
-        record["active"] = False
-        record["revoked_at"] = __import__("datetime").datetime.now(
-            __import__("datetime").timezone.utc
-        ).isoformat()
-        record["revocation_reason"] = " ".join(reason.split())
-        atomic_json_write(self.path, data)
-        return dict(record)
+        with self._lock:
+            data = self._load()
+            record = next((
+                item for item in data["keys"]
+                if item["agent_id"] == agent_id and item["key_id"] == key_id
+            ), None)
+            if record is None:
+                raise KeyError(key_id)
+            record["active"] = False
+            record["revoked_at"] = datetime.now(timezone.utc).isoformat()
+            record["revocation_reason"] = " ".join(reason.split())
+            atomic_json_write(self.path, data)
+            return dict(record)
 
     def resolve_public(self, agent_id: str, state: str = "active") -> X25519PublicKey:
         if state != "active":
