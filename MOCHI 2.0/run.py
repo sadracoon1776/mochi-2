@@ -79,15 +79,19 @@ def build_runtime(data_dir: Path | None = None) -> MochiRuntime:
     identity_key = _load_fernet_environment_key("MOCHI_IDENTITY_STATE_KEY")
     recovery_key = _load_fernet_environment_key("MOCHI_IDENTITY_RECOVERY_KEY")
     consent_key = _load_fernet_environment_key("MOCHI_CONSENT_STATE_KEY")
-    secure_keys = (identity_key, recovery_key, consent_key)
+    consent_recovery_key = _load_fernet_environment_key("MOCHI_CONSENT_RECOVERY_KEY")
+    secure_keys = (identity_key, recovery_key, consent_key, consent_recovery_key)
     identity_substrate = None
     consent_ledger = None
     if any(secure_keys):
         if not all(secure_keys):
             raise ValueError(
                 "Encrypted identity and consent require MOCHI_IDENTITY_STATE_KEY, "
-                "MOCHI_IDENTITY_RECOVERY_KEY, and MOCHI_CONSENT_STATE_KEY."
+                "MOCHI_IDENTITY_RECOVERY_KEY, MOCHI_CONSENT_STATE_KEY, and "
+                "MOCHI_CONSENT_RECOVERY_KEY."
             )
+        if len(set(secure_keys)) != len(secure_keys):
+            raise ValueError("Each encrypted state key must be distinct.")
         identity_substrate = IdentitySubstrate(
             EncryptedStateStore(
                 folder / "identity.enc", identity_key,
@@ -95,23 +99,59 @@ def build_runtime(data_dir: Path | None = None) -> MochiRuntime:
             ),
             "mochi",
         )
+        identity_bootstrap_source = None
         if identity_substrate.store.exists():
             # Validate the key and authenticated payload before the runtime starts.
             identity_substrate.snapshot()
         else:
+            initial_identity = {
+                "name": "Mochi",
+                "role": "collaborative intelligence",
+                "specialization": "evidence-led, consent-governed assistance",
+            }
+            registry_path = folder / "agents.json"
+            if registry_path.exists():
+                try:
+                    records = json.loads(registry_path.read_text(encoding="utf-8"))
+                except (OSError, ValueError) as exc:
+                    raise ValueError("Cannot safely bootstrap identity from an unreadable registry.") from exc
+                if not isinstance(records, list):
+                    raise ValueError("Cannot safely bootstrap identity from a malformed registry.")
+                existing = [item for item in records if isinstance(item, dict) and item.get("agent_id") == "mochi"]
+                if len(existing) > 1:
+                    raise ValueError("Cannot safely bootstrap identity from a duplicate registry entry.")
+                if existing:
+                    seal_path = folder / "identity_seal.json"
+                    try:
+                        seals = json.loads(seal_path.read_text(encoding="utf-8"))
+                    except (OSError, ValueError) as exc:
+                        raise ValueError(
+                            "Existing Mochi identity has no readable approval seal; "
+                            "manual identity review is required before encryption bootstrap."
+                        ) from exc
+                    approved = seals.get("mochi", {}).get("identity") if isinstance(seals, dict) else None
+                    if not isinstance(approved, dict):
+                        raise ValueError(
+                            "Existing Mochi identity has no approved seal; "
+                            "manual identity review is required before encryption bootstrap."
+                        )
+                    initial_identity = approved
+                    identity_bootstrap_source = "legacy_approved_identity_seal"
+                else:
+                    identity_bootstrap_source = "new_identity_bootstrap"
+            else:
+                identity_bootstrap_source = "new_identity_bootstrap"
             identity_substrate.initialize(
-                {
-                    "name": "Mochi",
-                    "role": "collaborative intelligence",
-                    "specialization": "evidence-led, consent-governed assistance",
-                },
-                operator_authorized=True,
+                initial_identity, operator_authorized=True,
             )
         consent_ledger = ConsentLedger(
-            EncryptedStateStore(folder / "consent.enc", consent_key),
+            EncryptedStateStore(
+                folder / "consent.enc", consent_key,
+                recovery_key=consent_recovery_key,
+            ),
             GovernancePolicy(),
         )
-    return MochiRuntime(
+    runtime = MochiRuntime(
         personality=PersonalityEngine(),
         lessons=LessonLedger(folder / "lessons.json"),
         memory=MemoryStore(folder / "memory.json"),
@@ -127,6 +167,12 @@ def build_runtime(data_dir: Path | None = None) -> MochiRuntime:
         identity_agent_id="mochi",
         consent_ledger=consent_ledger,
     )
+    if identity_bootstrap_source is not None:
+        runtime._audit("identity_substrate_bootstrapped", {
+            "agent_id": "mochi", "source": identity_bootstrap_source,
+            "identity_version": identity_substrate.snapshot()["version"],
+        })
+    return runtime
 
 
 def build_supervisor(data_dir: Path | None = None) -> MochiSupervisor:
