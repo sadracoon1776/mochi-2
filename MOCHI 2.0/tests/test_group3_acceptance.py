@@ -14,6 +14,7 @@ from mochi.task_execution import TaskModelExecutor
 from mochi.task_planning import AgentTaskPlanner
 from mochi.task_routing import TaskModelCoordinator
 from mochi.task_verification import TaskResultVerifier
+from mochi.task_reporting import ObjectiveCompletionReporter
 from mochi.workspace import AgentWorkspace, AgentWorkspaceStore
 
 
@@ -213,6 +214,65 @@ class Group3AcceptanceTests(unittest.TestCase):
                 len(crashing_executor.list_executions(plan_id=plan_id, step_id=second)), 1,
                 "Recovery must not silently duplicate provider execution.",
             )
+
+            restarted_planner.review_failure(
+                plan_id, second,
+                review="Operator inspected the interrupted execution record and approved a single retry.",
+                retry=True, operator_authorized=True,
+            )
+            restarted_planner.start_task(plan_id, second)
+            crashing_executor.providers["local"] = FakeAdapter()
+            retry_result = crashing_executor.execute(
+                plan_id, second,
+                system_prompt="Complete the dependent task after reviewed recovery.",
+                task_input="Prepare the final release assessment.",
+                operator_authorized=True,
+                retry_interrupted=True,
+            )
+            self.assertEqual(retry_result["status"], "succeeded")
+            self.assertEqual(
+                retry_result["execution"]["retry_of"], running[0]["execution_id"],
+            )
+            second_evidence = acquirer.acquire(
+                "acceptance-source-resolver", "test://final-release-source",
+                operator_authorized=True,
+            )
+            restarted_verifier = TaskResultVerifier(
+                restarted_planner,
+                reviewer_authenticator=lambda reviewer_id, reviewer_type: {
+                    "authenticated": True, "subject_id": reviewer_id,
+                    "auth_method": "acceptance-host-auth",
+                    "attestation_id": "acceptance-attestation-" + reviewer_id,
+                },
+            )
+            second_review = restarted_verifier.review(
+                plan_id, second, retry_result["execution"]["execution_id"],
+                reviewer_id="acceptance-human-reviewer",
+                reviewer_type="human",
+                criteria=[{
+                    "criterion": "Final assessment is supported by the acquired source",
+                    "status": "verified",
+                    "evidence": "Compared the final assessment with the acquired source snapshot.",
+                    "evidence_refs": [second_evidence["evidence_id"]],
+                }],
+                claims=[{
+                    "claim": "The final assessment meets the stated requirement",
+                    "classification": "verified",
+                    "evidence": "The acquired source supports the final assessment.",
+                    "evidence_refs": [second_evidence["evidence_id"]],
+                }],
+                operator_authorized=True,
+            )
+            self.assertEqual(second_review["status"], "passed")
+            finished = restarted_verifier.complete_task(plan_id, second)
+            self.assertTrue(all(step["status"] == "completed" for step in finished["steps"]))
+            restarted_planner.set_plan_status(plan_id, "completed")
+            final_report = ObjectiveCompletionReporter(restarted_workspace).generate(
+                plan_id, operator_authorized=True,
+            )
+            self.assertEqual(final_report["status"], "completed")
+            self.assertEqual(final_report["completed_task_count"], 2)
+            self.assertEqual(final_report["task_count"], 2)
 
 
 if __name__ == "__main__":
