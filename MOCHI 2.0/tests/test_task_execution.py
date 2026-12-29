@@ -210,6 +210,48 @@ class TaskModelExecutionTests(unittest.TestCase):
         self.assertEqual(result["execution"]["retry_mode"], "interrupted_after_operator_review")
         self.assertEqual(len(self.executor.list_executions()), 2)
 
+    def test_circuit_breaker_gates_provider_after_consecutive_failures_until_operator_reset(self):
+        self.executor = TaskModelExecutor(
+            self.planner, self.routing, {"local": self.adapter},
+            circuit_breaker_threshold=2,
+        )
+        self.adapter.error = RuntimeError("provider unavailable")
+        first = self.execute()
+        self.assertEqual(first["status"], "failed")
+        self.planner.review_failure(
+            self.plan_id, self.step_id, review="First failure reviewed.",
+            retry=True, operator_authorized=True,
+        )
+        self.planner.start_task(self.plan_id, self.step_id)
+        self.planner.set_plan_status(self.plan_id, "active")
+        second = self.execute(retry_failed=True)
+        self.assertEqual(second["status"], "failed")
+        self.assertEqual(self.executor.circuit_breaker_status()["status"], "open")
+        self.assertFalse(self.executor.circuit_breaker_status()["agent_disabled"])
+        self.planner.review_failure(
+            self.plan_id, self.step_id, review="Task retry reviewed.",
+            retry=True, operator_authorized=True,
+        )
+        self.planner.start_task(self.plan_id, self.step_id)
+        self.planner.set_plan_status(self.plan_id, "active")
+        calls_before = len(self.adapter.calls)
+        with self.assertRaises(PermissionError):
+            self.execute(retry_failed=True)
+        self.assertEqual(len(self.adapter.calls), calls_before)
+        with self.assertRaises(PermissionError):
+            self.executor.review_circuit_breaker(
+                reason="Unapproved reset.", reset=True, operator_authorized=False,
+            )
+        reset = self.executor.review_circuit_breaker(
+            reason="Operator inspected provider outage and authorized recovery.",
+            reset=True, operator_authorized=True,
+        )
+        self.assertEqual(reset["status"], "reset")
+        self.assertEqual(self.executor.circuit_breaker_status()["status"], "closed")
+        self.adapter.error = None
+        result = self.execute(retry_failed=True)
+        self.assertEqual(result["status"], "succeeded")
+
     def test_system_prompt_and_input_are_bounded(self):
         with self.assertRaises(ValueError):
             self.execute(system_prompt="x" * 8001)
