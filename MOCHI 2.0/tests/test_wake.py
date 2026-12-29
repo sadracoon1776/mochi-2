@@ -116,7 +116,6 @@ class WakeCommandTests(unittest.TestCase):
                 "MOCHI_OPERATOR_REGISTRY_JSON": json.dumps(registry_payload),
                 "MOCHI_OPERATOR_REGISTRY_SIGNATURE": registry_signature,
                 "GITHUB_EVENT_NAME": "schedule",
-                "MOCHI_WAKE_DEBUG_ERRORS": "1",
             }
 
             def fresh_environment():
