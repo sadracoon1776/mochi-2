@@ -39,6 +39,7 @@ from mochi.core import (
 from mochi.autonomy import AutonomousAgent
 from mochi.model_provider import ModelProviderError, OpenAICompatibleAdapter
 from mochi.transactional_approval_store import TransactionalApprovalStore
+from mochi.encrypted_approval_store import EncryptedTransactionalApprovalStore
 from mochi.private_state import PrivateStateError
 from mochi.private_state_file import read_encrypted_snapshot, write_encrypted_snapshot
 from mochi.private_state_snapshot import build_private_state_snapshot
@@ -242,7 +243,15 @@ def build_runtime(data_dir: Path | None = None) -> MochiRuntime:
         workspace_path=folder / "workspaces.json",
         action_proposal_path=folder / "action_proposals.json",
         internal_state_path=folder / "internal_state.json",
-        approved_lesson_store=TransactionalApprovalStore(folder / "approved_lessons.sqlite3"),
+        approved_lesson_store=(
+            EncryptedTransactionalApprovalStore(
+                folder / "approved_lessons.sqlite3.enc",
+                runtime_state_key,
+                recovery_key=runtime_recovery_key,
+            )
+            if runtime_state_key is not None
+            else TransactionalApprovalStore(folder / "approved_lessons.sqlite3")
+        ),
         identity_substrate=identity_substrate,
         identity_agent_id="mochi",
         consent_ledger=consent_ledger,
