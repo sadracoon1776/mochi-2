@@ -18,13 +18,14 @@ from array import array
 from functools import lru_cache
 from pathlib import Path
 
+from . import voice_identity as identity
+
 SAMPLE_RATE = 22050
 MAX_TEXT = 400
 MAX_SECONDS = 45
-DEFAULT_PITCH = 145
-DEFAULT_RATE = 1.0
-PITCH_MIN, PITCH_MAX = 100, 240
-RATE_MIN, RATE_MAX = 0.75, 1.3
+DEFAULT_PITCH, DEFAULT_RATE = identity.DEFAULT_PITCH, identity.DEFAULT_RATE
+PITCH_MIN, PITCH_MAX = identity.PITCH_MIN, identity.PITCH_MAX
+RATE_MIN, RATE_MAX = identity.RATE_MIN, identity.RATE_MAX
 DATA = Path(__file__).parent / "pronunciation"
 COMPRESSED_SIZE = 752524
 COMPRESSED_SHA256 = "f25ffc994713d828c255e2aa156795c63a992b99de28e4e8d289db89c3302028"
@@ -257,9 +258,18 @@ class Resonator:
 
 
 class Voice:
-    def __init__(self, pitch, rate):
-        self.pitch, self.rate = pitch, rate
+    def __init__(self, pitch, rate, profile=identity.DEFAULT):
+        self.pitch, self.rate, self.profile = pitch, rate, profile
+        # More weight -> shorter glottal open phase, stronger upper harmonics.
+        self.pulse_width = .080 - .038 * profile.vocal_weight
+        self.pulse_mean = self.pulse_width * 2 / math.pi
+        self.pulse_gain = .275 / self.pulse_width
+        self.phrase_samples = 0
+        self.glottal_cycle = 0
+        self.breath_rng = random.Random(71)
         self.phase = 0.0
+        self.smoothed_pitch = None
+        self.pitch_alpha = 1 - math.exp(-1 / (SAMPLE_RATE * .022))
         self.voiced = [Resonator() for _ in range(4)]
         self.noisy = [Resonator() for _ in range(3)]
         self.rng = random.Random(27)  # repeatable voice; no external samples
@@ -275,6 +285,7 @@ class Voice:
         if start is None and noise is None:
             self.samples.extend(array("f", [0]) * n)
             self.previous = None
+            self.phrase_samples += n
             # Clear resonance tails through a closure; no old vowel carries into a word.
             for r in self.voiced + self.noisy:
                 r.y1 = r.y2 = 0
@@ -301,18 +312,36 @@ class Voice:
                 # A cascade of vocal-tract resonators preserves the relative
                 # formant peaks. Equalize overall level for close vowels.
                 vocal_gain = .045 * (700 / target[0]) ** 1.5
-                for r, f, bw in zip(self.voiced, (*target, 3500), bandwidth):
+                for r, f, bw in zip(self.voiced, identity.resonances(target, self.profile), bandwidth):
                     r.coeff(f, bw)
                     r.g = 1 - r.a - r.b
             value = 0.0
             if start is not None:
-                frequency = self.pitch * (pitch_start + (pitch_end - pitch_start) * frac)
-                self.phase = (self.phase + frequency / SAMPLE_RATE) % 1.0
+                requested_pitch = self.pitch * (pitch_start + (pitch_end - pitch_start) * frac)
+                if self.smoothed_pitch is None:
+                    self.smoothed_pitch = requested_pitch
+                else:
+                    self.smoothed_pitch += self.pitch_alpha * (requested_pitch - self.smoothed_pitch)
+                frequency = self.smoothed_pitch
+                # Restrained irregular pulses only at the onset of genuinely
+                # low-register phrases. No continuous sung vibrato.
+                fry = self.profile.glottal_fry if frequency < 165 and self.phrase_samples + i < .11 * SAMPLE_RATE else 0.
+                if fry:
+                    frequency *= 1 - .10 * fry * (1 if self.glottal_cycle % 2 else -.5)
+                phase = self.phase + frequency / SAMPLE_RATE
+                if phase >= 1:
+                    self.glottal_cycle += 1
+                    phase -= 1
+                self.phase = phase
                 # A short glottal pulse excites a harmonic spectrum; resonators
                 # shape this into vowels rather than playing pitched sine tones.
-                phase = self.phase
-                pulse = math.sin(math.pi * phase / .055) if phase < .055 else 0.0
-                source = (pulse - .035) * 5.0
+                pulse = math.sin(math.pi * phase / self.pulse_width) if phase < self.pulse_width else 0.0
+                source = (pulse - self.pulse_mean) * self.pulse_gain
+                if fry and self.glottal_cycle % 2:
+                    source *= 1 - .12 * fry
+                # Separate aspiration source: changing breathiness never changes
+                # the random sequence used for unvoiced consonants.
+                source += self.breath_rng.uniform(-1., 1.) * .55 * self.profile.breathiness
                 v = self.voiced
                 value = volume * vocal_gain * v[3].step(v[2].step(v[1].step(v[0].step(source))))
             if noise:
@@ -321,13 +350,32 @@ class Voice:
                 value += power * (r[0].step(source) * .35 + r[1].step(source) * .7 + r[2].step(source) * .65)
             envelope = min(1.0, i / fade, (n - 1 - i) / fade)
             out.append(value * envelope)
+        # Mild per-segment level compensation: preserve relative emphasis and
+        # keep closed vowels and consonant edges audible in the darker profile.
+        segment = out[-n:]
+        rms = math.sqrt(sum(v*v for v in segment) / n)
+        desired = .165 * volume if start is not None else (.105 if noise else 0.)
+        if start is not None and noise:
+            desired = max(desired, .085)
+        correction = min(2.4, max(.5, desired / max(rms, .0001)))
+        scale = .5 + .5 * correction
+        for j in range(len(out)-n, len(out)):
+            out[j] *= scale
+        self.phrase_samples += n
         self.previous = end if start is not None else None
 
     def phone(self, p, stress, next_phone, contour, end_contour):
         previous = self.prevphone
         self.prevphone = p
         if p in {" ", ",", ".", "!", "?"}:
-            self.emit({" ": .018, ",": .15, ".": .24, "!": .24, "?": .24}[p], None, None)
+            duration = {" ": .018, ",": .15, ".": .24, "!": .24, "?": .24}[p]
+            if p != " ":
+                duration *= .9 + .28 * self.profile.emotional_intensity
+            self.emit(duration, None, None)
+            if p != " ":
+                self.phrase_samples = 0
+                self.glottal_cycle = 0
+                self.smoothed_pitch = None
             return
         pitch_args = dict(pitch_start=contour, pitch_end=end_contour)
         if p in VOWELS or p in DIPHTHONGS:
@@ -335,14 +383,18 @@ class Voice:
                 locus = {"P": 800, "B": 800, "T": 1800, "D": 1800, "K": 2200, "G": 2200}
                 self.previous = (300, locus[previous], 2500)
             duration = (.126 if stress == 1 else .105 if stress == 2 else .078)
+            # Emotion alters emphasis/timing on this same voice, not its identity.
+            if stress:
+                duration *= .96 + .14 * self.profile.emotional_intensity
+            energy = (.91 + .25 * self.profile.emotional_intensity) if stress else .84
             if p in DIPHTHONGS:
                 a, b = DIPHTHONGS[p]
-                self.emit(duration * 1.35, VOWELS[a], VOWELS[b], **pitch_args)
+                self.emit(duration * 1.35, VOWELS[a], VOWELS[b], volume=energy, **pitch_args)
             else:
                 target = VOWELS[p]
                 if p == "AH" and not stress:
                     target = (480, 1450, 2450)
-                self.emit(duration, target, target, volume=1 if stress else .84, **pitch_args)
+                self.emit(duration, target, target, volume=energy, **pitch_args)
         elif p in SONORANTS:
             target = SONORANTS[p]
             following = _vocal_target(next_phone) or target
@@ -365,17 +417,18 @@ class Voice:
             self.phone("SH" if p == "CH" else "ZH", 0, next_phone, contour, end_contour)
 
 
-def synthesize(text, *, pitch=DEFAULT_PITCH, rate=DEFAULT_RATE):
+def synthesize(text, *, pitch=DEFAULT_PITCH, rate=DEFAULT_RATE, profile=None):
     """Return bounded mono PCM WAV bytes. No files or memory records are written."""
     if not isinstance(text, str) or not text.strip() or len(text) > MAX_TEXT:
         raise ValueError(f"Speech needs 1 to {MAX_TEXT} characters per request.")
     if (type(pitch) not in (int, float) or not PITCH_MIN <= pitch <= PITCH_MAX or
             type(rate) not in (int, float) or not RATE_MIN <= rate <= RATE_MAX):
         raise ValueError("Pitch must be 100–240 Hz and speed 0.75–1.30.")
+    settings = identity.validated_profile(profile)
     sequence = phonetic_text(text)
     if not sequence or not any(p not in " ,.!?" for p, _ in sequence):
         raise ValueError("No speakable English text was found.")
-    voice = Voice(float(pitch), float(rate))
+    voice = Voice(float(pitch), float(rate), settings)
     # Split phrases at punctuation so questions rise and statements resolve.
     start = 0
     while start < len(sequence):
@@ -393,11 +446,15 @@ def synthesize(text, *, pitch=DEFAULT_PITCH, rate=DEFAULT_RATE):
                 base += .22 * max(0., (progress - .60) / .40)
             elif terminal == "!":
                 base += .08
-            emphasis = .075 if stress == 1 else .025 if stress == 2 else 0.
-            voice.phone(p, stress, next_phone, base + emphasis, base + emphasis * .45)
+            emphasis = (.075 if stress == 1 else .025 if stress == 2 else 0.) * (.7 + .85 * settings.emotional_intensity)
+            expression = .35 + 1.2 * settings.pitch_expression
+            contour = 1 + (base - 1 + emphasis) * expression
+            end_contour = 1 + (base - 1 + emphasis * .45) * expression
+            voice.phone(p, stress, next_phone, contour, end_contour)
         start = end + 1
         if len(voice.samples) >= MAX_SECONDS * SAMPLE_RATE:
             raise ValueError("Speech is too long; split it into shorter phrases.")
+    identity.apply_timbre(voice.samples, settings, SAMPLE_RATE)
     peak = max(abs(v) for v in voice.samples)
     gain = min(3.2, .86 / max(peak, .001))
     pcm = array("h", (int(max(-1., min(1., x * gain)) * 32767) for x in voice.samples))
@@ -420,8 +477,12 @@ def main():
     parser.add_argument("--text", default=DEMO)
     parser.add_argument("--pitch", type=float, default=DEFAULT_PITCH)
     parser.add_argument("--rate", type=float, default=DEFAULT_RATE)
+    for key, label, low, high, _, _ in identity.CONTROLS:
+        parser.add_argument("--" + key.replace("_", "-"), type=float,
+                            help=f"{label} ({low} to {high}); default {getattr(identity.DEFAULT, key)}")
     args = parser.parse_args()
-    args.output.write_bytes(synthesize(args.text, pitch=args.pitch, rate=args.rate))
+    profile = {key: getattr(args, key) for key, *_ in identity.CONTROLS if getattr(args, key) is not None}
+    args.output.write_bytes(synthesize(args.text, pitch=args.pitch, rate=args.rate, profile=profile))
     print(f"Wrote {args.output}")
 
 

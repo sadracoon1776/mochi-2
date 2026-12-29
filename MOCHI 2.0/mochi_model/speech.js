@@ -1,6 +1,7 @@
 // Offline playback of MOCHI's original formant voice. No browser speech service.
 (function () {
   'use strict';
+  const {name: identityName, controls: profileControls} = window.MochiVoiceProfile;
   const DEMO = "Hello! I'm Mochi. This is my own voice. What shall we learn today?";
   const loadNumber = (key, fallback, min, max) => {
     try {
@@ -31,8 +32,9 @@
   class Player {
     constructor(onError) {
       this.onError = onError;
-      this.pitch = loadNumber('mochi_voice_pitch', 145, 100, 240);
-      this.rate = loadNumber('mochi_voice_rate', 1, .75, 1.3);
+      this.settings = Object.create(null);
+      for (const spec of profileControls)
+        this.settings[spec.key] = loadNumber('mochi_voice_' + spec.key, spec.default, spec.min, spec.max);
       this.controller = null;
       this.current = null;
       window.addEventListener('pagehide', () => this.stop());
@@ -48,14 +50,16 @@
       const controller = new AbortController();
       this.controller = controller;
       const {signal} = controller;
-      const pitch = this.pitch, rate = this.rate;
+      // Snapshot owner settings at the start of a reply so every chunk uses
+      // one consistent identity, even if a slider is moved mid-playback.
+      const {pitch, rate, ...profile} = this.settings;
       try {
         for (const part of chunks(text)) {
           if (signal.aborted) break;
           const response = await fetch('/speak', {
             method: 'POST', headers: {'Content-Type': 'application/json'},
             cache: 'no-store', signal,
-            body: JSON.stringify({text: part, pitch, rate})
+            body: JSON.stringify({text: part, pitch, rate, profile})
           });
           if (!response.ok) {
             let message = 'Local synthesis failed (' + response.status + ').';
@@ -121,27 +125,48 @@
     summary.textContent = 'Voice settings';
     details.appendChild(summary);
     const panel = document.createElement('div');
-    const range = (label, key, prop, min, max, step, suffix) => {
+    panel.style.maxHeight = 'min(38vh, 300px)';
+    panel.style.overflowY = 'auto';
+    const heading = document.createElement('div');
+    heading.textContent = identityName + ' · experimental warm alto';
+    panel.appendChild(heading);
+    const rows = [];
+    const range = (spec) => {
+      const {label, key, min, max, step, suffix} = spec;
       const wrapper = document.createElement('label');
       wrapper.style.display = 'block';
       const value = document.createElement('span');
       const input = document.createElement('input');
       input.type = 'range';
       input.min = min; input.max = max; input.step = step;
-      input.value = player[prop];
       input.setAttribute('aria-label', label);
-      const sync = () => { value.textContent = label + ': ' + player[prop] + suffix + ' '; };
+      const sync = () => {
+        input.value = player.settings[key];
+        value.textContent = label + ': ' + player.settings[key] + suffix + ' ';
+      };
       sync();
       input.addEventListener('input', () => {
-        player[prop] = Number(input.value);
-        try { localStorage.setItem(key, String(player[prop])); } catch (_) {}
+        player.settings[key] = Number(input.value);
+        try { localStorage.setItem('mochi_voice_' + key, String(player.settings[key])); } catch (_) {}
         sync();
       });
       wrapper.append(value, input);
       panel.appendChild(wrapper);
+      rows.push(sync);
     };
-    range('Pitch', 'mochi_voice_pitch', 'pitch', 100, 240, 5, ' Hz');
-    range('Speed', 'mochi_voice_rate', 'rate', .75, 1.3, .05, '×');
+    for (const spec of profileControls) range(spec);
+    const reset = document.createElement('button');
+    reset.type = 'button';
+    reset.textContent = 'Reset voice identity';
+    reset.addEventListener('click', () => {
+      player.stop();
+      for (const spec of profileControls) {
+        player.settings[spec.key] = spec.default;
+        try { localStorage.removeItem('mochi_voice_' + spec.key); } catch (_) {}
+      }
+      for (const sync of rows) sync();
+    });
+    panel.appendChild(reset);
     details.appendChild(panel);
     parent.appendChild(details);
   }

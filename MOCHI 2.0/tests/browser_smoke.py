@@ -94,12 +94,24 @@ def main():
                     # Exercise the real original voice over loopback, without Vosk,
                     # OS voices, or a model. Chromium actually plays the returned WAV.
                     page.get_by_text("Voice settings", exact=True).click()
-                    page.get_by_role("slider", name="Pitch").fill("145")
-                    page.get_by_role("slider", name="Speed").fill("0.9")
+                    expect(page.get_by_role("slider", name="Pitch", exact=True)).to_have_value("175")
+                    expect(page.get_by_role("slider", name="Formant scale")).to_have_value("0.9")
+                    page.get_by_role("slider", name="Pitch", exact=True).fill("185")
+                    page.get_by_role("slider", name="Formant scale").fill("0.91")
+                    page.get_by_role("slider", name="Feminine resonance").fill("0.75")
+                    page.get_by_role("slider", name="Breathiness").fill("0.08")
+                    page.get_by_role("slider", name="Vocal weight").fill("0.8")
+                    page.get_by_role("slider", name="Pitch expression").fill("0.35")
+                    page.get_by_role("slider", name="Emotional intensity").fill("0.5")
+                    page.get_by_role("slider", name="Speed", exact=True).fill("0.9")
                     with page.expect_response(lambda r: r.url == url + "/speak" and r.status == 200) as preview:
                         page.get_by_role("button", name="Voice preview", exact=True).click()
                     assert preview.value.headers["content-type"] == "audio/wav"
-                    assert preview.value.request.post_data_json["pitch"] == 145
+                    assert preview.value.request.post_data_json["pitch"] == 185
+                    profile = preview.value.request.post_data_json["profile"]
+                    assert profile["voice_depth"] == .91 and profile["feminine_resonance"] == .75
+                    assert profile["breathiness"] == .08 and profile["vocal_weight"] == .8
+                    assert profile["pitch_expression"] == .35 and profile["emotional_intensity"] == .5
                     assert preview.value.request.post_data_json["rate"] == .9
                     page.wait_for_function("document.querySelector('audio[data-mochi-speech]')?.currentTime > 0.15", timeout=15000)
                     page.get_by_role("button", name="Stop speaking", exact=True).click()
@@ -278,13 +290,24 @@ def main():
                     # survives navigation but speech remains off until requested.
                     page.goto(url + "/classic", wait_until="domcontentloaded")
                     page.get_by_text("Voice settings", exact=True).click()
-                    expect(page.get_by_role("slider", name="Pitch")).to_have_value("145")
-                    expect(page.get_by_role("slider", name="Speed")).to_have_value("0.9")
+                    expect(page.get_by_role("slider", name="Pitch", exact=True)).to_have_value("185")
+                    expect(page.get_by_role("slider", name="Formant scale")).to_have_value("0.91")
+                    expect(page.get_by_role("slider", name="Vocal weight")).to_have_value("0.8")
+                    expect(page.get_by_role("slider", name="Speed", exact=True)).to_have_value("0.9")
                     with page.expect_response(lambda r: r.url == url + "/speak" and r.status == 200):
                         page.get_by_role("button", name="Voice preview", exact=True).click()
                     page.wait_for_function("document.querySelector('audio[data-mochi-speech]')?.currentTime > 0.15", timeout=15000)
                     page.get_by_role("button", name="Stop speaking", exact=True).click()
                     expect(page.locator("audio[data-mochi-speech]")).to_have_count(0)
+                    page.get_by_role("button", name="Reset voice identity", exact=True).click()
+                    expect(page.get_by_role("slider", name="Pitch", exact=True)).to_have_value("175")
+                    expect(page.get_by_role("slider", name="Formant scale")).to_have_value("0.9")
+                    expect(page.get_by_role("slider", name="Speed", exact=True)).to_have_value("1")
+                    with page.expect_response(lambda r: r.url == url + "/speak" and r.status == 200) as reset_preview:
+                        page.get_by_role("button", name="Voice preview", exact=True).click()
+                    assert reset_preview.value.request.post_data_json["profile"]["vocal_weight"] == .65
+                    assert reset_preview.value.request.post_data_json["pitch"] == 175
+                    page.get_by_role("button", name="Stop speaking", exact=True).click()
                     assert adapter.calls == 0, "Operator workflow invoked the model"
                     assert not errors, errors
                     assert not unexpected, unexpected

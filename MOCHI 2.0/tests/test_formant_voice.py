@@ -13,7 +13,7 @@ import wave
 from http.server import HTTPServer
 from unittest.mock import patch
 
-from mochi_model import formant, interface, voice
+from mochi_model import formant, interface, voice, voice_identity as identity
 
 
 def read_wav(raw):
@@ -81,6 +81,85 @@ class FormantTests(unittest.TestCase):
         faster = read_wav(formant.synthesize(text, rate=1.3))[0].nframes
         self.assertGreater(slower, faster * 1.6)
 
+    def test_identity_defaults_and_resonance_are_independent_of_pitch(self):
+        self.assertEqual(formant.DEFAULT_PITCH, 175)
+        self.assertEqual(formant.DEFAULT_RATE, 1.0)
+        self.assertEqual(identity.DEFAULT.voice_depth, .90)
+        neutral = identity.validated_profile({"voice_depth": 1})
+        darker = identity.validated_profile({"voice_depth": .90})
+        target = formant.VOWELS["IY"]
+        neutral_formants = identity.resonances(target, neutral)
+        dark_formants = identity.resonances(target, darker)
+        self.assertTrue(all(x < y for x, y in zip(dark_formants, neutral_formants)))
+        # Different formants shift by different ratios; front-vowel contrasts survive.
+        self.assertNotAlmostEqual(dark_formants[0] / neutral_formants[0], dark_formants[2] / neutral_formants[2])
+        self.assertGreater(identity.resonances(formant.VOWELS["IY"], darker)[1],
+                           identity.resonances(formant.VOWELS["UW"], darker)[1] * 2)
+        same_pitch = [formant.Voice(180, .95, p) for p in (neutral, darker)]
+        self.assertEqual([v.pitch for v in same_pitch], [180, 180])
+        self.assertNotEqual(identity.resonances(target, neutral),
+                            identity.resonances(target, identity.validated_profile({"feminine_resonance": 0})))
+
+    def test_formant_shift_preserves_fundamental_in_a_steady_vowel(self):
+        # Autocorrelation measures the oscillator period in actual generated audio.
+        def period(profile):
+            speaker = formant.Voice(180, 1, identity.validated_profile(profile))
+            target = formant.VOWELS["EH"]
+            speaker.emit(.35, target, target)
+            samples = speaker.samples[2200:6600]
+            center = sum(samples) / len(samples)
+            samples = [x - center for x in samples]
+            def score(lag):
+                a, b = samples[:-lag], samples[lag:]
+                return sum(x*y for x,y in zip(a,b)) / math.sqrt(sum(x*x for x in a) * sum(y*y for y in b))
+            return max(range(112, 134), key=score)
+        self.assertLessEqual(abs(period({"voice_depth": .86}) - period({"voice_depth": 1.05})), 1)
+        self.assertLessEqual(abs(period({"voice_depth": .94}) - round(formant.SAMPLE_RATE/180)), 1)
+
+    def test_each_profile_control_changes_rendered_audio(self):
+        text = "Ah, hello! What shall we learn?"
+        for key, _, low, high, *_ in identity.CONTROLS:
+            with self.subTest(control=key):
+                a = formant.synthesize(text, pitch=145, profile={key: low})
+                b = formant.synthesize(text, pitch=145, profile={key: high})
+                self.assertNotEqual(a, b)
+                params_a, samples_a = read_wav(a)
+                params_b, samples_b = read_wav(b)
+                self.assertLess(max(abs(v) for v in samples_a), 30000)
+                self.assertLess(max(abs(v) for v in samples_b), 30000)
+                if key != "emotional_intensity":
+                    self.assertEqual(params_a.nframes, params_b.nframes)
+
+    def test_fry_only_at_low_register_onsets(self):
+        phrase = "Ah."
+        self.assertNotEqual(formant.synthesize(phrase, pitch=130, profile={"glottal_fry": 0}),
+                            formant.synthesize(phrase, pitch=130, profile={"glottal_fry": 1}))
+        self.assertEqual(formant.synthesize(phrase, pitch=230, profile={"glottal_fry": 0}),
+                         formant.synthesize(phrase, pitch=230, profile={"glottal_fry": 1}))
+
+    def test_timbre_filters_are_frequency_selective(self):
+        def gain(make_filter, profile, hz):
+            filt = make_filter(profile, formant.SAMPLE_RATE)
+            x = [math.sin(math.tau*hz*i/formant.SAMPLE_RATE) for i in range(6000)]
+            y = [filt.step(v) for v in x]
+            return 20 * math.log10(math.sqrt(sum(v*v for v in y[3000:]) / sum(v*v for v in x[3000:])))
+        warmth = gain(identity.warmth_filter, identity.DEFAULT, 275)
+        self.assertAlmostEqual(warmth, 1.95, delta=.07)
+        self.assertLess(abs(gain(identity.warmth_filter, identity.DEFAULT, 3000)), .1)
+        self.assertLess(gain(identity.brightness_filter, identity.DEFAULT, 10000), -.8)
+        self.assertLess(abs(gain(identity.brightness_filter, identity.DEFAULT, 2000)), .1)
+
+    def test_profile_rejects_untrusted_values_and_unknown_fields(self):
+        for profile in ([], "warm", {"voice_depth": .85}, {"breathiness": True},
+                        {"vocal_weight": float("nan")}, {"pitch_expression": float("inf")},
+                        {"emotional_intensity": -1}, {"network": True},
+                        {"feminine_resonance": "0.5"}):
+            with self.subTest(profile=profile), self.assertRaises(ValueError):
+                formant.synthesize("hello", profile=profile)
+        for key, _, low, high, *_ in identity.CONTROLS:
+            self.assertEqual(getattr(identity.validated_profile({key: low}), key), low)
+            self.assertEqual(getattr(identity.validated_profile({key: high}), key), high)
+
     def test_rejects_invalid_or_unbounded_requests(self):
         for text in ("", "   ", "...", "🙂", 12, "a" * (formant.MAX_TEXT + 1)):
             with self.subTest(text=str(text)[:20]), self.assertRaises(ValueError):
@@ -122,6 +201,18 @@ class LocalSpeechEndpointTests(unittest.TestCase):
                 self.assertGreater(read_wav(data)[0].nframes, 1000)
         # No application/brain was attached; synthesis is a read-only utility.
 
+    def test_profile_is_applied_in_the_real_local_endpoint(self):
+        body = {"text": "Hello, I'm Mochi.", "pitch": 180, "rate": .95,
+                "profile": {"voice_depth": .91, "vocal_weight": .8, "breathiness": .1}}
+        with self.request(body, Origin=self.url) as response:
+            self.assertEqual(response.status, 200)
+            data = response.read()
+        self.assertEqual(data, formant.synthesize(body["text"], pitch=180, rate=.95, profile=body["profile"]))
+        self.assertNotEqual(data, formant.synthesize(body["text"], pitch=180, rate=.95))
+        for bad in (None, [], {"voice_depth": 0}, {"vocal_weight": True}, {"command": "other"}):
+            with self.request({"text": "hello", "profile": bad}) as response:
+                self.assertEqual(response.status, 400)
+
     def test_endpoint_rejects_cross_origin_and_malformed_input(self):
         for origin in ("https://elsewhere.invalid", "chrome-extension://" + "a" * 32):
             with self.request({"text": "hello"}, Origin=origin) as response:
@@ -142,6 +233,9 @@ class LocalSpeechEndpointTests(unittest.TestCase):
             self.assertEqual(result.headers.get_content_type(), "application/javascript")
             js = result.read()
             self.assertIn(b"fetch('/speak'", js)
+            self.assertTrue(js.startswith(b"window.MochiVoiceProfile="))
+            config = json.loads(js.split(b"=", 1)[1].split(b";\n", 1)[0])
+            self.assertEqual(config, identity.ui_spec())
             self.assertNotIn(b"speechSynthesis", js)
 
 

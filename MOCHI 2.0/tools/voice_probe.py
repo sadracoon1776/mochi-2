@@ -15,7 +15,7 @@ import wave
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from mochi_model import formant, voice
+from mochi_model import formant, voice, voice_identity as identity
 
 PHRASES = (
     formant.DEMO,
@@ -24,6 +24,17 @@ PHRASES = (
     "The quick brown fox jumps over the lazy dog.",
     "I can remember what you tell me.",
 )
+ADDITIONAL = (
+    "Please open the window and turn on the light.",
+    "The blue notebook is on the kitchen table.",
+    "I enjoy reading stories before bedtime.",
+)
+INDEPENDENT = (
+    "The weather is cold but the house is warm.",
+    "Would you like me to explain that again?",
+    "Our little garden has flowers and vegetables.",
+)
+PROBE_SETS = {"original": PHRASES, "additional": ADDITIONAL, "independent": INDEPENDENT}
 
 
 def resample(raw):
@@ -64,17 +75,26 @@ def distance(expected, observed):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("voice_data", type=Path, help="Directory above the installed Vosk model")
+    parser.add_argument("--set", choices=(*PROBE_SETS, "all"), default="original")
+    parser.add_argument("--pitch", type=float, default=formant.DEFAULT_PITCH)
+    parser.add_argument("--rate", type=float, default=formant.DEFAULT_RATE)
+    for key, label, low, high, *_ in identity.CONTROLS:
+        parser.add_argument("--" + key.replace("_", "-"), type=float, help=f"{label} ({low} to {high})")
     args = parser.parse_args()
+    profile = {key: getattr(args, key) for key, *_ in identity.CONTROLS if getattr(args, key) is not None}
     if not voice.ready(args.voice_data):
         parser.error("Install microphone recognition first; this probe does not download anything.")
-    errors = count = 0
-    for phrase in PHRASES:
-        text = voice.transcribe(args.voice_data, resample(formant.synthesize(phrase)))
-        expected = words(phrase)
-        errors += distance(expected, words(text))
-        count += len(expected)
-        print("Said: ", phrase, "\nHeard:", text or "(no words recognized)", flush=True)
-    print(f"Word error rate: {100 * errors / count:.1f}% ({errors} edits across {count} reference words).")
+    selected = PROBE_SETS.items() if args.set == "all" else [(args.set, PROBE_SETS[args.set])]
+    for group, phrases in selected:
+        errors = count = 0
+        for phrase in phrases:
+            rendered = formant.synthesize(phrase, pitch=args.pitch, rate=args.rate, profile=profile)
+            text = voice.transcribe(args.voice_data, resample(rendered))
+            expected = words(phrase)
+            errors += distance(expected, words(text))
+            count += len(expected)
+            print("Said: ", phrase, "\nHeard:", text or "(no words recognized)", flush=True)
+        print(f"{group} word error rate: {100 * errors / count:.1f}% ({errors} edits across {count} reference words).")
     print("Diagnostic only: Vosk recognizes human speech, not a calibrated human-listening test.")
 
 

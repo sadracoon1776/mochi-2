@@ -200,7 +200,10 @@ model of about 40 MB from alphacephei.com. After that, press **Talk**, speak, an
 MOCHI generates her own synthetic voice offline with no setup, Windows voice,
 downloaded voice model or speech API. Press **Voice preview** to hear it, or
 **Read aloud** to speak replies automatically. **Voice settings** adjusts
-pitch and speaking speed; **Stop speaking** cancels playback.
+pitch, formant depth, resonance, breathiness, vocal weight, expression,
+articulation speed, glottal fry and brightness. **Reset voice identity**
+restores the warm synthetic alto starting profile (175 Hz); **Stop speaking**
+cancels playback.
 See [the voice design](MOCHI%202.0/notes/FORMANT_VOICE.md).
 
 ### Documents

@@ -15,11 +15,18 @@ from mochi import policy
 from mochi.emotions import EmotionStore
 from .model.provider import LocalModelAdapter
 from . import brain, datacheck, documents, formant, packs, talk, voice
-from . import consent
+from . import consent, voice_identity
 
 HOST, DEFAULT_PORT, MAX_BODY_BYTES = "127.0.0.1", 8000, 24_000
 MAX_AUDIO_BYTES = 2_500_000  # a little over a minute of speech
 AGENT_ID = "mochi-local"
+
+def speech_script():
+    # The player's controls and validation share Python's canonical profile.
+    spec = json.dumps(voice_identity.ui_spec(), ensure_ascii=True, separators=(",", ":"))
+    script = (Path(__file__).resolve().parent / "speech.js").read_bytes()
+    return b"window.MochiVoiceProfile=" + spec.encode("ascii") + b";\n" + script
+
 
 def build_application() -> MochiApplication:
     checkpoint = Path(os.environ.get("MOCHI_LOCAL_CHECKPOINT", str(Path(__file__).resolve().parent / "build" / "mochi_tiny_v1.pt")))
@@ -100,7 +107,7 @@ class MochiHandler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == "/": return self._send_page()
         if path == "/speech.js":
-            script = (Path(__file__).resolve().parent / "speech.js").read_bytes()
+            script = speech_script()
             self.send_response(200)
             self.send_header("Content-Type", "application/javascript; charset=utf-8")
             self.send_header("Content-Length", str(len(script)))
@@ -134,10 +141,12 @@ class MochiHandler(BaseHTTPRequestHandler):
                 # use the local synthesis endpoint. It never invokes the model.
                 if self._origin():
                     return self._send_json(403, {"error": "origin_not_allowed"})
-                if not set(body).issubset({"text", "pitch", "rate"}) or "text" not in body:
-                    return self._send_json(400, {"error": "expected_text_and_optional_pitch_rate"})
+                if not set(body).issubset({"text", "pitch", "rate", "profile"}) or "text" not in body:
+                    return self._send_json(400, {"error": "expected_text_and_optional_pitch_rate_profile"})
+                if "profile" in body and not isinstance(body["profile"], dict):
+                    return self._send_json(400, {"error": "expected_voice_profile_object"})
                 audio = formant.synthesize(body["text"], pitch=body.get("pitch", formant.DEFAULT_PITCH),
-                                          rate=body.get("rate", formant.DEFAULT_RATE))
+                                          rate=body.get("rate", formant.DEFAULT_RATE), profile=body.get("profile"))
                 self.send_response(200)
                 self.send_header("Content-Type", "audio/wav")
                 self.send_header("Content-Length", str(len(audio)))

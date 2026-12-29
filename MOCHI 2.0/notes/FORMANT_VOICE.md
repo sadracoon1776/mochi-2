@@ -1,4 +1,4 @@
-# MOCHI's handmade voice (first version)
+# MOCHI's handmade voice — Voice Identity 1.0
 
 ## What is implemented
 
@@ -9,8 +9,10 @@ The same player serves the primary Mochi-2 Interface.html and classic fallback.
 - **Voice preview**: hear the built-in introduction, even if automatic reading
   and microphone recognition are off.
 - **Read aloud**: opt in to spoken replies; the switch is remembered locally.
-- **Voice settings**: persist pitch (100–240 Hz) and speed (0.75–1.30×);
-  the default fundamental frequency is 145 Hz.
+- **Voice settings**: persist pitch (100–240 Hz), speed (0.75–1.30×), and
+  eight independent acoustic controls; the default fundamental frequency is
+  175 Hz. **Reset voice identity** restores the tuned profile, while old
+  explicitly saved pitch/speed preferences remain valid until changed/reset.
 - **Stop speaking**: cancel playback and any outstanding audio fetch; new chat
   turns, microphone activation, clear, and page navigation stop old speech.
 - **Talk**: still uses local microphone capture and Vosk. Online, explicitly
@@ -18,6 +20,38 @@ The same player serves the primary Mochi-2 Interface.html and classic fallback.
   its English model (~40 MB compressed, ~68 MB unpacked in the tested copy).
   With it installed, recognition works offline. The voice output does not
   use or require Vosk at all.
+
+## Voice Identity 1.0 — warm, mature feminine target
+
+This is one voice architecture, not different voicebanks for different moods.
+The requested semi-deep anime-inspired tone is an engineering target; it has
+not been established through human listener evaluation. Voicebank GEN,
+tension or singing vibrato scales aren't used in this handmade speech engine.
+
+| Control | Default | Effect |
+|---|---:|---|
+| Pitch | 175 Hz | Glottal oscillator fundamental |
+| Formant scale (voice_depth) | 0.90× | Lowers the vocal tract resonances relative to the neutral colour; F1, F2, F3/F4 shift by different factors |
+| Feminine resonance | 0.65 | Adjusts upper and lower tract resonance proportions independently of F0 |
+| Breathiness | 0.12 | Independent aspiration noise in voiced speech |
+| Vocal weight | 0.65 | Glottal pulse width/harmonic energy and ~+1.95 dB at 275 Hz |
+| Pitch expression | 0.42 | Restrained phrase pitch contours with a 22 ms smoothing time constant |
+| Articulation speed (rate) | 1.00× | Timing of the same phonetic sequence |
+| Emotional intensity | 0.35 | Stress energy, stressed-vowel timing and phrase pauses, not a different voice |
+| Subtle glottal fry | 0.08 | Irregular glottal onsets only in low-register phrases; no regular singing vibrato |
+| Brightness | 0.55 | A gentle -2.25 dB high shelf centered at 8.4 kHz |
+
+The ordinary ARPAbet vowels retain their distinct acoustic targets. Front
+vowels receive less F2 scaling than back vowels to preserve their contrast.
+Vocal weight, pitch and resonance controls do not resample the output or
+change its playback speed. Peak normalization and measured
+frequency-selective EQ provide warmth without flattening the speech.
+
+The UI spec is emitted by the loopback host from the same validated control
+definitions used by synthesis. Owner settings persist locally in the browser;
+each utterance snapshots them so moving sliders mid-reply cannot change its
+voice halfway through. There is no emotional inference or automatic voice
+switching. The reset button puts all settings back on the base profile.
 
 ## Signal path
 
@@ -38,7 +72,7 @@ uses only Python standard-library modules and the browser's audio player.
 
 No new system voices, microphone recordings, external audio services, or
 speech files are installed by playback. The loopback-only `POST /speak`
-accepts text, optional pitch and rate, rejects foreign origins, requires
+accepts text, optional pitch, rate and a bounded acoustic profile, rejects foreign origins, requires
 JSON, returns no-store WAV, and bounds each request to 400 characters and
 45 seconds. The browser chunks long replies and never calls browser speech
 synthesis. It cancels pending playback locally, though an already-started
@@ -50,30 +84,41 @@ disabled:
 
 ```sh
 python -S -m mochi_model.formant mochi.wav
-python -S -m mochi_model.formant mochi.wav --text "Hello, I am Mochi." --pitch 145 --rate 0.9
+python -S -m mochi_model.formant mochi.wav --text "Hello, I am Mochi." --pitch 175 --rate 0.95 --voice-depth 0.92 --vocal-weight 0.7
 ```
 
 ## Acceptance and limitations
 
 The waveform is reproducible, non-silent, peak-bounded and has a standard WAV
-header. The browser smoke tests actually start audio playback, verify pitch
-and speed, cancel playback, and exercise both the canonical and classic UI.
+header. Tests compare each control's actual rendered waveform, confirm
+with autocorrelation that changing the formant scale does not change F0,
+and measure the EQ response. The browser smoke tests actually start audio
+playback, verify the posted profile and saved controls, reset, cancel playback,
+and exercise both the canonical and classic UI.
 The real launcher can generate audio in strict offline mode without a voice
 or recognition model installed.
 
-This is a deliberately synthetic **first voice**, not a production-quality
+This is a deliberately synthetic **first voice identity**, not a production-quality
 human voice. The English lexicon provides ordinary word pronunciations,
 not a context-aware grapheme model; homographs use their first pronunciation
 and unknown words are approximated. Prosody is rule-based. In a small local
 diagnostic, the existing human-speech Vosk recognizer misrecognized many of
-the generated words: 34 edit errors over 42 reference words (81.0% WER).
+the generated words in the preceding engine: 34 edit errors over 42 reference words (81.0% WER).
+The chosen warm 175 Hz / 0.90× profile reduced errors to 29/42 (69.0%)
+on those same five phrases, and from 17/23 to 16/23 on three additional
+phrases. These sets informed the tuning, so they are not a generalization test.
+Three independent phrases were tested after selecting the profile: errors were
+20/24 for the previous engine and 21/24 for this engine. Thus clarity is
+still uneven; the improvement in the tuning set does not prove better speech
+in general.
 This is not a human listening assessment, but is concrete evidence that
 articulation needs further tuning. The engine should not be described as
 humanlike or fully intelligible yet. Repeat the diagnostic without any
 download using the existing recognizer:
 
 ```sh
-python tools/voice_probe.py PATH_TO_EXISTING_VOICE_DATA
+python tools/voice_probe.py PATH_TO_EXISTING_VOICE_DATA --set all
+python tools/voice_probe.py PATH_TO_EXISTING_VOICE_DATA --voice-depth 0.94 --pitch 180
 ```
 
 Future voice work should focus on phoneme transitions, voiced/unvoiced
