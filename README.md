@@ -162,3 +162,40 @@ print(competency.assess("Release verification"))
 ```
 
 A task cannot be completed through the orchestrator without evidence. A blocked task remains blocked until a failure review explicitly authorizes retry. The orchestrator schedules tasks but does not execute arbitrary tools or grant permissions; consequential actions remain subject to the existing proposal and approval systems.
+
+Task-scoped actions use the existing bounded executor rather than a second permission system. The current executor supports only `read_workspace_document`; this example shows the host-side bridge:
+
+```python
+from mochi.action_executor import BoundedActionExecutor, ExecutionApprovalStore
+from mochi.action_proposals import ActionProposalStore
+from mochi.plan_actions import PlanActionCoordinator
+
+proposals = ActionProposalStore()
+approvals = ExecutionApprovalStore()
+executor = BoundedActionExecutor(proposals, workspace_store, approvals)
+actions = PlanActionCoordinator(planner, proposals, approvals, executor)
+
+# The task must already be started and in progress.
+proposal = actions.propose(
+    plan["plan_id"], task_id, "read_workspace_document",
+    "Read the release checklist", "The task needs the current checklist.",
+    ["workspace.read"], {"path": "release/checklist.md"},
+)["proposal"]
+
+# Host UI/operator calls approve only after reviewing the exact proposal.
+approved = actions.approve(
+    plan["plan_id"], task_id, proposal["proposal_id"],
+    approved_scopes=["workspace.read"],
+    reason="Reviewed the bounded workspace read.",
+    operator_authorized=True,
+)
+receipt = actions.execute(plan["plan_id"], task_id, proposal["proposal_id"])
+# The task remains in progress until independent task-level evidence is supplied.
+planner.complete_task(
+    plan["plan_id"], task_id,
+    evidence="Checklist contents reviewed against the release criteria.",
+)
+```
+
+The bridge links each proposal to one task, requires an operator-issued expiring approval, and delegates execution to the existing one-shot allowlisted executor. It does not execute shell commands, arbitrary code, external requests, or workspace mutations. Successful tool execution is not treated as proof that the overall task is complete.
+
