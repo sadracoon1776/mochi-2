@@ -16,6 +16,28 @@ MAX_REPLAYS = 10_000
 
 @runtime_checkable
 class ReplayStore(Protocol):
+    def seed(self, message_ids: list[str]) -> None:
+        """Import legacy replay IDs without weakening uniqueness guarantees."""
+        if not isinstance(message_ids, list) or len(message_ids) > self.maximum:
+            raise ValueError("Legacy replay IDs exceed the configured ledger limit.")
+        if any(not isinstance(item, str) or not item or len(item) > 256 for item in message_ids):
+            raise ValueError("Legacy replay IDs are malformed.")
+        with self._lock, self._connect() as connection:
+            try:
+                connection.execute("BEGIN IMMEDIATE")
+                existing = connection.execute("SELECT COUNT(*) FROM replay_ids").fetchone()[0]
+                if existing + len(set(message_ids)) > self.maximum:
+                    raise ValueError("Legacy replay IDs exceed the configured ledger limit.")
+                connection.executemany(
+                    "INSERT OR IGNORE INTO replay_ids(message_id) VALUES (?)",
+                    [(item,) for item in message_ids],
+                )
+                connection.execute("COMMIT")
+            except Exception:
+                if connection.in_transaction:
+                    connection.execute("ROLLBACK")
+                raise
+
     def claim(self, message_id: str) -> bool:
         """Atomically reserve a message ID; return False if it already exists."""
         ...
