@@ -456,23 +456,16 @@ through `EvidenceStore`. The result remains marked `source_trust: unverified`; a
 fetch is not proof that a source is authoritative or that its contents support a claim.
 
 ```python
-from mochi.evidence_acquisition import EvidenceAcquirer
+from mochi.evidence_acquisition import EvidenceAcquirer, public_https_resolver
 
-# The host implements this callable using its approved connector and permissions.
-def approved_source_resolver(uri):
-    return {
-        "content": host_connector.read_text(uri),
-        "canonical_uri": uri,
-        "source_type": "approved_document",
-        "title": "Retrieved source",
-    }
-
+# Uses Mochi's existing SSRF-hardened public HTTPS text fetcher.
+# A host may inject another explicitly approved document resolver.
 acquirer = EvidenceAcquirer(
-    workspace, {"approved-document-connector": approved_source_resolver},
+    workspace, {"public-https": public_https_resolver()},
 )
 evidence = acquirer.acquire(
-    "approved-document-connector",
-    "document://release-checklist",
+    "public-https",
+    "https://example.org/release-checklist",
     operator_authorized=True,
 )
 # Use evidence["evidence_id"] in each review criterion/claim evidence_refs list.
