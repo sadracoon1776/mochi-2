@@ -114,6 +114,8 @@
     try {
       const reply = await ask(prompt);
       waiting.textContent = reply.text;
+      // re-adding the bubble is what starts her talking animation
+      log.insertBefore(waiting, waiting.nextSibling);
       // never from the model's own words, only from MOCHI's review list
       if (reply.command && /^review( queue)?[.!?]*$/i.test(prompt)) addDecisions(waiting, reply.text);
       speak(reply.text);
