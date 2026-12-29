@@ -67,7 +67,7 @@ class ObjectiveCompletionReporter:
                 "model_execution_ids": list(execution_ids),
                 "verification_id": verification.get("verification_id") if isinstance(verification, dict) else None,
                 "reviewer_id": verification.get("reviewer_id") if isinstance(verification, dict) else None,
-                "verified_findings": list(verification.get("verified_findings", [])) if isinstance(verification, dict) else [],
+                "verified_findings": [claim.get("claim") for claim in verification.get("claims", []) if claim.get("classification") == "verified"] if isinstance(verification, dict) else [],
                 "evidence_refs": [
                     ref["evidence_id"]
                     for group in ("criteria", "claims")
@@ -131,9 +131,21 @@ class ObjectiveCompletionReporter:
             if step.get("model_execution_ids"):
                 _, verified_step = load_verified_task(self.workspace, f"{plan_id}:{step['step_id']}")
                 review = verified_step.get("result_verification", {})
+                expected_findings = [
+                    claim.get("claim") for claim in review.get("claims", [])
+                    if isinstance(claim, dict) and claim.get("classification") == "verified"
+                ]
+                expected_evidence = [
+                    ref.get("evidence_id")
+                    for group in ("criteria", "claims")
+                    for criterion in review.get(group, [])
+                    for ref in criterion.get("evidence_refs", [])
+                ]
                 if (
                     item.get("verification_id") != review.get("verification_id")
                     or item.get("reviewer_id") != review.get("reviewer_id")
+                    or item.get("verified_findings") != expected_findings
+                    or item.get("evidence_refs") != expected_evidence
                 ):
                     raise PermissionError("Reported verification provenance no longer matches the source task.")
         return {"valid": True, "plan_id": plan_id, "sha256": digest, "task_count": len(report["tasks"])}
