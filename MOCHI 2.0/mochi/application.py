@@ -509,7 +509,7 @@ class MochiApplication:
         from .workspace import AgentWorkspace
 
         owner = self._validate_text(agent_id, "agent_id", 128)
-        self.runtime.get_agent_record(owner)
+        self.runtime.get_agent_record(owner, include_memories=False)
         workspace = AgentWorkspace(self.runtime.workspace, owner)
         return AgentEvaluationEngine().circuit_breaker_advice(
             owner, workspace, failure_threshold=failure_threshold,
