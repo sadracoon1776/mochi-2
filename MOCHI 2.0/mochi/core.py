@@ -958,6 +958,8 @@ class MochiRuntime:
         legacy_authorized: bool = False,
     ) -> dict[str, Any]:
         """Validate cryptographic operator identity when strict host governance is enabled."""
+        if operator_session is None:
+            operator_session = self.operator_session
         if self.operator_session_authenticator is not None and operator_session is not None:
             return self.operator_session_authenticator.authorize(operator_session, permission)
         if self.require_operator_sessions:
