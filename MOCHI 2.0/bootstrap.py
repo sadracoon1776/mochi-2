@@ -169,7 +169,9 @@ def main(argv: list[str] | None = None) -> int:
     if not args.skip_update:
         try:
             from update import main as check_updates
-            check_updates()
+            if check_updates() != 0:
+                print("The updater couldn't complete safely; MOCHI will not start.")
+                return 2
         except (OSError, ValueError, RuntimeError) as error:
             print(f"Update check skipped: {error}")
 
