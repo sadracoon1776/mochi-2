@@ -217,6 +217,7 @@ class MochiApplication:
                 identity=identity,
                 declared_capabilities=declared_capabilities or ["text_generation"],
                 introduction_source="mochi_application_host",
+                operator_session=operator_session,
             )
             self.runtime.evaluate_agent(agent_id)
         connected = self.runtime.register_agent(
