@@ -59,7 +59,8 @@ class AuthenticatedAgentDirectoryTests(unittest.TestCase):
         self.assertEqual(entries[0]["identity_state"], "discovered_untrusted")
         self.assertEqual(entries[0]["capabilities"], [])
         self.assertFalse(entries[0]["execution_authorized"])
-        self.assertEqual(len(entries[0]["one_time_prekeys"]), 3)
+        self.assertEqual(entries[0]["one_time_prekeys"], [])
+        self.assertEqual(self.vault.available_count("researcher"), 3)
         self.assertNotIn("private_key", str(entries))
 
     def test_unregistered_or_partially_enrolled_agents_are_not_discoverable(self):
@@ -150,6 +151,66 @@ class AuthenticatedAgentDirectoryTests(unittest.TestCase):
                 self._snapshot(), pinned_directory_key=self.directory_key.public_key(),
                 expected_directory_id="different-directory",
             )
+
+    def _claim_request(self, request_id="claim-1", count=2):
+        body = {
+            "format": "mochi-prekey-claim/1",
+            "request_id": request_id,
+            "sender_id": "researcher",
+            "recipient_id": "researcher",
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "count": count,
+        }
+        body["authentication"] = {
+            "algorithm": "Ed25519",
+            "key_id": hashlib.sha256(
+                self.agent_signing_key.public_key().public_bytes_raw()
+            ).hexdigest()[:24],
+            "signature": base64.urlsafe_b64encode(
+                self.agent_signing_key.sign(json.dumps(
+                    body, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+                ).encode("utf-8"))
+            ).decode("ascii"),
+        }
+        return body
+
+    def test_prekey_claim_is_authenticated_atomic_and_replay_protected(self):
+        first = self.directory.claim_prekeys(
+            self._claim_request(),
+            directory_id="trusted-directory",
+            directory_signing_key=self.directory_key,
+        )
+        self.assertEqual(len(first["bundles"]), 2)
+        self.assertEqual(first["request_id"], "claim-1")
+        self.assertEqual(self.vault.available_count("researcher"), 1)
+        with self.assertRaises(PermissionError):
+            self.directory.claim_prekeys(
+                self._claim_request(),
+                directory_id="trusted-directory",
+                directory_signing_key=self.directory_key,
+            )
+        second = self.directory.claim_prekeys(
+            self._claim_request("claim-2", count=1),
+            directory_id="trusted-directory",
+            directory_signing_key=self.directory_key,
+        )
+        self.assertEqual(len(second["bundles"]), 1)
+        self.assertNotEqual(
+            {item["key_id"] for item in first["bundles"]},
+            {item["key_id"] for item in second["bundles"]},
+        )
+        self.assertEqual(self.vault.available_count("researcher"), 0)
+
+    def test_invalid_prekey_claim_does_not_consume_a_bundle(self):
+        request = self._claim_request()
+        request["recipient_id"] = "attacker"
+        with self.assertRaises(PermissionError):
+            self.directory.claim_prekeys(
+                request,
+                directory_id="trusted-directory",
+                directory_signing_key=self.directory_key,
+            )
+        self.assertEqual(self.vault.available_count("researcher"), 3)
 
     def test_prekey_replenishment_requires_operator_and_active_enrollment(self):
         with self.assertRaises(PermissionError):
