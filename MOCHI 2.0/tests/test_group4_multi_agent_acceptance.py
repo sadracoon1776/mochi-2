@@ -67,11 +67,12 @@ class Group4MultiAgentAcceptanceTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         root = Path(self.temp.name)
+        self.audit_path = root / "audit.json"
         runtime = MochiRuntime(
             personality=PersonalityEngine(),
             lessons=LessonLedger(root / "lessons.json"),
             memory=MemoryStore(root / "memory.json"),
-            audit_path=root / "audit.json",
+            audit_path=self.audit_path,
             registry_path=root / "agents.json",
             rehabilitation_path=root / "rehabilitation.json",
             objective_path=root / "objectives.json",
@@ -155,13 +156,6 @@ class Group4MultiAgentAcceptanceTests(unittest.TestCase):
         self.assertEqual(review_result["status"], "succeeded")
         self.assertEqual(len(research_adapter.calls), 1)
         self.assertEqual(len(review_adapter.calls), 1)
-        self.assertNotEqual(
-            self.app.runtime.workspace.read_file(
-                "agents/research-agent/private.json"
-            ) if False else "research-agent",
-            "review-agent",
-        )
-
         research_workspace = AgentWorkspace(
             self.app.runtime.workspace, "research-agent",
         )
@@ -225,22 +219,14 @@ class Group4MultiAgentAcceptanceTests(unittest.TestCase):
         self.assertEqual(self.app.runtime.memory.recall_agent("research-agent"), [])
         self.assertEqual(self.app.runtime.memory.recall_agent("review-agent"), [])
 
-        audit = self.app.runtime.audit.read()
-        events = [
-            item.get("event")
-            for item in audit
-            if isinstance(item, dict)
-        ]
+        audit = __import__("json").loads(self.audit_path.read_text(encoding="utf-8"))
+        events = [item.get("event") for item in audit if isinstance(item, dict)]
         self.assertIn("collective_knowledge_published", events)
         self.assertIn("collective_knowledge_reviewed", events)
 
     def test_interrupted_specialist_recovers_only_after_operator_review(self):
         adapter = InterruptOnceAgent()
-        planner, executor, plan_id, step_id, _ = self._run_private_task(
-            "research-agent", adapter=adapter,
-        ) if False else (None, None, None, None, None)
-
-        # Build a fresh task without invoking the adapter in the helper.
+        # Build a fresh task for a provider that interrupts exactly once.
         workspace = AgentWorkspace(self.app.runtime.workspace, "research-agent")
         planner = AgentTaskPlanner(workspace)
         plan = planner.create_plan("Interruption recovery", ["Recover interrupted work"])
