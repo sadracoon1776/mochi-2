@@ -50,16 +50,53 @@ class IdentitySubstrate:
             raise ValueError("Identity history or proposal ledger is malformed.")
         return state
 
-    def initialize(self, identity: dict[str, Any], *, operator_authorized: bool) -> dict[str, Any]:
+    def initialize(
+        self, identity: dict[str, Any], *, operator_authorized: bool,
+        prior_history: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
         if operator_authorized is not True:
             raise PermissionError("Operator authorization is required to establish identity.")
         state = self._read()
         if state.get("identity") is not None:
             raise ValueError("Identity is already initialized; use a reviewed change.")
-        validated, timestamp = _validated_identity(identity), utc_now()
-        state.update({"version": 1, "identity": validated, "history": [{
-            "version": 1, "identity": validated, "at": timestamp,
-            "reason": "initial identity establishment", "approved_by": "operator"}]})
+        validated = _validated_identity(identity)
+        history: list[dict[str, Any]] = []
+        previous_version = 0
+        for item in prior_history or []:
+            if not isinstance(item, dict):
+                raise ValueError("Imported identity history entries must be objects.")
+            version = item.get("version")
+            timestamp, reason = item.get("at"), item.get("reason")
+            if isinstance(version, bool) or not isinstance(version, int) or version <= previous_version:
+                raise ValueError("Imported identity history versions must be strictly increasing.")
+            if not isinstance(timestamp, str) or not timestamp.strip():
+                raise ValueError("Imported identity history requires its original timestamp.")
+            if not isinstance(reason, str) or not reason.strip():
+                raise ValueError("Imported identity history requires its original reason.")
+            history.append({
+                "version": version,
+                "identity": _validated_identity(item.get("identity")),
+                "at": timestamp,
+                "reason": reason,
+                "approved_by": item.get("approved_by", "legacy_operator_record"),
+                "source": "legacy_identity_history",
+            })
+            previous_version = version
+        if not history or history[-1]["identity"] != validated:
+            previous_version += 1
+            history.append({
+                "version": previous_version, "identity": validated,
+                "at": utc_now(),
+                "reason": (
+                    "initial identity establishment" if not history
+                    else "reconciled to the approved legacy identity seal"
+                ),
+                "approved_by": "operator",
+                "source": "identity_bootstrap",
+            })
+        state.update({
+            "version": previous_version, "identity": validated, "history": history,
+        })
         self.store.save(state)
         return self.snapshot()
 
