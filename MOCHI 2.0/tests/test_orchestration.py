@@ -55,9 +55,9 @@ class DAGOrchestrationTests(unittest.TestCase):
     def test_blocked_task_requires_review_before_retry(self):
         self.engine.start_task(self.plan["plan_id"], self.a)
         self.engine.block_task(self.plan["plan_id"], self.a, reason="Missing dependency.")
-        reviewed = self.engine.review_failure(self.plan["plan_id"], self.a, review="Investigated; waiting for operator.", retry=False)
+        reviewed = self.engine.review_failure(self.plan["plan_id"], self.a, review="Investigated; waiting for operator.", retry=False, operator_authorized=True)
         self.assertEqual(next(s for s in reviewed["steps"] if s["step_id"] == self.a)["status"], "blocked")
-        result = self.engine.review_failure(self.plan["plan_id"], self.a, review="Added fixture.", retry=True)
+        result = self.engine.review_failure(self.plan["plan_id"], self.a, review="Added fixture.", retry=True, operator_authorized=True)
         self.assertEqual(next(s for s in result["steps"] if s["step_id"] == self.a)["status"], "pending")
         self.assertEqual(len(next(s for s in result["steps"] if s["step_id"] == self.a)["failure_reviews"]), 2)
 
