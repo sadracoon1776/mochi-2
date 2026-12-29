@@ -13,6 +13,7 @@ from uuid import uuid4
 
 from .task_planning import AgentTaskPlanner
 from .workspace import AgentWorkspace
+from .task_evidence import load_verified_task
 
 PATH = "specialists/registry.json"
 MAX_SPECIALISTS = 50
@@ -154,6 +155,7 @@ class SpecialistRegistry:
             raise PermissionError("Operator authorization is required to record verified competency.")
         skill = _clean_text(skill, "Skill", 100)
         task_id = _clean_text(task_id, "Task ID", 128)
+        load_verified_task(self.workspace, task_id)
         evidence = _clean_text(evidence, "Evidence", 2000)
         verifier = _clean_text(verifier, "Verifier", 128)
         if not isinstance(success, bool):
