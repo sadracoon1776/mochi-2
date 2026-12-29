@@ -133,6 +133,7 @@ def migrate_legacy_approval_database(
             table: int(legacy.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
             for table in sorted(required_tables)
         }
+        legacy.execute("PRAGMA wal_checkpoint(FULL)")
         payload = legacy.serialize()
     finally:
         legacy.close()
