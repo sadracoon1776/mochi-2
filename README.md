@@ -562,3 +562,46 @@ plan = ObjectivePlanCoordinator(objective_access, planner).create_plan(
 
 The Group 3 acceptance test now begins with this accepted-objective handoff and finishes
 with a content-hashed report that can be independently checked against the completed plan.
+
+
+### Group 1: identity, personality, governance, and private state
+
+The Group 1 developer foundation is being introduced as model-independent modules:
+
+- `mochi.identity_substrate.IdentitySubstrate` stores an agent identity and version history independently of any model adapter. Model/agent changes are proposals; only an operator-authorized review can apply them. Core principles are code-owned constants, not editable profile fields.
+- `mochi.personality.AffectRegulator` maps explicit host context signals to expressive guidance. It does not use sentiment scores, infer a user's emotional state, or alter reasoning, identity, permissions, or safety policy. Runtime `dispatch(..., expression_context=...)` can supply this guidance; omit it for neutral default expression.
+- `mochi.consent.GovernancePolicy` is deny-by-default and maps known actions to scopes. `ConsentLedger` records encrypted, subject/action/purpose-bound consent with expiry, one-time use, and revocation.
+- `mochi.encrypted_state.EncryptedStateStore` encrypts and authenticates JSON state with Fernet. The host supplies the key; it is never stored beside the ciphertext.
+
+Example host setup:
+
+```python
+from pathlib import Path
+from cryptography.fernet import Fernet
+from mochi.encrypted_state import EncryptedStateStore
+from mochi.identity_substrate import IdentitySubstrate
+from mochi.consent import ConsentLedger, GovernancePolicy
+
+# Load this key from a protected OS keychain/secret manager in production.
+# Do not commit it or store it beside the encrypted state file.
+private_key = load_key_from_host_secret_manager()
+identity = IdentitySubstrate(
+    EncryptedStateStore(Path("private/mochi-identity.enc"), private_key),
+    "mochi",
+)
+identity.initialize({"name": "Mochi", "personality": ["curious", "warm"]},
+                    operator_authorized=True)
+
+consent = ConsentLedger(
+    EncryptedStateStore(Path("private/consent.enc"), private_key),
+    GovernancePolicy(),
+)
+grant = consent.grant(
+    subject="mochi", action="external.action", purpose="publish release",
+    subject_consented=True, operator_authorized=True, one_time=True,
+)
+```
+
+The encrypted substrate is an opt-in host integration layer in this milestone; the legacy agent registry still has its existing identity record and seal path. Hosts must migrate and make the encrypted substrate authoritative before claiming all runtime identity data is encrypted. Fernet protects confidentiality and detects ciphertext tampering, but it does not provide key backup, key rotation, OS isolation, or recovery if the host loses its key. The caller-supplied authorization flags are policy gates, not cryptographic proof of the operator's identity.
+
+The new tests cover restart/model-change continuity at the substrate boundary, proposal isolation, versioned changes, encrypted-at-rest data, wrong-key failure, consent expiry/use/revocation rules, deny-by-default policy, and affect separation. Full runtime-wide identity migration, authenticated operator sessions, key lifecycle/recovery, and broader end-to-end integration remain explicit follow-up work.
