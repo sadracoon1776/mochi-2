@@ -53,7 +53,7 @@ def main():
         worker.start()
         try:
             with sync_playwright() as playwright:
-                launch = {"headless": True, "args":["--enable-unsafe-swiftshader"]}
+                launch = {"headless": True, "args":["--enable-unsafe-swiftshader", "--disable-background-networking", "--disable-component-update", "--disable-sync", "--no-first-run", "--no-default-browser-check", "--proxy-server=http://127.0.0.1:9", "--proxy-bypass-list=127.0.0.1;localhost", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1"]}
                 if binary := os.environ.get("MOCHI_TEST_CHROMIUM"):
                     launch["executable_path"] = binary
                 browser = playwright.chromium.launch(**launch)
@@ -497,6 +497,22 @@ def main():
                     say("what is my name", "Your name is Sam.")
                     say("Next step in herb", "add soil")
                     say("Lineage", "Cedar")
+                    # Selecting a different outfit reloads the same local interface,
+                    # never switches back to lavender during its animation, and
+                    # retains the existing browser session and controls.
+                    page.get_by_role("button", name="Settings", exact=True).click()
+                    page.get_by_role("combobox",name="Mochi outfit").select_option("cozy")
+                    page.wait_for_url("**/?outfit=cozy",wait_until="domcontentloaded",timeout=30000)
+                    expect(page.get_by_role("complementary",name="MOCHI tools and voice")).to_be_visible()
+                    page.wait_for_function("window.MochiPortrait && MochiPortrait.getCurrentCel()==='resting'")
+                    page.evaluate("MochiPortrait.setPose('joyful_bounce')")
+                    page.wait_for_function("MochiPortrait.getCurrentCel()==='joyful_bounce'",timeout=15000)
+                    page.evaluate("MochiPortrait.setPose('resting')")
+                    page.wait_for_function("MochiPortrait.getCurrentCel()==='resting'")
+                    page.get_by_role("button", name="Settings", exact=True).click()
+                    expect(page.get_by_role("combobox",name="Mochi outfit")).to_have_value("cozy")
+                    page.get_by_role("combobox",name="Mochi outfit").select_option("original")
+                    page.wait_for_url(url+"/",wait_until="domcontentloaded",timeout=30000)
                     # Same player in the legacy/fallback interface; the preference
                     # survives navigation but speech remains off until requested.
                     page.goto(url + "/classic", wait_until="domcontentloaded")

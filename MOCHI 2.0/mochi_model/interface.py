@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import backup, brain, face, local_clock, panel, pats, portrait, rehab_panel, server
+from . import backup, brain, face, local_clock, panel, pats, portrait, rehab_panel, server, wardrobe
 
 PACKAGE = Path(__file__).resolve().parent
 NAME = "Mochi-2 Interface.html"
@@ -58,7 +58,9 @@ class InterfaceHandler(Base):
         found = next((path for path in PLACES if path.is_file()), None)
         if found is None:
             return super()._send_page()
-        head, tag, tail = portrait.wire_sakura(portrait.wire_avatar_frames(wire_avatar_voice(found.read_bytes()))).rpartition(b"</body>")
+        page = portrait.wire_sakura(portrait.wire_avatar_frames(wire_avatar_voice(found.read_bytes())))
+        page = wardrobe.wire_wardrobe(page, wardrobe.outfit_from_path(self.path))
+        head, tag, tail = page.rpartition(b"</body>")
         if not tag:
             return super()._send_page()
         scripts = b"<script>\n" + server.speech_script() + b"</script>"
@@ -70,8 +72,11 @@ class InterfaceHandler(Base):
         self.send_header("Content-Length", str(len(page)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Frame-Options", "DENY")
-        self.end_headers()
-        self.wfile.write(page)
+        try:
+            self.end_headers()
+            self.wfile.write(page)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass  # a wardrobe switch or closed tab cancelled the local page load
 
     def do_GET(self):
         path = urlsplit(self.path).path
