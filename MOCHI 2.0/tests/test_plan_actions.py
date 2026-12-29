@@ -97,7 +97,7 @@ class PlanActionCoordinatorTests(unittest.TestCase):
         self.assertEqual(link["execution"]["error_type"], "KeyError")
         DAGTaskOrchestrator(self.planner).review_failure(
             self.plan["plan_id"], self.step_id,
-            review="Confirmed path typo; corrected task instructions.", retry=True,
+            review="Confirmed path typo; corrected task instructions.", retry=True, operator_authorized=True,
         )
         self.assertEqual(
             self.planner.get_plan(self.plan["plan_id"])["steps"][0]["status"],
