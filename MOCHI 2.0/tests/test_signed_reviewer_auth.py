@@ -10,7 +10,7 @@ from pathlib import Path
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from mochi.operator_key_registry import OperatorKeyRegistry
+from mochi.operator_key_registry import OperatorKeyRegistry, canonical_registry_payload
 from mochi.signed_reviewer_auth import (
     PURPOSE, SignedReviewerAuthenticator, canonical_reviewer_attestation,
 )
@@ -33,10 +33,23 @@ class SignedReviewerAuthenticatorTests(unittest.TestCase):
         )
         self.now = datetime.now(timezone.utc)
         self.private = Ed25519PrivateKey.generate()
-        self.registry = {
-            "reviewer_public_keys": {"reviewer-1": public_b64(self.private)},
-            "reviewer_permissions": {"reviewer-1": ["task.result.review"]},
+        self.root = Ed25519PrivateKey.generate()
+        registry_payload = {
+            "version": 1,
+            "revision": 1,
+            "operators": [{
+                "reviewer_id": "reviewer-1",
+                "public_key": public_b64(self.private),
+                "permissions": ["task.result.review"],
+                "status": "active",
+            }],
         }
+        registry_signature = base64.b64encode(
+            self.root.sign(canonical_registry_payload(registry_payload))
+        ).decode("ascii")
+        self.registry = OperatorKeyRegistry(
+            root_public_key=public_b64(self.root),
+        ).verify(registry_payload, registry_signature)
 
     def tearDown(self):
         self.temp.cleanup()
