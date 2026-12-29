@@ -64,7 +64,7 @@ class SecureAgentMessageInboxTests(unittest.TestCase):
             self.inbox.receive(self.signed(recipient="another-host"))
 
     def test_unknown_sender_cannot_enter_inbox(self):
-        with self.assertRaises(KeyError):
+        with self.assertRaises(PermissionError):
             self.inbox.receive(self.signed(sender="unknown-agent"))
 
     def test_replay_is_rejected(self):
