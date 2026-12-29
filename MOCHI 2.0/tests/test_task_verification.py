@@ -162,7 +162,12 @@ class TaskResultVerificationTests(unittest.TestCase):
                 self.plan_id, self.step_id, "not-this-execution",
                 reviewer_id="reviewer-1", reviewer_type="human",
                 criteria=[{"criterion": "Criterion", "status": "verified", "evidence": "Evidence."}],
-                claims=[], operator_authorized=True,
+                claims=[{
+                    "claim": "A reported finding is supported",
+                    "classification": "verified",
+                    "evidence": "Independent source check.",
+                }],
+                operator_authorized=True,
             )
 
     def test_competency_requires_completed_verified_task(self):
