@@ -23,6 +23,7 @@ from .knowledge_confidence import KnowledgeConfidence
 from .supervisor import MochiSupervisor
 from . import retrieval, links, skills
 from .review_queue import UnifiedReviewQueue
+from .agent_evaluation import AgentEvaluationEngine
 
 MAX_SESSIONS = 200
 MAX_HISTORY_MESSAGES = 20
@@ -371,6 +372,46 @@ class MochiApplication:
         from .workspace import AgentWorkspace
         # Host-only reader; never passed to an agent or model.
         return AgentTaskPlanner(AgentWorkspace(self.runtime.workspace, owner)).list_plans()
+
+    def evaluate_agent(self, agent_id: str) -> dict[str, Any]:
+        """Return a read-only, evidence-grounded assessment for one registered agent."""
+        from .workspace import AgentWorkspace
+
+        owner = self._validate_text(agent_id, "agent_id", 128)
+        self.runtime.get_agent_record(owner)
+        workspace = AgentWorkspace(self.runtime.workspace, owner)
+        return AgentEvaluationEngine().evaluate_agent(owner, workspace)
+
+    def evaluate_collective(self, agent_ids: list[str]) -> dict[str, Any]:
+        """Compare registered agents without exposing their private workspaces to one another."""
+        from .workspace import AgentWorkspace
+
+        if (
+            not isinstance(agent_ids, list) or not 1 <= len(agent_ids) <= 100
+            or any(not isinstance(item, str) for item in agent_ids)
+        ):
+            raise ValueError("Collective evaluation requires a list of 1–100 agent IDs.")
+        owners = [self._validate_text(item, "agent_id", 128) for item in agent_ids]
+        if len(owners) != len(set(owners)):
+            raise ValueError("Collective evaluation agent IDs must be unique.")
+        workspaces = {}
+        for owner in owners:
+            self.runtime.get_agent_record(owner)
+            workspaces[owner] = AgentWorkspace(self.runtime.workspace, owner)
+        return AgentEvaluationEngine().evaluate_collective(workspaces)
+
+    def circuit_breaker_advice(
+        self, agent_id: str, *, failure_threshold: int = 3,
+    ) -> dict[str, Any]:
+        """Recommend operator review from one agent's execution history; never disable it."""
+        from .workspace import AgentWorkspace
+
+        owner = self._validate_text(agent_id, "agent_id", 128)
+        self.runtime.get_agent_record(owner)
+        workspace = AgentWorkspace(self.runtime.workspace, owner)
+        return AgentEvaluationEngine().circuit_breaker_advice(
+            owner, workspace, failure_threshold=failure_threshold,
+        )
 
     def said(self, agent_id: str, *, limit: int = 100) -> list[str]:
         """Return up to limit of this agent's saved user messages, oldest first."""
