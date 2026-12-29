@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import backup, face, panel, pats, server
+from . import backup, face, panel, pats, rehab_panel, server
 
 PACKAGE = Path(__file__).resolve().parent
 NAME = "Mochi-2 Interface.html"
@@ -70,6 +70,9 @@ class InterfaceHandler(Base):
         if path == "/pat":
             return self._send_json(200, {"noted": pats.record(self.application, server.AGENT_ID, prompt)})
         try:
+            lab = rehab_panel.handle_result(self.application, prompt)
+            if lab is not None:
+                return self._send_json(200, {"text": lab.text, "lab_actions": lab.actions})
             reply = backup.handle(self.application, prompt)
             if reply is None:
                 reply = pats.handle(self.application, server.AGENT_ID, prompt)

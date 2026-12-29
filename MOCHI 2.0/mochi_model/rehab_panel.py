@@ -8,6 +8,7 @@ operator CLI action.
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from mochi.rehab_pipeline import RehabilitationPipeline
@@ -32,6 +33,33 @@ HELP = """Agent Rehabilitation Lab (local, non-executing)
    Lab approve LAB-ID EDIT-ID SHA256: reason — only approves the exact edit.
 5. Lab validation LAB-ID — instructions for separate restricted testing.
 Nothing runs here, and originals, identity and visitor memory stay separate."""
+
+
+@dataclass
+class LabReply:
+    text: str
+    actions: list[dict[str, str]] = field(default_factory=list)
+
+
+def _action(label, command, *, prefill=False):
+    return {"label": label, "command": command, "mode": "prefill" if prefill else "run"}
+
+
+def _help_actions():
+    return [_action("Show cases", "Lab cases"),
+            _action("Welcome an agent", "Welcome Name: purpose", prefill=True),
+            _action("Open a case", "Open case Name: describe the issue", prefill=True)]
+
+
+def _workspace_actions(wid):
+    # These are generated from a validated workspace identifier, never from
+    # text in a visitor's code, findings, model reply, or patch diff.
+    return [_action("Inspect source", f"Lab inspect {wid}"),
+            _action("Workspace status", f"Lab status {wid}"),
+            _action("Check identity", f"Lab identity {wid}"),
+            _action("Propose replacement", f"Lab propose {wid} path/to/file.py replacement.txt: ", prefill=True),
+            _action("Validation instructions", f"Lab validation {wid}"),
+            _action("Show cases", "Lab cases")]
 
 
 def _directory(application, name):
@@ -75,32 +103,41 @@ def _repair(pipeline, workspace_id, repair_id):
     return repair
 
 
-def handle(application, text):
+def handle_result(application, text):
     command = text.strip()
     if not re.match(r"^lab(?:\s|$)", command, re.I):
         return None
     if command.lower() in {"lab", "lab help"}:
         _directory(application, "rehab_inbox")
         _directory(application, "rehab_patches")
-        return HELP
+        return LabReply(HELP, _help_actions())
     pipeline = _pipeline(application)
     if command.lower() == "lab cases":
-        lines = []
+        lines, actions = [], _help_actions()[1:]
         for number, case in enumerate(pipeline.manager.list_cases(), 1):
             lines.append(f"Case {number}: {collective._name(application, case['agent_id'])} ({case['state']})")
+            if number <= 999 and len(actions) < 24:
+                if case["state"] != "rehabilitation":
+                    actions.append(_action(f"Start case {number}", f"Start {number}", prefill=True))
+                else:
+                    actions.append(_action(f"Stage folder for case {number}", f"Lab stage {number} ", prefill=True))
             for artifact in case.get("artifacts", []):
                 if artifact.get("artifact_type") == "workspace_staged":
-                    lines.append(f"  {artifact['payload']['workspace_id']} — {artifact['payload']['file_count']} staged files")
-        return "\n".join(lines)[:MAX_PREVIEW] or "No cases yet. Welcome an agent and open a case first."
+                    wid = artifact["payload"]["workspace_id"]
+                    lines.append(f"  {wid} — {artifact['payload']['file_count']} staged files")
+                    if re.fullmatch(ID, wid) and len(actions) < 24:
+                        actions.append(_action(f"Open {wid}", f"Lab status {wid}"))
+        return LabReply("\n".join(lines)[:MAX_PREVIEW] or "No cases yet. Welcome an agent and open a case first.", actions)
     if match := re.fullmatch(rf"lab stage (\d{{1,3}}) ({NAME})", command, re.I):
         case = _case(application, int(match[1]))
         source = _inbox_item(application, "rehab_inbox", match[2], folder=True)
         result = pipeline.stage(source, case["case_id"], operator_authorized=True)
         manifest = result["workspace"]
-        return (f"Staged {manifest['workspace_id']}: {len(manifest['files'])} files; "
-                f"{len(manifest['excluded_secret_files'])} secret-pattern files excluded. "
-                "Original and candidate are distinct. Nothing executed.\n"
-                f"Next: Lab inspect {manifest['workspace_id']}")
+        wid = manifest["workspace_id"]
+        return LabReply(f"Staged {wid}: {len(manifest['files'])} files; "
+                        f"{len(manifest['excluded_secret_files'])} secret-pattern files excluded. "
+                        "Original and candidate are distinct. Nothing executed.\n"
+                        f"Next: Lab inspect {wid}", _workspace_actions(wid))
     if match := re.fullmatch(rf"lab (inspect|status|validation|identity) ({ID})", command, re.I):
         verb, wid = match[1].lower(), match[2].lower()
         if verb == "inspect":
@@ -111,26 +148,26 @@ def handle(application, text):
                 lines.append(f"{task['path']}:{task['line']} — {task['signal']}: {task['recommended_action']}")
             if len(tasks) > 30:
                 lines.append("Showing first 30; complete repair plan retained in the case ledger.")
-            return "\n".join(lines)[:MAX_PREVIEW]
+            return LabReply("\n".join(lines)[:MAX_PREVIEW], _workspace_actions(wid))
         manifest, _ = pipeline.workspace._load(wid)
         if verb == "identity":
             case = pipeline._case(manifest["case_id"])
             visitor = collective._visitors(application).get(case["agent_id"])
             if visitor is None:
-                return "No current visitor identity is recorded; identity remains unverified."
+                return LabReply("No current visitor identity is recorded; identity remains unverified.", _workspace_actions(wid))
             result = pipeline.review_identity(wid, visitor["identity"], operator_authorized=True)["comparison"]
             if result["unchanged"]:
-                return "Recorded identity matches the case-opening baseline. This is not proof of live behavior."
-            return "Recorded identity changes require separate review: " + ", ".join(
-                item["field"] for item in result["changed_fields"])
+                return LabReply("Recorded identity matches the case-opening baseline. This is not proof of live behavior.", _workspace_actions(wid))
+            return LabReply("Recorded identity changes require separate review: " + ", ".join(
+                item["field"] for item in result["changed_fields"]), _workspace_actions(wid))
         if verb == "validation":
-            return (f"No code runs from the interface. Review the candidate and independently "
+            return LabReply(f"No code runs from the interface. Review the candidate and independently "
                     "authored regression tests, use authorized disposable infrastructure, then run "
                     "the restricted CLI from MOCHI 2.0:\n"
                     f"python -m mochi.rehab_pipeline validate-stability --workspace-id {wid} "
                     "--operator-authorized\n"
                     "Docker is required; a passing candidate suite is not proof of safety. "
-                    "Never replace or execute the original agent from chat.")
+                    "Never replace or execute the original agent from chat.", _workspace_actions(wid))
         staged = next(event["details"] for event in manifest["events"] if event["kind"] == "workspace_staged")
         lines = [f"{wid}: case {manifest['case_id']}", f"Original tree SHA-256: {staged['original_tree_sha256']}",
                  f"Files: {len(manifest['files'])}; inspections: {len(manifest['inspections'])}",
@@ -142,7 +179,11 @@ def handle(application, text):
                          f"candidate SHA-256 {validation.get('candidate_tree_sha256')}")
         else:
             lines.append("No current passing validation evidence.")
-        return "\n".join(lines)[:MAX_PREVIEW]
+        actions = _workspace_actions(wid)
+        for repair in manifest["repairs"][-12:]:
+            if repair["status"] != "superseded":
+                actions.append(_action(f"Review {repair['repair_id']}", f"Lab diff {wid} {repair['repair_id']}"))
+        return LabReply("\n".join(lines)[:MAX_PREVIEW], actions)
     if match := re.fullmatch(rf"lab propose ({ID}) ([^\s:]+) ({NAME}):\s*(.+)", command, re.I | re.S):
         wid, relative, name, description = match[1].lower(), match[2], match[3], match[4]
         source = _inbox_item(application, "rehab_patches", name, folder=False)
@@ -153,7 +194,10 @@ def handle(application, text):
         result = pipeline.propose_repair(wid, relative, raw.decode("utf-8"), description=description,
                                          operator_authorized=True)
         edit = result["workspace_repair"]
-        return f"Proposed {edit['repair_id']}; not executed or approved. Next: Lab diff {wid} {edit['repair_id']}"
+        eid = edit["repair_id"]
+        return LabReply(f"Proposed {eid}; not executed or approved. Next: Lab diff {wid} {eid}",
+                        [_action("Review proposed diff", f"Lab diff {wid} {eid}"),
+                         _action("Workspace status", f"Lab status {wid}")])
     if match := re.fullmatch(rf"lab diff ({ID}) ({EDIT})", command, re.I):
         wid, edit_id = match[1].lower(), match[2].lower()
         repair = _repair(pipeline, wid, edit_id)
@@ -161,15 +205,28 @@ def handle(application, text):
             raise ValueError("That edit was superseded by a later candidate.")
         diff = pipeline.workspace.compare(wid, repair["path"])
         if len(diff) > MAX_PREVIEW:
-            return "Diff too large for complete review here. Review via the local CLI; chat approval is disabled for this edit."
-        return (f"Candidate {edit_id}; {repair['status']}; SHA-256 {repair['candidate_sha256']}\n"
-                f"Untrusted candidate diff (do not execute):\n{diff}\n"
-                f"To approve this exact edit: Lab approve {wid} {edit_id} {repair['candidate_sha256']}: reason")
+            return LabReply("Diff too large for complete review here. Review via the local CLI; chat approval is disabled for this edit.", _workspace_actions(wid))
+        actions = [_action("Workspace status", f"Lab status {wid}")]
+        if repair["status"] == "proposed":
+            actions.insert(0, _action("Prepare exact-hash approval",
+                                      f"Lab approve {wid} {edit_id} {repair['candidate_sha256']}: ", prefill=True))
+        approval_hint = ("Review the entire diff before deciding. Preparing an approval only fills the command; "
+                         "you must supply the reason and submit it yourself.\n"
+                         f"Manual command: Lab approve {wid} {edit_id} {repair['candidate_sha256']}: reason"
+                         if repair["status"] == "proposed" else "This edit is already approved.")
+        return LabReply(f"Candidate {edit_id}; {repair['status']}; SHA-256 {repair['candidate_sha256']}\n"
+                        f"Untrusted candidate diff (do not execute):\n{diff}\n{approval_hint}", actions)
     if match := re.fullmatch(rf"lab approve ({ID}) ({EDIT}) ([a-f0-9]{{64}}):\s*(.+)", command, re.I | re.S):
         wid, edit_id, sha, reason = match[1].lower(), match[2].lower(), match[3].lower(), match[4]
         repair = _repair(pipeline, wid, edit_id)
         if sha != repair["candidate_sha256"] or len(pipeline.workspace.compare(wid, repair["path"])) > MAX_PREVIEW:
             raise ValueError("Review the complete current diff and exact candidate hash before approval.")
         pipeline.approve_repair(wid, edit_id, approval_reason=reason, operator_authorized=True)
-        return "Approved this exact candidate edit for separate validation. Nothing executed or restored."
-    return HELP
+        return LabReply("Approved this exact candidate edit for separate validation. Nothing executed or restored.", _workspace_actions(wid))
+    return LabReply(HELP, _help_actions())
+
+
+def handle(application, text):
+    """Text-only compatibility for the existing panel API."""
+    result = handle_result(application, text)
+    return result.text if result is not None else None

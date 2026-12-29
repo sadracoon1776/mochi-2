@@ -12,7 +12,7 @@
 
   const NEW_COMMANDS = '\n\nReview and skills:\nSkill: name: step; step\nReview\n' +
     'Approve review CODE / Reject review CODE\nSkills\nRetire skill name\nRollback skill name\n' +
-    'Link note 1 to note 2 as supports\nLearning history\nHandoff\nBack up\nLab help — agent rehabilitation';
+    'Link note 1 to note 2 as supports\nLearning history\nHandoff\nBack up\nLab help — agent rehabilitation\nWorkspace help — private drafts, journal and lineage';
 
   const style = document.createElement('style');
   style.textContent = '#messages{max-height:min(34vh,320px)}' +  // room to read a review
@@ -72,7 +72,7 @@
   }
   async function ask(prompt) {
     const command = await post('/panel', {prompt});
-    if (typeof command.text === 'string') return {text: command.text, command: true};
+    if (typeof command.text === 'string') return {text: command.text, command: true, labActions: command.lab_actions};
     let reply;
     try {
       reply = await post('/chat', {prompt, session_id: session});
@@ -105,9 +105,41 @@
       bubble.appendChild(row);
     }
   }
+  // Lab controls are returned as structured owner-panel data. Never derive a
+  // command from model text, a source finding, or a candidate diff.
+  function addLabActions(bubble, actions) {
+    if (!Array.isArray(actions)) return;
+    const row = document.createElement('div');
+    row.className = 'quick lab-actions';
+    row.setAttribute('aria-label', 'Rehabilitation Lab actions');
+    for (const action of actions.slice(0, 24)) {
+      if (!action || typeof action.label !== 'string' || typeof action.command !== 'string' ||
+          !['run', 'prefill'].includes(action.mode)) continue;
+      // Approval must always be a draft in the operator's own input field.
+      if (/^lab approve\b/i.test(action.command) && action.mode !== 'prefill') continue;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.disabled = busy;
+      button.textContent = action.label;
+      button.addEventListener('click', () => {
+        if (busy) return;
+        if (action.mode === 'prefill') {
+          box.value = action.command;
+          box.focus();
+          box.setSelectionRange(box.value.length, box.value.length);
+        } else {
+          say(action.command);
+        }
+      });
+      row.appendChild(button);
+    }
+    if (row.childElementCount) bubble.appendChild(row);
+  }
   async function say(prompt) {
     if (busy || !prompt) return false;
     busy = true;
+    form.setAttribute('aria-busy', 'true');
+    log.querySelectorAll('.lab-actions button').forEach(button => { button.disabled = true; });
     show(prompt, 'user');
     const waiting = show('Thinking…');
     mood('thinking');
@@ -118,6 +150,7 @@
       log.insertBefore(waiting, waiting.nextSibling);
       // never from the model's own words, only from MOCHI's review list
       if (reply.command && /^review( queue)?[.!?]*$/i.test(prompt)) addDecisions(waiting, reply.text);
+      if (reply.command && /^lab(?:\s|$)/i.test(prompt)) addLabActions(waiting, reply.labActions);
       speak(reply.text);
       await showMood();
     } catch (error) {
@@ -127,6 +160,8 @@
     // open a long reply at its first line
     log.scrollTop += waiting.getBoundingClientRect().top - log.getBoundingClientRect().top;
     busy = false;
+    form.setAttribute('aria-busy', 'false');
+    log.querySelectorAll('.lab-actions button').forEach(button => { button.disabled = false; });
     return true;
   }
   form.addEventListener('submit', (event) => {
@@ -140,7 +175,7 @@
   const quick = document.createElement('div');
   quick.className = 'quick';
   for (const [label, command] of [['Help', 'help'], ['Notes', 'what do you remember'],
-    ['Review', 'review'], ['Skills', 'skills'], ['Handoff', 'handoff'], ['Rehabilitation Lab', 'lab help']]) {
+    ['Review', 'review'], ['Skills', 'skills'], ['Handoff', 'handoff'], ['Rehabilitation Lab', 'lab help'], ['Workspace', 'workspace help']]) {
     const button = document.createElement('button');
     button.type = 'button';
     button.textContent = label;

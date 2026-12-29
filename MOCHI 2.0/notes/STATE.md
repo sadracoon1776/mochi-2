@@ -23,9 +23,10 @@ Last checked against the code on 2026-12-29 (full build pass).
 | Sourced facts (evidence review, learning proposals, confidence) | `Read:`, `Trust source 1`, `Fact from 1 =`, `Facts` |
 | Objective proposals | `Objective: ... because ...`, `Accept objective 1`, `Decline objective 1` |
 | Mood (a tone you set, not a detected feeling) | `mood calm`, `what is your mood` |
-| Reflection (a count of what is stored, and what is waiting) | `reflect`, `where were we` |
+| Reflection summary and private working documents | `reflect`, `where were we`, **Workspace** / `workspace help` for owner-authored drafts and journal entries. These are not model thoughts or lessons. |
 | Visitors and their lessons, sharing | `collective help` |
-| Rehabilitation case files and source lab | `open case`, then click **Rehabilitation Lab** or type `lab help`; stage local source, inspect and plan, preserve identity, propose and review candidate diffs, and approve exact hashes |
+| Distinct identity records and lineage | `Lineage`, `Replica create Name`; register a dormant identity with distinct personal memory and workspace, not a live agent |
+| Rehabilitation case files and source lab | `open case`, then click **Rehabilitation Lab** or type `lab help`; stage local source, inspect and plan, preserve identity, propose and review candidate diffs via guided buttons; exact-hash approval is prefilled only and requires manual submission |
 | Keeping memory right | `What do you remember` (numbered), `Correct note 2: ...`, `Forget note 2`, `My dog is not Max`, `What did we talk about`; a new name, birthday, job, car, favourite or home replaces the old one |
 | Lesson suggestions | `Suggestions`, `Approve suggestion 1`, `Reject suggestion 1`, `Approved suggestions`, `Retire suggestion 1`; `Auto approve on/off`, `Undo lesson`; off unless the owner types it on; applies to the local agent only |
 | Identity | `Identity`, `Change personality:` (or `style:`, `role:`), `Accept identity change`, `Identity history`, `Restore identity 1`; name, values and boundaries are protected. An edit to `data/agents.json` is undone at startup until you `Accept edited identity` |
@@ -53,10 +54,10 @@ Last checked against the code on 2026-12-29 (full build pass).
 
 ## In the code but not reachable from chat
 
-- No module for private reflection in the sense of a private journal exists. `reflect` only summarises stored records.
+- The local owner-managed journal and drafts use the existing private workspace store; autonomous agent-authored reflection is not connected to the tiny/Ollama chat adapter.
 - Signed lesson approval, which shares a lesson with every agent, has no user interface for its key registry.
   Chat approval does not use it.
-- Action proposals can be listed by the server but not reviewed in chat. The action executor is used only by tests.
+- Action proposals can be reviewed from the primary HTML owner panel (`review`); approval records intent but does not execute anything. The action executor is used only by tests.
 - Internal (functional) state estimates: read into context if present, but nothing in chat records them.
 - Rehabilitation source intake, static inspection, repair planning, candidate diff, identity comparison and exact-hash approval are reachable in the primary interface. Restricted Docker testing and reintegration remain explicitly operator-controlled CLI operations; neither static inspection nor candidate tests proves safety. Visual perception remains test-only.
 - Private state snapshot and restore, wake cycles and the supervisor: command line only (`run.py`).
@@ -64,11 +65,11 @@ Last checked against the code on 2026-12-29 (full build pass).
 ## Not built
 
 - Live agent-to-agent connections (needs real authentication and isolation first).
-- Choosing between several open plans: commands act on the newest one.
+- Automatic selection among multiple open plans is not built; the owner can choose a plan by name with `in <plan name>`.
 - MOCHI proposing objectives, or starting a plan, without being asked. It drafts plans only on request.
 - Carrying out any step. Plans are a record you update.
 
 ## How it was checked
 
 Automated tests on Windows and Linux include stand-in model tests and a small real PyTorch training/reload test. `Real model check` and `Voice check` on GitHub are
-started by hand. Nothing here has been verified on the owner's own computer by these tests.
+started by hand. The separate Chromium operator workflow uses temporary isolated data, exercises the actual canonical HTML, and checks notes, plans, skills, identity, private workspace, lineage and the guided Lab. It never executes candidate code or contacts an external model. Nothing here has been verified on the owner's own computer by these tests.

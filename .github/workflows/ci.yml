@@ -35,3 +35,36 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - run: python -m pip install --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple "torch>=2.6,<3.0"
       - run: python -m unittest discover -s tests -v
+
+  browser:
+    name: ${{ matrix.os }} Chromium operator workflow
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install -r requirements.txt playwright==1.62.0
+      - if: runner.os == 'Linux'
+        run: python -m playwright install --with-deps --only-shell chromium
+      - if: runner.os == 'Windows'
+        run: python -m playwright install --only-shell chromium
+      - run: python tests/browser_smoke.py
+
+  rehabilitation:
+    name: Ubuntu restricted rehabilitation fixture
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install -r requirements.txt
+      - run: docker pull python:3.12.8-slim
+      - run: python tests/rehab_pipeline_docker_smoke.py

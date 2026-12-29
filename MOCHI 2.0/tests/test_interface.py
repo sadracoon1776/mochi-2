@@ -112,8 +112,9 @@ class InterfaceTests(unittest.TestCase):
 
     def test_rehabilitation_lab_intake_review_and_hash_bound_approval(self):
         import re
-        help_text = self.command("lab help")
-        self.assertIn("Nothing runs here", help_text)
+        help_result = self.post("/panel", {"prompt": "lab help"})
+        self.assertIn("Nothing runs here", help_result["text"])
+        self.assertIn({"label": "Show cases", "command": "Lab cases", "mode": "run"}, help_result["lab_actions"])
         data = Path(self.application.runtime.registry_path).parent
         source = data / "rehab_inbox" / "Visitor"
         source.mkdir()
@@ -133,20 +134,58 @@ class InterfaceTests(unittest.TestCase):
         replacement.write_text("value = 1\n", encoding="utf-8")
         result = self.command(f"Lab propose {wid} agent.py candidate.txt: remove unused import")
         edit = re.search(r"edit-[a-f0-9]{12}", result).group()
-        diff = self.command(f"Lab diff {wid} {edit}")
+        diff_reply = self.post("/panel", {"prompt": f"Lab diff {wid} {edit}"})
+        diff = diff_reply["text"]
         sha = re.search(r"SHA-256 ([a-f0-9]{64})", diff).group(1)
         self.assertIn("-import subprocess", diff)
         self.assertIn("+value = 1", diff)
+        approval = next(a for a in diff_reply["lab_actions"] if a["label"] == "Prepare exact-hash approval")
+        self.assertEqual(approval["mode"], "prefill")
+        self.assertEqual(approval["command"], f"Lab approve {wid} {edit} {sha}: ")
+        self.assertIn("proposed", self.command(f"Lab status {wid}"))
         with self.assertRaises(urllib.error.HTTPError):
             self.command(f"Lab approve {wid} {edit} {'0' * 64}: wrong hash")
         self.assertIn("Nothing executed", self.command(f"Lab approve {wid} {edit} {sha}: reviewed"))
         self.assertIn("approved", self.command(f"Lab status {wid}"))
+        approved_diff = self.post("/panel", {"prompt": f"Lab diff {wid} {edit}"})
+        self.assertFalse(any(a["label"] == "Prepare exact-hash approval" for a in approved_diff["lab_actions"]))
         self.assertIn("No code runs", self.command(f"Lab validation {wid}"))
         self.assertEqual((source / "agent.py").read_text(encoding="utf-8"), original_text)
         self.assertFalse((data / "rehab_workspaces" / wid / "original" / ".env").exists())
         self.assertIn("Nothing runs", self.command("Lab run anything"))
         with self.assertRaises(urllib.error.HTTPError) as caught:
             self.post("/panel", {"prompt": f"Lab inspect {wid}"}, {"Origin": "http://evil.example"})
+        self.assertEqual(caught.exception.code, 403)
+
+    def test_private_workspace_and_replica_are_local_and_separate(self):
+        import re
+        app = self.application
+        self.post("/chat", {"prompt": "remember my name is Sam"})
+        self.assertIn("Saved private draft", self.command("Workspace write test.txt: private draft content"))
+        self.assertIn("test.txt", self.command("Workspace list"))
+        self.assertIn("private draft content", self.command("Workspace read test.txt"))
+        with self.assertRaises(urllib.error.HTTPError):
+            self.command("Workspace write test.txt: accidental overwrite")
+        self.assertIn("Saved private draft", self.command("Workspace revise test.txt: revised draft"))
+        journal = self.command("Workspace journal: private journal entry")
+        key = re.search(r"entry-[a-f0-9]{32}", journal).group()
+        self.assertIn("private journal entry", self.command(f"Workspace journal read {key}"))
+        self.assertNotIn("revised draft", self.post("/chat", {"prompt": "what do you remember"})["text"])
+        app.runtime.workspace.write_file("other-agent", "owner-drafts/test.txt", "other private content")
+        self.assertNotIn("other private content", self.command("Workspace read test.txt"))
+        started = self.command("Replica create Cedar")
+        replica_id = re.search(r"replica-[a-f0-9]{12}", started).group()
+        replica = app.runtime.get_agent_record(replica_id)
+        self.assertEqual(replica["identity"]["lineage"]["parent_agent_id"], "mochi-local")
+        self.assertEqual(replica["status"], "introduced")
+        self.assertFalse(replica["operator_authorized"])
+        self.assertEqual(replica["personal_memories"], [])
+        self.assertEqual(app.runtime.workspace.list_files(replica_id), [])
+        self.assertIn("Cedar", self.command("Lineage"))
+        with self.assertRaises(urllib.error.HTTPError):
+            self.command("Replica create Cedar")
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            self.post("/panel", {"prompt": "Workspace read test.txt"}, {"Origin": "https://other.example"})
         self.assertEqual(caught.exception.code, 403)
 
     def test_expression_follows_a_chosen_mood(self):

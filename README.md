@@ -38,7 +38,9 @@ To update later, close MOCHI and double-click `UPDATE.bat`. Updates require a lo
 
 The primary HTML interface has a **Rehabilitation Lab** button. Start by welcoming
 the visitor, opening a case, and typing `Start 1` (using its case number). Click the
-button or type `Lab help` for the complete operator command list.
+button or type `Lab help` for the complete operator command list. Guided task
+buttons use server-provided commands, and approval only pre-fills the exact
+hash; type your reason and submit it yourself.
 
 - Put the agent source folder in `MOCHI 2.0/data/rehab_inbox`, then type
   `Lab stage 1 FolderName`. The lab preserves an original snapshot and a separate
@@ -56,6 +58,21 @@ button or type `Lab help` for the complete operator command list.
 Original source, visitor identity and attributed memories are never overwritten by
 this workflow. The original and candidate are ordinary local source files; use
 encrypted host storage when appropriate.
+
+## Private workspace and agent lineage
+
+Click **Workspace** or type `Workspace help` in the primary interface.
+`Workspace write filename: text`, `Workspace revise filename: replacement`,
+and `Workspace read filename` keep private working documents in the local
+agent's existing workspace. `Workspace journal: note` saves a separate
+operator-authored entry; it is not a memory, lesson, or claim of autonomous thought.
+`Workspace list` and `Workspace journal list` list them. Nothing is shared by
+these commands. Local conversation-screen text may persist until the tab closes.
+
+`Lineage` lists registered identities, states and parent links.
+`Replica create Name` creates a dormant identity record with its own name,
+lineage and initially empty personal memory/workspace. It does not load a
+second model, run software, inherit permissions, or connect to another computer.
 
 ## Taking in a visitor
 

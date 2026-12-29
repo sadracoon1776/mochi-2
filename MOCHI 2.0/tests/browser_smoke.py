@@ -1,0 +1,213 @@
+"""Real Chromium smoke for the canonical MOCHI interface.
+
+Run from MOCHI 2.0 after installing playwright and Chromium:
+    python -m playwright install chromium
+    python tests/browser_smoke.py
+
+Only synthetic data in a temporary runtime is used. No external model, network
+service, candidate execution, or real user memory is involved.
+"""
+from __future__ import annotations
+
+import os
+import re
+import sys
+import tempfile
+import threading
+from http.server import HTTPServer
+from pathlib import Path
+from unittest.mock import patch
+
+from playwright.sync_api import expect, sync_playwright
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from mochi.application import MochiApplication
+from mochi_model import interface
+from run import build_runtime
+
+
+class NoModel:
+    def __init__(self):
+        self.calls = 0
+
+    def generate(self, **kwargs):
+        self.calls += 1
+        raise AssertionError("Lab operator commands must not invoke the model")
+
+
+def main():
+    with tempfile.TemporaryDirectory(prefix="mochi-browser-smoke-") as tmp, patch.dict(
+        os.environ, {"MOCHI_BRAIN": "off"}
+    ):
+        data = Path(tmp)
+        app = MochiApplication(build_runtime(data))
+        adapter = NoModel()
+        app.connect_agent(agent_id="mochi-local", identity={"name": "Mochi"}, adapter=adapter,
+                          consent=True, operator_authorized=True, declared_capabilities=["text_generation"])
+        app.model_info = {"provider": "local", "model": "browser-smoke"}
+        handler = type("BrowserHandler", (interface.InterfaceHandler,), {"application": app})
+        server = HTTPServer(("127.0.0.1", 0), handler)
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            with sync_playwright() as playwright:
+                launch = {"headless": True}
+                if binary := os.environ.get("MOCHI_TEST_CHROMIUM"):
+                    launch["executable_path"] = binary
+                browser = playwright.chromium.launch(**launch)
+                try:
+                    page = browser.new_page(viewport={"width": 1280, "height": 850})
+                    errors, unexpected = [], []
+                    page.on("pageerror", lambda error: errors.append(str(error)))
+                    url = f"http://127.0.0.1:{server.server_port}"
+                    # Abort any accidental external request. MOCHI's primary page must work offline.
+                    def route_request(route):
+                        target = route.request.url
+                        if target.startswith((url + "/", "data:", "blob:")):
+                            route.continue_()
+                        else:
+                            unexpected.append(target)
+                            route.abort()
+                    page.route("**/*", route_request)
+                    page.goto(url + "/", wait_until="domcontentloaded")
+                    expect(page.locator("#chatInput")).to_be_visible()
+                    inbox = data / "rehab_inbox"
+                    form = page.locator("#chatForm")
+                    box = page.locator("#chatInput")
+
+                    def reply(expected):
+                        messages = page.locator("#messages > .msg:not(.user)")
+                        expect(messages.last).to_contain_text(expected, timeout=15000)
+                        expect(form).not_to_have_attribute("aria-busy", "true", timeout=15000)
+                        return messages.filter(has_text=expected).last
+
+                    def say(text, expected):
+                        box.fill(text)
+                        box.press("Enter")
+                        return reply(expected)
+
+                    def action(message, label):
+                        control = message.get_by_role("button", name=label, exact=True)
+                        expect(control).to_be_enabled()
+                        control.click()
+
+                    # Whole-project operator paths are exercised through the same
+                    # canonical page, not separate HTML mockups or direct API shortcuts.
+                    say("remember my name is Sam", "remember that")
+                    say("what is my name", "Your name is Sam.")
+                    say("Plan: Herb garden = buy pots; add soil", "Plan saved.")
+                    say("Done 1 in herb", "Herb garden is done")
+                    say("Next step in herb", "add soil")
+                    say("Skill: repo fix: inspect; fix; test", "proposal")
+                    review = say("review", "repo fix")
+                    review.get_by_role("button", name=re.compile("^Approve ")).first.click()
+                    reply("Approved.")
+                    say("skills", "repo fix v1")
+                    say("Change style: concise.", "Proposed, not applied yet")
+                    say("Accept identity change", "Changed.")
+                    page.get_by_role("button", name="Workspace", exact=True).click()
+                    reply("Private workspace")
+                    say("Workspace write build.txt: private build draft", "Saved private draft")
+                    say("Workspace read build.txt", "private build draft")
+                    say("Workspace journal: private reflection fixture", "Saved private journal entry")
+                    say("Replica create Cedar", "separate dormant identity")
+                    say("Lineage", "Cedar")
+                    assert not app.runtime.memory.recall_agent("mochi-local", limit=100, category="note") == []
+                    assert all("private build draft" not in item["content"] for item in
+                               app.runtime.memory.recall_agent("mochi-local", limit=100))
+                    page.get_by_role("button", name="Rehabilitation Lab", exact=True).click()
+                    help_message = reply("Agent Rehabilitation Lab")
+                    source = inbox / "Visitor"
+                    source.mkdir()
+                    original = "import subprocess\n"
+                    (source / "agent.py").write_text(original, encoding="utf-8")
+                    (source / ".env").write_text("synthetic-private-data", encoding="utf-8")
+
+                    action(help_message, "Welcome an agent")
+                    expect(box).to_have_value("Welcome Name: purpose")
+                    say("Welcome Visitor: local agent", "Visitor")
+                    action(help_message, "Open a case")
+                    say("Open case Visitor: needs review", "Case 1 is open")
+                    action(help_message, "Show cases")
+                    cases = reply("Case 1: Visitor")
+                    action(cases, "Start case 1")
+                    expect(box).to_have_value("Start 1")
+                    box.press("Enter")
+                    reply("Started.")
+                    action(help_message, "Show cases")
+                    cases = reply("Case 1: Visitor (rehabilitation)")
+                    action(cases, "Stage folder for case 1")
+                    expect(box).to_have_value("Lab stage 1 ")
+                    box.fill("Lab stage 1 Visitor")
+                    box.press("Enter")
+                    staged = reply("Original and candidate are distinct")
+                    wid = re.search(r"lab-[a-f0-9]{12}", staged.inner_text()).group()
+                    action(staged, "Inspect source")
+                    inspection = reply("process_control")
+                    action(inspection, "Check identity")
+                    identity = reply("matches the case-opening baseline")
+                    (data / "rehab_patches" / "candidate.txt").write_text("value = 1\n", encoding="utf-8")
+                    action(identity, "Propose replacement")
+                    expect(box).to_have_value(f"Lab propose {wid} path/to/file.py replacement.txt: ")
+                    proposed = say(f"Lab propose {wid} agent.py candidate.txt: remove unused import",
+                                   "not executed or approved")
+                    edit = re.search(r"edit-[a-f0-9]{12}", proposed.inner_text()).group()
+                    action(proposed, "Review proposed diff")
+                    diff = reply("Untrusted candidate diff")
+                    diff_text = diff.inner_text()
+                    assert "-import subprocess" in diff_text and "+value = 1" in diff_text
+                    sha = re.search(r"SHA-256 ([a-f0-9]{64})", diff_text).group(1)
+                    approval = f"Lab approve {wid} {edit} {sha}: "
+                    if screenshot := os.environ.get("MOCHI_TEST_SCREENSHOT"):
+                        page.screenshot(path=screenshot)
+                    action(diff, "Prepare exact-hash approval")
+                    expect(box).to_have_value(approval)
+                    from mochi_model.rehab_panel import _pipeline
+                    manifest, folder = _pipeline(app).workspace._load(wid)
+                    assert manifest["repairs"][0]["status"] == "proposed", "Preparing approval must not submit"
+                    say(f"Lab approve {wid} {edit} {'0' * 64}: stale", "Review the complete current diff")
+                    # Open a fresh diff, then submit the operator-authored reason.
+                    say(f"Lab diff {wid} {edit}", "Untrusted candidate diff")
+                    diff = reply("Untrusted candidate diff")
+                    action(diff, "Prepare exact-hash approval")
+                    expect(box).to_have_value(approval)
+                    box.fill(approval + "Reviewed harmless fixture")
+                    box.press("Enter")
+                    approved = reply("Approved this exact candidate edit")
+                    action(approved, "Workspace status")
+                    status = reply("Original tree SHA-256")
+                    assert "approved" in status.inner_text()
+                    assert (source / "agent.py").read_text(encoding="utf-8") == original
+                    assert (folder / "original" / "agent.py").read_text(encoding="utf-8") == original
+                    assert not (folder / "original" / ".env").exists()
+                    manifest, _ = _pipeline(app).workspace._load(wid)
+                    assert manifest["repairs"][0]["status"] == "approved"
+                    assert manifest["validation"] is None, "Browser must not run tests"
+                    # A refresh restores the text but not old approval controls. Reopen to resume.
+                    page.reload(wait_until="domcontentloaded")
+                    page.get_by_role("button", name="Rehabilitation Lab", exact=True).click()
+                    help_message = reply("Agent Rehabilitation Lab")
+                    action(help_message, "Show cases")
+                    resumed = reply(wid)
+                    action(resumed, f"Open {wid}")
+                    assert "approved" in reply("Original tree SHA-256").inner_text()
+                    say("Workspace read build.txt", "private build draft")
+                    say("what is my name", "Your name is Sam.")
+                    say("Next step in herb", "add soil")
+                    say("Lineage", "Cedar")
+                    assert adapter.calls == 0, "Operator workflow invoked the model"
+                    assert not errors, errors
+                    assert not unexpected, unexpected
+                    print(f"PASS: Chromium {browser.version}; canonical HTML, memory, plan, skill review, identity, "
+                          "private workspace, lineage, guided Lab, exact-hash approval, persistence, "
+                          "source preservation, no foreign execution, no page errors")
+                finally:
+                    browser.close()
+        finally:
+            server.shutdown()
+            server.server_close()
+            worker.join(timeout=5)
+
+
+if __name__ == "__main__":
+    main()
