@@ -1,0 +1,187 @@
+"""Tests for independent review, task completion and competency gates."""
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from mochi.competency import SkillCompetencyTracker
+from mochi.model_routing import ModelRoutingPolicy
+from mochi.task_execution import TaskModelExecutor
+from mochi.task_planning import AgentTaskPlanner
+from mochi.task_routing import TaskModelCoordinator
+from mochi.task_verification import TaskResultVerifier
+from mochi.workspace import AgentWorkspace, AgentWorkspaceStore
+
+
+MODELS = [
+    {"model_id": "local", "provider": "local-provider", "model": "tiny", "tier": "local", "capability": 1},
+]
+
+
+class FakeAdapter:
+    model = "tiny"
+
+    def generate(self, *, system_prompt, message):
+        return (
+            "The report contains three findings. The test suite passed. "
+            "All external references were checked."
+        )
+
+
+class TaskResultVerificationTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.workspace = AgentWorkspace(
+            AgentWorkspaceStore(Path(self.temp.name) / "workspace.json"), "agent-a",
+        )
+        self.planner = AgentTaskPlanner(self.workspace)
+        self.plan = self.planner.create_plan(
+            "Review a report", ["Check findings against source evidence"],
+        )
+        self.plan_id = self.plan["plan_id"]
+        self.step_id = self.plan["steps"][0]["step_id"]
+        self.routing = ModelRoutingPolicy(self.workspace, MODELS)
+        self.coordinator = TaskModelCoordinator(self.planner, self.routing)
+        recommendation = self.coordinator.recommend(
+            self.plan_id, self.step_id, complexity="simple", risk="low",
+        )
+        self.coordinator.confirm(
+            self.plan_id, self.step_id, recommendation["decision"]["decision_id"],
+            operator_authorized=True, reason="Reviewed configured local model.",
+        )
+        self.planner.start_task(self.plan_id, self.step_id)
+        self.planner.set_plan_status(self.plan_id, "active")
+        self.executor = TaskModelExecutor(
+            self.planner, self.routing, {"local": FakeAdapter()},
+        )
+        result = self.executor.execute(
+            self.plan_id, self.step_id,
+            system_prompt="Analyze the supplied report.",
+            task_input="Check every claim against independent evidence.",
+            operator_authorized=True,
+        )
+        self.execution_id = result["execution"]["execution_id"]
+        self.verifier = TaskResultVerifier(self.planner)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def review(self, *, reviewer_id="reviewer-1", criteria=None, claims=None, authorized=True):
+        return self.verifier.review(
+            self.plan_id, self.step_id, self.execution_id,
+            reviewer_id=reviewer_id,
+            reviewer_type="human",
+            criteria=criteria if criteria is not None else [
+                {"criterion": "Three findings are supported", "status": "verified",
+                 "evidence": "Source A and source B independently corroborate all three."},
+                {"criterion": "Test status is accurate", "status": "verified",
+                 "evidence": "CI run 123 completed successfully."},
+            ],
+            claims=claims if claims is not None else [
+                {"claim": "The report contains three findings", "classification": "verified",
+                 "evidence": "Compared the report with the source index."},
+            ],
+            operator_authorized=authorized,
+        )
+
+    def test_provider_output_cannot_complete_task_without_independent_review(self):
+        with self.assertRaises(PermissionError):
+            self.planner.complete_task(
+                self.plan_id, self.step_id, evidence="The model said it was done.",
+            )
+        with self.assertRaises(PermissionError):
+            self.planner.update_step(self.plan_id, self.step_id, "completed", note="Model output.")
+        self.assertEqual(
+            self.planner.get_plan(self.plan_id)["steps"][0]["status"], "in_progress",
+        )
+
+    def test_passed_review_gates_completion_and_skill_competency(self):
+        review = self.review()
+        self.assertEqual(review["status"], "passed")
+        self.assertTrue(review["independent_review"])
+        completed = self.verifier.complete_task(self.plan_id, self.step_id)
+        self.assertEqual(completed["steps"][0]["status"], "completed")
+        self.assertEqual(
+            completed["steps"][0]["result_verification"]["execution_id"], self.execution_id,
+        )
+        competency = self.verifier.record_skill_outcome(
+            "source verification", self.plan_id, self.step_id,
+            success=True, evidence="Independent sources support the findings.",
+        )
+        self.assertEqual(competency["attempts"], 1)
+        self.assertEqual(competency["success_rate"], 1.0)
+
+    def test_unverified_claim_prevents_pass_and_competency(self):
+        review = self.review(claims=[
+            {"claim": "All external references were checked", "classification": "unverified",
+             "evidence": "No independent check was available."},
+        ])
+        self.assertEqual(review["status"], "not_passed")
+        with self.assertRaises(PermissionError):
+            self.verifier.complete_task(self.plan_id, self.step_id)
+        with self.assertRaises(PermissionError):
+            SkillCompetencyTracker(self.workspace).record_outcome(
+                "source verification", task_id=f"{self.plan_id}:{self.step_id}",
+                success=True, evidence="The model claimed success.",
+            )
+
+    def test_claims_are_separated_into_verified_unverified_and_contradicted(self):
+        review = self.review(claims=[
+            {"claim": "Three findings exist", "classification": "verified",
+             "evidence": "Compared source material."},
+            {"claim": "A fourth finding exists", "classification": "contradicted",
+             "evidence": "Source register contains only three."},
+        ])
+        self.assertEqual(review["status"], "passed")
+        self.assertEqual(len(review["verified_findings"]), 1)
+        self.assertEqual(len(review["contradicted_claims"]), 1)
+        self.assertEqual(review["unverified_claims"], [])
+
+    def test_reviewer_must_be_distinct_and_operator_authorized(self):
+        with self.assertRaises(PermissionError):
+            self.review(authorized=False)
+        with self.assertRaises(PermissionError):
+            self.review(reviewer_id="local")
+
+    def test_not_verified_criterion_prevents_completion(self):
+        review = self.review(criteria=[
+            {"criterion": "Findings supported", "status": "verified",
+             "evidence": "Two independent sources checked."},
+            {"criterion": "References current", "status": "not_verified",
+             "evidence": "Publication dates could not be confirmed."},
+        ])
+        self.assertEqual(review["status"], "not_passed")
+        with self.assertRaises(PermissionError):
+            self.verifier.complete_task(self.plan_id, self.step_id)
+
+    def test_review_must_reference_successful_execution_for_same_task(self):
+        with self.assertRaises(PermissionError):
+            self.verifier.review(
+                self.plan_id, self.step_id, "not-this-execution",
+                reviewer_id="reviewer-1", reviewer_type="human",
+                criteria=[{"criterion": "Criterion", "status": "verified", "evidence": "Evidence."}],
+                claims=[], operator_authorized=True,
+            )
+
+    def test_competency_requires_completed_verified_task(self):
+        with self.assertRaises(PermissionError):
+            SkillCompetencyTracker(self.workspace).record_outcome(
+                "research", task_id=f"{self.plan_id}:{self.step_id}",
+                success=True, evidence="Still in progress.",
+            )
+
+    def test_verification_history_is_persistent(self):
+        first = self.review(claims=[
+            {"claim": "An extra claim", "classification": "unverified", "evidence": "Not checked."},
+        ])
+        second = self.review()
+        saved = self.planner.get_plan(self.plan_id)["steps"][0]
+        self.assertEqual(len(saved["verification_history"]), 2)
+        self.assertEqual(saved["verification_history"][0]["verification_id"], first["verification_id"])
+        self.assertEqual(saved["result_verification"]["verification_id"], second["verification_id"])
+
+
+if __name__ == "__main__":
+    unittest.main()
