@@ -121,3 +121,44 @@ Recent messages are saved as plain text in `data/sessions.json` on your computer
 remembers them after a restart. The Clear button, or `forget our conversation`, deletes
 the current one.
 Expect slow replies without a graphics card. To turn it off, set `MOCHI_BRAIN=off`.
+
+
+### Group 3 developer APIs: DAG orchestration and competency
+
+The agent integration layer also exposes dependency-aware planning primitives. These are Python APIs for a host/runtime integration; they are not chat commands in the browser interface yet.
+
+```python
+from mochi.task_planning import AgentTaskPlanner
+from mochi.orchestration import DAGTaskOrchestrator
+from mochi.competency import SkillCompetencyTracker
+from mochi.workspace import AgentWorkspace, AgentWorkspaceStore
+
+workspace = AgentWorkspace(AgentWorkspaceStore(), "my-agent")
+planner = AgentTaskPlanner(workspace)
+engine = DAGTaskOrchestrator(planner)
+
+plan = planner.create_plan("Prepare a release", [
+    "Inspect changes", "Run tests", "Write release notes"
+])
+inspect, tests, notes = [step["step_id"] for step in plan["steps"]]
+engine.set_dependencies(plan["plan_id"], {
+    tests: [inspect],
+    notes: [tests],
+})
+
+# Only dependency-ready work is returned.
+ready = engine.ready_steps(plan["plan_id"])
+engine.checkpoint(plan["plan_id"])
+# After a restart, resume() preserves completed, in-progress and blocked tasks.
+state = engine.resume(plan["plan_id"])
+
+# Record measured outcomes only after a result has been verified.
+competency = SkillCompetencyTracker(workspace)
+competency.record_outcome(
+    "Release verification", task_id="release-2026-001",
+    success=True, evidence="All required tests passed.", verifier="operator",
+)
+print(competency.assess("Release verification"))
+```
+
+A task cannot be completed through the orchestrator without evidence. A blocked task remains blocked until a failure review explicitly authorizes retry. The orchestrator schedules tasks but does not execute arbitrary tools or grant permissions; consequential actions remain subject to the existing proposal and approval systems.
