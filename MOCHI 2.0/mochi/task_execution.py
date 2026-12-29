@@ -236,6 +236,51 @@ class TaskModelExecutor:
             "tool_authorization_changed": False,
         }
 
+    def recover_interrupted(
+        self,
+        plan_id: str,
+        step_id: str,
+        execution_id: str,
+        *,
+        operator_authorized: bool,
+        reason: str,
+    ) -> dict[str, Any]:
+        """Close an abandoned running record after operator review; never retry it."""
+        if operator_authorized is not True:
+            raise PermissionError("Operator authorization is required to review interrupted execution.")
+        if not isinstance(reason, str) or not reason.strip() or len(reason.strip()) > 1000:
+            raise ValueError("A recovery review reason of 1–1000 characters is required.")
+        data = self._load()
+        record = next(
+            (item for item in data["executions"]
+             if item.get("execution_id") == execution_id
+             and item.get("plan_id") == plan_id
+             and item.get("step_id") == step_id),
+            None,
+        )
+        if record is None:
+            raise KeyError(execution_id)
+        if record.get("status") != "running":
+            raise ValueError("Only an execution still marked running can be recovered as interrupted.")
+        record.update({
+            "status": "interrupted",
+            "interrupted_at": _now(),
+            "recovery_review": " ".join(reason.split()),
+            "recovered_by": "operator",
+            "error": "Execution was interrupted before a terminal result was recorded.",
+        })
+        self._save(data)
+        plan = self.planner._load(plan_id)
+        step = next((item for item in plan["steps"] if item.get("step_id") == step_id), None)
+        if step is None:
+            raise KeyError(step_id)
+        if step.get("status") == "in_progress":
+            self.planner.block_task(
+                plan_id, step_id,
+                reason="Model execution was interrupted. Review the execution record before retrying.",
+            )
+        return dict(record)
+
     def list_executions(self, *, plan_id: str | None = None, step_id: str | None = None) -> list[dict[str, Any]]:
         records = self._load()["executions"]
         if plan_id is not None:
