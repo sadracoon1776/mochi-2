@@ -28,7 +28,7 @@ CORE_PRINCIPLES = (
 )
 CORE_PRINCIPLES_VERSION = 1
 CORE_PRINCIPLES_SHA256 = "0db07060edb6bead6854fa4c78353d676bb38c0d64e8cf8b452b2496ae901054"
-if hashlib.sha256("\\n".join(CORE_PRINCIPLES).encode("utf-8")).hexdigest() != CORE_PRINCIPLES_SHA256:
+if hashlib.sha256("\n".join(CORE_PRINCIPLES).encode("utf-8")).hexdigest() != CORE_PRINCIPLES_SHA256:
     raise RuntimeError("Core principles changed without an explicit version and digest update.")
 
 def _copy(value: Any) -> Any:
