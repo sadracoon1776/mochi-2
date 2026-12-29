@@ -84,6 +84,9 @@ def newer_files(data: bytes) -> dict[str, bytes]:
                 name = INTERFACE
             elif len(parts) == 3 and parts[1] == FOLDER and wanted(parts[2]):
                 name = parts[2]
+                # Knowledge packs may be user-installed or customized; only add missing packs.
+                if name.startswith("packs/") and (HERE / name).exists():
+                    continue
             else:
                 continue
             if name in seen:
