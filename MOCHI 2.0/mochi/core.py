@@ -641,6 +641,9 @@ class MochiRuntime:
         identity_substrate: Any | None = None,
         identity_agent_id: str = "mochi",
         consent_ledger: Any | None = None,
+        operator_session_authenticator: Any | None = None,
+        operator_session: Any | None = None,
+        require_operator_sessions: bool = False,
     ) -> None:
         # Imported lazily because these stores reuse the JSON helpers in this module.
         from .action_proposals import ActionProposalStore
@@ -675,6 +678,11 @@ class MochiRuntime:
         self.identity_agent_id = identity_agent_id.strip()
         self.identity_substrate = identity_substrate
         self.consent_ledger = consent_ledger
+        if operator_session_authenticator is not None and not callable(getattr(operator_session_authenticator, "authorize", None)):
+            raise TypeError("Operator session authenticator must expose authorize().")
+        self.operator_session_authenticator = operator_session_authenticator
+        self.operator_session = operator_session
+        self.require_operator_sessions = bool(require_operator_sessions)
         self._identity_reconciled_on_load = False
         self._agents = self._load_registry()
         self._adapters: dict[str, AgentAdapter] = {}
@@ -945,14 +953,29 @@ class MochiRuntime:
             raise PermissionError("Runtime identity differs from the authoritative persistent identity.")
         return authoritative
 
+    def _require_operator_session(
+        self, operator_session: Any | None, permission: str, *,
+        legacy_authorized: bool = False,
+    ) -> dict[str, Any]:
+        """Validate cryptographic operator identity when strict host governance is enabled."""
+        if self.operator_session_authenticator is not None and operator_session is not None:
+            return self.operator_session_authenticator.authorize(operator_session, permission)
+        if self.require_operator_sessions:
+            raise PermissionError("A valid signed operator session is required; boolean authorization is not accepted.")
+        if legacy_authorized is not True:
+            raise PermissionError("Operator authorization is required.")
+        return {"authenticated": False, "auth_method": "legacy_host_assertion", "permission": permission}
+
     def grant_consent(
         self, *, subject: str, action: str, purpose: str,
         subject_consented: bool, operator_authorized: bool,
         expires_in_seconds: int = 3600, one_time: bool = False,
+        operator_session: Any | None = None,
     ) -> dict[str, Any]:
         """Record an explicit consent grant and append it to the runtime audit chain."""
         if self.consent_ledger is None:
             raise PermissionError("No consent ledger is configured.")
+        self._require_operator_session(operator_session, "consent.manage", legacy_authorized=operator_authorized)
         self._assert_audit_healthy()
         record = self.consent_ledger.grant(
             subject=subject, action=action, purpose=purpose,
@@ -968,10 +991,12 @@ class MochiRuntime:
 
     def revoke_consent(
         self, consent_id: str, *, operator_authorized: bool, reason: str,
+        operator_session: Any | None = None,
     ) -> dict[str, Any]:
         """Revoke a consent grant and preserve the decision in the audit chain."""
         if self.consent_ledger is None:
             raise PermissionError("No consent ledger is configured.")
+        self._require_operator_session(operator_session, "consent.manage", legacy_authorized=operator_authorized)
         self._assert_audit_healthy()
         record = self.consent_ledger.revoke(
             consent_id, operator_authorized=operator_authorized, reason=reason,
@@ -1351,10 +1376,10 @@ class MochiRuntime:
     def update_agent_identity(
         self, agent_id: str, identity: dict[str, Any], *,
         reason: str, operator_authorized: bool,
+        operator_session: Any | None = None,
     ) -> dict[str, Any]:
         """Version an identity change while retaining every prior identity snapshot."""
-        if operator_authorized is not True:
-            raise PermissionError("Operator authorization is required to update an identity record.")
+        self._require_operator_session(operator_session, "identity.review", legacy_authorized=operator_authorized)
         if not isinstance(reason, str) or not reason.strip():
             raise ValueError("A reason is required to preserve identity-change provenance.")
         key = agent_id.strip()
@@ -1413,10 +1438,10 @@ class MochiRuntime:
     def review_identity_change(
         self, agent_id: str, proposal_id: str, *, accept: bool,
         review_reason: str, operator_authorized: bool,
+        operator_session: Any | None = None,
     ) -> dict[str, Any]:
         """Apply or reject a persistent identity proposal through operator review."""
-        if operator_authorized is not True:
-            raise PermissionError("Operator authorization is required to review identity.")
+        self._require_operator_session(operator_session, "identity.review", legacy_authorized=operator_authorized)
         key = agent_id.strip()
         if key != self.identity_agent_id or self.identity_substrate is None:
             raise PermissionError("Identity reviews are available only through the configured persistent identity.")
@@ -1575,10 +1600,10 @@ class MochiRuntime:
     def review_agent_identity_proposal(
         self, agent_id: str, proposal_id: str, *, accept: bool,
         review_reason: str, operator_authorized: bool,
+        operator_session: Any | None = None,
     ) -> dict[str, Any]:
         """Accept or decline a proposed identity change with a durable audit trail."""
-        if operator_authorized is not True:
-            raise PermissionError("Operator authorization is required to review identity proposals.")
+        self._require_operator_session(operator_session, "identity.review", legacy_authorized=operator_authorized)
         if not isinstance(accept, bool):
             raise TypeError("Proposal decision must be a boolean.")
         if not isinstance(review_reason, str) or not review_reason.strip():
@@ -1591,6 +1616,7 @@ class MochiRuntime:
             return self.review_identity_change(
                 key, proposal_id, accept=accept,
                 review_reason=review_reason, operator_authorized=True,
+                operator_session=operator_session,
             )
         proposals = profile.setdefault("identity_proposals", [])
         proposal = next(
@@ -1607,7 +1633,7 @@ class MochiRuntime:
             self.update_agent_identity(
                 key, proposal["identity"],
                 reason=f"Accepted identity proposal {proposal_id}: {review_reason.strip()}",
-                operator_authorized=True,
+                operator_authorized=True, operator_session=operator_session,
             )
             history = profile["identity_record"]["identity_history"][-1]
             history["proposal_id"] = proposal_id
@@ -1718,10 +1744,10 @@ class MochiRuntime:
         self, agent_id: str, proposal_id: str, *, accept: bool,
         reason: str, operator_authorized: bool,
         consent_id: str | None = None,
+        operator_session: Any | None = None,
     ) -> dict[str, Any]:
         """Record operator review; acceptance requires consent and never executes the action."""
-        if operator_authorized is not True:
-            raise PermissionError("Operator authorization is required to review action proposals.")
+        self._require_operator_session(operator_session, "action.review", legacy_authorized=operator_authorized)
         if not isinstance(accept, bool):
             raise TypeError("accept must be a boolean.")
         if not isinstance(reason, str) or not reason.strip():
