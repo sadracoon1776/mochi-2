@@ -88,7 +88,8 @@ class SignedReviewerAuthenticatorTests(unittest.TestCase):
     def test_permission_and_signature_are_required(self):
         no_permission = SignedReviewerAuthenticator(
             self.workspace,
-            registry={"reviewer_public_keys": self.registry["reviewer_public_keys"],
+            registry={"revision": 1,
+                      "reviewer_public_keys": self.registry["reviewer_public_keys"],
                       "reviewer_permissions": {"reviewer-1": []}},
             attestations=self.make_attestation(), clock=lambda: self.now,
         )
