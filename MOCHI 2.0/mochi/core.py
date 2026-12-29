@@ -1033,6 +1033,8 @@ class MochiRuntime:
         self._assert_audit_healthy()
         self._agents[key] = profile
         self._save_registry()
+        if key == self.identity_agent_id and self.identity_substrate is not None:
+            self.seal_identity(key)
         self._audit("agent_introduced", {"agent_id": key})
         return json.loads(json.dumps(profile))
 
