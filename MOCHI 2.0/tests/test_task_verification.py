@@ -189,6 +189,28 @@ class TaskResultVerificationTests(unittest.TestCase):
                 success=True, evidence="Still in progress.",
             )
 
+    def test_review_requires_registered_evidence_references(self):
+        with self.assertRaises(ValueError):
+            self.verifier.review(
+                self.plan_id, self.step_id, self.execution_id,
+                reviewer_id="reviewer-1", reviewer_type="human",
+                criteria=[{"criterion": "A result is supported", "status": "verified",
+                           "evidence": "A free-text note is not a source reference."}],
+                claims=[{"claim": "A finding is correct", "classification": "verified",
+                         "evidence": "No registered evidence reference supplied."}],
+                operator_authorized=True,
+            )
+
+    def test_tampered_evidence_snapshot_blocks_completion(self):
+        self.review()
+        register = json.loads(self.workspace.read_file("evidence/records.json")["content"])
+        register["records"][0]["content"] = "altered after review"
+        self.workspace.write_file(
+            "evidence/records.json", json.dumps(register), overwrite=True,
+        )
+        with self.assertRaises(PermissionError):
+            self.verifier.complete_task(self.plan_id, self.step_id)
+
     def test_verification_history_is_persistent(self):
         first = self.review(claims=[
             {"claim": "An extra claim", "classification": "unverified", "evidence": "Not checked."},
