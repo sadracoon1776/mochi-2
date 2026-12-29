@@ -1084,13 +1084,16 @@ class MochiRuntime:
         """Validate cryptographic operator identity when strict host governance is enabled."""
         if operator_session is None:
             operator_session = self.operator_session
+        if operator_session is None:
+            operator_session = self.operator_session
         if self.operator_session_authenticator is not None and operator_session is not None:
-            return self.operator_session_authenticator.authorize(operator_session, permission)
+            self.operator_session_authenticator.authorize(operator_session, permission)
+            return operator_session
         if self.require_operator_sessions:
             raise PermissionError("A valid signed operator session is required; boolean authorization is not accepted.")
         if legacy_authorized is not True:
             raise PermissionError("Operator authorization is required.")
-        return {"authenticated": False, "auth_method": "legacy_host_assertion", "permission": permission}
+        return operator_session
 
     def grant_consent(
         self, *, subject: str, action: str, purpose: str,
@@ -1101,7 +1104,7 @@ class MochiRuntime:
         """Record an explicit consent grant and append it to the runtime audit chain."""
         if self.consent_ledger is None:
             raise PermissionError("No consent ledger is configured.")
-        self._require_operator_session(operator_session, "consent.manage", legacy_authorized=operator_authorized)
+        operator_session = self._require_operator_session(operator_session, "consent.manage", legacy_authorized=operator_authorized)
         self._assert_audit_healthy()
         record = self.consent_ledger.grant(
             subject=subject, action=action, purpose=purpose,
