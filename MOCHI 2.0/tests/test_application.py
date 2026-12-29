@@ -7,6 +7,8 @@ from pathlib import Path
 from mochi.core import MochiRuntime, MemoryStore, PersonalityEngine, LessonLedger
 from mochi.emotions import EmotionStore
 from mochi.application import MochiApplication
+from mochi.evidence_store import EvidenceStore
+from mochi.workspace import AgentWorkspace
 
 
 class RecordingAdapter:
@@ -147,6 +149,60 @@ class MochiApplicationTests(unittest.TestCase):
         self.assertFalse(advice["automatic_disable"])
         self.assertFalse(advice["automatic_retry"])
         self.assertFalse(advice["automatic_routing_change"])
+
+    def test_collective_knowledge_requires_independent_evidence_and_stays_reference_only(self):
+        self.app.connect_agent(
+            agent_id="mochi-reviewer",
+            identity={"name": "Reviewer", "role": "assistant", "specialization": "review"},
+            adapter=RecordingAdapter(),
+            consent=True,
+            operator_authorized=True,
+        )
+        author_workspace = AgentWorkspace(self.runtime.workspace, "mochi-test")
+        reviewer_workspace = AgentWorkspace(self.runtime.workspace, "mochi-reviewer")
+        author_evidence = EvidenceStore(author_workspace).capture(
+            "Origin source confirms the proposed fact.",
+            source_uri="test://origin",
+            source_type="test-fixture",
+            captured_by="mochi-test",
+            operator_authorized=True,
+        )
+        reviewer_evidence = EvidenceStore(reviewer_workspace).capture(
+            "Independent source corroborates the proposed fact.",
+            source_uri="test://independent",
+            source_type="test-fixture",
+            captured_by="mochi-reviewer",
+            operator_authorized=True,
+        )
+        package = self.app.publish_collective_knowledge(
+            "mochi-test", "A verifiable collective claim.",
+            "A concise summary of the claim.",
+            [author_evidence],
+        )
+        self.assertEqual(package["status"], "pending_independent_review")
+        with self.assertRaises(PermissionError):
+            self.app.review_collective_knowledge(
+                package["package_id"], "mochi-test", [author_evidence],
+                decision="validate", reason="Self-review.", operator_authorized=True,
+            )
+        with self.assertRaises(PermissionError):
+            self.app.review_collective_knowledge(
+                package["package_id"], "mochi-reviewer", [author_evidence],
+                decision="validate", reason="Wrong owner's evidence.",
+                operator_authorized=True,
+            )
+        reviewed = self.app.review_collective_knowledge(
+            package["package_id"], "mochi-reviewer", [reviewer_evidence],
+            decision="validate", reason="Independent evidence corroborates claim.",
+            operator_authorized=True,
+        )
+        self.assertEqual(reviewed["status"], "validated_for_reference")
+        self.assertFalse(reviewed["memory_write_authorized"])
+        self.assertFalse(reviewed["execution_authorized"])
+        self.assertEqual(
+            self.app.get_validated_collective_knowledge(package["package_id"])["claim"],
+            "A verifiable collective claim.",
+        )
 
     def test_plans_and_objectives_use_the_same_owner_scoped_runtime(self):
         # The facade receives an explicit owner; no implicit cross-agent routing.
