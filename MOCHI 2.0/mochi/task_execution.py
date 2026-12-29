@@ -75,12 +75,15 @@ class TaskModelExecutor:
         task_input: str,
         operator_authorized: bool,
         retry_failed: bool = False,
+        retry_interrupted: bool = False,
     ) -> dict[str, Any]:
         """Invoke only the confirmed provider; failures block the task for review."""
         if operator_authorized is not True:
             raise PermissionError("Explicit operator authorization is required for provider execution.")
-        if not isinstance(retry_failed, bool):
-            raise TypeError("retry_failed must be a boolean.")
+        if not isinstance(retry_failed, bool) or not isinstance(retry_interrupted, bool):
+            raise TypeError("Retry flags must be booleans.")
+        if retry_failed and retry_interrupted:
+            raise ValueError("Choose one retry mode: failed or interrupted, not both.")
         for name, value, limit in (
             ("system_prompt", system_prompt, MAX_SYSTEM_PROMPT_CHARS),
             ("task_input", task_input, MAX_INPUT_CHARS),
@@ -133,10 +136,24 @@ class TaskModelExecutor:
         ]
         if previous:
             latest = previous[-1]
-            if not retry_failed or latest.get("status") != "failed":
-                raise PermissionError("This task already has an execution record; only an explicit retry after failure is allowed.")
-        elif retry_failed:
-            raise ValueError("There is no failed execution to retry.")
+            failure_reviews = step.get("failure_reviews", [])
+            reviewed_retry = (
+                isinstance(failure_reviews, list)
+                and bool(failure_reviews)
+                and isinstance(failure_reviews[-1], dict)
+                and failure_reviews[-1].get("retry_authorized") is True
+                and failure_reviews[-1].get("operator_authorized") is True
+            )
+            if latest.get("status") == "failed":
+                if not retry_failed or not reviewed_retry:
+                    raise PermissionError("A failed execution requires an operator-approved failure review and retry flag.")
+            elif latest.get("status") == "interrupted":
+                if not retry_interrupted or not reviewed_retry:
+                    raise PermissionError("An interrupted execution requires an operator-approved recovery review and retry flag.")
+            else:
+                raise PermissionError("This task already has a non-retryable execution record.")
+        elif retry_failed or retry_interrupted:
+            raise ValueError("There is no failed or interrupted execution to retry.")
 
         decisions = self.routing.list_decisions(task_id=f"{plan_id}:{step_id}")
         decision = next(
@@ -163,6 +180,10 @@ class TaskModelExecutor:
             "status": "running",
             "started_at": _now(),
             "retry_of": previous[-1]["execution_id"] if previous else None,
+            "retry_mode": (
+                "interrupted_after_operator_review" if previous and previous[-1].get("status") == "interrupted"
+                else "failed_after_operator_review" if previous else None
+            ),
             "provider_invoked": True,
             "tool_authorization_changed": False,
             "task_completed": False,
