@@ -588,12 +588,12 @@ class MochiApplication:
 
     def review_action_proposal(
         self, agent_id: str, proposal_id: str, *, accept: bool, reason: str,
-        operator_authorized: bool,
+        operator_authorized: bool, consent_id: str | None = None,
     ) -> dict[str, Any]:
-        """Record an operator review; approval still does not execute an action."""
+        """Record an operator review; acceptance requires consent and still does not execute."""
         return self.runtime.review_action_proposal(
             agent_id, proposal_id, accept=accept, reason=reason,
-            operator_authorized=operator_authorized,
+            operator_authorized=operator_authorized, consent_id=consent_id,
         )
 
     @staticmethod
