@@ -1,4 +1,4 @@
-"""Serve the Mochi-2 interface and connect it to the local MOCHI server."""
+"""Serve the primary Mochi-2 Interface.html UI and connect it to MOCHI’s local backend."""
 from __future__ import annotations
 
 import json
@@ -9,7 +9,7 @@ from . import backup, face, panel, pats, server
 
 PACKAGE = Path(__file__).resolve().parent
 NAME = "Mochi-2 Interface.html"
-# A git copy keeps it beside "MOCHI 2.0"; otherwise put it inside that folder.
+# Canonical UI lives at repository root; the second path supports packaged installs.
 PLACES = (PACKAGE.parent / NAME, PACKAGE.parent.parent / NAME)
 Base = server.MochiHandler
 
