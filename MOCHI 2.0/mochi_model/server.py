@@ -141,12 +141,13 @@ class MochiHandler(BaseHTTPRequestHandler):
                 # use the local synthesis endpoint. It never invokes the model.
                 if self._origin():
                     return self._send_json(403, {"error": "origin_not_allowed"})
-                if not set(body).issubset({"text", "pitch", "rate", "profile"}) or "text" not in body:
-                    return self._send_json(400, {"error": "expected_text_and_optional_pitch_rate_profile"})
+                if not set(body).issubset({"text", "pitch", "rate", "profile", "excitation"}) or "text" not in body:
+                    return self._send_json(400, {"error": "expected_text_and_optional_pitch_rate_profile_excitation"})
                 if "profile" in body and not isinstance(body["profile"], dict):
                     return self._send_json(400, {"error": "expected_voice_profile_object"})
                 audio = formant.synthesize(body["text"], pitch=body.get("pitch", formant.DEFAULT_PITCH),
-                                          rate=body.get("rate", formant.DEFAULT_RATE), profile=body.get("profile"))
+                                          rate=body.get("rate", formant.DEFAULT_RATE), profile=body.get("profile"),
+                                          excitation=body.get("excitation"))
                 self.send_response(200)
                 self.send_header("Content-Type", "audio/wav")
                 self.send_header("Content-Length", str(len(audio)))

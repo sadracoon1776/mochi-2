@@ -1,7 +1,9 @@
 // Offline playback of MOCHI's original formant voice. No browser speech service.
 (function () {
   'use strict';
-  const {name: identityName, controls: profileControls, file_format: profileFormat, file_limit: profileLimit} = window.MochiVoiceProfile;
+  const {name: identityName, controls: profileControls, file_format: profileFormat,
+         legacy_file_format: legacyFormat, file_limit: profileLimit, excitation_size: excitationSize,
+         legacy_missing_controls: legacyMissingControls} = window.MochiVoiceProfile;
   const DEMO = "Hello! I'm Mochi. This is my own voice. What shall we learn today?";
   const loadNumber = (key, fallback, min, max) => {
     try {
@@ -11,17 +13,36 @@
     } catch (_) { return fallback; }
   };
 
+  function validateExcitation(pulse) {
+    if (pulse === null) return null;
+    if (!Array.isArray(pulse) || pulse.length !== excitationSize ||
+        pulse.some(value => typeof value !== 'number' || !Number.isFinite(value) || value < -1 || value > 1))
+      throw new Error('Invalid reference excitation pulse.');
+    const mean = pulse.reduce((a, b) => a + b, 0) / excitationSize;
+    const rms = Math.sqrt(pulse.reduce((a, b) => a + b * b, 0) / excitationSize);
+    if (Math.abs(mean) > .03 || rms < .035 || rms > .50 || Math.max(...pulse.map(Math.abs)) < .30)
+      throw new Error('Reference excitation must be a bounded, nonflat periodic pulse.');
+    return pulse.slice();
+  }
+
   function validateDocument(document) {
     if (!document || typeof document !== 'object' || Array.isArray(document) ||
-        Object.keys(document).length !== 2 || !Object.hasOwn(document, 'format') ||
-        !Object.hasOwn(document, 'settings') || document.format !== profileFormat)
+        !Object.hasOwn(document, 'format') || !Object.hasOwn(document, 'settings'))
       throw new Error('Not a MOCHI voice profile.');
+    const legacy = document.format === legacyFormat;
+    const current = document.format === profileFormat;
+    if ((!legacy && !current) || Object.keys(document).length !== (legacy ? 2 : 3) ||
+        (current && !Object.hasOwn(document, 'excitation')))
+      throw new Error('Not a MOCHI voice profile.');
+    const excitation = legacy ? null : validateExcitation(document.excitation);
     const {settings} = document;
+    const expectedLength = profileControls.length - (legacy ? legacyMissingControls.length : 0);
     if (!settings || typeof settings !== 'object' || Array.isArray(settings) ||
-        Object.keys(settings).length !== profileControls.length)
+        Object.keys(settings).length !== expectedLength || (legacy && legacyMissingControls.some(key => Object.hasOwn(settings, key))))
       throw new Error('Profile must contain exactly the acoustic settings.');
     const checked = Object.create(null);
-    for (const {key, min, max, step} of profileControls) {
+    for (const {key, min, max, step, default: defaultValue} of profileControls) {
+      if (legacy && legacyMissingControls.includes(key)) { checked[key] = defaultValue; continue; }
       const value = settings[key];
       if (!Object.hasOwn(settings, key) || typeof value !== 'number' ||
           !Number.isFinite(value) || value < min || value > max ||
@@ -29,7 +50,7 @@
         throw new Error('Invalid acoustic setting: ' + key);
       checked[key] = value;
     }
-    return checked;
+    return {settings: checked, excitation};
   }
 
   // Keep requests short enough to render promptly even on small CPUs. Preserve
@@ -56,6 +77,11 @@
       this.settings = Object.create(null);
       for (const spec of profileControls)
         this.settings[spec.key] = loadNumber('mochi_voice_' + spec.key, spec.default, spec.min, spec.max);
+      this.excitation = null;
+      try {
+        const stored = localStorage.getItem('mochi_voice_excitation');
+        if (stored !== null) this.excitation = validateExcitation(JSON.parse(stored));
+      } catch (_) { this.excitation = null; }
       this.controller = null;
       this.current = null;
       window.addEventListener('pagehide', () => this.stop());
@@ -74,13 +100,14 @@
       // Snapshot owner settings at the start of a reply so every chunk uses
       // one consistent identity, even if a slider is moved mid-playback.
       const {pitch, rate, ...profile} = this.settings;
+      const excitation = this.excitation ? this.excitation.slice() : null;
       try {
         for (const part of chunks(text)) {
           if (signal.aborted) break;
           const response = await fetch('/speak', {
             method: 'POST', headers: {'Content-Type': 'application/json'},
             cache: 'no-store', signal,
-            body: JSON.stringify({text: part, pitch, rate, profile})
+            body: JSON.stringify({text: part, pitch, rate, profile, excitation})
           });
           if (!response.ok) {
             let message = 'Local synthesis failed (' + response.status + ').';
@@ -151,6 +178,21 @@
     const heading = document.createElement('div');
     heading.textContent = identityName + ' · experimental warm alto';
     panel.appendChild(heading);
+    const sourceLabel = document.createElement('div');
+    sourceLabel.className = 'mochi-voice-source';
+    const syncSource = () => {
+      sourceLabel.textContent = player.excitation ? 'Voice source: reference-derived pulse' : 'Voice source: original oscillator';
+    };
+    syncSource();
+    panel.appendChild(sourceLabel);
+    const storeExcitation = (pulse) => {
+      player.excitation = pulse;
+      try {
+        if (pulse) localStorage.setItem('mochi_voice_excitation', JSON.stringify(pulse));
+        else localStorage.removeItem('mochi_voice_excitation');
+      } catch (_) {}
+      syncSource();
+    };
     const rows = [];
     let editVersion = 0;
     const range = (spec) => {
@@ -188,12 +230,23 @@
         player.settings[spec.key] = spec.default;
         try { localStorage.removeItem('mochi_voice_' + spec.key); } catch (_) {}
       }
+      storeExcitation(null);
       for (const sync of rows) sync();
     });
     panel.appendChild(reset);
+    const oscillator = document.createElement('button');
+    oscillator.type = 'button';
+    oscillator.textContent = 'Use original oscillator';
+    oscillator.addEventListener('click', () => {
+      editVersion++;
+      player.stop();
+      storeExcitation(null);
+    });
+    panel.appendChild(oscillator);
 
-    // Portable settings only: the selected file never leaves this browser.
-    // No code, URLs, model checkpoints, media samples, or other fields allowed.
+    // Portable settings and ONE normalized 128-point oscillator pulse only.
+    // The selected file is read locally; no audio, words, original pitch track,
+    // code or model checkpoint is accepted or placed into chat memory.
     const status = document.createElement('div');
     status.setAttribute('role', 'status');
     status.className = 'mochi-voice-profile-status';
@@ -223,9 +276,10 @@
         // Validate the entire document before mutating any setting.
         player.stop();
         for (const spec of profileControls) {
-          player.settings[spec.key] = checked[spec.key];
-          try { localStorage.setItem('mochi_voice_' + spec.key, String(checked[spec.key])); } catch (_) {}
+          player.settings[spec.key] = checked.settings[spec.key];
+          try { localStorage.setItem('mochi_voice_' + spec.key, String(checked.settings[spec.key])); } catch (_) {}
         }
+        storeExcitation(checked.excitation);
         for (const sync of rows) sync();
         status.textContent = 'Voice profile loaded. Press Voice preview to audition it.';
       } catch (error) {
@@ -237,7 +291,7 @@
     save.type = 'button';
     save.textContent = 'Save voice profile';
     save.addEventListener('click', () => {
-      const document = {format: profileFormat, settings: {...player.settings}};
+      const document = {format: profileFormat, settings: {...player.settings}, excitation: player.excitation ? player.excitation.slice() : null};
       try { validateDocument(document); }
       catch (error) { status.textContent = 'Voice profile not saved: ' + error.message; return; }
       const url = URL.createObjectURL(new Blob([JSON.stringify(document, null, 2) + '\n'], {type: 'application/json'}));

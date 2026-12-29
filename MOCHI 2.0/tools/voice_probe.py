@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import io
+import json
 import re
 import struct
 import sys
@@ -76,19 +77,33 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("voice_data", type=Path, help="Directory above the installed Vosk model")
     parser.add_argument("--set", choices=(*PROBE_SETS, "all"), default="original")
-    parser.add_argument("--pitch", type=float, default=formant.DEFAULT_PITCH)
-    parser.add_argument("--rate", type=float, default=formant.DEFAULT_RATE)
+    parser.add_argument("--pitch", type=float)
+    parser.add_argument("--rate", type=float)
+    parser.add_argument("--profile-file", type=Path, help="Optional portable profile with a reference pulse")
     for key, label, low, high, *_ in identity.CONTROLS:
         parser.add_argument("--" + key.replace("_", "-"), type=float, help=f"{label} ({low} to {high})")
     args = parser.parse_args()
-    profile = {key: getattr(args, key) for key, *_ in identity.CONTROLS if getattr(args, key) is not None}
+    profile, pulse = {}, None
+    pitch, rate = formant.DEFAULT_PITCH, formant.DEFAULT_RATE
+    if args.profile_file:
+        if args.profile_file.stat().st_size > identity.PROFILE_LIMIT:
+            parser.error("Voice profile exceeds the size limit.")
+        document = json.loads(args.profile_file.read_text(encoding="utf-8-sig"))
+        profile = identity.validated_document(document)
+        pitch, rate = profile.pop("pitch"), profile.pop("rate")
+        pulse = document.get("excitation")
+    profile.update({key: getattr(args, key) for key, *_ in identity.CONTROLS if getattr(args, key) is not None})
+    if args.pitch is not None:
+        pitch = args.pitch
+    if args.rate is not None:
+        rate = args.rate
     if not voice.ready(args.voice_data):
         parser.error("Install microphone recognition first; this probe does not download anything.")
     selected = PROBE_SETS.items() if args.set == "all" else [(args.set, PROBE_SETS[args.set])]
     for group, phrases in selected:
         errors = count = 0
         for phrase in phrases:
-            rendered = formant.synthesize(phrase, pitch=args.pitch, rate=args.rate, profile=profile)
+            rendered = formant.synthesize(phrase, pitch=pitch, rate=rate, profile=profile, excitation=pulse)
             text = voice.transcribe(args.voice_data, resample(rendered))
             expected = words(phrase)
             errors += distance(expected, words(text))

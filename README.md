@@ -201,10 +201,12 @@ MOCHI generates her own synthetic voice offline with no setup, Windows voice,
 downloaded voice model or speech API. Press **Voice preview** to hear it, or
 **Read aloud** to speak replies automatically. **Voice settings** adjusts
 pitch, formant depth, resonance, breathiness, vocal weight, expression,
-articulation speed, glottal fry, brightness and upper-formant presence. **Reset voice identity**
+articulation speed, glottal fry, brightness, upper-formant presence, syllable lilt, cycle jitter and cycle shimmer. **Reset voice identity**
 restores the warm synthetic alto starting profile (175 Hz); **Stop speaking**
 cancels playback. **Load voice profile** and **Save voice profile** exchange
-local JSON tuning presets without importing recordings.
+local JSON tuning presets, optionally including one bounded aggregate
+reference pulse without imported speech phrases or recordings. Old settings-only
+profiles still load. Use the original oscillator or reset at any time.
 See [the voice design](MOCHI%202.0/notes/FORMANT_VOICE.md).
 
 ### Documents

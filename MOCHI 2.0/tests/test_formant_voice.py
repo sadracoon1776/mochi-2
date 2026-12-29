@@ -163,6 +163,53 @@ class FormantTests(unittest.TestCase):
                 sum(energy(f) for f in range(185,185*6,185)), 1e-12)
         self.assertGreater(high_energy(.8), high_energy(0) * 4)
 
+    def test_reference_pulse_is_bounded_and_changes_voiced_waveform(self):
+        # Synthetic test pulse only; no uploaded singer samples are in this repo.
+        pulse = [math.exp(-((min(i,128-i))/5)**2) for i in range(128)]
+        mean = sum(pulse)/128
+        peak = max(abs(v-mean) for v in pulse)
+        pulse = [(v-mean)/peak for v in pulse]
+        self.assertEqual(len(identity.validated_excitation(pulse)), 128)
+        original = formant.synthesize("Hello, I'm Mochi.", pitch=205)
+        custom = formant.synthesize("Hello, I'm Mochi.", pitch=205, excitation=pulse)
+        self.assertEqual(custom, formant.synthesize("Hello, I'm Mochi.", pitch=205, excitation=pulse))
+        self.assertNotEqual(custom, original)
+        self.assertEqual(read_wav(custom)[0].nframes, read_wav(original)[0].nframes)
+        for bad in (False, "pulse", [0]*128, [1]*128, [0]*127,
+                    [float("nan")]+[0]*127, [True]+[0]*127):
+            with self.subTest(bad=str(bad)[:30]), self.assertRaises(ValueError):
+                formant.synthesize("Hello.", excitation=bad)
+
+    def test_legacy_settings_profile_migrates_without_changing_base_voice(self):
+        new = identity.profile_document(pitch=185)
+        settings = dict(new["settings"])
+        for key in identity.LEGACY_NEW_CONTROLS:
+            settings.pop(key)
+        old = {"format": identity.LEGACY_PROFILE_FORMAT, "settings": settings}
+        self.assertEqual(identity.validated_document(old)["syllable_lilt"], 0)
+        self.assertEqual(identity.validated_document(old)["jitter_percent"], 0)
+        self.assertEqual(identity.validated_document(old)["shimmer_percent"], 0)
+        self.assertEqual(identity.validated_document(old)["pitch"], 185)
+        self.assertEqual(formant.synthesize("Hello.", pitch=185),
+                         formant.synthesize("Hello.", pitch=185, profile={"syllable_lilt":0}))
+        with self.assertRaises(ValueError):
+            identity.validated_document({**old, "excitation": [0]*128})
+
+    def test_expressive_lilt_changes_pitch_inside_a_stressed_vowel(self):
+        # Autocorrelation of the voiced vowel near its center, not just a setting.
+        def period(lilt):
+            speaker = formant.Voice(205, 1, identity.validated_profile({"syllable_lilt": lilt}))
+            speaker.phone("AA", 1, "", 1, 1)
+            raw = speaker.samples[950:1650]
+            mean = sum(raw)/len(raw)
+            a = [x-mean for x in raw]
+            def correlation(lag):
+                x,y=a[:-lag],a[lag:]
+                return sum(i*j for i,j in zip(x,y))/math.sqrt(sum(i*i for i in x)*sum(j*j for j in y))
+            return max(range(67,121),key=correlation)
+        self.assertGreater(period(0), period(1))
+        self.assertLess(period(1), period(0) * .91)
+
     def test_portable_voice_document_contains_only_settings(self):
         document = identity.profile_document(
             pitch=185, rate=.95, profile={"voice_depth": .92, "brightness": .8})
@@ -200,7 +247,7 @@ class FormantTests(unittest.TestCase):
         for text in ("", "   ", "...", "🙂", 12, "a" * (formant.MAX_TEXT + 1)):
             with self.subTest(text=str(text)[:20]), self.assertRaises(ValueError):
                 formant.synthesize(text)
-        for setting in ({"pitch": True}, {"pitch": 99}, {"pitch": 241}, {"rate": 0},
+        for setting in ({"pitch": True}, {"pitch": 99}, {"pitch": 361}, {"rate": 0},
                         {"rate": 1.31}, {"rate": float("nan")}, {"pitch": "165"}):
             with self.subTest(setting=setting), self.assertRaises(ValueError):
                 formant.synthesize("hello", **setting)
@@ -247,6 +294,19 @@ class LocalSpeechEndpointTests(unittest.TestCase):
         self.assertNotEqual(data, formant.synthesize(body["text"], pitch=180, rate=.95))
         for bad in (None, [], {"voice_depth": 0}, {"vocal_weight": True}, {"command": "other"}):
             with self.request({"text": "hello", "profile": bad}) as response:
+                self.assertEqual(response.status, 400)
+
+    def test_endpoint_accepts_valid_reference_pulse_and_refuses_invalid_arrays(self):
+        pulse = [math.exp(-((min(i,128-i))/5)**2) for i in range(128)]
+        mean = sum(pulse)/128
+        peak = max(abs(v-mean) for v in pulse)
+        pulse = [(v-mean)/peak for v in pulse]
+        body = {"text": "Hello.", "pitch": 205, "profile": {"syllable_lilt": .56}, "excitation": pulse}
+        with self.request(body) as response:
+            self.assertEqual(response.status, 200)
+            self.assertEqual(response.read(), formant.synthesize("Hello.", pitch=205, profile={"syllable_lilt":.56}, excitation=pulse))
+        for invalid in (False, [], [0]*128, [1]*128, [0]*129):
+            with self.request({**body, "excitation": invalid}) as response:
                 self.assertEqual(response.status, 400)
 
     def test_endpoint_rejects_cross_origin_and_malformed_input(self):
