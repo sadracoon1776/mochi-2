@@ -1,4 +1,4 @@
-"""One Windows-friendly entry point for updates, dependencies, Ollama, and MOCHI chat."""
+"""Start MOCHI services and open its primary Mochi-2 Interface.html chat UI."""
 from __future__ import annotations
 
 import argparse
