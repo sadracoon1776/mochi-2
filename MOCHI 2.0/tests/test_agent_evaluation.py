@@ -99,6 +99,54 @@ class AgentEvaluationTests(unittest.TestCase):
         self.assertEqual(advice["status"], "no_trigger")
         self.assertFalse(advice["operator_review_required"])
 
+    def test_correlated_provider_failures_are_detected_without_claiming_causation(self):
+        common = {
+            "status": "failed",
+            "provider": "local-provider",
+            "model_id": "model-1",
+            "error_type": "TimeoutError",
+        }
+        first = dict(common, failed_at="2026-12-29T10:00:00+00:00")
+        second = dict(common, failed_at="2026-12-29T10:02:00+00:00")
+        result = self.engine.evaluate_correlated_failures({
+            "agent-a": FakeWorkspace("agent-a", executions=[first]),
+            "agent-b": FakeWorkspace("agent-b", executions=[second]),
+        })
+        self.assertEqual(result["cluster_count"], 1)
+        cluster = result["failure_clusters"][0]
+        self.assertEqual(cluster["affected_agent_ids"], ["agent-a", "agent-b"])
+        self.assertEqual(
+            cluster["assessment"],
+            "possible_shared_provider_or_infrastructure_failure",
+        )
+        self.assertFalse(result["automatic_disable"])
+        self.assertFalse(result["automatic_trust_change"])
+
+    def test_correlated_failures_ignore_unrelated_models_and_out_of_window_events(self):
+        result = self.engine.evaluate_correlated_failures({
+            "agent-a": FakeWorkspace("agent-a", executions=[{
+                "status": "failed", "provider": "provider-a", "model_id": "model-a",
+                "error_type": "TimeoutError", "failed_at": "2026-12-29T10:00:00+00:00",
+            }]),
+            "agent-b": FakeWorkspace("agent-b", executions=[{
+                "status": "failed", "provider": "provider-b", "model_id": "model-b",
+                "error_type": "TimeoutError", "failed_at": "2026-12-29T10:01:00+00:00",
+            }]),
+        })
+        self.assertEqual(result["cluster_count"], 0)
+
+    def test_correlated_failure_analysis_validates_workspace_owner_and_bounds(self):
+        with self.assertRaises(PermissionError):
+            self.engine.evaluate_correlated_failures({
+                "agent-a": FakeWorkspace("different-agent"),
+                "agent-b": FakeWorkspace("agent-b"),
+            })
+        with self.assertRaises(ValueError):
+            self.engine.evaluate_correlated_failures(
+                {"agent-a": FakeWorkspace("agent-a"), "agent-b": FakeWorkspace("agent-b")},
+                window_seconds=5,
+            )
+
     def test_failure_threshold_is_bounded(self):
         workspace = FakeWorkspace("agent-a")
         for value in (True, 1, 6):
