@@ -183,12 +183,13 @@ class AuthenticatedAgentDirectoryTests(unittest.TestCase):
         self.assertEqual(len(first["bundles"]), 2)
         self.assertEqual(first["request_id"], "claim-1")
         self.assertEqual(self.vault.available_count("researcher"), 1)
-        with self.assertRaises(PermissionError):
-            self.directory.claim_prekeys(
-                self._claim_request(),
-                directory_id="trusted-directory",
-                directory_signing_key=self.directory_key,
-            )
+        retry = self.directory.claim_prekeys(
+            self._claim_request(),
+            directory_id="trusted-directory",
+            directory_signing_key=self.directory_key,
+        )
+        self.assertEqual(retry, first)
+        self.assertEqual(self.vault.available_count("researcher"), 1)
         second = self.directory.claim_prekeys(
             self._claim_request("claim-2", count=1),
             directory_id="trusted-directory",
