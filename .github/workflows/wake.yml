@@ -86,7 +86,7 @@ jobs:
           key: mochi-wake-v1-${{ github.ref_name }}-${{ github.run_id }}
 
       - name: Publish privacy-minimized wake report
-        if: always() && hashFiles('${{ runner.temp }}/mochi-wake-report.json') != ''
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: mochi-wake-report-${{ github.run_id }}
