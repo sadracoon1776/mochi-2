@@ -67,3 +67,57 @@ advice = engine.circuit_breaker_advice("agent-a", agent_a_workspace)
 
 The host must obtain each workspace through its existing authorization boundary;
 do not expose a caller-controlled mapping that can grant cross-agent access.
+
+
+## Operational circuit breaker and correlated failures
+
+The execution path now includes an owner-scoped circuit breaker. It reads the
+agent's terminal execution history and gates provider invocation after the
+configured consecutive failure threshold (default three; bounded from two to
+five). The breaker does not disable the agent, revoke identity, grant another
+agent access, or change routing. Only an explicit operator-authorized review
+can reset the breaker; the reset is persisted in that agent's workspace.
+
+The collective evaluator can also compare sanitized failure metadata across
+registered workspaces. It groups matching provider, model, and error categories
+within a bounded time window. This is a possible shared provider/infrastructure
+signal only; it is not proof of common cause, collusion, or agent misconduct.
+No automatic trust, routing, or disable action follows.
+
+## Collective knowledge package exchange
+
+The CollectiveKnowledgeStore provides a bounded, persistent package workflow.
+Publishing requires registered source evidence from the author's own workspace.
+Packages retain the author identity, source references, content digest, and
+append-only provenance events, and enter independent-review quarantine.
+
+Validation requires:
+- a reviewer identity different from the author;
+- evidence references resolvable inside the reviewer's own workspace;
+- explicit operator authorization;
+- a single decision against the immutable package digest.
+
+A validated package is available for reference only. It cannot write private
+memory, alter identity, train a model, grant capabilities, or execute work.
+The application facade exposes publish, review, list, and get-validated methods.
+The host remains responsible for deciding when a validated reference is
+presented to an agent.
+
+## Current integration status
+
+Implemented and wired:
+- signed remote messaging and quarantine intake;
+- specialist profiles and evidence-based task assignment;
+- DAG scheduling, checkpoints, reviewed recovery, and explicit model execution;
+- evidence-grounded individual and collective evaluation;
+- correlated provider-failure analysis;
+- enforced per-agent execution circuit breaker with operator reset;
+- provenance-preserving collective knowledge packages with independent review;
+- application-level entry points and focused regression tests.
+
+The Group 4 acceptance target still requires a complete end-to-end multi-agent
+exercise using separately registered agents and actual provider adapters,
+including concurrent task execution, host process interruption, cross-agent
+knowledge validation, malicious/poisoned package rejection, and recovery
+verification on both supported CI platforms. Passing unit tests alone does not
+establish that a live multi-agent deployment has met that target.
