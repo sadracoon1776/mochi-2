@@ -202,6 +202,20 @@ class AuthenticatedAgentDirectoryTests(unittest.TestCase):
         )
         self.assertEqual(self.vault.available_count("researcher"), 0)
 
+    def test_prekey_claim_id_cannot_be_reused_with_different_parameters(self):
+        self.directory.claim_prekeys(
+            self._claim_request("fixed-id", count=1),
+            directory_id="trusted-directory",
+            directory_signing_key=self.directory_key,
+        )
+        with self.assertRaises(PermissionError):
+            self.directory.claim_prekeys(
+                self._claim_request("fixed-id", count=2),
+                directory_id="trusted-directory",
+                directory_signing_key=self.directory_key,
+            )
+        self.assertEqual(self.vault.available_count("researcher"), 2)
+
     def test_invalid_prekey_claim_does_not_consume_a_bundle(self):
         request = self._claim_request()
         request["recipient_id"] = "attacker"
