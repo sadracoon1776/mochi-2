@@ -67,8 +67,12 @@ class DAGOrchestrationTests(unittest.TestCase):
         self.planner.start_task(self.plan["plan_id"], self.a)
         self.planner.complete_task(self.plan["plan_id"], self.a, evidence="Verified through planner capability.")
         self.assertEqual([s["step_id"] for s in self.planner.ready_steps(self.plan["plan_id"])], [self.b])
-        self.planner.record_skill_outcome("Inspection", task_id="task-001", success=True, evidence="Inspection report accepted.")
-        self.assertEqual(self.planner.skill_competency("Inspection")["attempts"], 1)
+        with self.assertRaises(ValueError):
+            self.planner.record_skill_outcome(
+                "Inspection", task_id="task-001", success=True,
+                evidence="An arbitrary task ID is not verification evidence.",
+            )
+        self.assertEqual(self.planner.skill_competency("Inspection")["attempts"], 0)
 
     def test_dependencies_freeze_after_plan_leaves_draft_and_paused_plan_cannot_start(self):
         self.planner.set_plan_status(self.plan["plan_id"], "paused")
