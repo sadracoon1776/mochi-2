@@ -81,3 +81,32 @@ This is the first local consolidation layer, not proof that MOCHI has learned
 general semantic equivalence. We can add more reviewed patterns and a
 higher-quality candidate generator later, while preserving the host's
 authority, identity, privacy and reversible memory behavior.
+
+## Natural conversation regression check
+
+The live chat check exposed two differences between explicit `Remember` and
+normal conversation: `I enjoy dark coffee` and `Dark coffee is something I like`
+were only saved when explicitly remembered; American/British spelling of a
+favorite-color field could leave both old and new values active.
+
+The natural-fact recognizer now shares the compiler's narrow positive
+preference patterns and accepts a stated preferred time for a topic. It runs
+before memory-saving consent as well as at capture time: recognizable sensitive
+facts require the same consent prompt as explicit memory commands.
+Unstructured conversation remains in saved chat history, not automatically
+promoted to a durable note. Use `Remember` for an important narrative detail.
+The sensitive-word heuristic is not a comprehensive privacy classifier.
+
+Known single-value fields normalize favorite/favourite and color/colour in the
+slot key, not in the original text. A new value supersedes earlier distinct
+values; same-value wording variants survive, and exact duplicate text reuses
+the active note. Explicit retractions such as `I no longer like dark coffee`
+remove matching positive wording variants, not unrelated preferences. A
+direct `What do I like?` answer now reports matching contradictory preferences
+as unresolved rather than treating the positive statement as settled. Questions
+or uncertain/negated slot values are not replacement assertions.
+
+See the natural-memory regression tests for restart retention, explicit
+consent/decline, spelling correction, alias retraction and general conversation
+history boundaries. These features still use local records and deterministic
+rules, not learned general semantic understanding.

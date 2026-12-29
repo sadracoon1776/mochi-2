@@ -233,24 +233,18 @@ def _start(q):
 
 
 def _save_statement(application, agent_id, text):
-    """Save plain facts such as 'my name is Sam' or 'I like tea'."""
-    named = re.fullmatch(r"(?:my name is|call me) ([a-zA-Z][a-zA-Z' -]{0,30})[.!]*", text.strip(), re.I)
-    if named:
-        name = named.group(1).strip()
-        name = name.title() if name.islower() else name
+    """Capture explicitly recognizable facts; leave ordinary prose in history."""
+    if name := memory.natural_name(text):
         replaced = memory.save(application, agent_id, f"my name is {name}")
+        if replaced is None:
+            return "I already have that."
         was = f" (Replaced: {'; '.join(replaced)})" if replaced else ""
         return f"Nice to meet you, {name}. I'll remember your name.{was}"
     taken_back = memory.take_back(application, agent_id, text)
     if taken_back:
         return taken_back
-    text = re.sub(r"^actually,? ", "", text, flags=re.I)
-    fact = re.fullmatch(
-        r"(my (?:name|birthday|job|hobby|car|favou?rite \w+|(?:dog|cat|pet|friend)(?:'s name)?) is [^?]{1,60}"
-        r"|i (?:like|love) (?!you\b|it\b|that\b|this\b)[^?]{1,40}"
-        r"|i live (?:in|at|on|near) [^?]{1,60})", text.rstrip(".! "), re.I)
-    if fact and not re.search(r"\b(is not|is no longer|isn't)\b", fact.group(1), re.I):
-        replaced = memory.save(application, agent_id, fact.group(1))
+    if fact := memory.natural_note(text):
+        replaced = memory.save(application, agent_id, fact)
         if replaced is None:
             return "I already have that."
         was = f" (Replaced: {'; '.join(replaced)})" if replaced else ""
@@ -473,7 +467,8 @@ def _confirm(application, agent_id, prompt, session_id):
         return result
     if held and q in consent.NO:
         return say("Okay, I didn't save it.")
-    saving = consent.SAVES.match(re.sub(r"^\s*(?:(?:can|could|will) you |please |help me )+", "", prompt, flags=re.I))
+    saving = (consent.SAVES.match(re.sub(r"^\s*(?:(?:can|could|will) you |please |help me )+", "", prompt, flags=re.I))
+              or memory.natural_note(prompt) is not None)
     if (saving or STATE["asked"]) and re.search(SAFETY, prompt.lower().replace("\u2019", "'")):
         STATE["asked"] = None
         return say(SAFETY_REPLY)  # someone's safety comes before any saving

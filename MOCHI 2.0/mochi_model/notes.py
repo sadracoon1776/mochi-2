@@ -236,14 +236,37 @@ def _from_notes(store, agent_id, question):
                 return f"You live {found.group(1).lower()} {found.group(2)}."
         return None
     if re.fullmatch(r"(?:do you know )?what (?:do i like|i like)", q):
-        likes = [m.group(2) for m in (re.fullmatch(r"i (like|love) (.+)", f, re.I) for f in facts) if m]
-        return "You like: " + ", ".join(reversed(likes)) + "." if likes else None
+        from mochi import consolidation
+        likes, dislikes = {}, set()
+        for fact in facts:
+            signature = consolidation.note_signature(fact)
+            if signature[0] == "liking":
+                likes.setdefault(signature[1], signature[1])
+            elif signature[0] == "not-liking":
+                dislikes.add(signature[1])
+            elif match := re.fullmatch(r"i (like|love|enjoy|dislike|hate) (.+)", fact, re.I):
+                key = consolidation.statement_normalized(match[2])
+                if match[1].lower() in {"dislike", "hate"}:
+                    dislikes.add(key)
+                else:
+                    likes.setdefault(key, match[2])
+        contested = [likes[k] for k in likes if k in dislikes]
+        clear = [likes[k] for k in likes if k not in dislikes]
+        lines = ["You like: " + ", ".join(reversed(clear)) + "."] if clear else []
+        if contested:
+            lines.append("You have conflicting saved preferences about " + ", ".join(contested)
+                         + ". Which is current?")
+        return "\n".join(lines) or None
     asked = _asked(question)
     if not asked:
         return None
     thing, wants_name = asked
     unnamed = None  # "my dog is Rex" may or may not be giving a name
     for fact in facts:
+        if thing.startswith("favorite ") and not fact.casefold().startswith("my fav"):
+            slot = memory.slot_value(fact)
+            if slot and slot[0] == "my " + thing:
+                return f"Your {thing} is {slot[1]}."
         if thing == "name":
             called = re.fullmatch(r"(?:call me|i am called|i'm called) (.+)", fact, re.I)
             if called:

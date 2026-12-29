@@ -3,10 +3,16 @@ import re
 from collections import Counter
 
 from . import documents
-from mochi import retrieval
+from mochi import consolidation, retrieval
 
 # Things a person has one of, so a new value replaces the old one. Pets and friends can be several.
-ONE_ONLY = re.compile(r"(my (?:name|birthday|job|car|favou?rite \w+)) is |(call me) |(i live) (?:in|at|on|near) ", re.I)
+ONE_ONLY = re.compile(r"(my (?:name|birthday|job|car|favou?rite \w+|preferred time for [\w -]{1,40}?)) is |(call me) |(i live) (in|at|on|near) ", re.I)
+NAMED = re.compile(r"(?:my name is|call me) ([a-zA-Z][a-zA-Z' -]{0,30})[.!]*", re.I)
+NATURAL = re.compile(
+    r"(my (?:name|birthday|job|hobby|car|favou?rite \w+|(?:dog|cat|pet|friend)(?:'s name)?"
+    r"|preferred time for [\w -]{1,40}?) is [^?]{1,60}"
+    r"|i (?:like|love|enjoy) (?!you\b|it\b|that\b|this\b)[^?]{1,40}"
+    r"|i live (?:in|at|on|near) [^?]{1,60})", re.I)
 
 
 def _same(a, b):
@@ -14,12 +20,68 @@ def _same(a, b):
     return tidy(a) == tidy(b)
 
 
-def _slot(content):
+def slot_value(content):
+    """Identify a configured single-value fact without rewriting its wording.
+
+    Only known slot spelling aliases are canonicalized; values are compared
+    separately. Same-value phrasings may coexist, changed values supersede.
+    """
+    signature = consolidation.note_signature(content)
+    if signature[0] == "favorite":
+        if re.search(r"\b(?:not|never|no longer|maybe|probably|possibly|might)\b", signature[2]):
+            return None
+        return ("my favorite " + signature[1], signature[2])
     found = ONE_ONLY.match(content.strip())
     if not found:
         return None
-    key = next(g for g in found.groups() if g).lower().replace("favorite", "favourite")
-    return "my name" if key == "call me" else key
+    key = (found.group(1) or found.group(2) or found.group(3)).lower()
+    key = key.replace("favourite", "favorite")
+    if key == "my favorite colour":
+        key = "my favorite color"
+    if key == "call me":
+        key = "my name"
+    value = content.strip()[found.end():]
+    if found.group(4):
+        value = found.group(4) + " " + value  # in/near/at are distinct
+    value = consolidation.statement_normalized(value)
+    if not value or value.endswith("?") or re.search(r"\b(?:not|never|no longer|maybe|probably|possibly|might)\b", value):
+        return None  # negative or uncertain statements are not replacement values
+    return (key, value)
+
+
+def natural_name(text):
+    match = NAMED.fullmatch(text.strip())
+    if not match:
+        return None
+    name = match[1].strip()
+    return name.title() if name.islower() else name
+
+
+def natural_note(text):
+    """Recognize a narrow set of durable chat facts without writing anything.
+
+    Use this same recognizer before consent and before automatic capture.
+    Other ordinary sentences remain conversation history, not implicit notes.
+    """
+    if not isinstance(text, str) or len(text) > 140 or "?" in text or "\n" in text:
+        return None
+    if name := natural_name(text):
+        return f"my name is {name}"
+    clean = re.sub(r"^actually,? ", "", text.strip(), flags=re.I).rstrip(".! ")
+    if not clean or re.search(r"\b(is not|is no longer|isn't)\b", clean, re.I):
+        return None
+    signature = consolidation.note_signature(clean)
+    if signature[0] == "liking":
+        # Preserve the user's wording (including safe reversed aliases), but
+        # avoid automatically recording casual praise addressed to the agent.
+        if not re.match(r"^(you|it|that|this)\b", signature[1]):
+            return clean
+        return None
+    if signature[0] == "favorite":
+        return clean
+    if NATURAL.fullmatch(clean):
+        return clean
+    return None
 
 
 def notes(application, agent_id):
@@ -32,11 +94,21 @@ def save(application, agent_id, content):
     """Save a note. Return the notes it replaced, or None if it was already saved."""
     content = content.strip()
     saved = notes(application, agent_id)
-    if saved and any(_same(item["content"], content) for item in saved):
+    duplicate = next((item for item in reversed(saved) if _same(item["content"], content)), None)
+    slot = slot_value(content)
+    old = []
+    if slot:
+        for item in saved:
+            existing = slot_value(item["content"])
+            if existing and existing[0] == slot[0] and existing[1] != slot[1]:
+                old.append(item)
+    if duplicate and not old:
         return None
-    slot = _slot(content)
-    old = [item for item in saved if slot and _slot(item["content"]) == slot]
-    new = application.remember(agent_id, content, category="note", source="chat_command")
+    # If a repeated exact statement confirms a corrected slot, reuse its
+    # existing active record rather than append another copy.
+    if duplicate and old and application.runtime.consent_ledger is not None:
+        raise PermissionError("Explicit memory.write consent is required.")
+    new = duplicate or application.remember(agent_id, content, category="note", source="chat_command")
     for item in old:  # only after the new one is safely written
         retrieval.supersede(application.runtime.memory, item, new)
     return [item["content"] for item in old]
@@ -48,12 +120,22 @@ def take_back(application, agent_id, text):
     said = re.sub(r"^(?:actually,? |no,? )", "", said, flags=re.I)
     if found := re.fullmatch(r"(my [\w' ]{1,40}?) (?:is not|isn't|is no longer) (.{1,60}?)(?: any ?more)?", said, re.I):
         claims = [f"{found.group(1)} is {found.group(2)}"]
-    elif found := re.fullmatch(r"i (?:don't|do not|no longer) (?:like|love) (.{1,40}?)(?: any ?more)?", said, re.I):
-        claims = [f"i like {found.group(1)}", f"i love {found.group(1)}"]
+    elif found := re.fullmatch(r"i (?:don't|do not|no longer) (?:like|love|enjoy) (.{1,40}?)(?: any ?more)?", said, re.I):
+        object_text = found.group(1)
+        claims = [f"i like {object_text}", f"i love {object_text}", f"i enjoy {object_text}"]
     else:
         return None
+    def matches(content, claim):
+        if _same(content, claim):
+            return True
+        left, right = consolidation.note_signature(content), consolidation.note_signature(claim)
+        if left[0] == right[0] == "liking" and left == right:
+            return True
+        old, target = slot_value(content), slot_value(claim)
+        return bool(old and target and old == target)
+
     gone = [item for item in notes(application, agent_id)
-            if any(_same(item["content"], claim) for claim in claims)]
+            if any(matches(item["content"], claim) for claim in claims)]
     for item in gone:
         retrieval.erase(application.runtime.memory, item["memory_id"], agent_id)
     return "Okay, I no longer remember: " + "; ".join(i["content"] for i in gone) if gone else None
