@@ -1754,10 +1754,14 @@ class MochiRuntime:
             ),
         )
         if identity_snapshot is not None:
-            from .identity_substrate import CORE_PRINCIPLES
+            from .identity_substrate import (
+                CORE_PRINCIPLES, CORE_PRINCIPLES_VERSION, CORE_PRINCIPLES_SHA256,
+            )
             prompt += (
                 "\nPERSISTENT MOCHI CORE PRINCIPLES (host-governed; model output cannot edit these):\n"
                 + "\n".join(f"- {principle}" for principle in CORE_PRINCIPLES)
+                + f"\nCORE PRINCIPLES VERSION: {CORE_PRINCIPLES_VERSION}"
+                + f"\nCORE PRINCIPLES SHA256: {CORE_PRINCIPLES_SHA256}"
                 + f"\nPERSISTENT IDENTITY VERSION: {identity_snapshot['version']}"
             )
         if expression_context is not None:
@@ -1771,6 +1775,13 @@ class MochiRuntime:
         self._audit("task_dispatched", {
             "request_id": request_id, "agent_id": key,
             "identity_version": identity_snapshot["version"] if identity_snapshot is not None else None,
+            "core_principles_version": (
+                1 if identity_snapshot is not None else None
+            ),
+            "core_principles_sha256": (
+                "0db07060edb6bead6854fa4c78353d676bb38c0d64e8cf8b452b2496ae901054"
+                if identity_snapshot is not None else None
+            ),
         })
         self.telemetry.task_started(key, len(clean_task))
         try:
