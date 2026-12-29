@@ -23,6 +23,20 @@ class SpecialistRegistryTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def verified_task_id(self, title="Verified specialist work"):
+        plan = self.planner.create_plan(title, ["Complete reviewed task"])
+        step = plan["steps"][0]
+        saved = self.planner._load(plan["plan_id"])
+        saved["steps"][0]["result_verification"] = {
+            "verification_id": "review-" + step["step_id"],
+            "execution_id": "execution-" + step["step_id"],
+            "status": "passed",
+            "reviewer_id": "independent-reviewer",
+        }
+        self.planner._save(saved)
+        self.planner.update_step(plan["plan_id"], step["step_id"], "completed", note="Reviewed.")
+        return f"{plan['plan_id']}:{step['step_id']}"
+
     def make_specialist(self, name, skills):
         return self.registry.create(
             name, "Research specialist", skills, operator_authorized=True,
@@ -37,7 +51,7 @@ class SpecialistRegistryTests(unittest.TestCase):
         writer = self.make_specialist("Writer", ["writing"])
         for index, success in enumerate([True, True, False], start=1):
             self.registry.record_outcome(
-                researcher["specialist_id"], "research", task_id=f"r-{index}",
+                researcher["specialist_id"], "research", task_id=self.verified_task_id(f"Research outcome {index}"),
                 success=success, evidence="Reviewed work sample.", verifier="operator",
                 operator_authorized=True,
             )
@@ -111,7 +125,7 @@ class SpecialistRegistryTests(unittest.TestCase):
     def test_duplicate_outcome_is_rejected_and_persists(self):
         researcher = self.make_specialist("Researcher", ["research"])
         args = dict(
-            task_id="task-1", success=True, evidence="Independent review passed.",
+            task_id=self.verified_task_id(), success=True, evidence="Independent review passed.",
             verifier="reviewer", operator_authorized=True,
         )
         self.registry.record_outcome(researcher["specialist_id"], "research", **args)
