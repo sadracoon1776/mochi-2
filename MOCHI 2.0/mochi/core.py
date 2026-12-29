@@ -678,6 +678,11 @@ class MochiRuntime:
         self._identity_reconciled_on_load = False
         self._agents = self._load_registry()
         self._adapters: dict[str, AgentAdapter] = {}
+        if self.identity_substrate is not None and self.identity_agent_id in self._agents:
+            approved_seal = self._seals()[1].get(self.identity_agent_id, {}).get("identity")
+            if approved_seal != self._agents[self.identity_agent_id]["identity"]:
+                self.seal_identity(self.identity_agent_id)
+                self._identity_reconciled_on_load = True
         if self._identity_reconciled_on_load:
             self._audit("identity_restored_from_authoritative_substrate", {
                 "agent_id": self.identity_agent_id,
