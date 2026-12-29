@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 from pathlib import Path
 from cryptography.fernet import Fernet
-from mochi.consent import ConsentLedger, GovernancePolicy
+from mochi.consent import ConsentLedger, GovernancePolicy, action_proposal_consent_purpose
 from mochi.core import MemoryStore, MochiRuntime
 from mochi.application import MochiApplication, MEMORY_READ_PURPOSE, MEMORY_WRITE_PURPOSE
 from mochi.encrypted_state import EncryptedStateStore
@@ -349,6 +349,46 @@ class RuntimeIdentityConsentIntegrationTests(unittest.TestCase):
         self.assertIn("consent_granted", [
             item["event"] for item in json.loads((self.root / "audit.json").read_text())
         ])
+
+    def test_accepting_action_proposals_requires_specific_external_action_consent(self):
+        ledger = ConsentLedger(
+            EncryptedStateStore(self.root / "action-consent.enc", self.primary_key),
+            GovernancePolicy(),
+        )
+        runtime = self.make_runtime(consent_ledger=ledger)
+        proposal = runtime.action_proposals.propose(
+            "mochi", "inspect_repository", "Inspect the current repository",
+            "Check the requested source files before making a recommendation.",
+            ["repository.read"], {"path": "README.md"},
+        )
+        with self.assertRaises(PermissionError):
+            runtime.review_action_proposal(
+                "mochi", proposal["proposal_id"], accept=True,
+                reason="Operator accepted the proposal.",
+                operator_authorized=True,
+            )
+        grant = runtime.grant_consent(
+            subject="mochi", action="external.action",
+            purpose=action_proposal_consent_purpose(proposal["proposal_id"]),
+            subject_consented=True, operator_authorized=True, one_time=True,
+        )
+        accepted = runtime.review_action_proposal(
+            "mochi", proposal["proposal_id"], accept=True,
+            reason="Operator reviewed and accepted the proposal.",
+            operator_authorized=True, consent_id=grant["consent_id"],
+        )
+        self.assertEqual(accepted["status"], "accepted_for_follow_up")
+        self.assertTrue(runtime.verify_audit_log()["valid"])
+
+        rejected_proposal = runtime.action_proposals.propose(
+            "mochi", "inspect_repository", "Inspect another file",
+            "This proposal is not approved.", ["repository.read"], {"path": "notes.md"},
+        )
+        rejected = runtime.review_action_proposal(
+            "mochi", rejected_proposal["proposal_id"], accept=False,
+            reason="Not approved.", operator_authorized=True,
+        )
+        self.assertEqual(rejected["status"], "rejected")
 
     def test_model_memory_capability_enforces_per_turn_scopes(self):
         ledger = ConsentLedger(
