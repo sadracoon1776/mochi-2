@@ -109,7 +109,7 @@ class SQLiteEncryptedPreKeyVault:
         now = datetime.now(timezone.utc)
         expires = (now + self.lifetime).isoformat()
         created: list[dict[str, str]] = []
-        with self._lock, self._connect() as db:
+        with self._lock, self._connection() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
                 self._prune(db, owner, now)
@@ -153,7 +153,7 @@ class SQLiteEncryptedPreKeyVault:
         if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= 100:
             raise ValueError("Prekey claim count must be between 1 and 100.")
         now = datetime.now(timezone.utc)
-        with self._lock, self._connect() as db:
+        with self._lock, self._connection() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
                 self._prune(db, owner, now)
@@ -181,7 +181,7 @@ class SQLiteEncryptedPreKeyVault:
     def available_count(self, agent_id: str) -> int:
         owner = self._owner(agent_id)
         now = datetime.now(timezone.utc)
-        with self._lock, self._connect() as db:
+        with self._lock, self._connection() as db:
             self._prune(db, owner, now)
             return db.execute(
                 "SELECT COUNT(*) FROM recipient_prekeys WHERE agent_id=? AND claimed=0",
@@ -207,7 +207,7 @@ class SQLiteEncryptedPreKeyVault:
         if not isinstance(key_id, str) or len(key_id) != 24 or not callable(decrypt_callback):
             raise ValueError("One-time prekey ID or decrypt callback is invalid.")
         now = datetime.now(timezone.utc)
-        with self._lock, self._connect() as db:
+        with self._lock, self._connection() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
                 self._prune(db, owner, now)
