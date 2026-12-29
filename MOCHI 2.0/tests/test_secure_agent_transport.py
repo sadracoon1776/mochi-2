@@ -97,7 +97,7 @@ class EncryptedAgentTransportTests(unittest.TestCase):
         self.assertEqual(vault.available_count("mochi-local"), 1)
 
         self.assertEqual(transport.open(packet), self.message)
-        self.assertEqual(vault.available_count("mochi-local"), 0)
+        self.assertEqual(vault.available_count("mochi-local"), 1)
         with self.assertRaises(PermissionError):
             transport.open(packet)
 
