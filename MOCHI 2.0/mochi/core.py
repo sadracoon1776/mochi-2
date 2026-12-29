@@ -1462,11 +1462,36 @@ class MochiRuntime:
         return entry.get("set_aside")
 
     def check_identity(self, agent_id: str) -> bool:
-        """Put the approved identity back if the registry was edited. True if it was.
-
-        The edit is kept for the owner to accept or discard. Someone who edits both
-        files, or deletes the seal, is not detected.
-        """
+        """Verify identity against the encrypted authority when one is configured."""
+        if agent_id == self.identity_agent_id and self.identity_substrate is not None:
+            snapshot = self.identity_substrate.snapshot()
+            profile = self._agents[agent_id]
+            current = profile["identity"]
+            seal_entry = self._seals()[1].get(agent_id, {})
+            seal_valid = (
+                isinstance(seal_entry, dict)
+                and seal_entry.get("identity_sha256") == self._identity_digest(snapshot["identity"])
+                and seal_entry.get("identity_version") == snapshot["version"]
+                and seal_entry.get("core_principles_sha256") == snapshot["core_principles_sha256"]
+            )
+            if current != snapshot["identity"] or not seal_valid:
+                if current != snapshot["identity"]:
+                    profile["identity_record"]["recovery_history"].append({
+                        "event": "identity_restored_from_encrypted_substrate",
+                        "at": utc_now(),
+                        "identity_version": snapshot["version"],
+                        "unexpected_identity_sha256": self._identity_digest(current),
+                    })
+                    profile["identity"] = snapshot["identity"]
+                    profile["identity_record"]["identity_history"] = snapshot["history"]
+                    profile["identity_record"]["version"] = snapshot["version"]
+                self._save_registry()
+                self.seal_identity(agent_id)
+                self._audit("identity_verified_against_encrypted_substrate", {
+                    "agent_id": agent_id, "identity_version": snapshot["version"],
+                })
+                return True
+            return False
         approved = self._seals()[1].get(agent_id, {}).get("identity")
         current = self._agents[agent_id]["identity"]
         if approved is None or approved == current:
@@ -1495,6 +1520,10 @@ class MochiRuntime:
         profile = self._agents.get(key)
         if profile is None:
             raise KeyError(f"Unknown agent: {key!r}")
+        if key == self.identity_agent_id and self.identity_substrate is not None:
+            return self.propose_identity_change(
+                key, identity, requested_by=key, reason=reason,
+            )
         proposed = self._validated_identity(identity)
         self._assert_audit_healthy()
         proposal = {
@@ -1530,6 +1559,11 @@ class MochiRuntime:
         profile = self._agents.get(key)
         if profile is None:
             raise KeyError(f"Unknown agent: {key!r}")
+        if key == self.identity_agent_id and self.identity_substrate is not None:
+            return self.review_identity_change(
+                key, proposal_id, accept=accept,
+                review_reason=review_reason, operator_authorized=True,
+            )
         proposals = profile.setdefault("identity_proposals", [])
         proposal = next(
             (item for item in proposals if item.get("proposal_id") == proposal_id),
