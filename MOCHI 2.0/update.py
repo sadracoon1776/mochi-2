@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import io
 import os
+import stat
 import tempfile
 import urllib.error
 import urllib.request
@@ -17,6 +18,8 @@ FOLDER = "MOCHI 2.0"
 INTERFACE = "Mochi-2 Interface.html"
 MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
 MAX_TOTAL_UNPACKED = 768 * 1024 * 1024
+MAX_ARCHIVE_ENTRIES = 20_000
+MAX_COMPRESSION_RATIO = 1_000
 
 
 def wanted(name: str) -> bool:
@@ -71,12 +74,25 @@ def newer_files(data: bytes) -> dict[str, bytes]:
     changed: dict[str, bytes] = {}
     seen: set[str] = set()
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        entries = archive.infolist()
+        if len(entries) > MAX_ARCHIVE_ENTRIES:
+            raise ValueError("The update archive contains too many entries.")
         if archive.testzip() is not None:
             raise ValueError("The update archive failed its CRC integrity check.")
-        total = sum(item.file_size for item in archive.infolist())
+        total = sum(item.file_size for item in entries)
         if total > MAX_TOTAL_UNPACKED:
             raise ValueError("The update archive expands beyond the allowed size.")
-        for entry in archive.infolist():
+        for entry in entries:
+            unix_mode = entry.external_attr >> 16
+            if stat.S_ISLNK(unix_mode):
+                raise ValueError(f"The update archive contains a symbolic link: {entry.filename}")
+            if entry.flag_bits & 0x1:
+                raise ValueError("Encrypted update archive entries are not supported.")
+            if entry.file_size and (
+                entry.compress_size == 0
+                or entry.file_size / entry.compress_size > MAX_COMPRESSION_RATIO
+            ):
+                raise ValueError(f"The update archive contains an unsafe compression ratio: {entry.filename}")
             if entry.is_dir():
                 continue
             parts = entry.filename.split("/", 2)
