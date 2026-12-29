@@ -20,6 +20,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
 
 from .agent_security import AgentMessageKeyRegistry
 from .secure_agent_transport import AgentEncryptionKeyRegistry, OneTimePreKeyVault
+from .replay_store import ReplayStore, SQLiteReplayStore
 
 DIRECTORY_FORMAT = "mochi-agent-directory/1"
 MAX_DIRECTORY_AGENTS = 500
@@ -62,10 +63,18 @@ class AuthenticatedAgentDirectory:
         signing_registry: AgentMessageKeyRegistry,
         encryption_registry: AgentEncryptionKeyRegistry,
         prekey_vault: OneTimePreKeyVault,
+        *,
+        claim_replay_store: ReplayStore | None = None,
     ) -> None:
         self.signing_registry = signing_registry
         self.encryption_registry = encryption_registry
         self.prekey_vault = prekey_vault
+        if claim_replay_store is not None and not isinstance(claim_replay_store, ReplayStore):
+            raise TypeError("claim_replay_store must implement atomic claim(request_id).")
+        self.claim_replay_store = claim_replay_store or SQLiteReplayStore(
+            signing_registry.path.with_name("agent_prekey_claims.sqlite3"),
+            maximum=10_000,
+        )
 
     def replenish_prekeys(
         self, agent_id: str, *, count: int = 10, operator_authorized: bool,
@@ -90,6 +99,96 @@ class AuthenticatedAgentDirectory:
         if not signing or not encryption:
             raise PermissionError("Agent must have active operator-enrolled signing and encryption keys.")
         return signing[-1], encryption[-1]
+
+    def claim_prekeys(
+        self,
+        request: dict[str, Any],
+        *,
+        directory_id: str,
+        directory_signing_key: Ed25519PrivateKey,
+    ) -> dict[str, Any]:
+        """Authenticate an enrolled requester and atomically issue recipient prekeys.
+
+        Request IDs are claimed in the local SQLite replay ledger before keys
+        are released. The response is signed by the pinned directory identity.
+        """
+        if not isinstance(request, dict) or set(request) != {
+            "format", "request_id", "sender_id", "recipient_id", "created_at",
+            "count", "authentication",
+        }:
+            raise ValueError("Prekey claim request has an invalid schema.")
+        if request.get("format") != "mochi-prekey-claim/1":
+            raise ValueError("Prekey claim request format is unsupported.")
+        request_id = request.get("request_id")
+        sender_id = request.get("sender_id")
+        recipient_id = request.get("recipient_id")
+        if (
+            not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 128
+            or not isinstance(sender_id, str) or not sender_id.strip() or len(sender_id) > 128
+            or not isinstance(recipient_id, str) or not recipient_id.strip() or len(recipient_id) > 128
+        ):
+            raise ValueError("Prekey claim request identities are invalid.")
+        count = request.get("count")
+        if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= 20:
+            raise ValueError("Prekey claim count must be between 1 and 20.")
+        if not isinstance(directory_signing_key, Ed25519PrivateKey):
+            raise TypeError("A directory Ed25519 private signing key is required.")
+        if not isinstance(directory_id, str) or not directory_id.strip() or len(directory_id) > 128:
+            raise ValueError("Directory ID must contain 1–128 characters.")
+
+        created_at = request.get("created_at")
+        if not isinstance(created_at, str):
+            raise ValueError("Prekey claim timestamp is missing.")
+        try:
+            created = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ValueError("Prekey claim timestamp is invalid.") from exc
+        if created.tzinfo is None:
+            raise ValueError("Prekey claim timestamp must include a timezone.")
+        age = datetime.now(timezone.utc) - created.astimezone(timezone.utc)
+        if abs(age) > timedelta(minutes=5):
+            raise PermissionError("Prekey claim request is expired or outside the allowed clock window.")
+
+        auth = request.get("authentication")
+        if (
+            not isinstance(auth, dict)
+            or set(auth) != {"algorithm", "key_id", "signature"}
+            or auth.get("algorithm") != "Ed25519"
+            or not isinstance(auth.get("key_id"), str)
+        ):
+            raise PermissionError("Prekey claim authentication metadata is missing.")
+        public = Ed25519PublicKey.from_public_bytes(
+            self.signing_registry.resolve(sender_id.strip(), auth["key_id"])
+        )
+        body = {key: value for key, value in request.items() if key != "authentication"}
+        try:
+            public.verify(_decode(auth.get("signature"), 64, "Prekey claim signature"), _canonical(body))
+        except InvalidSignature as exc:
+            raise PermissionError("Prekey claim signature verification failed.") from exc
+
+        self._active_identity(sender_id)
+        self._active_identity(recipient_id)
+        if not self.claim_replay_store.claim(request_id):
+            raise PermissionError("This prekey claim request has already been processed.")
+        bundles = self.prekey_vault.claim_public_bundles(recipient_id, count=count)
+        response_body = {
+            "format": "mochi-prekey-claim-response/1",
+            "request_id": request_id,
+            "directory_id": directory_id.strip(),
+            "recipient_id": recipient_id.strip(),
+            "issued_at": datetime.now(timezone.utc).isoformat(),
+            "bundles": bundles,
+        }
+        public_bytes = directory_signing_key.public_key().public_bytes_raw()
+        response_signature = directory_signing_key.sign(_canonical(response_body))
+        return {
+            **response_body,
+            "authentication": {
+                "algorithm": "Ed25519",
+                "key_id": hashlib.sha256(public_bytes).hexdigest()[:24],
+                "signature": _b64(response_signature),
+            },
+        }
 
     def create_snapshot(
         self,
