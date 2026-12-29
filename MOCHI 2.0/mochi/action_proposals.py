@@ -36,9 +36,23 @@ def _required_text(value: str, label: str, maximum: int = MAX_TEXT) -> str:
 class ActionProposalStore:
     """Persistent operator-review queue for agent-requested actions and scopes."""
 
-    def __init__(self, path=None) -> None:
+    def __init__(
+        self, path=None, *, operator_session_authenticator: Any | None = None,
+        require_operator_sessions: bool = False,
+    ) -> None:
         from pathlib import Path
         self.path = path or Path(__file__).resolve().parents[1] / "data" / "action_proposals.json"
+        self.operator_session_authenticator = operator_session_authenticator
+        self.require_operator_sessions = bool(require_operator_sessions)
+
+    def _require_operator(self, operator_session: Any | None, legacy_authorized: bool) -> None:
+        if self.operator_session_authenticator is not None and operator_session is not None:
+            self.operator_session_authenticator.authorize(operator_session, "action.review")
+            return
+        if self.require_operator_sessions:
+            raise PermissionError("A signed action.review operator session is required.")
+        if legacy_authorized is not True:
+            raise PermissionError("Operator authorization is required.")
 
     def _load(self) -> list[dict[str, Any]]:
         records = read_json(self.path, [])
@@ -181,10 +195,9 @@ class ActionProposalStore:
 
     def review(
         self, agent_id: str, proposal_id: str, *, accept: bool, reason: str,
-        operator_authorized: bool,
+        operator_authorized: bool, operator_session: Any | None = None,
     ) -> dict[str, Any]:
-        if operator_authorized is not True:
-            raise PermissionError("Operator authorization is required to review action proposals.")
+        self._require_operator(operator_session, operator_authorized)
         if not isinstance(accept, bool):
             raise TypeError("accept must be a boolean.")
         note = _required_text(reason, "Review reason")
