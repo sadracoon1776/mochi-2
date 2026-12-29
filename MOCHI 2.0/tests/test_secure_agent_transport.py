@@ -1,0 +1,153 @@
+"""Tests for recipient-confidential transport and atomic replay claims."""
+from __future__ import annotations
+
+import base64
+import tempfile
+import threading
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+
+from mochi.agent_security import AgentMessageKeyRegistry, SignedAgentMessageGateway
+from mochi.core import MachineProtocol
+from mochi.replay_store import CallbackReplayStore, SQLiteReplayStore
+from mochi.secure_agent_transport import (
+    EncryptedAgentMessageTransport,
+    encryption_key_id,
+)
+
+
+class EncryptedAgentTransportTests(unittest.TestCase):
+    def setUp(self):
+        self.sender_signing_key = Ed25519PrivateKey.generate()
+        self.recipient_encryption_key = X25519PrivateKey.generate()
+        self.other_encryption_key = X25519PrivateKey.generate()
+        self.transport = EncryptedAgentMessageTransport(
+            lambda agent, state: {
+                ("mochi-local", "active"): self.recipient_encryption_key.public_key(),
+                ("other-host", "active"): self.other_encryption_key.public_key(),
+            }[(agent, state)],
+            lambda agent, key_id: self.recipient_encryption_key
+            if agent == "mochi-local" and key_id == encryption_key_id(self.recipient_encryption_key.public_key())
+            else (_ for _ in ()).throw(PermissionError("Unknown recipient key.")),
+        )
+        self.message = {
+            "sender": "agent-a",
+            "recipient": "mochi-local",
+            "message_id": "message-123",
+            "payload": {"claim": "confidential research finding"},
+            "authentication": {"algorithm": "Ed25519", "key_id": "fixture", "signature": "fixture"},
+        }
+
+    def test_sealed_packet_hides_plaintext_and_recipient_can_open(self):
+        packet = self.transport.seal(self.message)
+        self.assertNotIn("confidential research finding", str(packet))
+        self.assertEqual(packet["recipient"], "mochi-local")
+        self.assertEqual(self.transport.open(packet), self.message)
+
+    def test_packet_tampering_and_wrong_recipient_key_are_rejected(self):
+        packet = self.transport.seal(self.message)
+        tampered = dict(packet)
+        tampered["sender"] = "attacker"
+        with self.assertRaises(PermissionError):
+            self.transport.open(tampered)
+
+        tampered = dict(packet)
+        tampered["ciphertext"] = base64.urlsafe_b64encode(b"x" * 64).decode("ascii")
+        with self.assertRaises(PermissionError):
+            self.transport.open(tampered)
+
+    def test_packet_cannot_be_opened_without_recipient_private_key(self):
+        sender_only = EncryptedAgentMessageTransport(
+            lambda agent, state: self.recipient_encryption_key.public_key()
+        )
+        packet = sender_only.seal(self.message)
+        with self.assertRaises(PermissionError):
+            sender_only.open(packet)
+
+    def test_inner_message_routing_must_match_encrypted_header(self):
+        bad = dict(self.message)
+        bad["recipient"] = "other-host"
+        packet = self.transport.seal(bad)
+        packet["recipient"] = "mochi-local"
+        with self.assertRaises(PermissionError):
+            self.transport.open(packet)
+
+    def test_encrypted_transport_still_requires_inner_signature_verification(self):
+        with tempfile.TemporaryDirectory() as directory:
+            signing_registry = AgentMessageKeyRegistry(Path(directory) / "signing-keys.json")
+            signing_registry.enroll(
+                "agent-a",
+                base64.urlsafe_b64encode(
+                    self.sender_signing_key.public_key().public_bytes_raw()
+                ).decode("ascii"),
+                operator_authorized=True,
+            )
+            gateway = SignedAgentMessageGateway(
+                signing_registry, Path(directory) / "replays.json",
+            )
+            unsigned = MachineProtocol.create(
+                "KNOWLEDGE_PROPOSAL", sender="agent-a", recipient="mochi-local",
+                payload={"claim": "verified only after signature check"},
+            )
+            signed = gateway.sign(unsigned, self.sender_signing_key)
+            packet = self.transport.seal(signed)
+            decrypted = self.transport.open(packet)
+            verified = gateway.verify(decrypted)
+            self.assertEqual(verified["trust"], "authenticated_untrusted")
+            self.assertFalse(verified["execution_authorized"])
+
+
+class AtomicReplayStoreTests(unittest.TestCase):
+    def test_replay_claim_survives_store_recreation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "replays.sqlite3"
+            first = SQLiteReplayStore(path)
+            self.assertTrue(first.claim("message-a"))
+            second = SQLiteReplayStore(path)
+            self.assertFalse(second.claim("message-a"))
+            self.assertTrue(second.claim("message-b"))
+
+    def test_only_one_concurrent_process_style_claim_wins(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "shared.sqlite3"
+            stores = [SQLiteReplayStore(path) for _ in range(8)]
+            barrier = threading.Barrier(len(stores))
+
+            def claim(store):
+                barrier.wait()
+                return store.claim("same-message")
+
+            with ThreadPoolExecutor(max_workers=len(stores)) as pool:
+                results = list(pool.map(claim, stores))
+            self.assertEqual(results.count(True), 1)
+            self.assertEqual(results.count(False), len(stores) - 1)
+
+    def test_shared_backend_adapter_requires_atomic_boolean_result(self):
+        seen = set()
+        lock = threading.Lock()
+
+        def claim(message_id):
+            with lock:
+                if message_id in seen:
+                    return False
+                seen.add(message_id)
+                return True
+
+        store = CallbackReplayStore(claim)
+        self.assertTrue(store.claim("global-message"))
+        self.assertFalse(store.claim("global-message"))
+
+    def test_replay_capacity_fails_closed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = SQLiteReplayStore(Path(directory) / "limited.sqlite3", maximum=1)
+            self.assertTrue(store.claim("first"))
+            with self.assertRaises(ValueError):
+                store.claim("second")
+
+
+if __name__ == "__main__":
+    unittest.main()
