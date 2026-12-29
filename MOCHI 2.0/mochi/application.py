@@ -25,6 +25,7 @@ from . import retrieval, links, skills
 from .review_queue import UnifiedReviewQueue
 from .agent_evaluation import AgentEvaluationEngine
 from .collective_learning import CollectiveKnowledgeStore
+from .collective_orchestration import CollectiveWorkflowCoordinator
 from .consent import MEMORY_READ_PURPOSE, MEMORY_WRITE_PURPOSE
 
 MAX_SESSIONS = 200
@@ -75,6 +76,11 @@ class MochiApplication:
         self._adapters: dict[str, Any] = {}
         # Callables (agent_id, message) -> list of reference lines for that agent's turn
         self.context_sources: list[Any] = []
+        self.collective_workflows = CollectiveWorkflowCoordinator(
+            data_dir / "collective_workflows.json",
+            workspace_factory=self._collective_workspace,
+            agent_validator=self._require_collective_agent,
+        )
 
     def configure_secure_agent_messages(
         self, key_registry: Any, *, recipient_id: str = "mochi-local",
@@ -403,6 +409,63 @@ class MochiApplication:
         if profile.get("status") in {"blocked", "revoked", "disconnected"}:
             raise PermissionError("Agent is not eligible for this collective operation.")
         return profile
+
+    def _collective_workspace(self, agent_id: str) -> Any:
+        from .workspace import AgentWorkspace
+
+        return AgentWorkspace(self.runtime.workspace, agent_id)
+
+    def _require_collective_agent(self, agent_id: str) -> dict[str, Any]:
+        """Collective task assignment requires a registered, connected agent."""
+        profile = self._require_registered_agent(agent_id)
+        if agent_id not in self._adapters:
+            raise PermissionError("Collective task assignment requires an explicitly connected agent adapter.")
+        return profile
+
+    def create_collective_workflow(
+        self, title: str, tasks: list[dict[str, Any]], *,
+        operator_authorized: bool,
+    ) -> dict[str, Any]:
+        """Create a host-coordinated DAG while keeping each plan in its owner's workspace."""
+        self.runtime._assert_audit_healthy()
+        workflow = self.collective_workflows.create_workflow(
+            title, tasks, operator_authorized=operator_authorized,
+        )
+        self.runtime._audit("collective_workflow_created", {
+            "workflow_id": workflow["workflow_id"],
+            "task_count": len(workflow["tasks"]),
+            "agent_ids": sorted({item["agent_id"] for item in workflow["tasks"]}),
+            "private_workspace_sharing": False,
+            "capabilities_granted": [],
+        })
+        return workflow
+
+    def get_collective_workflow(self, workflow_id: str) -> dict[str, Any]:
+        return self.collective_workflows.get_workflow(workflow_id)
+
+    def list_collective_workflows(self) -> list[dict[str, Any]]:
+        return self.collective_workflows.list_workflows()
+
+    def ready_collective_tasks(self, workflow_id: str) -> list[dict[str, Any]]:
+        return self.collective_workflows.ready_tasks(workflow_id)
+
+    def start_collective_task(
+        self, workflow_id: str, task_id: str, *,
+        operator_authorized: bool,
+    ) -> dict[str, Any]:
+        self.runtime._assert_audit_healthy()
+        task = self.collective_workflows.start_task(
+            workflow_id, task_id, operator_authorized=operator_authorized,
+        )
+        self.runtime._audit("collective_task_started", {
+            "workflow_id": workflow_id,
+            "task_id": task_id,
+            "agent_id": task["agent_id"],
+            "plan_id": task["plan_id"],
+            "private_workspace_sharing": False,
+            "provider_invoked": False,
+        })
+        return task
 
     def _resolve_collective_evidence(
         self, agent_id: str, reference: dict[str, str],
