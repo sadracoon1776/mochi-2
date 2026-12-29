@@ -345,11 +345,13 @@ review = verifier.review(
             "criterion": "Each reported finding is supported by source evidence",
             "status": "verified",
             "evidence": "Compared each finding with the cited primary sources.",
+            "evidence_refs": [evidence["evidence_id"]],
         },
         {
             "criterion": "The test result is accurate",
             "status": "verified",
             "evidence": "The referenced CI run completed successfully.",
+            "evidence_refs": [evidence["evidence_id"]],
         },
     ],
     claims=[
@@ -357,11 +359,7 @@ review = verifier.review(
             "claim": "All three findings are supported",
             "classification": "verified",
             "evidence": "Independent source comparison completed.",
-        },
-        {
-            "claim": "An additional unlisted finding exists",
-            "classification": "contradicted",
-            "evidence": "The source register contains no such finding.",
+            "evidence_refs": [evidence["evidence_id"]],
         },
     ],
     operator_authorized=True,
@@ -376,7 +374,7 @@ if review["status"] == "passed":
     )
 ```
 
-Each criterion is classified as verified, not verified, or not applicable, with an evidence note. Each model claim is separately classified as verified, unverified, or contradicted. Unverified claims or unmet criteria prevent a pass; contradicted claims remain explicitly visible rather than being treated as facts. The reviewer must be distinct from the producing model/provider, and recording a review requires operator authorization.
+Each criterion is classified as verified, not verified, or not applicable, with an evidence note. Each model claim is separately classified as verified, unverified, or contradicted. Unverified or contradicted claims, or unmet criteria, prevent a pass; contradicted claims remain explicitly visible rather than being treated as facts. The reviewer must be distinct from the producing model/provider, and recording a review requires operator authorization.
 
 Reviews and their evidence notes are retained on the task. A later review can supersede a not-passed review after additional evidence is gathered. Completion checks that the passed review refers to the latest successful model execution. Skill and specialist competency records now require a completed task with a passed independent review; arbitrary task labels and model assertions do not count as demonstrated competency.
 
