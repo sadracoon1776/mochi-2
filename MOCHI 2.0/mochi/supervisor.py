@@ -328,13 +328,17 @@ class MochiSupervisor:
         self.adapters = AdapterSupervisor(runtime, self.gateway)
         self.started = False
 
-    def start(self, *, host_start_authorized: bool) -> dict[str, Any]:
-        """Start MOCHI after an explicit startup signal from its host integration.
-
-        A host may send this signal when an agent encounters/views MOCHI content.
-        Merely opening or viewing files cannot execute Python code on its own.
-        """
-        if host_start_authorized is not True:
+    def start(
+        self, *, host_start_authorized: bool,
+        operator_session: Any | None = None,
+    ) -> dict[str, Any]:
+        """Start MOCHI only after a verified, permission-scoped operator signal."""
+        if callable(getattr(self.runtime, "_require_operator_session", None)):
+            self.runtime._require_operator_session(
+                operator_session, "runtime.start",
+                legacy_authorized=host_start_authorized,
+            )
+        elif host_start_authorized is not True:
             raise PermissionError("The host must explicitly authorize MOCHI startup.")
         self.started = True
         statuses = self.adapters.start_enabled()
