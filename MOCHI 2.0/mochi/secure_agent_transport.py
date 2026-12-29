@@ -11,6 +11,7 @@ import base64
 import hashlib
 import json
 import os
+from pathlib import Path
 from typing import Any, Callable
 
 from cryptography.exceptions import InvalidTag
@@ -21,6 +22,8 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import (
 )
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+from .core import atomic_json_write, read_json
 
 FORMAT = "mochi-encrypted-agent-message/1"
 MAX_PACKET_BYTES = 96_000
@@ -49,6 +52,116 @@ def _public_bytes(key: X25519PublicKey) -> bytes:
 def encryption_key_id(public_key: X25519PublicKey) -> str:
     """Stable non-secret identifier used to select a recipient encryption key."""
     return hashlib.sha256(_public_bytes(public_key)).hexdigest()[:24]
+
+
+class AgentEncryptionKeyRegistry:
+    """Operator-pinned recipient X25519 public keys; private keys remain host-owned."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = Path(path)
+
+    def _load(self) -> dict[str, Any]:
+        data = read_json(self.path, {"format": "mochi-agent-encryption-keys/1", "keys": []})
+        if (
+            not isinstance(data, dict)
+            or data.get("format") != "mochi-agent-encryption-keys/1"
+            or not isinstance(data.get("keys"), list)
+            or len(data["keys"]) > 500
+        ):
+            raise ValueError("Agent encryption key registry is malformed.")
+        seen: set[tuple[str, str]] = set()
+        for item in data["keys"]:
+            if not isinstance(item, dict):
+                raise ValueError("Agent encryption key record is malformed.")
+            agent_id, key_id = item.get("agent_id"), item.get("key_id")
+            if (
+                not isinstance(agent_id, str) or not agent_id.strip()
+                or not isinstance(key_id, str) or len(key_id) != 24
+                or not isinstance(item.get("public_key"), str)
+                or not isinstance(item.get("active"), bool)
+                or (agent_id, key_id) in seen
+            ):
+                raise ValueError("Agent encryption key record has invalid fields.")
+            raw = _unb64(item["public_key"], 32, "Recipient public key")
+            if hashlib.sha256(raw).hexdigest()[:24] != key_id:
+                raise ValueError("Recipient encryption key fingerprint does not match.")
+            seen.add((agent_id, key_id))
+        return data
+
+    def enroll(
+        self, agent_id: str, public_key: X25519PublicKey, *,
+        operator_authorized: bool,
+    ) -> dict[str, Any]:
+        if operator_authorized is not True:
+            raise PermissionError("Operator authorization is required to enroll a recipient encryption key.")
+        if not isinstance(agent_id, str) or not agent_id.strip() or len(agent_id) > 128:
+            raise ValueError("Agent ID must contain 1–128 characters.")
+        if not isinstance(public_key, X25519PublicKey):
+            raise TypeError("An X25519 public key is required.")
+        raw = _public_bytes(public_key)
+        key_id = hashlib.sha256(raw).hexdigest()[:24]
+        normalized = _b64(raw)
+        data = self._load()
+        for item in data["keys"]:
+            if item["key_id"] == key_id and item["agent_id"] != agent_id.strip():
+                raise ValueError("A recipient encryption key may belong to only one agent identity.")
+        existing = next((
+            item for item in data["keys"]
+            if item["agent_id"] == agent_id.strip() and item["key_id"] == key_id
+        ), None)
+        if existing is not None:
+            if existing["active"] is not True:
+                raise PermissionError("A revoked encryption key cannot be silently reactivated.")
+            return dict(existing)
+        if len(data["keys"]) >= 500 or sum(
+            item["agent_id"] == agent_id.strip() for item in data["keys"]
+        ) >= 10:
+            raise ValueError("Recipient encryption key registry capacity has been reached.")
+        record = {
+            "agent_id": agent_id.strip(),
+            "key_id": key_id,
+            "public_key": normalized,
+            "active": True,
+        }
+        data["keys"].append(record)
+        atomic_json_write(self.path, data)
+        return dict(record)
+
+    def revoke(
+        self, agent_id: str, key_id: str, *,
+        operator_authorized: bool, reason: str,
+    ) -> dict[str, Any]:
+        if operator_authorized is not True:
+            raise PermissionError("Operator authorization is required to revoke an encryption key.")
+        if not isinstance(reason, str) or not reason.strip() or len(reason) > 1000:
+            raise ValueError("A revocation reason of 1–1000 characters is required.")
+        data = self._load()
+        record = next((
+            item for item in data["keys"]
+            if item["agent_id"] == agent_id and item["key_id"] == key_id
+        ), None)
+        if record is None:
+            raise KeyError(key_id)
+        record["active"] = False
+        record["revoked_at"] = __import__("datetime").datetime.now(
+            __import__("datetime").timezone.utc
+        ).isoformat()
+        record["revocation_reason"] = " ".join(reason.split())
+        atomic_json_write(self.path, data)
+        return dict(record)
+
+    def resolve_public(self, agent_id: str, state: str = "active") -> X25519PublicKey:
+        if state != "active":
+            raise ValueError("Only active recipient encryption keys can be resolved.")
+        records = self._load()["keys"]
+        active = [item for item in records if item["agent_id"] == agent_id and item["active"] is True]
+        if not active:
+            raise PermissionError("Recipient has no active encryption key.")
+        # Most recently enrolled active key is used for new outbound messages.
+        item = active[-1]
+        return X25519PublicKey.from_public_bytes(
+            _unb64(item["public_key"], 32, "Recipient public key")
+        )
 
 
 def _aad(sender: str, recipient: str, key_id: str) -> bytes:
