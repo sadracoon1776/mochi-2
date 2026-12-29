@@ -72,6 +72,7 @@ class MochiApplication:
         self.supervisor = MochiSupervisor(runtime)
         self.secure_agent_inbox = None
         self.secure_agent_transport = None
+        self.secure_agent_replay_mode = None
         self._session_path = data_dir / "sessions.json"
         self._sessions: dict[str, dict[str, Any]] = self._load_sessions()
         self._adapters: dict[str, Any] = {}
@@ -86,6 +87,7 @@ class MochiApplication:
     def configure_secure_agent_messages(
         self, key_registry: Any, *, recipient_id: str = "mochi-local",
         encrypted_transport: Any | None = None,
+        replay_store: Any | None = None,
     ) -> dict[str, Any]:
         """Enable signed remote-message intake without granting payload capabilities."""
         from .agent_security import SignedAgentMessageGateway
@@ -101,21 +103,27 @@ class MochiApplication:
         gateway = SignedAgentMessageGateway(
             key_registry,
             audit_callback=self.runtime._audit,
+            replay_store=replay_store,
         )
         self.secure_agent_inbox = SecureAgentMessageInbox(
             self.runtime, gateway, recipient_id=recipient_id,
         )
         self.secure_agent_transport = encrypted_transport
+        self.secure_agent_replay_mode = (
+            "sqlite_atomic" if replay_store is None else "shared_atomic_backend"
+        )
         self.runtime._audit("secure_agent_message_intake_configured", {
             "recipient_id": recipient_id,
             "execution_authorized": False,
             "encryption_enabled": encrypted_transport is not None,
+            "replay_protection": self.secure_agent_replay_mode,
         })
         return {
             "status": "configured",
             "recipient_id": recipient_id,
             "trust_policy": "authenticated_untrusted",
             "encryption_enabled": encrypted_transport is not None,
+            "replay_protection": self.secure_agent_replay_mode,
             "execution_authorized": False,
         }
 
@@ -923,7 +931,7 @@ class MochiApplication:
                 if self.secure_agent_transport is not None else "signed_only_or_not_configured"
             ),
             "agent_message_replay_protection": (
-                "sqlite_atomic" if self.secure_agent_inbox is not None else "not_configured"
+                self.secure_agent_replay_mode or "not_configured"
             ),
             "integrated_services": [
                 "identity", "model_adapter", "conversation_context", "owner_memory",
