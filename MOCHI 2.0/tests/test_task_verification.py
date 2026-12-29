@@ -289,6 +289,15 @@ class TaskResultVerificationTests(unittest.TestCase):
                 operator_authorized=True,
             )
 
+    def test_tampered_evidence_source_metadata_blocks_completion(self):
+        self.review()
+        plan = self.planner._load(self.plan_id)
+        reference = plan["steps"][0]["result_verification"]["criteria"][0]["evidence_refs"][0]
+        reference["source_uri"] = "https://attacker.example/forged"
+        self.planner._save(plan)
+        with self.assertRaises(PermissionError):
+            self.verifier.complete_task(self.plan_id, self.step_id)
+
     def test_tampered_evidence_snapshot_blocks_completion(self):
         self.review()
         register = json.loads(self.workspace.read_file("evidence/records.json")["content"])
