@@ -11,7 +11,7 @@ from mochi.application import MochiApplication, MEMORY_READ_PURPOSE, MEMORY_WRIT
 from mochi.encrypted_state import EncryptedStateStore
 from mochi.identity_substrate import CORE_PRINCIPLES, IdentitySubstrate
 from mochi.personality import AffectRegulator
-from run import build_runtime
+from run import build_runtime, build_supervisor
 
 class EncryptedStateTests(unittest.TestCase):
     def test_ciphertext_contains_no_plaintext_and_wrong_key_fails_closed(self):
@@ -441,6 +441,12 @@ class RuntimeBootstrapTests(unittest.TestCase):
             }, clear=True):
                 with self.assertRaises(ValueError):
                     build_runtime(Path(folder))
+
+    def test_persistent_supervisor_refuses_unencrypted_legacy_mode(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with patch.dict(os.environ, {}, clear=True):
+                with self.assertRaises(RuntimeError):
+                    build_supervisor(Path(folder))
 
     def test_cli_runtime_without_host_keys_does_not_invent_or_persist_a_key(self):
         with tempfile.TemporaryDirectory() as folder:
