@@ -1,6 +1,6 @@
 # Group 1: identity, personality, governance and continuity
 
-Implementation status: **Group 1 implementation complete.** Commit `7514cee258b099b62e96614711d1123a1fa552f2` passed the full 635-test suite on both Ubuntu and Windows Python 3.13 in CI run `52517409406`. Live scheduled execution remains dependent on host repository secrets and external key custody.
+Implementation status: **Group 1 implementation complete.** Commit `05262539cbadbf97664770ee9971f4d470de052a` passed all 637 tests on both Ubuntu and Windows Python 3.13 in CI run `52518881203`. Live scheduled execution remains dependent on host repository secrets and external key custody.
 
 | Acceptance area | Implementation | Verification boundary |
 | --- | --- | --- |
