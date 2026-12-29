@@ -635,8 +635,9 @@ class MochiApplication:
         *,
         session_id: str | None = None,
         memory_consent_id: str | None = None,
+        expression_context: dict[str, bool] | None = None,
     ) -> dict[str, Any]:
-        """Run one bounded turn with separately scoped, explicit memory consent."""
+        """Run one bounded turn with explicit affect context and memory consent."""
         owner = self._validate_text(agent_id, "agent_id", 128)
         prompt = self._validate_text(message, "message", 20_000)
         record = self.runtime.get_agent_record(owner, include_memories=False)
@@ -737,7 +738,10 @@ class MochiApplication:
             f"{bounded_context}\n\nCURRENT USER MESSAGE:\n{prompt}"
             if bounded_context else prompt
         )
-        result = self.runtime.dispatch(owner, task, memory_scopes=memory_scopes)
+        result = self.runtime.dispatch(
+            owner, task, memory_scopes=memory_scopes,
+            expression_context=expression_context,
+        )
         session["messages"].extend([
             {"role": "user", "content": prompt},
             {"role": "assistant", "content": result["response"]},
@@ -781,8 +785,19 @@ class MochiApplication:
     def status(self) -> dict[str, Any]:
         """Return a small status view across the connected runtime subsystems."""
         agents = self.runtime.list_agents()
+        identity_state = (
+            self.runtime.identity_substrate.snapshot()
+            if self.runtime.identity_substrate is not None else None
+        )
         return {
             "status": "ready",
+            "identity_authority": (
+                "encrypted_substrate" if identity_state is not None else "legacy_registry"
+            ),
+            "identity_version": identity_state["version"] if identity_state is not None else None,
+            "consent_governance": (
+                "configured" if self.runtime.consent_ledger is not None else "not_configured"
+            ),
             "protocol": "MOCHI/1.0",
             "agents": [
                 {
