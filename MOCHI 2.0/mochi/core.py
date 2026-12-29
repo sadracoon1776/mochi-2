@@ -1220,8 +1220,13 @@ class MochiRuntime:
         identity: dict[str, Any],
         declared_capabilities: list[str] | None = None,
         introduction_source: str = "operator",
+        operator_session: Any | None = None,
     ) -> dict[str, Any]:
         """Record an introduction without connecting to or contacting the agent."""
+        if self.require_operator_sessions:
+            operator_session = self._require_operator_session(
+                operator_session, "agent.manage", legacy_authorized=False,
+            )
         key = agent_id.strip()
         if not key:
             raise ValueError("Agent ID is required.")
