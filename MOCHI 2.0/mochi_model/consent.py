@@ -26,7 +26,7 @@ SENSITIVE = re.compile(
 SAVES = re.compile(
     r"\s*(?:remember\b|teach:|share:|(?:correct|change|update) note \d|the answer is\b|plan:|"
     r"(?:new )?objective:|(?:step )?blocked (?:step )?\d|change (?:your )?(?:personality|style|role)\s*:|"
-    r"fact from \d)", re.I)
+    r"fact from \d|from now on\b)", re.I)
 YES = {"yes", "y", "yes please", "yes save it", "save it"}
 NO = {"no", "n", "no thanks", "don't save it", "dont save it"}
 ASK = ("That sounds sensitive, so I haven't saved it. Saved things are kept unencrypted on this computer. "

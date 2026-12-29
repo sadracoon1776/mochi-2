@@ -5,7 +5,7 @@ Status on 2026-12-29, checked against the code.
 | Task | State | What is there, and what is missing |
 | --- | --- | --- |
 | Identity core | Working | Saved apart from the model; survives restarts and model changes |
-| Personality engine | Partial | Identity plus short-lived tone hints. No learned or evolving behaviour |
+| Personality engine | Partial | Identity, `from now on` requests and short-lived tone hints. No learned or evolving behaviour |
 | Emotional regulation | Partial | Word cues for anger, anxiety and grief set a tone for the bigger model. Cues miss things |
 | Identity protection | Working in chat | Protected name, values, boundaries. Edits to `data/agents.json` are undone and shown. Editing or deleting `identity_seal.json` too is not detected |
 | Governance | Partial | Rules are enforced in several places, not one central policy |

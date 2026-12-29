@@ -30,6 +30,7 @@ Last checked against the code on 2026-12-26.
 | Lesson suggestions | `Suggestions`, `Approve suggestion 1`, `Reject suggestion 1`, `Approved suggestions`, `Retire suggestion 1`; `Auto approve on/off`, `Undo lesson`; off unless the owner types it on; applies to the local agent only |
 | Identity | `Identity`, `Change personality:` (or `style:`, `role:`), `Accept identity change`, `Identity history`, `Restore identity 1`; name, values and boundaries are protected. An edit to `data/agents.json` is undone at startup until you `Accept edited identity` |
 | Sensitive saves | A `remember`, `Teach:`, `share:`, `Plan:`, `Objective:`, stuck-step reason, note correction, identity change or answer to its question that looks sensitive waits for `yes`. A word list, so it misses things |
+| Standing requests | `From now on, ...`, `Preferences`, `Forget preference 1`; guide the bigger model only; not for identity or rules |
 | Sources | `Where did that come from`, `Pack info 1`; packs may record author, origin, date, who checked, version and confidence |
 | Knowledge packs | Add a pack `.zip` with Add document; `Packs`, `Tell me about ...`, `Next part`, `Pack review`, `Remove pack` |
 | Voice and documents | Talk, Read aloud, Add document |
