@@ -35,6 +35,11 @@ jobs:
       MOCHI_CONSENT_RECOVERY_KEY: ${{ secrets.MOCHI_CONSENT_RECOVERY_KEY }}
       MOCHI_RUNTIME_STATE_KEY: ${{ secrets.MOCHI_RUNTIME_STATE_KEY }}
       MOCHI_RUNTIME_RECOVERY_KEY: ${{ secrets.MOCHI_RUNTIME_RECOVERY_KEY }}
+      MOCHI_OPERATOR_ROOT_PUBLIC_KEY: ${{ secrets.MOCHI_OPERATOR_ROOT_PUBLIC_KEY }}
+      MOCHI_OPERATOR_REGISTRY_JSON: ${{ secrets.MOCHI_OPERATOR_REGISTRY_JSON }}
+      MOCHI_OPERATOR_REGISTRY_SIGNATURE: ${{ secrets.MOCHI_OPERATOR_REGISTRY_SIGNATURE }}
+      MOCHI_OPERATOR_MINIMUM_REVISION: ${{ secrets.MOCHI_OPERATOR_MINIMUM_REVISION }}
+      MOCHI_OPERATOR_ID: ${{ secrets.MOCHI_OPERATOR_ID }}
       MOCHI_PRIVATE_STATE_KEY: ${{ secrets.MOCHI_PRIVATE_STATE_KEY }}
       MOCHI_PRIVATE_STATE_KEY_ID: ${{ secrets.MOCHI_PRIVATE_STATE_KEY_ID }}
       MOCHI_WAKE_DATA_DIR: ${{ github.workspace }}/MOCHI 2.0/data
@@ -57,6 +62,12 @@ jobs:
 
       - name: Install runtime dependencies
         run: python -m pip install -r requirements.txt
+        working-directory: MOCHI 2.0
+
+      - name: Create fresh signed wake session
+        env:
+          MOCHI_OPERATOR_SIGNING_PRIVATE_KEY: ${{ secrets.MOCHI_OPERATOR_SIGNING_PRIVATE_KEY }}
+        run: python tools/create_operator_attestation.py
         working-directory: MOCHI 2.0
 
       - name: Run bounded wake
