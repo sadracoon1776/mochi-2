@@ -90,18 +90,40 @@ class RuntimeTelemetryCollector:
             if record["last_event_at"] is not None and not isinstance(record["last_event_at"], str):
                 raise ValueError("Runtime telemetry timestamp is malformed.")
             validated[agent_id] = dict(record)
+        seen_event_ids: set[str] = set()
         for event in data["events"]:
             if (
                 not isinstance(event, dict)
                 or set(event) - {"event_id", "agent_id", "event", "at", "input_characters", "outcome"}
                 or not isinstance(event.get("event_id"), str)
+                or not event["event_id"]
+                or event["event_id"] in seen_event_ids
                 or not isinstance(event.get("agent_id"), str)
                 or event.get("event") not in {"task_started", "task_finished"}
                 or not isinstance(event.get("at"), str)
             ):
                 raise ValueError("Runtime telemetry event is malformed.")
+            try:
+                parsed_at = datetime.fromisoformat(event["at"].replace("Z", "+00:00"))
+            except ValueError as exc:
+                raise ValueError("Runtime telemetry event timestamp is invalid.") from exc
+            if parsed_at.tzinfo is None:
+                raise ValueError("Runtime telemetry event timestamp must include a timezone.")
             if event["agent_id"] not in validated:
                 raise ValueError("Runtime telemetry event owner is not registered in the store.")
+            if event["event"] == "task_started":
+                value = event.get("input_characters")
+                if (
+                    set(event) != {"event_id", "agent_id", "event", "at", "input_characters"}
+                    or isinstance(value, bool) or not isinstance(value, int) or value < 0
+                ):
+                    raise ValueError("Runtime telemetry task-start event is malformed.")
+            elif (
+                set(event) != {"event_id", "agent_id", "event", "at", "outcome"}
+                or event.get("outcome") not in {"completed", "failed"}
+            ):
+                raise ValueError("Runtime telemetry task-finish event is malformed.")
+            seen_event_ids.add(event["event_id"])
         self._agents = validated
         self._events = [dict(item) for item in data["events"]]
 
