@@ -248,6 +248,8 @@ class RuntimeIdentityConsentIntegrationTests(unittest.TestCase):
             agent_id="mochi", identity=substrate.snapshot()["identity"],
             adapter=first_model, consent=True, operator_authorized=True,
         )
+        initial_seal = json.loads((self.root / "identity_seal.json").read_text(encoding="utf-8"))
+        self.assertEqual(initial_seal["mochi"]["identity"], substrate.snapshot()["identity"])
         proposal = runtime.propose_identity_change(
             "mochi",
             {"name": "Mochi", "personality": ["curious", "steady"]},
