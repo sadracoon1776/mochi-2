@@ -8,6 +8,15 @@ from .encrypted_state import EncryptedStateStore
 from .identity import validate_identity
 
 IDENTITY_SCHEMA = 1
+RESERVED_IDENTITY_FIELDS = frozenset({"core_principles", "governance", "permissions", "policy"})
+
+
+def _validated_identity(identity: dict[str, Any]) -> dict[str, Any]:
+    validated = validate_identity(identity)
+    reserved = RESERVED_IDENTITY_FIELDS.intersection(validated)
+    if reserved:
+        raise ValueError(f"Identity cannot define protected governance fields: {sorted(reserved)}")
+    return validated
 CORE_PRINCIPLES = (
     "Reason from evidence; distinguish facts, assumptions, and uncertainty.",
     "Preserve human consent and approval for sensitive actions.",
@@ -47,7 +56,7 @@ class IdentitySubstrate:
         state = self._read()
         if state.get("identity") is not None:
             raise ValueError("Identity is already initialized; use a reviewed change.")
-        validated, timestamp = validate_identity(identity), utc_now()
+        validated, timestamp = _validated_identity(identity), utc_now()
         state.update({"version": 1, "identity": validated, "history": [{
             "version": 1, "identity": validated, "at": timestamp,
             "reason": "initial identity establishment", "approved_by": "operator"}]})
@@ -74,7 +83,7 @@ class IdentitySubstrate:
         if state.get("identity") is None:
             raise ValueError("Initialize identity before proposing a change.")
         proposal = {"proposal_id": "identity-" + uuid4().hex[:16],
-                    "requested_by": requested_by.strip(), "identity": validate_identity(identity),
+                    "requested_by": requested_by.strip(), "identity": _validated_identity(identity),
                     "reason": reason.strip(), "status": "pending_review",
                     "created_at": utc_now(), "reviewed_at": None, "review_reason": None}
         state["proposals"].append(proposal)
@@ -111,7 +120,7 @@ class IdentitySubstrate:
         state = self._read()
         if state.get("identity") is None:
             raise ValueError("Initialize identity before updating it.")
-        self._apply(state, validate_identity(identity), reason.strip())
+        self._apply(state, _validated_identity(identity), reason.strip())
         self.store.save(state)
         return self.snapshot()
 
