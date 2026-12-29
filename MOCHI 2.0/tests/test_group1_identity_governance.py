@@ -19,6 +19,19 @@ class EncryptedStateTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 EncryptedStateStore(path, Fernet.generate_key()).load()
 
+    def test_recovery_key_can_restore_and_rekey_private_state(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recoverable.enc"
+            primary, recovery, replacement = Fernet.generate_key(), Fernet.generate_key(), Fernet.generate_key()
+            EncryptedStateStore(path, primary, recovery_key=recovery).save({"identity": "Mochi"})
+            recovery_reader = EncryptedStateStore(
+                path, Fernet.generate_key(), recovery_key=recovery,
+            )
+            self.assertEqual(recovery_reader.load(), {"identity": "Mochi"})
+            recovery_reader.rekey(replacement)
+            reopened = EncryptedStateStore(path, replacement, recovery_key=recovery)
+            self.assertEqual(reopened.load(), {"identity": "Mochi"})
+
 class IdentitySubstrateTests(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()
