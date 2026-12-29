@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from .core import atomic_json_write, read_json
 from .evidence_review import EvidenceReviewQueue
 from .ingestion import KnowledgeLedger
 
@@ -47,9 +48,7 @@ class LearningProposalStore:
         self.path = path or DEFAULT_PROPOSAL_PATH
 
     def _load(self) -> dict[str, Any]:
-        if not self.path.exists():
-            return {"schema_version": 1, "events": []}
-        data = json.loads(self.path.read_text(encoding="utf-8"))
+        data = read_json(self.path, {"schema_version": 1, "events": []})
         if (
             not isinstance(data, dict)
             or data.get("schema_version") != 1
@@ -60,13 +59,7 @@ class LearningProposalStore:
         return data
 
     def _save(self, data: dict[str, Any]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self.path.with_name(self.path.name + ".tmp")
-        temporary.write_text(
-            json.dumps(data, indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8",
-        )
-        temporary.replace(self.path)
+        atomic_json_write(self.path, data)
 
     @staticmethod
     def verify(data: dict[str, Any]) -> dict[str, Any]:
