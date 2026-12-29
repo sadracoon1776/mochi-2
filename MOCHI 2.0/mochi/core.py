@@ -751,6 +751,7 @@ class MochiRuntime:
         workspace_path: Path | None = None,
         action_proposal_path: Path | None = None,
         internal_state_path: Path | None = None,
+        telemetry_path: Path | None = None,
         approved_lesson_store: Any | None = None,
         identity_substrate: Any | None = None,
         identity_agent_id: str = "mochi",
@@ -771,7 +772,8 @@ class MochiRuntime:
         self.internal_state = InternalStateStore(internal_state_path or DATA_DIR / "internal_state.json")
         self.internal_state_estimator = InternalStateEstimator()
         from .runtime_telemetry import RuntimeTelemetryCollector
-        self.telemetry = RuntimeTelemetryCollector()
+        telemetry_file = telemetry_path or (audit_path or DATA_DIR / "runtime_audit.json").with_name("runtime_telemetry.json")
+        self.telemetry = RuntimeTelemetryCollector(telemetry_file)
         self.personality = personality or PersonalityEngine()
         from .personality import AffectRegulator
         self.affect_regulator = AffectRegulator()
