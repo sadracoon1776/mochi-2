@@ -185,6 +185,8 @@ class TaskResultVerifier:
                 "subject_id": authentication["subject_id"],
                 "auth_method": authentication["auth_method"].strip()[:128],
                 "attestation_id": authentication["attestation_id"].strip()[:256],
+                "registry_revision": authentication.get("registry_revision"),
+                "reviewer_key_sha256": authentication.get("reviewer_key_sha256"),
                 "authenticated_at": _now(),
             },
             "status": "passed" if passed else "not_passed",
@@ -278,6 +280,16 @@ class TaskResultVerifier:
                 and bool(authentication.get("auth_method").strip())
                 and isinstance(authentication.get("attestation_id"), str)
                 and bool(authentication.get("attestation_id").strip())
+                and (
+                    authentication.get("auth_method") != "ed25519_signed_operator_registry"
+                    or (
+                        isinstance(authentication.get("registry_revision"), int)
+                        and not isinstance(authentication.get("registry_revision"), bool)
+                        and isinstance(authentication.get("reviewer_key_sha256"), str)
+                        and len(authentication.get("reviewer_key_sha256")) == 64
+                        and all(char in "0123456789abcdef" for char in authentication["reviewer_key_sha256"])
+                    )
+                )
             )
         except (KeyError, TypeError, ValueError, PermissionError, AttributeError):
             return False
