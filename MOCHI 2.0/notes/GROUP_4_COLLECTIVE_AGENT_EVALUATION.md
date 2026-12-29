@@ -352,3 +352,11 @@ instance and supports multiple senders on a controlled LAN. It does not make
 the in-memory recipient vault multi-host durable or globally coordinated. A
 multi-replica directory requires a shared transactional prekey service and
 durable recipient key custody before being considered production-ready.
+
+
+The application facade can construct the directory listener without starting it
+and supplies MOCHI's hash-chained runtime audit callback. Successful HTTP
+prekey claims record the request ID, sender, recipient, issued bundle count,
+and directory ID; private key material and bundle contents are not written to
+the audit event. Hosts retain explicit control over listener startup and
+shutdown.
