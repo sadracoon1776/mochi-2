@@ -150,6 +150,32 @@ class AgentEvaluationTests(unittest.TestCase):
             )
         self.assertEqual(result["assessment"], "insufficient_evidence")
         self.assertIsNone(result["relative_improvement"])
+
+        def only_one_specialist_verified(workspace, task_id):
+            if workspace.agent_id == "specialist-b":
+                raise PermissionError("second specialist has no verified result")
+            return workspace.plan, {
+                "result_verification": {
+                    "status": "passed",
+                    "reviewer_id": "independent-reviewer",
+                    "criteria": [
+                        {"criterion": "A", "status": "verified", "evidence_refs": [{"evidence_id": "A"}]},
+                    ],
+                    "claims": [{"evidence_refs": [{"evidence_id": "claim-proof"}]}],
+                }
+            }
+
+        with patch("mochi.agent_evaluation.load_verified_task", side_effect=only_one_specialist_verified):
+            partial = self.engine.evaluate_collaboration_benchmark(
+                "coverage-v1", ["A", "B"], workspaces,
+                {"agent_id": "solo-agent", "task_id": solo_id},
+                [
+                    {"agent_id": "specialist-a", "task_id": first_id},
+                    {"agent_id": "specialist-b", "task_id": second_id},
+                ],
+            )
+        self.assertEqual(partial["assessment"], "insufficient_evidence")
+
         with self.assertRaises(ValueError):
             self.engine.evaluate_collaboration_benchmark(
                 "coverage-v1", ["A"], workspaces,
