@@ -127,6 +127,33 @@ class MochiApplicationTests(unittest.TestCase):
         with self.assertRaises(KeyError):
             self.app.agent_activity_report("unregistered-agent")
 
+    def test_application_builds_directory_listener_with_audit_callback(self):
+        from unittest.mock import Mock
+
+        self.app.secure_agent_directory = object()
+        server = Mock()
+        server.server_port = 9443
+        with patch(
+            "mochi.secure_agent_directory_http.create_agent_directory_http_server",
+            return_value=server,
+        ) as create_server, patch.object(self.runtime, "_audit") as audit:
+            result = self.app.create_secure_agent_directory_http_server(
+                ["mochi-test"],
+                directory_id="local-lan",
+                directory_signing_key=object(),
+                host="127.0.0.1",
+                port=0,
+            )
+        self.assertIs(result, server)
+        self.assertIs(create_server.call_args.kwargs["audit_callback"], self.runtime._audit)
+        audit.assert_called_once_with("secure_agent_directory_listener_created", {
+            "directory_id": "local-lan",
+            "agent_count": 1,
+            "bind_host": "127.0.0.1",
+            "bind_port": 9443,
+            "tls_enabled": False,
+        })
+
     def test_secure_prekey_claim_facade_records_audit_outcome(self):
         from unittest.mock import Mock
 
