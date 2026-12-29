@@ -221,20 +221,34 @@ class OneTimePreKeyVault:
             return created
 
     def public_bundles(self, agent_id: str) -> list[dict[str, str]]:
+        """Export and reserve every currently unissued public prekey."""
+        owner = self._validate_agent(agent_id)
+        now = datetime.now(timezone.utc)
+        with self._lock:
+            self._prune(owner, now)
+            issued = self._issued.setdefault(owner, set())
+            bundles = []
+            for key_id, private_key, _created in self._keys.get(owner, []):
+                if key_id in issued:
+                    continue
+                issued.add(key_id)
+                bundles.append({
+                    "agent_id": owner,
+                    "key_id": key_id,
+                    "public_key": _b64(_public_bytes(private_key.public_key())),
+                })
+            return bundles
+
+    def available_count(self, agent_id: str) -> int:
         owner = self._validate_agent(agent_id)
         now = datetime.now(timezone.utc)
         with self._lock:
             self._prune(owner, now)
             issued = self._issued.get(owner, set())
-            return [
-                {
-                    "agent_id": owner,
-                    "key_id": key_id,
-                    "public_key": _b64(_public_bytes(private_key.public_key())),
-                }
-                for key_id, private_key, _created in self._keys.get(owner, [])
-                if key_id not in issued
-            ]
+            return sum(
+                key_id not in issued
+                for key_id, _private_key, _created in self._keys.get(owner, [])
+            )
 
     def resolve_public(self, agent_id: str, state: str = "active") -> X25519PublicKey:
         if state != "active":
