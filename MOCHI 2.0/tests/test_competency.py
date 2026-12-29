@@ -49,7 +49,7 @@ class SkillCompetencyTests(unittest.TestCase):
                 "attestation_id": "competency-fixture-attestation",
             },
             "criteria": [{"criterion": "Fixture criterion", "status": "verified", "evidence": "Checked.",
-                          "evidence_refs": [{"evidence_id": evidence["evidence_id"], "sha256": evidence["sha256"]}]}],
+                          "evidence_refs": [{"evidence_id": evidence["evidence_id"], "sha256": evidence["sha256"], "source_uri": evidence["source_uri"], "source_type": evidence["source_type"], "captured_at": evidence["captured_at"]}]}],
             "claims": [{"claim": "Fixture claim", "classification": "verified", "evidence": "Checked.",
                         "evidence_refs": [{"evidence_id": evidence["evidence_id"], "sha256": evidence["sha256"]}]}],
             "independent_review": True,
