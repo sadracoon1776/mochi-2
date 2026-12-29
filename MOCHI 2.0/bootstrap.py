@@ -43,7 +43,8 @@ def _existing_mochi(port: int) -> bool:
 
 def _start_ollama(disabled: bool = False):
     """Start a local Ollama server only when installed and not already running."""
-    if (disabled or os.environ.get("MOCHI_BRAIN", "").strip().lower() == "off"\n            or os.environ.get("MOCHI_MODEL_PROVIDER", "local").strip().lower() == "remote"):
+    if (disabled or os.environ.get("MOCHI_BRAIN", "").strip().lower() == "off"
+            or os.environ.get("MOCHI_MODEL_PROVIDER", "local").strip().lower() == "remote"):
         print("Ollama startup skipped.")
         return None
     if _http_ready(OLLAMA_URL):
