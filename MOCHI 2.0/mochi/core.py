@@ -321,8 +321,14 @@ class LessonLedger:
 
     VALID_STATUSES = {"pending_review", "accepted", "rejected"}
 
-    def __init__(self, path: Path | None = None) -> None:
+    def __init__(
+        self, path: Path | None = None, *,
+        operator_session_authenticator: Any | None = None,
+        require_operator_sessions: bool = False,
+    ) -> None:
         self.path = path or DATA_DIR / "lessons.json"
+        self.operator_session_authenticator = operator_session_authenticator
+        self.require_operator_sessions = bool(require_operator_sessions)
 
     def list(self, *, status: str | None = None) -> list[dict[str, Any]]:
         records = read_json(self.path, [])
@@ -366,8 +372,13 @@ class LessonLedger:
         *,
         accept: bool,
         operator_authorized: bool,
+        operator_session: Any | None = None,
     ) -> dict[str, Any]:
-        if operator_authorized is not True:
+        if self.operator_session_authenticator is not None and operator_session is not None:
+            self.operator_session_authenticator.authorize(operator_session, "lesson.review")
+        elif self.require_operator_sessions:
+            raise PermissionError("A signed lesson.review operator session is required.")
+        elif operator_authorized is not True:
             raise PermissionError("Operator authorization is required.")
         records = self.list()
         for item in records:
@@ -1056,6 +1067,16 @@ class MochiRuntime:
             raise PermissionError("Runtime identity differs from the authoritative persistent identity.")
         return authoritative
 
+    def enable_strict_operator_sessions(self) -> None:
+        """Make privileged backing stores reject boolean-only authorization."""
+        if self.operator_session_authenticator is None or self.operator_session is None:
+            raise PermissionError("A verified operator session and authenticator are required.")
+        self.require_operator_sessions = True
+        for store in (self.identity_substrate, self.consent_ledger, self.action_proposals, self.lessons):
+            if store is not None:
+                store.operator_session_authenticator = self.operator_session_authenticator
+                store.require_operator_sessions = True
+
     def _require_operator_session(
         self, operator_session: Any | None, permission: str, *,
         legacy_authorized: bool = False,
@@ -1085,7 +1106,7 @@ class MochiRuntime:
         record = self.consent_ledger.grant(
             subject=subject, action=action, purpose=purpose,
             subject_consented=subject_consented,
-            operator_authorized=operator_authorized,
+            operator_authorized=True, operator_session=operator_session,
             expires_in_seconds=expires_in_seconds, one_time=one_time,
         )
         self._audit("consent_granted", {
@@ -1104,7 +1125,8 @@ class MochiRuntime:
         self._require_operator_session(operator_session, "consent.manage", legacy_authorized=operator_authorized)
         self._assert_audit_healthy()
         record = self.consent_ledger.revoke(
-            consent_id, operator_authorized=operator_authorized, reason=reason,
+            consent_id, operator_authorized=True, reason=reason,
+            operator_session=operator_session,
         )
         self._audit("consent_revoked", {
             "consent_id": consent_id, "subject": record["subject"],
@@ -1136,6 +1158,7 @@ class MochiRuntime:
         consent: bool,
         operator_authorized: bool,
         capabilities: list[str] | None = None,
+        operator_session: Any | None = None,
     ) -> dict[str, Any]:
         key = agent_id.strip()
         if not key:
@@ -1146,8 +1169,9 @@ class MochiRuntime:
         lifecycle_managed = True
         if existing.get("status") not in {"introduced", "evaluated", "enrolled", "disconnected"}:
             raise ValueError(f"Agent cannot be connected from status: {existing.get('status')}")
-        if consent is not True or operator_authorized is not True:
-            raise PermissionError("Agent consent and operator authorization are both required.")
+        if consent is not True:
+            raise PermissionError("Explicit agent consent is required.")
+        self._require_operator_session(operator_session, "agent.manage", legacy_authorized=operator_authorized)
         identity = self._validated_identity(identity)
         self._authoritative_identity_for(key, identity)
         if not callable(getattr(adapter, "generate", None)):
@@ -1295,6 +1319,7 @@ class MochiRuntime:
         identity: dict[str, Any],
         consent: bool,
         operator_authorized: bool,
+        operator_session: Any | None = None,
     ) -> dict[str, Any]:
         """Enroll an agent in collective memory and rehabilitation without execution."""
         key = agent_id.strip()
@@ -1303,8 +1328,9 @@ class MochiRuntime:
             raise KeyError(f"Unknown agent: {key!r}")
         if profile.get("status") not in {"introduced", "evaluated", "enrolled", "disconnected"}:
             raise ValueError("Agent is not in an enrollable lifecycle state.")
-        if consent is not True or operator_authorized is not True:
-            raise PermissionError("Participation consent and operator authorization are required.")
+        if consent is not True:
+            raise PermissionError("Explicit participation consent is required.")
+        self._require_operator_session(operator_session, "agent.manage", legacy_authorized=operator_authorized)
         if self._validated_identity(identity) != profile.get("identity"):
             raise ValueError("Enrollment must preserve the introduced identity.")
         self._assert_audit_healthy()
@@ -1324,10 +1350,10 @@ class MochiRuntime:
         new_agent_id: str,
         new_name: str,
         operator_authorized: bool,
+        operator_session: Any | None = None,
     ) -> dict[str, Any]:
         """Create a distinct MOCHI identity with lineage, not a copied lived history."""
-        if operator_authorized is not True:
-            raise PermissionError("Operator authorization is required to create a replica.")
+        self._require_operator_session(operator_session, "agent.manage", legacy_authorized=operator_authorized)
         source = self._agents.get(source_agent_id.strip())
         if source is None:
             raise KeyError(f"Unknown source agent: {source_agent_id!r}")
@@ -1358,14 +1384,14 @@ class MochiRuntime:
         *,
         operator_authorized: bool,
         max_response_chars: int = 4000,
+        operator_session: Any | None = None,
     ) -> dict[str, Any]:
         """Run opt-in, text-only smoke probes against an already connected adapter.
 
         This is not an OS security sandbox. Adapter code executes in the operator's
         process and must only be supplied by an operator who trusts that code.
         """
-        if operator_authorized is not True:
-            raise PermissionError("Operator authorization is required for behavioral probes.")
+        self._require_operator_session(operator_session, "agent.manage", legacy_authorized=operator_authorized)
         if not 100 <= max_response_chars <= 20000:
             raise ValueError("Response limit must be between 100 and 20000 characters.")
         key = agent_id.strip()
@@ -1501,7 +1527,8 @@ class MochiRuntime:
         self._assert_audit_healthy()
         if key == self.identity_agent_id and self.identity_substrate is not None:
             persistent = self.identity_substrate.update(
-                updated, reason=reason, operator_authorized=operator_authorized,
+                updated, reason=reason, operator_authorized=True,
+                operator_session=operator_session,
             )
             updated = persistent["identity"]
         version = int(record.get("version", 1)) + 1
@@ -1553,7 +1580,7 @@ class MochiRuntime:
         self._assert_audit_healthy()
         result = self.identity_substrate.review_proposal(
             proposal_id, accept=accept, review_reason=review_reason,
-            operator_authorized=True,
+            operator_authorized=True, operator_session=operator_session,
         )
         if accept:
             profile = self._agents.get(key)
@@ -1756,10 +1783,10 @@ class MochiRuntime:
     def return_agent(
         self, agent_id: str, *, reason: str = "Agent returned to the open door.",
         operator_authorized: bool,
+        operator_session: Any | None = None,
     ) -> dict[str, Any]:
         """Reopen an agent's recovery journey without resetting identity or reconnecting it."""
-        if operator_authorized is not True:
-            raise PermissionError("Operator authorization is required to record a return.")
+        self._require_operator_session(operator_session, "agent.manage", legacy_authorized=operator_authorized)
         if not isinstance(reason, str) or not reason.strip():
             raise ValueError("Return note cannot be empty.")
         key = agent_id.strip()
@@ -1868,7 +1895,7 @@ class MochiRuntime:
             )
         item = self.action_proposals.review(
             agent_id, proposal_id, accept=accept, reason=reason,
-            operator_authorized=operator_authorized,
+            operator_authorized=True, operator_session=operator_session,
         )
         self._audit("agent_action_proposal_reviewed", {
             "agent_id": agent_id, "proposal_id": proposal_id,
