@@ -1497,8 +1497,8 @@ class MochiRuntime:
         if expression_context is not None:
             expression = self.affect_regulator.regulate(expression_context)
             prompt += (
-                "\\nEXPRESSION GUIDANCE (style only; never changes reasoning, identity, "
-                "permissions, or safety policy):\\n"
+                "\nEXPRESSION GUIDANCE (style only; never changes reasoning, identity, "
+                "permissions, or safety policy):\n"
                 + json.dumps(expression, ensure_ascii=False, sort_keys=True)
             )
         request_id = f"req-{uuid4().hex[:12]}"
