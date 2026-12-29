@@ -822,9 +822,40 @@ class MochiRuntime:
             self._save_registry(loaded)
         return loaded
 
+    @staticmethod
+    def _identity_registry_stub() -> dict[str, Any]:
+        return {"name": "Mochi", "role": "Identity is stored in encrypted state."}
+
+    @staticmethod
+    def _identity_digest(identity: dict[str, Any]) -> str:
+        return hashlib.sha256(
+            MochiRuntime._canonical_json(identity).encode("utf-8")
+        ).hexdigest()
+
     def _save_registry(self, agents: dict[str, dict[str, Any]] | None = None) -> None:
         source = self._agents if agents is None else agents
-        records = [source[key] for key in sorted(source)]
+        records = []
+        for key in sorted(source):
+            profile = json.loads(json.dumps(source[key], ensure_ascii=False))
+            if key == self.identity_agent_id and self.identity_substrate is not None:
+                if profile.get("identity_proposals"):
+                    raise ValueError(
+                        "Legacy plaintext identity proposals must be reviewed before encrypted identity mode."
+                    )
+                snapshot = self.identity_substrate.snapshot()
+                prior_record = profile.get("identity_record", {})
+                history = snapshot["history"]
+                profile["identity"] = self._identity_registry_stub()
+                profile["identity_record"] = {
+                    "version": snapshot["version"],
+                    "created_at": prior_record.get("created_at", history[0]["at"]),
+                    "updated_at": history[-1]["at"],
+                    "return_count": prior_record.get("return_count", 0),
+                    "identity_history": [],
+                    "recovery_history": [],
+                }
+                profile.pop("identity_proposals", None)
+            records.append(profile)
         atomic_json_write(self.registry_path, records)
 
     @staticmethod
@@ -1393,17 +1424,33 @@ class MochiRuntime:
         return path, read_json(path, {})
 
     def seal_identity(self, agent_id: str, **changes: Any) -> None:
-        """Keep a second copy of the approved identity, to notice edits made to the registry."""
+        """Seal the approved identity without exposing it in compatibility files."""
         path, seals = self._seals()
         entry = {"set_aside": None, **seals.get(agent_id, {})}
-        entry["identity"] = self._agents[agent_id]["identity"]
-        entry.update(changes)
+        if agent_id == self.identity_agent_id and self.identity_substrate is not None:
+            snapshot = self.identity_substrate.snapshot()
+            entry.pop("identity", None)
+            entry.pop("set_aside", None)
+            entry["identity_sha256"] = self._identity_digest(snapshot["identity"])
+            entry["identity_version"] = snapshot["version"]
+            entry["core_principles_sha256"] = snapshot["core_principles_sha256"]
+            entry.update({
+                key: value for key, value in changes.items()
+                if key not in {"identity", "set_aside"}
+            })
+        else:
+            entry["identity"] = self._agents[agent_id]["identity"]
+            entry.update(changes)
         seals[agent_id] = entry
         atomic_json_write(path, seals)
 
     def set_aside_identity(self, agent_id: str) -> dict[str, Any] | None:
-        """An identity found edited outside MOCHI, still waiting for the owner."""
-        return self._seals()[1].get(agent_id, {}).get("set_aside")
+        """Return an edit marker without disclosing private identity contents."""
+        entry = self._seals()[1].get(agent_id, {})
+        if agent_id == self.identity_agent_id and self.identity_substrate is not None:
+            digest = entry.get("set_aside_sha256")
+            return {"sha256": digest} if digest else None
+        return entry.get("set_aside")
 
     def check_identity(self, agent_id: str) -> bool:
         """Put the approved identity back if the registry was edited. True if it was.
