@@ -14,7 +14,7 @@ import json
 import ssl
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any
+from typing import Any, Callable
 from urllib.error import URLError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
@@ -113,6 +113,15 @@ class _DirectoryHandler(BaseHTTPRequestHandler):
                 directory_id=self.server.directory_id,
                 directory_signing_key=self.server.directory_signing_key,
             )
+            audit_callback = self.server.audit_callback
+            if audit_callback is not None:
+                audit_callback("secure_agent_prekeys_claimed", {
+                    "request_id": response["request_id"],
+                    "sender_id": request["sender_id"],
+                    "recipient_id": response["recipient_id"],
+                    "bundle_count": len(response["bundles"]),
+                    "directory_id": response["directory_id"],
+                })
             self._reply(200, response)
         except PermissionError:
             self._reply(403, {"error": "claim_not_authorized"})
@@ -130,6 +139,7 @@ def create_agent_directory_http_server(
     port: int = 0,
     tls_certfile: str | None = None,
     tls_keyfile: str | None = None,
+    audit_callback: Callable[[str, dict[str, Any]], None] | None = None,
 ) -> ThreadingHTTPServer:
     """Build, but do not start, a read-only directory listener."""
     if not isinstance(directory, AuthenticatedAgentDirectory):
@@ -144,6 +154,8 @@ def create_agent_directory_http_server(
         raise ValueError("Port must be between 0 and 65535.")
     if bool(tls_certfile) != bool(tls_keyfile):
         raise ValueError("Both TLS certificate and private-key files must be provided.")
+    if audit_callback is not None and not callable(audit_callback):
+        raise TypeError("audit_callback must be callable.")
     loopback = _loopback_url(host.strip())
     if not loopback and not (tls_certfile and tls_keyfile):
         raise ValueError("TLS certificate and key are mandatory for non-loopback binds.")
@@ -154,6 +166,7 @@ def create_agent_directory_http_server(
     server.agent_ids = list(agent_ids)
     server.directory_id = directory_id
     server.directory_signing_key = directory_signing_key
+    server.audit_callback = audit_callback
     if tls_certfile and tls_keyfile:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.minimum_version = ssl.TLSVersion.TLSv1_2
