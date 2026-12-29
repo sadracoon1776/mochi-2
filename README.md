@@ -438,3 +438,53 @@ review = verifier.review(
 The evidence store does not fetch URLs, execute checks, or decide source trust. A host-side
 resolver or test runner must acquire the content and pass the result into the store. A URL
 is provenance metadata; the captured content and digest are what the review actually binds to.
+
+
+### Host evidence acquisition and final verification gates
+
+`EvidenceAcquirer` is the explicit boundary between Mochi and host-provided source
+connectors. The host injects a small registry of approved resolver callables (for example,
+a web/document connector). Acquisition requires operator authorization, invokes only the
+named configured resolver, validates the returned record, and stores the exact source content
+through `EvidenceStore`. The result remains marked `source_trust: unverified`; a successful
+fetch is not proof that a source is authoritative or that its contents support a claim.
+
+```python
+from mochi.evidence_acquisition import EvidenceAcquirer
+
+# The host implements this callable using its approved connector and permissions.
+def approved_source_resolver(uri):
+    return {
+        "content": host_connector.read_text(uri),
+        "canonical_uri": uri,
+        "source_type": "approved_document",
+        "title": "Retrieved source",
+    }
+
+acquirer = EvidenceAcquirer(
+    workspace, {"approved-document-connector": approved_source_resolver},
+)
+evidence = acquirer.acquire(
+    "approved-document-connector",
+    "document://release-checklist",
+    operator_authorized=True,
+)
+# Use evidence["evidence_id"] in each review criterion/claim evidence_refs list.
+```
+
+Task completion now rechecks the exact model-response digest against the successful
+execution ledger, revalidates reviewer registration, and re-resolves every cited evidence
+snapshot. A contradicted model claim prevents a passing review; it remains visible in the
+review record for reporting. Direct completion through the planner applies the same checks.
+
+The end-to-end Group 3 acceptance test covers task dependencies, specialist assignment,
+operator-confirmed model routing, model execution, host-resolver evidence acquisition,
+independent review, competency recording, checkpoint/restart/resume, and an interrupted
+provider invocation that is marked interrupted and blocked for operator review without an
+automatic duplicate execution.
+
+The acceptance test uses a deterministic test resolver and fake model adapters. It proves
+the orchestration and governance contract, not live third-party source connectivity or
+production reviewer authentication. A deployed host must supply real authenticated
+reviewer identity and approved evidence resolver implementations before those integrations
+can be considered production-verified.
