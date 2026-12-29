@@ -507,10 +507,13 @@ evidence, and exact-output checks before they appear as completed in the report.
 ```python
 from mochi.task_reporting import ObjectiveCompletionReporter
 
-report = ObjectiveCompletionReporter(workspace).generate(
+reporter = ObjectiveCompletionReporter(workspace)
+report = reporter.generate(
     plan_id,
     operator_authorized=True,
 )
+report_check = reporter.verify(plan_id)
+# report_check["valid"] confirms the digest and current plan linkage.
 # The report includes completed tasks, recorded outcomes, verification IDs,
 # reviewer IDs, and evidence reference IDs; it omits the full evidence content.
 ```
