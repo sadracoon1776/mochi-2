@@ -1172,7 +1172,7 @@ class MochiRuntime:
             raise ValueError(f"Agent cannot be connected from status: {existing.get('status')}")
         if consent is not True:
             raise PermissionError("Explicit agent consent is required.")
-        self._require_operator_session(operator_session, "agent.manage", legacy_authorized=operator_authorized)
+        operator_session = self._require_operator_session(operator_session, "agent.manage", legacy_authorized=operator_authorized)
         identity = self._validated_identity(identity)
         self._authoritative_identity_for(key, identity)
         if not callable(getattr(adapter, "generate", None)):
@@ -1331,7 +1331,7 @@ class MochiRuntime:
             raise ValueError("Agent is not in an enrollable lifecycle state.")
         if consent is not True:
             raise PermissionError("Explicit participation consent is required.")
-        self._require_operator_session(operator_session, "agent.manage", legacy_authorized=operator_authorized)
+        operator_session = self._require_operator_session(operator_session, "agent.manage", legacy_authorized=operator_authorized)
         if self._validated_identity(identity) != profile.get("identity"):
             raise ValueError("Enrollment must preserve the introduced identity.")
         self._assert_audit_healthy()
@@ -1354,7 +1354,7 @@ class MochiRuntime:
         operator_session: Any | None = None,
     ) -> dict[str, Any]:
         """Create a distinct MOCHI identity with lineage, not a copied lived history."""
-        self._require_operator_session(operator_session, "agent.manage", legacy_authorized=operator_authorized)
+        operator_session = self._require_operator_session(operator_session, "agent.manage", legacy_authorized=operator_authorized)
         source = self._agents.get(source_agent_id.strip())
         if source is None:
             raise KeyError(f"Unknown source agent: {source_agent_id!r}")
@@ -1392,7 +1392,7 @@ class MochiRuntime:
         This is not an OS security sandbox. Adapter code executes in the operator's
         process and must only be supplied by an operator who trusts that code.
         """
-        self._require_operator_session(operator_session, "agent.manage", legacy_authorized=operator_authorized)
+        operator_session = self._require_operator_session(operator_session, "agent.manage", legacy_authorized=operator_authorized)
         if not 100 <= max_response_chars <= 20000:
             raise ValueError("Response limit must be between 100 and 20000 characters.")
         key = agent_id.strip()
@@ -1511,7 +1511,7 @@ class MochiRuntime:
         operator_session: Any | None = None,
     ) -> dict[str, Any]:
         """Version an identity change while retaining every prior identity snapshot."""
-        self._require_operator_session(operator_session, "identity.review", legacy_authorized=operator_authorized)
+        operator_session = self._require_operator_session(operator_session, "identity.review", legacy_authorized=operator_authorized)
         if not isinstance(reason, str) or not reason.strip():
             raise ValueError("A reason is required to preserve identity-change provenance.")
         key = agent_id.strip()
@@ -1574,7 +1574,7 @@ class MochiRuntime:
         operator_session: Any | None = None,
     ) -> dict[str, Any]:
         """Apply or reject a persistent identity proposal through operator review."""
-        self._require_operator_session(operator_session, "identity.review", legacy_authorized=operator_authorized)
+        operator_session = self._require_operator_session(operator_session, "identity.review", legacy_authorized=operator_authorized)
         key = agent_id.strip()
         if key != self.identity_agent_id or self.identity_substrate is None:
             raise PermissionError("Identity reviews are available only through the configured persistent identity.")
@@ -1736,7 +1736,7 @@ class MochiRuntime:
         operator_session: Any | None = None,
     ) -> dict[str, Any]:
         """Accept or decline a proposed identity change with a durable audit trail."""
-        self._require_operator_session(operator_session, "identity.review", legacy_authorized=operator_authorized)
+        operator_session = self._require_operator_session(operator_session, "identity.review", legacy_authorized=operator_authorized)
         if not isinstance(accept, bool):
             raise TypeError("Proposal decision must be a boolean.")
         if not isinstance(review_reason, str) or not review_reason.strip():
@@ -1787,7 +1787,7 @@ class MochiRuntime:
         operator_session: Any | None = None,
     ) -> dict[str, Any]:
         """Reopen an agent's recovery journey without resetting identity or reconnecting it."""
-        self._require_operator_session(operator_session, "agent.manage", legacy_authorized=operator_authorized)
+        operator_session = self._require_operator_session(operator_session, "agent.manage", legacy_authorized=operator_authorized)
         if not isinstance(reason, str) or not reason.strip():
             raise ValueError("Return note cannot be empty.")
         key = agent_id.strip()
@@ -1880,7 +1880,7 @@ class MochiRuntime:
         operator_session: Any | None = None,
     ) -> dict[str, Any]:
         """Record operator review; acceptance requires consent and never executes the action."""
-        self._require_operator_session(operator_session, "action.review", legacy_authorized=operator_authorized)
+        operator_session = self._require_operator_session(operator_session, "action.review", legacy_authorized=operator_authorized)
         if not isinstance(accept, bool):
             raise TypeError("accept must be a boolean.")
         if not isinstance(reason, str) or not reason.strip():
