@@ -3,7 +3,10 @@ from __future__ import annotations
 
 import base64
 import copy
+import hashlib
+import json
 import tempfile
+from datetime import datetime, timedelta, timezone
 import unittest
 from pathlib import Path
 
@@ -85,6 +88,27 @@ class AuthenticatedAgentDirectoryTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             self.directory.verify_snapshot(
                 changed, pinned_directory_key=self.directory_key.public_key(),
+                expected_directory_id="trusted-directory",
+            )
+
+    def test_expired_directory_snapshot_is_rejected_even_with_valid_signature(self):
+        snapshot = self._snapshot()
+        body = {key: value for key, value in snapshot.items() if key != "authentication"}
+        body["created_at"] = (datetime.now(timezone.utc) - timedelta(minutes=6)).isoformat()
+        public = self.directory_key.public_key().public_bytes_raw()
+        body["authentication"] = {
+            "algorithm": "Ed25519",
+            "key_id": hashlib.sha256(public).hexdigest()[:24],
+            "public_key": base64.urlsafe_b64encode(public).decode("ascii"),
+            "signature": base64.urlsafe_b64encode(
+                self.directory_key.sign(json.dumps(
+                    body, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+                ).encode("utf-8"))
+            ).decode("ascii"),
+        }
+        with self.assertRaises(PermissionError):
+            self.directory.verify_snapshot(
+                body, pinned_directory_key=self.directory_key.public_key(),
                 expected_directory_id="trusted-directory",
             )
 
