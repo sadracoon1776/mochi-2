@@ -249,6 +249,12 @@ class TaskResultVerifier:
             )
             if not isinstance(execution, dict) or execution.get("status") != "succeeded":
                 return False
+            reviewer_id = review.get("reviewer_id")
+            if not isinstance(reviewer_id, str) or reviewer_id.casefold() in {
+                str(execution.get("model_id", "")).casefold(),
+                str(execution.get("provider", "")).casefold(),
+            }:
+                return False
             response = execution.get("response")
             if not isinstance(response, str):
                 return False
