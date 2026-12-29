@@ -36,7 +36,7 @@ def wanted(name: str) -> bool:
         if name in (INTERFACE, "requirements.txt"):
             return True
         if path.suffix.lower() in {".py", ".bat"} and name in {
-            "run.py", "update.py", "bootstrap.py", "MOCHI.bat", "UPDATE.bat", "requirements-cpu.txt", "requirements-gpu.txt"
+            "run.py", "update.py", "bootstrap.py", "MOCHI.bat", "UPDATE.bat"
         }:
             return True
     return False
