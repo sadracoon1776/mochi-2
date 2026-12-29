@@ -1475,6 +1475,7 @@ class MochiRuntime:
                 and seal_entry.get("core_principles_sha256") == snapshot["core_principles_sha256"]
             )
             if current != snapshot["identity"] or not seal_valid:
+                self._assert_audit_healthy()
                 if current != snapshot["identity"]:
                     profile["identity_record"]["recovery_history"].append({
                         "event": "identity_restored_from_encrypted_substrate",
