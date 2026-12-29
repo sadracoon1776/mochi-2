@@ -23,7 +23,7 @@ class InterfaceHandler(Base):
         if not tag:
             return super()._send_page()
         scripts = b"".join(b"<script>\n" + (PACKAGE / name).read_bytes() + b"</script>"
-                           for name in ("bridge.js", "pats.js"))
+                           for name in ("bridge.js", "pats.js", "extras.js"))
         page = head + scripts + tag + tail
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -53,6 +53,8 @@ class InterfaceHandler(Base):
             return super().do_POST()
         if not self._request_allowed():
             return
+        if self._origin():  # an extension may chat, but only this page records decisions
+            return self._send_json(403, {"error": "origin_not_allowed"})
         if self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/json":
             return self._send_json(415, {"error": "content_type_must_be_application_json"})
         try:

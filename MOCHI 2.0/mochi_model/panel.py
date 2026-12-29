@@ -1,10 +1,20 @@
 """Owner chat commands for review, skills, links and handoff. Used by the interface."""
+import hashlib
+import json
 import re
 
 from mochi import continuity, links, retrieval, skills
 from mochi.governance import Registry
 
 REASON = "Decided by the owner in chat."
+MAX_SHOWN = 4000  # longer items can't be approved here, so you always see all of what you approve
+# What Approve and Reject mean for each kind of item that isn't a skill or link
+WORDS = {"action": ("approve", "reject"), "learning": ("approve", "reject"),
+         "evidence": ("accept", "reject"), "claim": ("reaffirm", "retire")}
+MEANS = {"action": "Approving records your OK. Nothing runs and no permission is given.",
+         "learning": "Approving allows manual use only.",
+         "evidence": "Approving keeps it for reference. It stays untrusted.",
+         "claim": "Approve keeps this claim. Reject retires it."}
 
 
 def _plain(text):
@@ -30,43 +40,87 @@ def _steps(data):
     return text
 
 
+def _records(application, owner, kind):
+    lists = {"action": (lambda: application.list_action_proposals(owner), "proposal_id"),
+             "learning": (application.list_learning_proposals, "proposal_id"),
+             "evidence": (application.list_evidence_reviews, "observation_id"),
+             "claim": (application.assess_knowledge_lifecycle, "claim_id")}
+    found, key = lists[kind]
+    return {record[key]: record for record in found()}
+
+
+def _fields(record):
+    """Every field, one line each, so saved text can't pose as another review item."""
+    lines = []
+    for name, value in record.items():
+        if value in (None, "", [], {}):
+            continue
+        shown = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+        lines.append(f"\n   {name.replace('_', ' ')}: {' '.join(shown.split())}")
+    return "".join(lines)
+
+
+def _code(ref):
+    kind, identifier = ref.split("/", 1)
+    return identifier if kind == "registry" else hashlib.sha256(ref.encode()).hexdigest()[:12]
+
+
 def _review(application, owner):
     store = application.runtime.memory
     links.find_contradictions(store, owner)
     skills.from_plans(store, owner, application.recovery_plans(owner))
     proposed = {item["id"]: item for item in Registry(store).items(owner, status="proposed")}
-    lines, decidable = [], False
+    lines, decidable, objectives = [], False, False
     for entry in application.list_review_queue(owner):
         kind, identifier = entry["ref"].split("/", 1)
-        item = proposed.get(identifier) if kind == "registry" else None
-        if item is None:
-            lines.append(f"- {entry['kind']}: {entry['title']} (not decided from chat)")
+        if kind == "objective":
+            objectives = True
             continue
-        decidable = True
-        data = item["data"]
-        if item["kind"] == "skill":
-            detail = f"Skill '{data['name']}' v{data['version']}{_steps(data)}"
-        elif item["kind"] == "link":
-            detail = (f"Link: {_memory(store, owner, data['a'])} [{data['type']}] "
-                      f"{_memory(store, owner, data['b'])}")
+        if kind == "registry":
+            item = proposed[identifier]
+            data = item["data"]
+            if item["kind"] == "skill":
+                detail = f"Skill '{data['name']}' v{data['version']}{_steps(data)}"
+            elif item["kind"] == "link":
+                detail = (f"Link: {_memory(store, owner, data['a'])} [{data['type']}] "
+                          f"{_memory(store, owner, data['b'])}")
+            else:
+                detail = entry["title"]
+            detail += f"\n   Why: {item['why']}"
         else:
-            detail = entry["title"]
-        lines.append(f"- {identifier}: {detail}\n   Why: {item['why']}")
+            body = _fields(_records(application, owner, kind).get(identifier, {}))
+            title = " ".join(entry["title"].split())
+            detail = f"{entry['kind']}: {title}{body[:MAX_SHOWN]}\n   {MEANS[kind]}"
+            if len(body) > MAX_SHOWN:
+                detail += "\n   Too long to show in full, so it can only be rejected here."
+        decidable = True
+        lines.append(f"- {_code(entry['ref'])}: {detail}")
     if decidable:
         lines.append("Say 'approve review CODE' or 'reject review CODE', using the code before the item.")
+    if objectives:
+        lines.append("An objective is waiting too: say 'objectives'.")
     return "\n".join(lines) or "Nothing is waiting."
 
 
 def _decide(application, owner, decision, code):
     store = application.runtime.memory
-    found = [i for i in Registry(store).items(owner, status="proposed") if i["id"] == code]
-    if not found:
+    ref = next((e["ref"] for e in application.list_review_queue(owner)
+                if not e["ref"].startswith("objective/") and _code(e["ref"]) == code), None)
+    if ref is None:
         return "Nothing waiting has that code. Say 'review'."
-    if decision == "approve" and found[0]["kind"] == "skill":
-        skills.approve(store, owner, code)  # also retires the version it replaces
+    kind, identifier = ref.split("/", 1)
+    word = decision
+    if kind == "registry":
+        item = next(i for i in Registry(store).items(owner) if i["id"] == identifier)
+        if decision == "approve" and item["kind"] == "skill":
+            skills.approve(store, owner, identifier)  # also retires the version it replaces
+            return "Approved."
     else:
-        application.decide_review_item(owner, f"registry/{code}", decision,
-                                       reason=REASON, operator_authorized=True)
+        body = _fields(_records(application, owner, kind).get(identifier, {}))
+        if decision == "approve" and len(body) > MAX_SHOWN:
+            return "That one is too long to show in full here, so I won't approve it from chat."
+        word = WORDS[kind][decision == "reject"]
+    application.decide_review_item(owner, ref, word, reason=REASON, operator_authorized=True)
     return "Approved." if decision == "approve" else "Rejected."
 
 
