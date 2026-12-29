@@ -17,6 +17,32 @@ changing the existing local visitor-package workflow.
 - The key registry contains public keys only. The replay ledger contains message
   IDs only; neither stores message payloads.
 
+## Application intake
+
+The application facade exposes the verified path once the host configures a
+public-key registry:
+
+```python
+from mochi.agent_security import AgentMessageKeyRegistry
+from mochi.application import MochiApplication
+
+app = MochiApplication(runtime)
+keys = AgentMessageKeyRegistry(private_data_dir / "agent_message_keys.json")
+app.configure_secure_agent_messages(keys, recipient_id="mochi-local")
+received = app.receive_secure_agent_message(signed_message)
+pending = app.list_secure_agent_messages(owner="research-agent")
+app.review_secure_agent_message(
+    received["inbox_id"], "accept_for_reference",
+    reason="Reviewed as a candidate reference; no automatic import.",
+    operator_authorized=True,
+)
+```
+
+Incoming messages are persisted in a separate quarantine inbox. A review
+decision is only a disposition record: it does not promote the payload into
+curated knowledge, trusted memory, prompts, or executable work. A separate
+evidence/provenance review is still required before any manual knowledge use.
+
 ## Minimal use
 
 ```python
@@ -40,7 +66,7 @@ message = MachineProtocol.create(
 )
 signed = gateway.sign(message, private_key)
 
-# Receiver verifies before routing the proposal to the existing review queue.
+# The application facade verifies and stores the message in its quarantine inbox.
 verified = gateway.verify(signed)
 assert verified["trust"] == "authenticated_untrusted"
 assert verified["execution_authorized"] is False
