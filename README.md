@@ -213,8 +213,8 @@ For a more natural offline voice, close MOCHI and run `MOCHI.bat --setup-openvoi
 once while connected to the internet. This explicitly installs the optional local
 Piper and OpenVoice V2 assets (about 186 MiB of model files, plus dependencies).
 After setup, disconnect or use `MOCHI.bat --offline`. In **Voice settings**, choose
-**OpenVoice V2** to use the two MOCHI voice samples, **Piper** to bypass conversion
-for clearer speech (preferred automatically when installed and no engine is explicitly selected), or **Original synthesizer** for the zero-setup oscillator.
+**OpenVoice V2** to use the two MOCHI voice samples, **MOCHI Refined Clear Voice** (Piper) to bypass conversion
+for the approved clear speech at 0.95× speed (preferred automatically when installed and no engine is explicitly selected), or **Original synthesizer** for the zero-setup oscillator.
 Reference strength and conversion noise control the converted voice; start lower
 if vowels sound rough. The references and weights stay on your computer during speech.
 See [offline neural voice setup and pronunciation training](MOCHI%202.0/notes/OPENVOICE.md).

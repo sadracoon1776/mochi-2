@@ -24,7 +24,7 @@ AGENT_ID = "mochi-local"
 def speech_script():
     # The player's controls and validation share Python's canonical profile.
     config = voice_identity.ui_spec()
-    config["neural_defaults"] = {"strength": neural_voice.DEFAULT_STRENGTH, "noise": neural_voice.DEFAULT_CONVERSION_NOISE}
+    config["neural_defaults"] = {"strength": neural_voice.DEFAULT_STRENGTH, "noise": neural_voice.DEFAULT_CONVERSION_NOISE, "clear_identity": neural_voice.clear_voice_identity()}
     spec = json.dumps(config, ensure_ascii=True, separators=(",", ":"))
     script = (Path(__file__).resolve().parent / "speech.js").read_bytes()
     return b"window.MochiVoiceProfile=" + spec.encode("ascii") + b";\n" + script
@@ -158,7 +158,7 @@ class MochiHandler(BaseHTTPRequestHandler):
                     if not set(body).issubset(allowed) or "text" not in body:
                         return self._send_json(400, {"error": "Neural speech accepts text, speed and optional OpenVoice conversion controls; formant controls apply only to the original voice."})
                     data = Path(self.application.runtime.registry_path).parent if self.application else DATA_DIR
-                    audio = neural_voice.synthesize(neural_voice.directory_for(data), body["text"], rate=body.get("rate", 1.), engine=engine,
+                    audio = neural_voice.synthesize(neural_voice.directory_for(data), body["text"], rate=body.get("rate", neural_voice.default_rate(engine)), engine=engine,
                                                     strength=body.get("strength", neural_voice.DEFAULT_STRENGTH),
                                                     noise=body.get("noise", neural_voice.DEFAULT_CONVERSION_NOISE))
                 else:

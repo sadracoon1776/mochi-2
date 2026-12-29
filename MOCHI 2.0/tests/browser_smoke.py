@@ -118,13 +118,24 @@ def main():
                         page.get_by_role("button", name="Stop speaking", exact=True).click()
                         engine.select_option("piper")
                         expect(page.get_by_role("slider", name="Conversion noise")).to_be_disabled()
+                        expect(page.get_by_role("slider", name="Speed", exact=True)).to_have_value("0.95")
+                        expect(page.locator(".mochi-voice-source")).to_contain_text("MOCHI Refined Clear Voice")
+                        page.get_by_role("slider", name="Speed", exact=True).fill("1.1")
+                        page.get_by_role("button", name="Restore approved clear voice").click()
+                        expect(page.get_by_role("slider", name="Speed", exact=True)).to_have_value("0.95")
                         with page.expect_response(lambda r: r.url == url + "/speak" and r.status == 200) as clean:
                             page.get_by_role("button", name="Voice preview", exact=True).click()
                         assert set(clean.value.request.post_data_json) == {"engine", "text", "rate"}
                         assert clean.value.request.post_data_json["engine"] == "piper"
+                        assert clean.value.request.post_data_json["rate"] == .95
+                        page.get_by_role("button", name="Stop speaking", exact=True).click()
+                        with page.expect_response(lambda r: r.url == url + "/speak" and r.status == 200) as vowel:
+                            page.get_by_role("button", name="Vowels in sentences").click()
+                        assert vowel.value.request.post_data_json["text"] == neural_voice.CLEAR_VOICE_PRACTICE
                         page.get_by_role("button", name="Stop speaking", exact=True).click()
                         engine.select_option("formant")
                         expect(page.get_by_role("slider", name="Pitch", exact=True)).to_be_enabled()
+                        expect(page.get_by_role("slider", name="Speed", exact=True)).to_have_value("1")
                     # Portable owner settings import is a browser-local file
                     # operation, not Add document, memory or an external upload.
                     fixture_pulse = [math.exp(-((min(i,128-i))/5)**2) for i in range(128)]

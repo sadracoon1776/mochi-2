@@ -33,6 +33,11 @@ MAX_SECONDS = 30
 MAX_REFERENCE_BYTES = 25_000_000
 PIPER_VERSION = "1.9.3"
 FFMPEG_VERSION = "0.8.2"
+CLEAR_VOICE_NAME = "MOCHI Refined Clear Voice"
+CLEAR_VOICE_VERSION = "1.0"
+CLEAR_VOICE_RATE = .95
+CLEAR_VOICE_PREVIEW = "A, E, I, O, U. Beat, bit, bet, bat, but, boot, book. Hello, I'm Mochi."
+CLEAR_VOICE_PRACTICE = ("I beat the drum. Take a little bit. I bet you can. A bat flew past. But wait. My boot is wet. Read a book.")
 DEFAULT_STRENGTH = .65
 DEFAULT_CONVERSION_NOISE = .10
 OPENVOICE_REVISION = "fd981100305a0e4291f93a9ad169c6d9f7bed54a"
@@ -67,6 +72,19 @@ _ENGINE = None
 _ENGINE_KEY = None
 _PIPER = None
 _PIPER_KEY = None
+
+
+def default_rate(engine: str) -> float:
+    return CLEAR_VOICE_RATE if engine == "piper" else 1.
+
+
+def clear_voice_identity() -> dict:
+    """Owner-approved baseline; only rendering, not a claim of new training."""
+    return {"name": CLEAR_VOICE_NAME, "version": CLEAR_VOICE_VERSION,
+            "engine": "piper", "model": "en_US-amy-medium",
+            "rate": CLEAR_VOICE_RATE, "sample_rate": SAMPLE_RATE,
+            "sentence_silence": .10, "conversion": False,
+            "preview": CLEAR_VOICE_PREVIEW, "practice": CLEAR_VOICE_PRACTICE}
 
 
 def directory_for(data: Path) -> Path:
@@ -147,6 +165,7 @@ def status(directory: Path) -> dict:
         missing.append(str(error))
     return {"engine": "openvoice", "ready": not missing, "missing": missing,
             "piper_ready": not piper_missing, "piper_missing": piper_missing,
+            "clear_identity": clear_voice_identity(),
             "message": ("OpenVoice is installed locally; the first preview loads the models."
                         if not missing else "OpenVoice is not set up. Close MOCHI and run MOCHI.bat --setup-openvoice once while online.")}
 
@@ -271,14 +290,32 @@ def _wav_bytes(out):
     return buffer.getvalue()
 
 
-def pronunciation_text(text: str) -> str:
-    """Small local grapheme override; do not alter displayed conversation text.
+# Numeric measurement symbols are expanded for speech only, never chat or
+# conversion math. Restrict to unambiguous case-sensitive SI symbols.
+_SPOKEN_UNITS = {"mL": "milliliter", "ml": "milliliter", "kg": "kilogram",
+                 "mg": "milligram", "g": "gram", "cm": "centimeter",
+                 "mm": "millimeter", "km": "kilometer"}
+_UNIT_PATTERN = re.compile(
+    r"(?<![\w.,])([0-9]+(?:\.[0-9]+)?)\s*(mL|ml|kg|mg|g|cm|mm|km)\b"
+)
 
-    The pinned English phonemizer otherwise pronounces MOCHI /mɑːtʃaɪ/.
-    "Mowchee" maps to /moʊtʃiː/ without disturbing sentence punctuation,
-    possessives or unrelated words.
+
+def pronunciation_text(text: str) -> str:
+    """Local grapheme corrections without altering displayed conversation text.
+
+    The pinned phonemizer mispronounces MOCHI /mɑːtʃaɪ/. Mowchee
+    maps to /moʊtʃiː/ and preserves sentence punctuation and possessives.
+    Measurement expansion avoids spelling out units such as kg and mL.
     """
-    return re.sub(r"\bmochi\b", "Mowchee", text, flags=re.IGNORECASE)
+    text = re.sub(r"\bmochi\b", "Mowchee", text, flags=re.IGNORECASE)
+
+    def unit(match):
+        quantity, symbol = match.groups()
+        singular = quantity.split(".")[0].lstrip("0") == "1" and (
+            "." not in quantity or set(quantity.split(".")[1]) <= {"0"})
+        return quantity + " " + _SPOKEN_UNITS[symbol] + ("" if singular else "s")
+
+    return _UNIT_PATTERN.sub(unit, text)
 
 
 class LocalPiper:
@@ -313,7 +350,7 @@ class LocalPiper:
         np = self.np
         chunks = []
         frames = 0
-        settings = self.syn_config(length_scale=1. / rate, sentence_silence=.10)
+        settings = self.syn_config(length_scale=1. / rate, sentence_silence=clear_voice_identity()["sentence_silence"])
         for chunk in self.piper.synthesize(pronunciation_text(text), syn_config=settings):
             if chunk.sample_rate != SAMPLE_RATE:
                 raise ValueError("Unexpected sample rate from Piper.")
@@ -432,8 +469,12 @@ def _engine(directory):
     return _ENGINE
 
 
-def synthesize(directory: Path, text, *, rate=1., engine="openvoice", strength=DEFAULT_STRENGTH, noise=DEFAULT_CONVERSION_NOISE) -> bytes:
+_USE_DEFAULT_RATE = object()
+
+def synthesize(directory: Path, text, *, rate=_USE_DEFAULT_RATE, engine="openvoice", strength=DEFAULT_STRENGTH, noise=DEFAULT_CONVERSION_NOISE) -> bytes:
     """Read-only speech operation. No setup, downloader or cloud API path."""
+    if rate is _USE_DEFAULT_RATE:
+        rate = default_rate(engine)
     if not isinstance(text, str) or not text.strip() or len(text) > MAX_TEXT:
         raise ValueError(f"OpenVoice needs 1 to {MAX_TEXT} characters per request.")
     if type(rate) not in (int,float) or not .75 <= rate <= 1.3:

@@ -4,6 +4,7 @@
   const {name: identityName, controls: profileControls, file_format: profileFormat,
          legacy_file_format: legacyFormat, file_limit: profileLimit, excitation_size: excitationSize,
          legacy_missing_controls: legacyMissingControls, neural_defaults: neuralDefaults} = window.MochiVoiceProfile;
+  const clearIdentity = neuralDefaults.clear_identity;
   const DEMO = "Hello! I'm Mochi. This is my own voice. What shall we learn today?";
   const loadNumber = (key, fallback, min, max) => {
     try {
@@ -88,6 +89,7 @@
         const savedEngine = localStorage.getItem('mochi_voice_engine');
         if (['formant', 'openvoice', 'piper'].includes(savedEngine)) { this.engine = savedEngine; this.hasEnginePreference = true; }
       } catch (_) {}
+      this.clearRate = loadNumber('mochi_clear_voice_rate', clearIdentity.rate, .75, 1.3);
       this.neuralStrength = loadNumber('mochi_openvoice_strength', neuralDefaults.strength, 0, 1);
       this.neuralNoise = loadNumber('mochi_openvoice_noise', neuralDefaults.noise, 0, .5);
       this.controller = null;
@@ -107,11 +109,12 @@
       const {signal} = controller;
       // Snapshot owner settings at the start of a reply so every chunk uses
       // one consistent identity, even if a slider is moved mid-playback.
-      const {pitch, rate, ...profile} = this.settings;
+      const {pitch, rate: legacyRate, ...profile} = this.settings;
       const excitation = this.excitation ? this.excitation.slice() : null;
       if (this.engineReady) await this.engineReady;
       if (signal.aborted) return;
       const engine = this.engine;
+      const rate = engine === "piper" ? this.clearRate : legacyRate;
       const strength = this.neuralStrength, noise = this.neuralNoise;
       try {
         for (const part of chunks(text, engine === 'formant' ? 220 : 120)) {
@@ -188,12 +191,12 @@
     panel.style.maxHeight = 'min(38vh, 300px)';
     panel.style.overflowY = 'auto';
     const heading = document.createElement('div');
-    heading.textContent = identityName + ' · experimental warm alto';
+    heading.textContent = identityName + ' · voice identity';
     panel.appendChild(heading);
     const sourceLabel = document.createElement('div');
     sourceLabel.className = 'mochi-voice-source';
     const syncSource = () => {
-      sourceLabel.textContent = player.engine === 'openvoice' ? 'Voice source: local OpenVoice V2 conversion' : player.engine === 'piper' ? 'Voice source: local Piper base voice (no conversion)' : player.excitation ? 'Voice source: reference-derived pulse' : 'Voice source: original oscillator';
+      sourceLabel.textContent = player.engine === 'openvoice' ? 'Voice source: local OpenVoice V2 conversion' : player.engine === 'piper' ? 'Voice source: ' + clearIdentity.name + ' v' + clearIdentity.version + ' (local, no conversion)' : player.excitation ? 'Voice source: reference-derived pulse' : 'Voice source: original oscillator';
     };
     syncSource();
     panel.appendChild(sourceLabel);
@@ -212,7 +215,7 @@
     engineLabel.textContent = 'Speech engine: ';
     const engineSelect = document.createElement('select');
     engineSelect.setAttribute('aria-label', 'Speech engine');
-    for (const [id, label] of [['formant', 'Original synthesizer (offline)'], ['openvoice', 'OpenVoice V2 (local neural voice)'], ['piper', 'Piper (clear local voice)']]) {
+    for (const [id, label] of [['formant', 'Original synthesizer (offline)'], ['openvoice', 'OpenVoice V2 (local neural voice)'], ['piper', clearIdentity.name + ' (Piper)']]) {
       const choice = document.createElement('option');
       choice.value = id; choice.textContent = label;
       engineSelect.appendChild(choice);
@@ -275,9 +278,25 @@
     vowelPreview.type = 'button';
     vowelPreview.textContent = 'Vowel practice preview';
     vowelPreview.addEventListener('click', () => {
-      if (allowed()) player.speak("A, E, I, O, U. Beat, bit, bet, bat, but, boot, book. Hello, I'm Mochi.");
+      if (allowed()) player.speak(clearIdentity.preview);
     });
     panel.appendChild(vowelPreview);
+    const contextualPreview = document.createElement('button');
+    contextualPreview.type = 'button';
+    contextualPreview.textContent = 'Vowels in sentences';
+    contextualPreview.addEventListener('click', () => {
+      if (allowed()) player.speak(clearIdentity.practice);
+    });
+    panel.appendChild(contextualPreview);
+    const restoreClear = document.createElement('button');
+    restoreClear.type = 'button';
+    restoreClear.textContent = 'Restore approved clear voice';
+    restoreClear.addEventListener('click', () => {
+      player.clearRate = clearIdentity.rate;
+      try { localStorage.removeItem('mochi_clear_voice_rate'); } catch (_) {}
+      setEngine('piper');
+    });
+    panel.appendChild(restoreClear);
     const neuralRange = (label, property, key, max, step) => {
       const wrapper = document.createElement('label');
       wrapper.style.display = 'block';
@@ -312,15 +331,21 @@
       input.min = min; input.max = max; input.step = step;
       input.setAttribute('aria-label', label);
       const sync = () => {
-        input.value = player.settings[key];
+        const selectedValue = key === 'rate' && player.engine === 'piper' ? player.clearRate : player.settings[key];
+        input.value = selectedValue;
         input.disabled = player.engine !== 'formant' && key !== 'rate';
-        value.textContent = label + ': ' + player.settings[key] + suffix + ' ';
+        value.textContent = label + ': ' + selectedValue + suffix + ' ';
       };
       sync();
       input.addEventListener('input', () => {
         editVersion++;
-        player.settings[key] = Number(input.value);
-        try { localStorage.setItem('mochi_voice_' + key, String(player.settings[key])); } catch (_) {}
+        if (key === 'rate' && player.engine === 'piper') {
+          player.clearRate = Number(input.value);
+          try { localStorage.setItem('mochi_clear_voice_rate', String(player.clearRate)); } catch (_) {}
+        } else {
+          player.settings[key] = Number(input.value);
+          try { localStorage.setItem('mochi_voice_' + key, String(player.settings[key])); } catch (_) {}
+        }
         sync();
       });
       wrapper.append(value, input);

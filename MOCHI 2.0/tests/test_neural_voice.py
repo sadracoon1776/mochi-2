@@ -62,6 +62,24 @@ class NeuralVoiceTests(unittest.TestCase):
     def test_mochi_pronunciation_override_preserves_context(self):
         self.assertEqual(nv.pronunciation_text("MOCHI. Mochi's mochi2 antim o ch i."), "Mowchee. Mowchee's mochi2 antim o ch i.")
 
+    def test_clear_voice_identity_matches_approved_reference(self):
+        identity = nv.clear_voice_identity()
+        self.assertEqual(identity["name"], "MOCHI Refined Clear Voice")
+        self.assertEqual(identity["rate"], .95)
+        self.assertEqual(identity["sample_rate"], 22050)
+        self.assertEqual(identity["model"], "en_US-amy-medium")
+        self.assertFalse(identity["conversion"])
+        self.assertEqual(identity["preview"], "A, E, I, O, U. Beat, bit, bet, bat, but, boot, book. Hello, I'm Mochi.")
+        self.assertLessEqual(len(identity["practice"]), nv.MAX_TEXT)
+
+    def test_measurements_are_read_as_words_not_abbreviations(self):
+        self.assertEqual(nv.pronunciation_text("Mix 250 mL with 1 kg, 0.5g, and 1.00 mg."),
+                         "Mix 250 milliliters with 1 kilogram, 0.5 grams, and 1.00 milligram.")
+        self.assertEqual(nv.pronunciation_text("ML systems, version v2kg, 4 GL, kg, 6 miles."),
+                         "ML systems, version v2kg, 4 GL, kg, 6 miles.")
+        self.assertEqual(nv.pronunciation_text("Measure 2cm, 3 mm and 4km."),
+                         "Measure 2 centimeters, 3 millimeters and 4 kilometers.")
+
     def test_explicit_renderers_are_distinct(self):
         with patch.object(nv, "_engine") as converter, patch.object(nv, "_piper_engine") as base:
             directory = Path("unused")
@@ -70,4 +88,4 @@ class NeuralVoiceTests(unittest.TestCase):
             self.assertEqual(nv.synthesize(directory, "hello", strength=.65, noise=.1), b"converted")
             converter.return_value.synthesize.assert_called_once_with("hello", 1., .65, .1)
             self.assertEqual(nv.synthesize(directory, "hello", engine="piper"), b"base")
-            base.return_value.synthesize.assert_called_once_with("hello", 1.)
+            base.return_value.synthesize.assert_called_once_with("hello", .95)

@@ -1,5 +1,25 @@
 # MOCHI's optional local neural voice
 
+## Approved identity: MOCHI Refined Clear Voice 1.0
+
+The owner selected the clean vowel-test WAV rather than the converted voice.
+The canonical profile is implemented by `clear_voice_identity()` in
+`mochi_model/neural_voice.py`: English Piper Amy medium, 0.95× speed, 22,050 Hz
+mono PCM, 0.10 s sentence silence, original verified model hash, no OpenVoice
+conversion, no added artificial pitch, noise, EQ or reverb. The exact selected
+preview text is retained as the vowel practice preview. Piper synthesis may
+vary slightly between renders; the profile defines the voice, not bit-identical
+audio.
+
+Select **Restore approved clear voice** to restore the approved speed and engine.
+Piper's speed is saved separately from the original synthesizer and OpenVoice
+settings. **Vowels in sentences** gives a contextual minimal-pair check in
+addition to the isolated vowel test. Do not change the approved acoustic base
+without listening to an A/B comparison. Pronunciation-only corrections for
+MOCHI and unambiguous numeric SI units such as mL, kg and cm do not change
+the text in conversation or the underlying measurement conversions.
+
+
 - Close the running app. On Windows run `MOCHI.bat --setup-openvoice` once online.
   In the app folder on Linux use `python mochi_model/bootstrap.py --setup-openvoice`.
   The regular launcher and offline mode never download these optional components.

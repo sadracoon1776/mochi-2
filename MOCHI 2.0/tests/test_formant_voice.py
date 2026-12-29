@@ -332,6 +332,7 @@ class LocalSpeechEndpointTests(unittest.TestCase):
             with self.request({"engine":"piper", "text":"Hello."}) as response:
                 self.assertEqual(response.status, 200)
             self.assertEqual(render.call_args.kwargs["engine"], "piper")
+            self.assertEqual(render.call_args.kwargs["rate"], .95)
             for body in ({"engine":"other","text":"hello"}, {"engine":"piper","text":"hello","noise":.2},
                          {"engine":"openvoice","text":"hello","pitch":200}):
                 with self.request(body) as response:
@@ -355,7 +356,7 @@ class LocalSpeechEndpointTests(unittest.TestCase):
             self.assertIn(b"fetch('/speak'", js)
             self.assertTrue(js.startswith(b"window.MochiVoiceProfile="))
             config = json.loads(js.split(b"=", 1)[1].split(b";\n", 1)[0])
-            self.assertEqual(config, {**identity.ui_spec(), "neural_defaults": {"strength": neural_voice.DEFAULT_STRENGTH, "noise": neural_voice.DEFAULT_CONVERSION_NOISE}})
+            self.assertEqual(config, {**identity.ui_spec(), "neural_defaults": {"strength": neural_voice.DEFAULT_STRENGTH, "noise": neural_voice.DEFAULT_CONVERSION_NOISE, "clear_identity": neural_voice.clear_voice_identity()}})
             self.assertNotIn(b"speechSynthesis", js)
 
 
