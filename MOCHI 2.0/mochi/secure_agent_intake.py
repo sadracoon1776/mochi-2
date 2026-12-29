@@ -98,6 +98,49 @@ class SecureAgentMessageInbox:
         })
         return json.loads(json.dumps(record, ensure_ascii=False))
 
+    def review(
+        self,
+        inbox_id: str,
+        decision: str,
+        *,
+        reason: str,
+        operator_authorized: bool,
+    ) -> dict[str, Any]:
+        """Record a human disposition; neither decision executes nor trusts payloads."""
+        if operator_authorized is not True:
+            raise PermissionError("Explicit operator authorization is required.")
+        if decision not in {"accept_for_reference", "reject"}:
+            raise ValueError("Decision must be accept_for_reference or reject.")
+        if not isinstance(reason, str) or not reason.strip() or len(reason) > 2000:
+            raise ValueError("A review reason of 1–2000 characters is required.")
+        self.runtime._assert_audit_healthy()
+        with _INBOX_LOCK:
+            records = self._load()
+            target = next((item for item in records if item.get("inbox_id") == inbox_id), None)
+            if target is None:
+                raise KeyError(inbox_id)
+            if target.get("status") != "pending_review":
+                raise ValueError("Only pending inbox messages can be reviewed.")
+            target["status"] = "accepted_for_reference" if decision == "accept_for_reference" else "rejected"
+            target["review"] = {
+                "decision": decision,
+                "reason": " ".join(reason.split()),
+                "reviewed_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
+                "reviewer": "authorized_operator",
+            }
+            target["trust"] = "authenticated_untrusted"
+            target["execution_authorized"] = False
+            atomic_json_write(self.path, records)
+            result = json.loads(json.dumps(target, ensure_ascii=False))
+        self.runtime._audit("agent_message_reviewed", {
+            "inbox_id": inbox_id,
+            "message_id": result["message_id"],
+            "sender": result["sender"],
+            "decision": decision,
+            "execution_authorized": False,
+        })
+        return result
+
     def list_pending(self, *, owner: str | None = None) -> list[dict[str, Any]]:
         """Return pending metadata/payloads; optional owner filter is sender-scoped."""
         records = self._load()
