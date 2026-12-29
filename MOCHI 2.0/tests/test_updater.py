@@ -42,6 +42,29 @@ class UpdaterTests(unittest.TestCase):
                 changed = update.newer_files(buffer.getvalue())
             self.assertEqual(set(changed), {"requirements.txt", "mochi_model/launch.py", "Mochi-2 Interface.html", "packs/new.zip"})
 
+    def test_bundled_glossary_refreshes_with_catalog_and_training_export(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(update, "HERE", Path(folder)):
+            root = Path(folder)
+            data = root / "mochi_model" / "academy_data"
+            data.mkdir(parents=True)
+            files = {"catalog.json": b"new catalog", "lessons.json": b"new lessons",
+                     "language-reasoning.txt": b"new glossary", "training_qa.txt": b"new export"}
+            for name in files:
+                (data / name).write_bytes(b"old bundled")
+            (data / "my_notes.txt").write_bytes(b"owner notes")
+            buffer = io.BytesIO()
+            with zipfile.ZipFile(buffer, "w") as archive:
+                for name, raw in files.items():
+                    archive.writestr("repo/MOCHI 2.0/mochi_model/academy_data/" + name, raw)
+                archive.writestr("repo/MOCHI 2.0/mochi_model/academy_data/my_notes.txt", b"replace")
+            changed = update.newer_files(buffer.getvalue())
+            self.assertEqual(set(changed), {"mochi_model/academy_data/" + name for name in files})
+            backup = update.install_files(changed)
+            for name, content in files.items():
+                self.assertEqual((data / name).read_bytes(), content)
+                self.assertEqual((backup / "mochi_model/academy_data" / name).read_bytes(), b"old bundled")
+            self.assertEqual((data / "my_notes.txt").read_bytes(), b"owner notes")
+
     def test_openvoice_runtime_and_missing_reference_only(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

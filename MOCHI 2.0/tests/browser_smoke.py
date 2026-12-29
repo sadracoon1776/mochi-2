@@ -222,6 +222,8 @@ def main():
                     reply("Household Tales")
                     say("Book: helpful-stories 1", "Fiction: not factual evidence")
                     say("Study: proprioception", "body position and movement")
+                    say("Book: language-reasoning 1", "Language, Meaning and Reasoning")
+                    say("What is the difference between observation and inference?", "available input or instrument")
                     page.get_by_role("button", name="Convert", exact=True).click()
                     reply("Offline kitchen converter")
                     say("Convert: 250 ml flour to g", "132.1 g")

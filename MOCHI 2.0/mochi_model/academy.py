@@ -177,7 +177,8 @@ def direct_question(prompt):
     key = _question(prompt)
     aliases = {"what are the six senses": "what is proprioception sometimes called a sixth sense",
                "what is autonomy": "what is bounded agent autonomy",
-               "what is the sixth sense": "what is proprioception sometimes called a sixth sense"}
+               "what is the sixth sense": "what is proprioception sometimes called a sixth sense",
+               "what is the difference between observation and inference": "what is the difference between an observation and an inference"}
     key = aliases.get(key, key)
     if not key.startswith(("what ", "how ", "why ", "can ", "does ", "do ", "is ", "are ", "should ")):
         return None

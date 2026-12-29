@@ -123,6 +123,12 @@ vocabulary (workflow/procedure, task/assignment) is only a weak contextual cue,
 not a declaration of equivalence. `Sense: distinction | she earned high status`
 ranks the bundled WordNet senses by surrounding context, shows a likely sense
 or leaves different plausible meanings open, without writing to memory.
+The Academy book **Language, Meaning and Reasoning** consolidates the owner's
+vocabulary families with original examples and explicit distinctions. Open
+`Book: language-reasoning 1`, search with `Find in book: language-reasoning | prediction`,
+or use `Study: observation inference`. Its 58 new attributed Q/A lessons expand the
+optional Academy training export; no private memories, native training weights,
+or additional engines are changed by adding this book.
 Disputed, outdated and no-longer-verified
 claims are labeled as such. With an explicitly selected local Ollama model,
 narrow checks on repetition and retrieved claim justification can request one

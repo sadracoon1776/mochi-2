@@ -69,7 +69,7 @@ class KitchenTests(unittest.TestCase):
 class AcademyTests(unittest.TestCase):
     def test_every_bundled_reference_verified_readable_and_bounded(self):
         books = academy.catalog()
-        self.assertEqual(len(books), 9)
+        self.assertEqual(len(books), 10)
         self.assertEqual(sum(b["gutenberg"] for b in books.values()), 5)
         for key, book in books.items():
             with self.subTest(book=key):
@@ -93,14 +93,31 @@ class AcademyTests(unittest.TestCase):
         self.assertIsNone(academy.handle("hello"))
         self.assertIsNone(academy.handle("What is my name?"))
 
+    def test_owner_language_glossary_is_readable_and_attributed(self):
+        content = academy._text("language-reasoning").casefold()
+        for pair in ("processes and tasks", "distinctions, meaning and connotation", "structure and organization",
+                     "intuition, foresight and prediction", "memory, retrieval and continuity",
+                     "rehabilitation, control and governance", "observation, inference, evidence and assumption",
+                     "intent, objective, capability and allowance", "adaptation, learning, skills and competencies",
+                     "meaningful, justified, depth and fairness", "scope, intellect, reliance and dependency",
+                     "quantum entanglement", "communication and analysis", "work in progress", "pathing, computing and ai decisions"):
+            self.assertIn(pair, content)
+        self.assertIn("Language, Meaning and Reasoning", academy.handle("Academy"))
+        self.assertIn("difference", academy.handle("Study: observation inference").lower())
+        self.assertIn("No", academy.handle("Does knowing a procedure prove an assignment was completed?"))
+        self.assertIn("dated expectation", academy.handle("Should a saved prediction be treated as an observed event?"))
+        self.assertIn("available input or instrument", academy.handle("What is the difference between observation and inference?"))
+        self.assertIn("permission", academy.handle("What is the difference between capability and permission?").lower())
+        self.assertIn("not a software knowledge capability", academy.handle("Does quantum entanglement let MOCHI know distant events?"))
+
     def test_training_export_separate_and_attributed(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             path = root / "lessons.txt"
-            self.assertEqual(academy.export_lessons(path), 102)
+            self.assertEqual(academy.export_lessons(path), 160)
             self.assertEqual(path.read_bytes(), (academy.ROOT / "training_qa.txt").read_bytes())
             rows = records(path.read_text(encoding="utf-8"))
-            self.assertEqual(len(rows), 102)
+            self.assertEqual(len(rows), 160)
             train, heldout, _ = grouped_split(path.read_text(encoding="utf-8"))
             validate_split(render(train), render(heldout))
             self.assertTrue(all(s.startswith("MOCHI Academy") for s, _, _ in rows))

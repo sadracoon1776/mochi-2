@@ -21,6 +21,12 @@ SIGNATURE_BYTES = 64
 SIGNATURE_CONTEXT = b"MOCHI 2.0 signed update archive v1\0"
 FOLDER = "MOCHI 2.0"
 INTERFACE = "Mochi-2 Interface.html"
+# These are shipped, source-attributed Academy assets, not owner notes.
+# Keep them refreshable together with catalog.json and lessons.json.
+ACADEMY_GLOSSARY_ASSETS = frozenset({
+    "mochi_model/academy_data/language-reasoning.txt",
+    "mochi_model/academy_data/training_qa.txt",
+})
 VOICE_REFERENCES = frozenset({"MOCHI Voice Sample 1.mp4", "MOCHI Voice Sample 2.mp4"})
 OPENVOICE_RUNTIME = frozenset({"OpenVoice-main/LICENSE", *(
     f"OpenVoice-main/openvoice/{name}" for name in
@@ -98,7 +104,7 @@ def wanted(name: str) -> bool:
         return False
     # Only the six reviewed vendor modules and their license. Never install
     # arbitrary vendor demos, executable dependencies, checkpoints or media.
-    if name in OPENVOICE_RUNTIME or name in VOICE_REFERENCES:
+    if name in OPENVOICE_RUNTIME or name in VOICE_REFERENCES or name in ACADEMY_GLOSSARY_ASSETS:
         return True
     if path.parts[0] == "packs":
         return len(path.parts) == 2 and path.suffix == ".zip"

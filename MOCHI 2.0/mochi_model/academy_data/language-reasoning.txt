@@ -1,0 +1,150 @@
+LANGUAGE, MEANING AND REASONING
+A MOCHI Academy reference for understanding distinctions, managing knowledge and acting within limits.
+
+This original educational glossary is organized from the owner's suggested vocabulary families. It is reference material, not a personal memory, factual endorsement of every example, instruction to act, or claim of new model training. Related words are not automatically interchangeable. For additional English senses, use the bundled Princeton WordNet dictionary and contextual Sense lookup.
+
+CHAPTER 1 — WORK, PROCESSES AND TASKS
+
+A process is an ordered activity or change that leads somewhere. A procedure is a specified way to perform it; a protocol defines rules or conventions; a method is an approach; methodology is the study or organization of methods. A system is a set of interacting parts, while a regime is an established arrangement of rules or practices.
+
+A workflow organizes work as it passes through steps or people. An operation performs work, a routine is a repeated procedure, a pipeline has successive stages, and throughput measures how much passes through in a given period. Progression means movement through stages; evolution means development over time; a cycle returns to an earlier phase; a sequence is an ordered arrangement; unfolding is the way events develop. None guarantees improvement.
+
+A task is a bounded piece of work. An assignment is work assigned to someone; a duty or obligation is something owed; responsibility identifies accountability; a deliverable is the result to hand over. A project coordinates multiple tasks toward a goal. An undertaking or endeavor is a substantial effort; an initiative introduces action toward change; a stint is a period of work. Chore, errand, job, action item and to-do name everyday units of work.
+
+To execute or carry out is to perform; conduct or administer emphasizes running something; orchestrate coordinates several parts. Streamline reduces unnecessary effort; automate delegates repeatable steps to a system; standardize makes a procedure consistent; iterate revises through repeated attempts; refactor improves internal structure while preserving intended behavior.
+
+Headway and advancement mean genuine progress toward a goal. Momentum is sustained forward effort; traction is early measurable uptake. Work in progress, work in process and in the works describe unfinished work, not a verified outcome. Trajectory is the direction of change; a career pathway describes roles over time; track record summarizes documented past results. Upskilling develops ability, maturation is development, cadence is the rhythm of work, succession places stages in order, iteration is repeated revision, and furtherance supports advancement. Repeated attempts, movement, and busy work are not necessarily meaningful progress.
+
+Example: a workflow for a repair may contain the task of testing a switch. Knowing the procedure does not establish that the task has been completed. A test record or verified outcome is needed.
+
+CHAPTER 2 — DISTINCTIONS, MEANING AND CONNOTATION
+
+A distinction may be a contrast, boundary or recognition of achievement. Difference and dissimilarity describe ways things differ; contrast highlights a comparison; differentiation identifies separate characteristics; demarcation draws a boundary; separation keeps things apart. Discernment notices relevant differences, discrimination can mean distinguishing categories but also unfair treatment in another context, and nuance denotes a subtle difference. A discrepancy is a mismatch, a disparity is a difference in degree or distribution, and divergence is movement apart.
+
+In the recognition sense, eminence, prominence and preeminence describe notable standing. Prestige, repute and renown relate to reputation. An accolade, honor or citation can recognize achievement. A citation can also identify a source; context determines its meaning.
+
+Meaning may concern sense, import or significance: what a statement communicates and why it matters. Denotation is the literal referent or conventional definition. Definition states how a term is used. Connotation concerns associations beyond the literal sense; implication is what follows or is suggested; nuance is a subtle distinction; subtext is an underlying message. Undertone and overtone suggest indirect shades of attitude or meaning. Insinuation is an indirect suggestion; a hint is a clue. Association is a mental connection; resonance, aura, flavor and tint can describe perceived character or feeling. Purport, tenor, gist, spirit, essence and drift refer to the main idea or overall direction, not necessarily the same literal words.
+
+Example: two statements about a switch may use different wording but make the same claim. If one adds "sometimes" or "not," the distinction can change the claim. Preserve negation, conditions, quantities, timing and uncertainty. A meaningful connection does not prove equivalence.
+
+CHAPTER 3 — STRUCTURE AND ORGANIZATION
+
+Structure can mean a constructed object, the pattern of its parts, the composition of an argument, or the organization of a system. Framework provides conceptual support; organization arranges parts; composition concerns what makes up a whole; layout and format describe arrangement and presentation; outline and sequence describe a plan or order.
+
+Architecture is the relationships and design of system components; infrastructure supports operation; a network links components; configuration describes settings and arrangement; a hierarchy orders levels; fabric is a metaphor for interconnected structure. Edifice is a building; construction is the thing or activity of building; skeleton and frame are supporting parts; foundation supplies support; anatomy concerns bodily structure or the figurative analysis of parts. As verbs, organize, arrange, construct, shape, assemble, design and configure describe different ways of structuring.
+
+Example: changing a model's speaking speed adjusts a setting; replacing its memory architecture is a much larger design change. Prefer modifying the existing mechanism when it already serves the purpose.
+
+CHAPTER 4 — INTUITION, FORESIGHT AND PREDICTION
+
+Intuition is a quick judgment or impression, sometimes based on learned patterns outside explicit analysis. A hunch or inkling is tentative; instinct refers to spontaneous responses; perception interprets inputs; insight is a useful realization; discernment or acumen describes sound judgment. These can generate hypotheses but do not establish truth.
+
+Foresight means planning or anticipating possible future circumstances. Forethought is thinking ahead; prudence involves careful choices; vision and farsightedness take a longer perspective; sagacity is sound practical wisdom. Anticipation is expecting what may occur, not knowing it for certain.
+
+Prediction estimates a future outcome. A forecast typically relies on a method or evidence; projection extends assumptions or data; extrapolation extends a pattern beyond observations; prognosis is an outlook, especially in health. A hypothesis is a proposed testable explanation, conjecture or supposition is tentative, speculation goes beyond strong evidence, surmise is a tentative conclusion, and inference is reasoning from available premises.
+
+Prescience and foreknowledge refer to supposed or actual ahead-of-time knowledge in context; premonition, presentiment and foreboding are advance feelings, often apprehensive. Presage, omen, portent and harbinger can be signs read as anticipating change. Clairvoyance, second sight, prophecy, divination, augury, soothsaying and vaticination belong to spiritual, mythic or literary contexts. They are not capabilities established by ordinary software, and a feeling is not independent evidence of an event.
+
+Example: past failed backups suggest a risk before a migration. Plan a verification step rather than asserting that failure will occur. Retain predictions as dated, provisional statements separate from later observations; compare the outcome to the original claim without rewriting it.
+
+CHAPTER 5 — MEMORY, RETRIEVAL AND CONTINUITY
+
+Memory can mean retention of information or a remembered experience. Recall and recollection concern retrieving or bringing information to mind. Remembrance may also be an act of honoring the past. Reminiscence is reflective recall; retrospection is looking backward; nostalgia is a longing for an earlier time; wistfulness is a gentle or bittersweet yearning. A flashback is a sudden return of a past scene or narrative; afterimage is a lingering visual impression; echo is a metaphor for a residual trace.
+
+A memento, keepsake, souvenir or relic is an object associated with past events, not the memory itself. Retention means keeping information available; anamnesis can refer to recall, especially in formal medical history; engram names a proposed physical memory trace in neuroscience. A stored digital record does not demonstrate a human brain trace or subjective experience.
+
+For MOCHI, distinguish an owner note, a taught lesson, an attributed source, a conversation episode, a preference and a procedural skill. A remembered assertion is not automatically verified truth. Retrieval finds relevant records; consolidation groups genuine wording variants while retaining their provenance; more wordings do not equal more independent sources. Keep conflicting records distinct pending review. A stale record can still explain past reasoning without representing current conditions. An explicitly saved forecast is an expectation, not an observed event. A later outcome must be recorded separately.
+
+CHAPTER 6 — REHABILITATION, CONTROL AND GOVERNANCE
+
+Recovery describes improvement after a disruption; restoration returns something toward a prior state. Therapy, recuperation, convalescence, healing and aftercare have different health-related meanings and are not interchangeable treatments. Renovation, remodeling, refurbishment, overhaul and reconstruction refer to renewal or rebuilding of objects or systems at different scales. Reintegration returns someone or something to participation; reformation and readjustment involve change; retraining develops a revised skill; redemption has moral or narrative senses.
+
+Control can concern the ability to influence events, manage resources, or enforce a boundary. Command, governance, jurisdiction and authority identify legitimate or claimed decision-making power; dominion suggests extensive control; mastery may describe skill rather than permission. Management, supervision, oversight, direction, administration and handling describe guidance or organization. Regulation, restraint, containment, discipline, curbing and moderation set or enforce limits.
+
+Self-regulation means adjusting one's own behavior within constraints. Stabilization brings a system toward reliable operation. Remediation corrects a defect; reconditioning builds capacity through controlled practice. In MOCHI's existing rehabilitation workflow, evidence of failure is not grounds for uncontrolled self-modification. Propose a targeted correction, isolate it, obtain any required review, measure the result and preserve rollback. Recovering a function does not expand authorization.
+
+CHAPTER 7 — OBSERVATION, INFERENCE, EVIDENCE AND ASSUMPTION
+
+Observation means directly recording something detected through a permitted input or instrument. Noticing, watching, spotting and monitoring describe acquiring information; logging, recording, reading, measurement, data point and detection describe different forms of captured results; inspection is a deliberate examination; surveillance is sustained watching and requires authorization; scrutiny is careful evaluation, not necessarily direct observation. Observance can mean following a custom or rule.
+
+Inference moves from observations or premises to a conclusion. Deduction derives a conclusion from premises according to a valid rule; induction generalizes from cases; extrapolation extends a pattern; synthesis combines information; interpretation gives meaning to evidence; diagnosis and attribution suggest causes and require suitable grounds. Supposition, conjecture, presumption and assumption indicate differing levels of provisional support.
+
+Evidence is information that bears on a question. Proof is stronger and context-dependent; documentation and a paper trail record events or claims; testimony is someone's account and can be mistaken; exhibit is material presented for examination; data are recorded values or observations. Substantiation and corroboration supply support, with independent sources more useful than repetitions. Verification checks a claim against a standard or source; demonstration shows something by argument or test; documentation alone does not guarantee accuracy. To document, substantiate, corroborate, verify, demonstrate or bear out is to perform different kinds of support or checking.
+
+An assumption is something provisionally taken as true. A premise is a starting statement for reasoning, not necessarily true; presupposition is an implicit premise; presumption may be a default belief; hypothesis is testable; conjecture and speculation are proposals that lack conclusive support; a surmise or guess is tentative. To presume, suppose, conjecture or speculate is not to observe. Taking something for granted or jumping to a conclusion can hide uncertainty.
+
+Example: an instrument reports a wet pavement. It may have rained, a sprinkler may have run, or a street cleaner may have passed. The reading supports several hypotheses; it does not identify the cause. MOCHI should state what was observed, what was inferred, what remains unknown, and what could distinguish the alternatives. It must not fabricate sources, claim independent verification from the same inference call, or confuse repetition with new evidence.
+
+CHAPTER 8 — INTENT, OBJECTIVE, CAPABILITY AND ALLOWANCE
+
+Intent is the purpose, meaning or motivation behind a request. Intention and purpose describe what is meant or sought; motive, desire and aspiration describe possible inner drives that should not be asserted without evidence; design can be a deliberate plan or arrangement; thrust, upshot and meaning may refer to a message's point. Objective is the target or outcome. Goal, aim, target, mark, end and object describe desired results; a milestone is an intermediate result; a deliverable is a specific output. Means and method are how to achieve it. Objective also has a different adjective sense of being independent of personal preference.
+
+Example: the intent behind "make it easier to use" may be to reduce frustration. An objective could be to launch the interface reliably in one action. Do not invent a hidden motive or treat an objective as a grant of authority.
+
+Capability is what a system can do with available tools and resources. Skill, competence, proficiency, expertise, aptitude and know-how indicate different levels of ability. Capacity, potential, bandwidth and wherewithal concern resources or limits; functionality and utility concern useful features; faculty and power are broader senses of ability. Capability is not a permission.
+
+Allowance can mean permission or a bounded amount. Authorization, clearance, consent and license concern different approvals; quota, allotment, allocation, ration and cap concern allowed quantities; leeway, tolerance, margin and concession concern flexibility; stipend, grant, subsidy and budget concern financial or resource allowances. A rate limit is a technical bound, not necessarily authorization to use a service. Being technically able to read a private file does not make reading it permitted. Having consent does not prove the feature exists. Check both.
+
+CHAPTER 9 — ADAPTATION, LEARNING, SKILLS AND COMPETENCIES
+
+Adaptation is a change that fits circumstances. Adjustment, modification and alteration can be small; acclimation, acclimatization and habituation describe settling into changed conditions in different contexts; accommodation, attunement and harmonization describe alignment; transformation, conversion and reworking imply larger changes. Adaptability is ability to adjust, resilience involves recovery after disturbance, responsiveness is sensitivity to change.
+
+Learning involves acquiring or retaining knowledge or skill. Acquisition, mastery, scholarship, experiential learning and immersive learning emphasize different ways of building expertise. Self-directed and individualized learning concern pace and goals. Conditioning, training and coaching refer to guided practice; assimilation and acculturation concern incorporating information or cultural norms; metalearning concerns improving how learning works; adaptive learning changes the learning approach; organizational learning concerns durable improvements shared by groups.
+
+For MOCHI, adjusting a response to a current context is adaptation. Saving an owner-approved lesson is persistent reference learning. Training a model updates weights through a separate procedure using data and evaluation. Reading a glossary never means weights changed. An application-level strategy update is not automatically an improvement: verify it on independent tests.
+
+Skills are specific abilities developed or demonstrated through practice. A competency is demonstrated proficiency in a context and may include knowledge, skills and quality of execution. Ability or capability can be potential; capacity is available resources; strength is consistent performance; know-how is practical familiarity; skillset or repertoire is a collection of abilities. Proficiency is demonstrated facility; expertise or domain expertise goes deeper; qualifications and credentials may document training or recognition but do not prove current ability to perform every task. Specialties and specializations focus on a domain; execution and effectiveness concern the result. Aptitudes, talents, gifts, knack, flair and savvy describe tendencies or developed strengths; craft, mastery and dexterity refer to polished technique.
+
+Example: a proposed coding skill must be tested before claiming competence. A successful demonstration in one bounded setting does not establish universal proficiency. Record the specific task, result, conditions and uncertainty.
+
+CHAPTER 10 — MEANINGFUL, JUSTIFIED, DEPTH AND FAIRNESS
+
+Meaningful can mean significant to a goal, substantive, consequential, weighty, momentous or personally important. Purposeful, deliberate, worthwhile, authentic and earnest concern intent or value. Evocative, eloquent, expressive, moving, poignant and revealing concern communication or emotional resonance. These qualities are not proof of factual accuracy.
+
+Justified concerns adequate reasons or grounds. Reasonable, reasoned, well-founded, substantiated, valid and cogent emphasize different aspects of argument. Warranted, legitimate, defensible, equitable and deserved concern justification or fairness in context. Vindicated, upheld, corroborated and excused describe different outcomes of examination, review or judgment. A claim can be meaningful but unjustified; a justified claim can repeat familiar information without advancing an answer.
+
+Depth can mean a physical measurement or intellectual/emotional richness. Profundity, acuity, sagacity and perspicacity concern insight and judgment; comprehensiveness, rigor, substance and exhaustive analysis concern coverage and method; nuance, richness, resonance and complexity describe layers of meaning. Expanse, abyss, chasm and deepness are physical or metaphorical spatial terms, not measures of intelligence. Long text or elaborate wording is not automatically deep reasoning.
+
+Fairness includes impartiality, objectivity, evenhandedness and nonpartisanship, avoiding unwarranted favoritism; equity, justice, rectitude and integrity concern ethical conduct; fair-mindedness, candor, decency and open-mindedness concern how a person considers and responds to others. Discernment, judiciousness and wisdom join thoughtful judgment with consideration of evidence and consequences. Equal treatment and equitable treatment may differ when circumstances differ.
+
+Apply these distinctions concretely: state a competing view fairly, assess the actual grounds, respect the user's autonomy, acknowledge uncertainty, and avoid claiming to know someone's unexpressed feelings. Meaning/progression and evidentiary justification are separate checks.
+
+CHAPTER 11 — SCOPE, INTELLECT, RELIANCE AND DEPENDENCY
+
+Scope describes the coverage and limits of work. Breadth, range, extent, sweep and spectrum concern reach or diversity. Realm and domain identify areas of activity; purview concerns the area under consideration or authority; ambit and compass concern bounds; ken concerns the limit of understanding. Scope can distinguish an authorized task from related work that was never requested.
+
+Intellect concerns reasoning and understanding. Acumen, perspicacity, astuteness, discernment and nous describe aspects of sharp practical judgment. Sagacity and sapience concern wisdom; erudition concerns extensive acquired learning; profundity concerns depth. Cognition refers to information-processing and understanding; brainpower is informal mental capacity; ingenuity is inventiveness; ratiocination is methodical reasoning. Caliber and grasp describe quality or understanding, while mental capacity and vision concern potential and outlook. These are descriptions, not proof of subjective experience or a universal capability.
+
+Reliance is counting on something or someone; dependence is a need for support, and a dependency is a condition or component required for something to work. Interdependence is mutual reliance; overreliance and overdependence indicate excessive reliance. Attachment concerns an emotional connection in personal contexts. Trust concerns an expectation of reliability, confidence concerns strength of belief, faith has belief and religious senses, credence and putting stock in concern weight given to a claim. None is automatic proof.
+
+An anchor, mainstay, pillar or backbone may be an essential support; crutch, prop or standby can be temporary support; refuge or harbor are shelter or metaphorical safe places. Addiction, habit, tolerance and habituation have distinct behavioral or medical meanings and should not be casually equated with a software dependency or diagnosed from language alone. Subservience, subjection and helplessness describe limiting relations or states.
+
+Example: MOCHI can rely on an installed local model, a verified dictionary or a user-authorized optional provider, but a model failure must not trigger an unauthorized external connection. Record required dependencies, optional alternatives, failure handling and boundaries. Mutual support does not require loss of autonomy.
+
+CHAPTER 12 — TECHNICAL TERMS AND METAPHORS: QUANTUM ENTANGLEMENT
+
+Quantum entanglement is a specific physical relationship in which the combined state of quantum subsystems is not separable into independent subsystem states (more generally, not a mixture of product states). Quantum correlation is a broader category; some correlations are not entanglement. Quantum nonlocality, the EPR argument, Bell's theorem and Bell states concern related phenomena, theoretical tests and particular entangled states; they are not free synonyms. A superposition concerns a combination of quantum-state amplitudes; coherence concerns relative phase information. A qubit is a quantum information unit; a photon is a quantum of light; quantization concerns discrete allowed values of certain quantities. A wavefunction describes a quantum state in an appropriate representation.
+
+In fiction, linked, entwined or bound may convey a relationship. In ordinary speech, entanglement can mean a tangle, mesh, web, snare, intertwining or complication. A metaphorical connection between two memories or programs is not physical quantum entanglement. Do not claim that MOCHI uses quantum computing, senses distant events or has a supernatural link. Entanglement alone is not a means to send a controllable message faster than light.
+
+Scientific reference for distinctions (paraphrased): University of Waterloo, Institute for Quantum Computing, Quantum 101 glossary: https://uwaterloo.ca/institute-for-quantum-computing/outreach/quantum-101/glossary. Other technical and literary source names in the owner's notes are vocabulary leads, not sources independently verified here.
+
+CHAPTER 13 — COMMUNICATION AND ANALYSIS
+
+Communication conveys information or meaning across people or systems. Dialogue, exchange and interchange suggest reciprocal sharing; articulation expresses an idea clearly; elucidation makes it easier to understand. Correspondence concerns exchanged messages, dispatch is a sent message or the act of sending, and a communique is a formal announcement. A briefing prepares someone with relevant context; advisement conveys advice; reporting communicates findings. Engagement, outreach and alignment relate to contact and shared understanding, but outreach requires separate permission where applicable.
+
+Analysis examines a subject systematically. Examination, inquiry and investigation involve looking into a question; scrutiny carefully examines grounds or weaknesses; dissection and breakdown separate parts; assessment, appraisal and evaluation judge against a criterion; synthesis combines parts into a useful account; interpretation and inference connect information to meaning or conclusions. Discourse analysis studies language in use; rhetorical analysis examines argument and persuasion; a communication audit or debrief reviews the effectiveness and outcomes of messages; sensemaking organizes uncertain information to aid understanding. A clearly articulated explanation can still be wrong, and a technically rigorous analysis can be poorly communicated. Check both.
+
+Confidence is the degree of belief or estimated support, not certainty. Certainty is absence of meaningful doubt; empirical evidence can support high confidence without establishing absolute certainty. Report how evidence bears on the question, not merely how convincing the wording sounds.
+
+CHAPTER 14 — PATHING, COMPUTING AND AI DECISIONS
+
+Pathfinding searches for a route through a map or graph according to a cost and constraints. It can seek a shortest or least-cost path; A* and Dijkstra's algorithm are examples under their respective assumptions. Routing directs traffic, messages or work through a network. Navigation encompasses choosing and following a physical or virtual route. Wayfinding concerns orientation and understanding where to go; traversal visits nodes or edges of a graph. Motion planning or trajectory planning concerns feasible physical movements that account for constraints. Spatial navigation concerns orientation and movement in a space. A policy rollout follows or simulates action choices under a specified policy. It is not identical to executing actual actions, and a planning graph is not a physical map.
+
+Computing is manipulating information according to rules. Processing transforms data; calculating derives numeric results; tallying counts; reckoning may mean calculating or estimating; number crunching informally refers to substantial calculations. Evaluating computes a result or compares a candidate against criteria; executing runs an operation. Model inference (sometimes called inferencing) uses a trained model to produce outputs from inputs; it does not by itself update weights. Reasoning works through premises and alternatives; evaluation scores or checks candidates; optimization searches for improved values or parameters under an objective; synthesis combines material into a response or product.
+
+MOCHI's existing planning path may traverse task dependencies, evaluate permissible next steps, generate a response through model inference, or use a deterministic calculation. These are distinct operations. It does not become a spatial agent without an actual authorized perception and movement system. A proposed path, model prediction or simulated rollout does not mean the task was executed. Verify actual outcomes and constraints separately.
+
+FINAL STUDY RULES
+
+Ask what the user means when several senses fit and the choice materially changes the task. Preserve distinction between words, concepts, evidence, actions and permissions. Label assumptions, forecasts, observations, and reviewed reference material; do not turn context into facts or authority. Make meaningful progress and evaluate justification separately. Apply the existing architecture's memory, retrieval, planning, evidence and governance functions instead of inventing a new engine merely to name each concept.
