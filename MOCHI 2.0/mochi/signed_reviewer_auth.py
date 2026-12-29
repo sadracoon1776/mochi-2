@@ -59,7 +59,11 @@ class SignedReviewerAuthenticator:
             raise ValueError("Verified operator registry result is malformed.")
         if not isinstance(attestations, dict):
             raise TypeError("Reviewer attestations must be mapped by reviewer ID.")
+        revision = registry.get("revision")
+        if isinstance(revision, bool) or not isinstance(revision, int) or revision < 1:
+            raise ValueError("Verified operator registry revision is invalid.")
         self.workspace = workspace
+        self.registry_revision = revision
         self.public_keys = dict(keys)
         self.permissions = {key: list(value) for key, value in permissions.items()}
         self.attestations = dict(attestations)
@@ -146,4 +150,6 @@ class SignedReviewerAuthenticator:
             "subject_id": reviewer_id,
             "auth_method": "ed25519_signed_operator_registry",
             "attestation_id": attestation_id,
+            "registry_revision": self.registry_revision,
+            "reviewer_key_sha256": hashlib.sha256(key_bytes).hexdigest(),
         }
