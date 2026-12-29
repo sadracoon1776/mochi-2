@@ -183,6 +183,7 @@ class OneTimePreKeyVault:
         self.lifetime = lifetime
         self._lock = threading.RLock()
         self._keys: dict[str, list[tuple[str, X25519PrivateKey, datetime]]] = {}
+        self._issued: dict[str, set[str]] = {}
 
     @staticmethod
     def _validate_agent(agent_id: str) -> str:
@@ -192,9 +193,10 @@ class OneTimePreKeyVault:
 
     def _prune(self, agent_id: str, now: datetime) -> None:
         keys = self._keys.get(agent_id, [])
-        self._keys[agent_id] = [
-            item for item in keys if now - item[2] <= self.lifetime
-        ]
+        retained = [item for item in keys if now - item[2] <= self.lifetime]
+        self._keys[agent_id] = retained
+        retained_ids = {item[0] for item in retained}
+        self._issued[agent_id] = self._issued.get(agent_id, set()) & retained_ids
 
     def replenish(self, agent_id: str, *, count: int = 10) -> list[dict[str, str]]:
         owner = self._validate_agent(agent_id)
@@ -223,6 +225,7 @@ class OneTimePreKeyVault:
         now = datetime.now(timezone.utc)
         with self._lock:
             self._prune(owner, now)
+            issued = self._issued.get(owner, set())
             return [
                 {
                     "agent_id": owner,
@@ -230,6 +233,7 @@ class OneTimePreKeyVault:
                     "public_key": _b64(_public_bytes(private_key.public_key())),
                 }
                 for key_id, private_key, _created in self._keys.get(owner, [])
+                if key_id not in issued
             ]
 
     def resolve_public(self, agent_id: str, state: str = "active") -> X25519PublicKey:
@@ -240,9 +244,12 @@ class OneTimePreKeyVault:
         with self._lock:
             self._prune(owner, now)
             keys = self._keys.get(owner, [])
-            if not keys:
-                raise PermissionError("Recipient has no unused one-time prekeys; replenish its pool.")
-            return keys[0][1].public_key()
+            issued = self._issued.setdefault(owner, set())
+            available = next((item for item in keys if item[0] not in issued), None)
+            if available is None:
+                raise PermissionError("Recipient has no unreserved one-time prekeys; replenish its pool.")
+            issued.add(available[0])
+            return available[1].public_key()
 
     def decrypt_once(self, agent_id: str, key_id: str, decrypt_callback: Callable[[X25519PrivateKey], bytes]) -> bytes:
         """Run authenticated decryption under lock; consume the prekey only on success."""
@@ -258,6 +265,7 @@ class OneTimePreKeyVault:
                 raise PermissionError("One-time recipient prekey is unknown, expired, or already consumed.")
             plaintext = decrypt_callback(match[1])
             self._keys[owner] = [item for item in keys if item[0] != key_id]
+            self._issued.get(owner, set()).discard(key_id)
             return plaintext
 
 
