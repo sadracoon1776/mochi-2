@@ -36,6 +36,18 @@ class ObjectiveCompletionReporter:
             raise ValueError("A persisted plan is required to generate a completion report.") from exc
         if not isinstance(plan, dict):
             raise ValueError("Persisted plan record is malformed.")
+        provenance = plan.get("objective_provenance")
+        if provenance is not None and (
+            not isinstance(provenance, dict)
+            or provenance.get("agent_id") != self.workspace.agent_id
+            or provenance.get("objective_sha256") != hashlib.sha256(
+                str(plan.get("title", "")).encode("utf-8")
+            ).hexdigest()
+            or type(provenance.get("objective_version")) is not int
+            or not isinstance(provenance.get("accepted_proposal_id"), str)
+            or not provenance.get("accepted_proposal_id")
+        ):
+            raise PermissionError("Accepted objective provenance is invalid or no longer matches the plan.")
         steps = plan.get("steps")
         if (
             plan.get("plan_id") != plan_id
@@ -113,6 +125,8 @@ class ObjectiveCompletionReporter:
         if (
             report.get("plan_id") != plan_id
             or report.get("objective_provenance") != plan.get("objective_provenance")
+            or report.get("objective") != plan.get("title")
+            or report.get("rationale") != plan.get("rationale", "")
             or plan.get("plan_id") != plan_id
             or plan.get("status") != "completed"
             or not isinstance(steps, list)
