@@ -8,6 +8,7 @@ from pathlib import Path
 from mochi.evidence_store import EvidenceStore
 from mochi.evidence_acquisition import EvidenceAcquirer
 from mochi.model_routing import ModelRoutingPolicy
+from mochi.objectives import AgentObjectiveAccess, ObjectiveStore
 from mochi.reviewer_registry import ReviewerRegistry
 from mochi.specialists import SpecialistRegistry
 from mochi.task_execution import TaskModelExecutor
