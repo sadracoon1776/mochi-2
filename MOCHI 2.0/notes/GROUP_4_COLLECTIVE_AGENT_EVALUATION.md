@@ -179,3 +179,10 @@ Signed-message replay protection now uses a SQLite ledger with a unique message 
 The application can be configured with an EncryptedAgentMessageTransport and receives encrypted packets through receive_encrypted_secure_agent_message. The method decrypts, then invokes the existing signature verification and quarantine flow. It never routes a payload to an agent or directly imports it into memory.
 
 The transport and replay tests cover confidentiality, AEAD tampering, recipient key mismatch, operator-gated key lifecycle, inner-signature verification, persistence across store recreation, and concurrent duplicate claims. Production deployment still requires secure out-of-band key exchange, host secret protection, TLS for network endpoints, and a properly shared transactional replay backend when multiple machines receive messages.
+
+
+## Persistent privacy-minimal self-review observations
+
+RuntimeTelemetryCollector can now persist a bounded, owner-scoped event journal. It records task start/finish events, timestamps, outcome labels, and input character counts. It does not store prompts, task bodies, model responses, memories, or evidence contents. The journal is written atomically, validates its schema on startup, and is capped at 500 agents and 5,000 events.
+
+The application exposes agent_activity_report(agent_id), which requires a registered eligible agent and returns only that owner's counters and recent events. The report explicitly states that it is operational observation, not identity/capability authority, and cannot change trust, routing, or agent availability. The journal is separate from the existing hash-chained runtime audit: telemetry supports bounded operational reflection, while audit remains the record of host decisions and governance actions.
