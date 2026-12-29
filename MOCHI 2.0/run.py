@@ -17,6 +17,7 @@ import os
 import tempfile
 import time
 from datetime import datetime, timezone
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -353,16 +354,20 @@ def command_demo(_: argparse.Namespace) -> int:
 
 
 def command_wake(args: argparse.Namespace) -> int:
-    """Run a bounded wake; encrypted continuity is enabled only by explicit secrets."""
+    """Run a bounded wake using Mochi's authoritative identity and encrypted host state."""
     started_at = datetime.now(timezone.utc).isoformat()
     try:
         adapter = OpenAICompatibleAdapter.from_environment()
         encoded_key = os.environ.get("MOCHI_PRIVATE_STATE_KEY", "").strip()
         key_id = os.environ.get("MOCHI_PRIVATE_STATE_KEY_ID", "").strip()
         state_path_value = os.environ.get("MOCHI_PRIVATE_STATE_PATH", "").strip()
-        persistence_enabled = bool(encoded_key or key_id)
-        if persistence_enabled and not (encoded_key and key_id and state_path_value):
-            raise ValueError("Private-state persistence requires key, key ID, and state path.")
+        data_dir_value = os.environ.get("MOCHI_WAKE_DATA_DIR", "").strip()
+        persistence_enabled = bool(encoded_key or key_id or data_dir_value)
+        if persistence_enabled and not (encoded_key and key_id and state_path_value and data_dir_value):
+            raise ValueError(
+                "Persistent wake requires the encrypted snapshot key, key ID, snapshot path, "
+                "and MOCHI_WAKE_DATA_DIR."
+            )
         state_key = None
         if persistence_enabled:
             try:
@@ -372,22 +377,37 @@ def command_wake(args: argparse.Namespace) -> int:
             if len(state_key) != 32:
                 raise ValueError("Private-state key must decode to exactly 32 bytes.")
 
-        with tempfile.TemporaryDirectory(prefix="mochi-wake-") as temporary:
+        temporary_context = (
+            nullcontext(data_dir_value)
+            if persistence_enabled
+            else tempfile.TemporaryDirectory(prefix="mochi-wake-")
+        )
+        with temporary_context as temporary:
             folder = Path(temporary)
+            folder.mkdir(parents=True, exist_ok=True)
             runtime = build_runtime(folder)
+            if persistence_enabled and (
+                runtime.identity_substrate is None
+                or runtime.consent_ledger is None
+                or not getattr(runtime, "state_encryption_enabled", False)
+            ):
+                raise RuntimeError(
+                    "Persistent wake requires the encrypted identity, consent, and runtime-state stores."
+                )
             quarantine = PrivateStateQuarantine(folder / "private_state_quarantine.json")
             state_path = Path(state_path_value) if persistence_enabled else None
+            agent_id = "mochi" if persistence_enabled else "mochi-github-wake"
             generation = 0
             if persistence_enabled and state_path.exists():
                 previous = read_encrypted_snapshot(
                     state_path, key=state_key, expected_key_id=key_id,
                 )
-                if previous["owner_id"] != "mochi-github-wake":
+                if previous["owner_id"] != agent_id:
                     raise ValueError("Private-state snapshot belongs to another agent.")
                 generation = previous["generation"]
                 report = restore_private_state_snapshot(
                     previous, memory_store=runtime.memory,
-                    quarantine_store=quarantine, agent_id="mochi-github-wake",
+                    quarantine_store=quarantine, agent_id=agent_id,
                     current_generation=generation,
                 )
             else:
@@ -396,26 +416,37 @@ def command_wake(args: argparse.Namespace) -> int:
                     "objectives_quarantined": 0, "proposals_quarantined": 0,
                 }
 
-            identity = {
-                "name": "Mochi",
-                "role": "bounded autonomous collective assistant",
-                "specialization": "reviewing its own explicitly supplied runtime context",
-            }
-            runtime.introduce_agent(
-                agent_id="mochi-github-wake",
-                identity=identity,
-                declared_capabilities=["text_generation"],
-                introduction_source="manual_github_workflow_dispatch",
-            )
-            runtime.evaluate_agent("mochi-github-wake")
+            if persistence_enabled:
+                identity = runtime.identity_substrate.snapshot()["identity"]
+            else:
+                identity = {
+                    "name": "Mochi",
+                    "role": "bounded autonomous collective assistant",
+                    "specialization": "reviewing its own explicitly supplied runtime context",
+                }
+            if agent_id not in runtime._agents:
+                runtime.introduce_agent(
+                    agent_id=agent_id,
+                    identity=identity,
+                    declared_capabilities=["text_generation"],
+                    introduction_source=(
+                        "persistent_mochi_wake" if persistence_enabled
+                        else "manual_github_workflow_dispatch"
+                    ),
+                )
+            else:
+                identity = runtime.get_agent_record(
+                    agent_id, include_memories=False,
+                )["identity"]
+            runtime.evaluate_agent(agent_id)
             runtime.register_agent(
-                agent_id="mochi-github-wake",
+                agent_id=agent_id,
                 identity=identity,
                 adapter=adapter,
                 consent=True,
                 operator_authorized=True,
             )
-            agent = AutonomousAgent(runtime, "mochi-github-wake")
+            agent = AutonomousAgent(runtime, agent_id)
             results = agent.run(
                 max_cycles=args.cycles,
                 interval_seconds=0,
@@ -427,7 +458,7 @@ def command_wake(args: argparse.Namespace) -> int:
                     memory_store=runtime.memory,
                     lesson_ledger=runtime.lessons,
                     objective_store=runtime.objectives,
-                    agent_id="mochi-github-wake",
+                    agent_id=agent_id,
                     generation=generation + 1,
                     proposal_store=runtime.approved_lesson_store,
                     quarantine_store=quarantine,
@@ -456,7 +487,7 @@ def command_wake(args: argparse.Namespace) -> int:
                 cycles_requested=args.cycles,
                 cycles_completed=len(results),
                 runtime_state=(
-                    "encrypted_snapshot_saved"
+                    "encrypted_identity_consent_runtime_and_snapshot_saved"
                     if persistence_enabled else "temporary_and_discarded"
                 ),
                 restored_untrusted_records=report,
