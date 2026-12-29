@@ -73,6 +73,7 @@ class MochiApplication:
         self.secure_agent_inbox = None
         self.secure_agent_transport = None
         self.secure_agent_replay_mode = None
+        self.secure_agent_directory = None
         self._session_path = data_dir / "sessions.json"
         self._sessions: dict[str, dict[str, Any]] = self._load_sessions()
         self._adapters: dict[str, Any] = {}
@@ -126,6 +127,55 @@ class MochiApplication:
             "replay_protection": self.secure_agent_replay_mode,
             "execution_authorized": False,
         }
+
+    def configure_secure_agent_directory(self, directory: Any) -> dict[str, Any]:
+        """Attach the host's authenticated, trust-neutral agent discovery directory."""
+        from .secure_agent_discovery import AuthenticatedAgentDirectory
+
+        if not isinstance(directory, AuthenticatedAgentDirectory):
+            raise TypeError("directory must be an AuthenticatedAgentDirectory.")
+        self.runtime._assert_audit_healthy()
+        self.secure_agent_directory = directory
+        self.runtime._audit("secure_agent_directory_configured", {
+            "trust_promotion": False,
+            "execution_authorized": False,
+        })
+        return {
+            "status": "configured",
+            "discovery_trust": "discovered_untrusted",
+            "execution_authorized": False,
+        }
+
+    def create_secure_agent_discovery_snapshot(
+        self, agent_ids: list[str], *, directory_id: str, directory_signing_key: Any,
+    ) -> dict[str, Any]:
+        """Publish only operator-enrolled public identity and one-time prekey material."""
+        if self.secure_agent_directory is None:
+            raise RuntimeError("Secure agent discovery has not been configured.")
+        snapshot = self.secure_agent_directory.create_snapshot(
+            agent_ids, directory_id=directory_id,
+            directory_signing_key=directory_signing_key,
+        )
+        self.runtime._audit("secure_agent_discovery_snapshot_created", {
+            "directory_id": directory_id,
+            "agent_count": len(snapshot["entries"]),
+            "trust_promotion": False,
+        })
+        return snapshot
+
+    def replenish_secure_agent_prekeys(
+        self, agent_id: str, *, count: int = 10, operator_authorized: bool,
+    ) -> int:
+        """Replenish one agent's public one-time prekey pool after operator approval."""
+        if self.secure_agent_directory is None:
+            raise RuntimeError("Secure agent discovery has not been configured.")
+        created = self.secure_agent_directory.replenish_prekeys(
+            agent_id, count=count, operator_authorized=operator_authorized,
+        )
+        self.runtime._audit("secure_agent_prekeys_replenished", {
+            "agent_id": agent_id, "count": created,
+        })
+        return created
 
     def receive_secure_agent_message(self, message: dict[str, Any]) -> dict[str, Any]:
         """Receive a signed message into quarantine; never dispatch its payload."""
