@@ -622,6 +622,9 @@ class MochiRuntime:
         action_proposal_path: Path | None = None,
         internal_state_path: Path | None = None,
         approved_lesson_store: Any | None = None,
+        identity_substrate: Any | None = None,
+        identity_agent_id: str = "mochi",
+        consent_ledger: Any | None = None,
     ) -> None:
         # Imported lazily because these stores reuse the JSON helpers in this module.
         from .action_proposals import ActionProposalStore
@@ -647,8 +650,23 @@ class MochiRuntime:
         self.audit_path = audit_path or DATA_DIR / "runtime_audit.json"
         self.registry_path = registry_path or DATA_DIR / "agents.json"
         self.rehabilitation_path = rehabilitation_path or DATA_DIR / "rehabilitation.json"
+        if not isinstance(identity_agent_id, str) or not identity_agent_id.strip():
+            raise ValueError("A stable identity_agent_id is required.")
+        if identity_substrate is not None and not callable(getattr(identity_substrate, "snapshot", None)):
+            raise TypeError("Identity substrate must expose snapshot().")
+        if consent_ledger is not None and not callable(getattr(consent_ledger, "authorize", None)):
+            raise TypeError("Consent ledger must expose authorize().")
+        self.identity_agent_id = identity_agent_id.strip()
+        self.identity_substrate = identity_substrate
+        self.consent_ledger = consent_ledger
+        self._identity_reconciled_on_load = False
         self._agents = self._load_registry()
         self._adapters: dict[str, AgentAdapter] = {}
+        if self._identity_reconciled_on_load:
+            self._audit("identity_restored_from_authoritative_substrate", {
+                "agent_id": self.identity_agent_id,
+                "identity_version": self.identity_substrate.snapshot()["version"],
+            })
 
     def _capture_lesson_proposal(self, *, agent_id: str, request_id: str, task: str, response: str) -> str:
         """Extract one explicit structured proposal; store it only as untrusted review data."""
@@ -741,6 +759,29 @@ class MochiRuntime:
                 raise ValueError(f"Agent {key!r} has an invalid lifecycle status.")
             if profile.get("evaluation") is not None and not isinstance(profile.get("evaluation"), dict):
                 raise ValueError(f"Agent {key!r} has an invalid evaluation record.")
+            if key == self.identity_agent_id and self.identity_substrate is not None:
+                authoritative = self.identity_substrate.snapshot()
+                if authoritative.get("agent_id") != key:
+                    raise ValueError("Persistent identity substrate belongs to a different agent.")
+                if profile["identity"] != authoritative["identity"]:
+                    version = int(profile["identity_record"].get("version", 1)) + 1
+                    timestamp = utc_now()
+                    profile["identity"] = authoritative["identity"]
+                    profile["identity_record"]["identity_history"].append({
+                        "version": version, "identity": authoritative["identity"],
+                        "at": timestamp,
+                        "reason": "restored from authoritative encrypted identity substrate",
+                        "source": "identity_substrate",
+                        "substrate_version": authoritative["version"],
+                    })
+                    profile["identity_record"]["version"] = version
+                    profile["identity_record"]["updated_at"] = timestamp
+                    profile["identity_record"]["recovery_history"].append({
+                        "event": "identity_restored_from_substrate",
+                        "at": timestamp, "identity_version": version,
+                        "substrate_version": authoritative["version"],
+                    })
+                    self._identity_reconciled_on_load = True
             # Adapter objects are never persisted. A prior connection becomes
             # disconnected on restart until an operator reconnects it.
             if profile.get("status") == "connected":
@@ -796,6 +837,34 @@ class MochiRuntime:
         from .identity import validate_identity
         return validate_identity(identity)
 
+    def _authoritative_identity_for(
+        self, agent_id: str, candidate: dict[str, Any] | None = None,
+    ) -> dict[str, Any] | None:
+        if agent_id != self.identity_agent_id or self.identity_substrate is None:
+            return candidate
+        snapshot = self.identity_substrate.snapshot()
+        if snapshot.get("agent_id") != agent_id:
+            raise PermissionError("Persistent identity owner does not match the runtime agent.")
+        authoritative = snapshot["identity"]
+        if candidate is not None and self._validated_identity(candidate) != authoritative:
+            raise PermissionError("Runtime identity differs from the authoritative persistent identity.")
+        return authoritative
+
+    def authorize_consent(
+        self, consent_id: str, *, subject: str, action: str, purpose: str,
+    ) -> dict[str, Any]:
+        if self.consent_ledger is None:
+            raise PermissionError("No consent ledger is configured; sensitive access is denied.")
+        record = self.consent_ledger.authorize(
+            consent_id, subject=subject, action=action, purpose=purpose,
+        )
+        self._assert_audit_healthy()
+        self._audit("consent_authorized", {
+            "consent_id": record["consent_id"], "subject": subject,
+            "action": action, "purpose": purpose,
+        })
+        return record
+
     def register_agent(
         self,
         *,
@@ -818,6 +887,7 @@ class MochiRuntime:
         if consent is not True or operator_authorized is not True:
             raise PermissionError("Agent consent and operator authorization are both required.")
         identity = self._validated_identity(identity)
+        self._authoritative_identity_for(key, identity)
         if not callable(getattr(adapter, "generate", None)):
             raise TypeError("Adapter must provide a callable generate method.")
         if lifecycle_managed and identity != existing.get("identity"):
@@ -871,6 +941,7 @@ class MochiRuntime:
         if key in self._agents:
             raise ValueError(f"Agent already exists: {key}")
         identity = self._validated_identity(identity)
+        self._authoritative_identity_for(key, identity)
         if not isinstance(introduction_source, str):
             raise TypeError("Introduction source must be a string.")
         if declared_capabilities is not None and (
@@ -1115,6 +1186,10 @@ class MochiRuntime:
         if profile is None:
             raise KeyError(f"Unknown agent: {key!r}")
         result = json.loads(json.dumps(profile, ensure_ascii=False))
+        authoritative = self._authoritative_identity_for(key)
+        if authoritative is not None:
+            result["identity"] = authoritative
+            result["persistent_identity"] = self.identity_substrate.snapshot()
         result["personal_memories"] = self.memory.recall_agent(key, limit=memory_limit)
         # Rehabilitation cases remain in their own evidence ledger; expose only
         # cases belonging to this identity instead of copying or flattening them.
@@ -1139,6 +1214,11 @@ class MochiRuntime:
         if profile is None:
             raise KeyError(f"Unknown agent: {key!r}")
         updated = self._validated_identity(identity)
+        if key == self.identity_agent_id and self.identity_substrate is not None:
+            persistent = self.identity_substrate.update(
+                updated, reason=reason, operator_authorized=True,
+            )
+            updated = persistent["identity"]
         record = profile["identity_record"]
         if updated == profile["identity"]:
             return self.get_agent_record(key)
@@ -1477,8 +1557,9 @@ class MochiRuntime:
         if profile is None or adapter is None or profile.get("status") != "connected":
             raise KeyError(f"No connected agent registered as {key!r}.")
         accepted = self._accepted_lessons_for_prompt()
+        runtime_identity = self._authoritative_identity_for(key)
         prompt = self.personality.build_prompt(
-            identity=profile["identity"],
+            identity=runtime_identity or profile["identity"],
             accepted_lessons=accepted,
             task_context=(
                 "Respond to the bounded text task. You may use only the objective, memory, private workspace, task-planning, and action-proposal tools explicitly supplied to you. Action proposals request review; they do not execute actions or grant permissions."
