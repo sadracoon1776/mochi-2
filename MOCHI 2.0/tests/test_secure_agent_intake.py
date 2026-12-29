@@ -9,11 +9,13 @@ import unittest
 from pathlib import Path
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
 from mochi.agent_security import AgentMessageKeyRegistry, SignedAgentMessageGateway
 from mochi.application import MochiApplication
 from mochi.core import LessonLedger, MemoryStore, MachineProtocol, MochiRuntime
 from mochi.secure_agent_intake import SecureAgentMessageInbox
+from mochi.secure_agent_transport import EncryptedAgentMessageTransport
 
 
 class SecureAgentMessageInboxTests(unittest.TestCase):
@@ -102,6 +104,31 @@ class SecureAgentMessageInboxTests(unittest.TestCase):
                 operator_authorized=True,
             )
 
+
+    def test_application_facade_decrypts_then_authenticates_and_quarantines(self):
+        app = MochiApplication(self.runtime)
+        recipient_key = X25519PrivateKey.generate()
+        transport = EncryptedAgentMessageTransport(
+            lambda agent_id, state: recipient_key.public_key()
+            if agent_id == "mochi-local" and state == "active"
+            else (_ for _ in ()).throw(KeyError(agent_id)),
+            lambda agent_id, key_id: recipient_key
+            if agent_id == "mochi-local"
+            else (_ for _ in ()).throw(KeyError(agent_id)),
+        )
+        configured = app.configure_secure_agent_messages(
+            self.inbox.gateway.keys,
+            recipient_id="mochi-local",
+            encrypted_transport=transport,
+        )
+        self.assertTrue(configured["encryption_enabled"])
+        signed = self.signed()
+        packet = transport.seal(signed)
+        item = app.receive_encrypted_secure_agent_message(packet)
+        self.assertEqual(item["status"], "pending_review")
+        self.assertEqual(item["trust"], "authenticated_untrusted")
+        self.assertFalse(item["execution_authorized"])
+        self.assertEqual(item["payload"]["claim"], "untrusted claim")
 
     def test_application_facade_routes_signed_messages_to_quarantine(self):
         app = MochiApplication(self.runtime)
