@@ -480,7 +480,8 @@ class MochiApplication:
             if value is not None
         }
         # A mood you set earlier, such as playful, doesn't compete with news of a loss
-        if known_emotions and "grief" not in self.temporary_state.read(owner):
+        grieving = "grief" in self.temporary_state.read(owner)
+        if known_emotions and not grieving:
             context_lines.append(
                 "EXPLICITLY RECORDED AFFECT SIGNALS (not inferred or proof of subjective experience): "
                 + ", ".join(f"{name}={value:.2f}" for name, value in sorted(known_emotions.items()))
@@ -504,11 +505,11 @@ class MochiApplication:
 
         # Only an accepted objective; proposals stay out until someone decides
         objective = self.runtime.objectives.current(owner)
-        if objective:
+        if objective and not grieving:  # nor do goals and plans
             context_lines.append("ACCEPTED OBJECTIVE (a purpose, not permission to act): "
                                  + " ".join(objective["objective"].split())[:500])
 
-        unfinished = self.next_step(owner)
+        unfinished = None if grieving else self.next_step(owner)
         if unfinished:
             context_lines.append("UNFINISHED PLAN, relevant only if the message is about it: "
                                  + " ".join(f"{unfinished[0]}. Next step: {unfinished[1]}".split())[:400])

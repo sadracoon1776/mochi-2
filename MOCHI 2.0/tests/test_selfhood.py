@@ -129,6 +129,19 @@ class SelfhoodTests(unittest.TestCase):
         self.assertEqual(self.identity()["role"], "gardener")
         self.assertNotIn("outside", self.say("identity"))
 
+    def test_goals_and_plans_stay_out_of_news_of_a_loss(self):
+        self.say("objective: look after my garden")
+        self.say("accept objective 1")
+        self.say("plan: spring garden = clear the weeds; water")
+        self.assertIn("ACCEPTED OBJECTIVE", str(self.sent_after("any tips?")))
+        said = self.sent_after("my dog died this morning")
+        self.assertNotIn("ACCEPTED OBJECTIVE", said)
+        self.assertNotIn("UNFINISHED PLAN", said)
+
+    def sent_after(self, text):
+        self.say(text)
+        return self.sent[-1]["messages"][0]["content"]
+
     def test_a_dead_phone_is_not_a_loss(self):
         self.say("my phone died and I am not angry")
         self.assertEqual(self.app.temporary_state.hint(server.AGENT_ID), "")
