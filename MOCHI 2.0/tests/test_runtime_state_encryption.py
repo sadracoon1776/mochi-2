@@ -6,7 +6,7 @@ from pathlib import Path
 
 from cryptography.fernet import Fernet
 
-from mochi.core import (
+from mochi.encrypted_approval_store import EncryptedTransactionalApprovalStore\n\nfrom mochi.core import (
     atomic_json_write,
     configure_json_state_encryption,
     migrate_json_state_directory,
@@ -70,6 +70,25 @@ class RuntimeStateEncryptionTests(unittest.TestCase):
             self.assertEqual(result["encrypted"], 1)
             self.assertNotIn('"identity"', path.read_text(encoding="utf-8"))
             self.assertEqual(read_json(path, []), [{"agent_id": "mochi", "identity": {"name": "Mochi"}}])
+
+    def test_sqlite_approval_ledger_persists_only_ciphertext(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            path = root / "approvals.sqlite3.enc"
+            key, recovery = Fernet.generate_key(), Fernet.generate_key()
+            first = EncryptedTransactionalApprovalStore(path, key, recovery_key=recovery)
+            first.propose_lesson(
+                proposal_id="proposal-1", proposed_by="mochi",
+                lesson="PRIVATE_SQLITE_LESSON_SENTINEL",
+                category="test", evidence="PRIVATE_SQLITE_EVIDENCE_SENTINEL",
+            )
+            raw = path.read_text(encoding="utf-8")
+            self.assertNotIn("PRIVATE_SQLITE_LESSON_SENTINEL", raw)
+            self.assertNotIn("PRIVATE_SQLITE_EVIDENCE_SENTINEL", raw)
+            reopened = EncryptedTransactionalApprovalStore(path, key, recovery_key=recovery)
+            proposals = reopened.export_pending_proposals()
+            self.assertEqual(len(proposals), 1)
+            self.assertEqual(proposals[0]["lesson"], "PRIVATE_SQLITE_LESSON_SENTINEL")
 
     def test_legacy_json_is_not_silently_read_in_encrypted_mode(self):
         with tempfile.TemporaryDirectory() as temporary:
