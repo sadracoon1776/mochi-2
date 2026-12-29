@@ -31,6 +31,9 @@ from mochi.core import (
     MemoryStore,
     MochiRuntime,
     PersonalityEngine,
+    configure_json_state_encryption,
+    migrate_json_state_directory,
+    read_json,
 )
 from mochi.autonomy import AutonomousAgent
 from mochi.model_provider import ModelProviderError, OpenAICompatibleAdapter
@@ -82,7 +85,29 @@ def build_runtime(data_dir: Path | None = None) -> MochiRuntime:
     recovery_key = _load_fernet_environment_key("MOCHI_IDENTITY_RECOVERY_KEY")
     consent_key = _load_fernet_environment_key("MOCHI_CONSENT_STATE_KEY")
     consent_recovery_key = _load_fernet_environment_key("MOCHI_CONSENT_RECOVERY_KEY")
+    runtime_state_key = _load_fernet_environment_key("MOCHI_RUNTIME_STATE_KEY")
+    runtime_recovery_key = _load_fernet_environment_key("MOCHI_RUNTIME_RECOVERY_KEY")
     secure_keys = (identity_key, recovery_key, consent_key, consent_recovery_key)
+    runtime_state_keys = (runtime_state_key, runtime_recovery_key)
+    if any(runtime_state_keys):
+        if not all(runtime_state_keys) or not all(secure_keys):
+            raise ValueError(
+                "Encrypted runtime JSON requires both MOCHI_RUNTIME_STATE_KEY and "
+                "MOCHI_RUNTIME_RECOVERY_KEY, together with all four identity/consent keys."
+            )
+        all_keys = secure_keys + runtime_state_keys
+        if len(set(all_keys)) != len(all_keys):
+            raise ValueError("Every identity, consent, and runtime state key must be distinct.")
+        configure_json_state_encryption(
+            folder, runtime_state_key, recovery_key=runtime_recovery_key,
+        )
+        migrate_json_state_directory(
+            folder,
+            operator_approved=(
+                os.environ.get("MOCHI_RUNTIME_STATE_BOOTSTRAP_APPROVED", "").strip()
+                == "I_REVIEWED_MOCHI_STATE"
+            ),
+        )
     identity_substrate = None
     consent_ledger = None
     identity_bootstrap_source = None
@@ -116,7 +141,7 @@ def build_runtime(data_dir: Path | None = None) -> MochiRuntime:
             registry_path = folder / "agents.json"
             if registry_path.exists():
                 try:
-                    records = json.loads(registry_path.read_text(encoding="utf-8"))
+                    records = read_json(registry_path, [])
                 except (OSError, ValueError) as exc:
                     raise ValueError("Cannot safely bootstrap identity from an unreadable registry.") from exc
                 if not isinstance(records, list):
@@ -137,7 +162,7 @@ def build_runtime(data_dir: Path | None = None) -> MochiRuntime:
                         )
                     seal_path = folder / "identity_seal.json"
                     try:
-                        seals = json.loads(seal_path.read_text(encoding="utf-8"))
+                        seals = read_json(seal_path, {})
                     except (OSError, ValueError) as exc:
                         raise ValueError(
                             "Existing Mochi identity has no readable approval seal; "
@@ -223,6 +248,7 @@ def build_runtime(data_dir: Path | None = None) -> MochiRuntime:
         operator_session_authenticator=operator_authenticator,
         operator_session=operator_session,
     )
+    runtime.state_encryption_enabled = runtime_state_key is not None
     if identity_bootstrap_source is not None:
         runtime._audit("identity_substrate_bootstrapped", {
             "agent_id": "mochi", "source": identity_bootstrap_source,
@@ -238,6 +264,11 @@ def build_supervisor(data_dir: Path | None = None) -> MochiSupervisor:
         raise RuntimeError(
             "Persistent host startup requires all encrypted identity and consent keys. "
             "Provision the four MOCHI_*_KEY environment variables before starting."
+        )
+    if not getattr(runtime, "state_encryption_enabled", False):
+        raise RuntimeError(
+            "Persistent host startup requires MOCHI_RUNTIME_STATE_KEY and "
+            "MOCHI_RUNTIME_RECOVERY_KEY so everyday JSON state is encrypted."
         )
     if runtime.operator_session_authenticator is None or runtime.operator_session is None:
         raise RuntimeError(
