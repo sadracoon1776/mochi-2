@@ -469,6 +469,27 @@ class MochiApplication:
             workspaces[owner] = AgentWorkspace(self.runtime.workspace, owner)
         return AgentEvaluationEngine().evaluate_collective(workspaces)
 
+    def evaluate_correlated_failures(
+        self, agent_ids: list[str], *,
+        window_seconds: int = 300, minimum_agents: int = 2,
+    ) -> dict[str, Any]:
+        """Compare sanitized failure metadata across registered, isolated workspaces."""
+        from .workspace import AgentWorkspace
+
+        if not isinstance(agent_ids, list) or not 2 <= len(agent_ids) <= 100:
+            raise ValueError("Correlated-failure analysis requires 2–100 agent IDs.")
+        owners = [self._validate_text(item, "agent_id", 128) for item in agent_ids]
+        if len(owners) != len(set(owners)):
+            raise ValueError("Correlated-failure agent IDs must be unique.")
+        workspaces = {}
+        for owner in owners:
+            self.runtime.get_agent_record(owner)
+            workspaces[owner] = AgentWorkspace(self.runtime.workspace, owner)
+        return AgentEvaluationEngine().evaluate_correlated_failures(
+            workspaces, window_seconds=window_seconds,
+            minimum_agents=minimum_agents,
+        )
+
     def circuit_breaker_advice(
         self, agent_id: str, *, failure_threshold: int = 3,
     ) -> dict[str, Any]:
