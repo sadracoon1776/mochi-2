@@ -10,6 +10,7 @@ service, candidate execution, or real user memory is involved.
 from __future__ import annotations
 
 import os
+import json
 import re
 import sys
 import tempfile
@@ -22,7 +23,7 @@ from playwright.sync_api import expect, sync_playwright
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from mochi.application import MochiApplication
-from mochi_model import brain, interface
+from mochi_model import brain, interface, voice_identity
 from run import build_runtime
 
 
@@ -96,6 +97,33 @@ def main():
                     page.get_by_text("Voice settings", exact=True).click()
                     expect(page.get_by_role("slider", name="Pitch", exact=True)).to_have_value("175")
                     expect(page.get_by_role("slider", name="Formant scale")).to_have_value("0.9")
+                    # Portable owner settings import is a browser-local file
+                    # operation, not Add document, memory or an external upload.
+                    preset = voice_identity.profile_document(pitch=185, rate=.9, profile={
+                        "voice_depth": .91, "feminine_resonance": .75, "breathiness": .08,
+                        "vocal_weight": .8, "pitch_expression": .35, "emotional_intensity": .5,
+                        "upper_formant_presence": .55})
+                    with page.expect_file_chooser() as chooser:
+                        page.get_by_role("button", name="Load voice profile", exact=True).click()
+                    chooser.value.set_files({"name": "voice-reference.json", "mimeType": "application/json",
+                                             "buffer": json.dumps(preset).encode()})
+                    expect(page.locator(".mochi-voice-profile-status")).to_contain_text("Voice profile loaded")
+                    expect(page.get_by_role("slider", name="Pitch", exact=True)).to_have_value("185")
+                    expect(page.get_by_role("slider", name="Formant scale")).to_have_value("0.91")
+                    expect(page.get_by_role("slider", name="Vocal weight")).to_have_value("0.8")
+                    expect(page.get_by_role("slider", name="Upper-formant presence")).to_have_value("0.55")
+                    bad = {**preset, "settings": {**preset["settings"], "pitch": 240, "brightness": 99}}
+                    with page.expect_file_chooser() as chooser:
+                        page.get_by_role("button", name="Load voice profile", exact=True).click()
+                    chooser.value.set_files({"name": "bad-profile.json", "mimeType": "application/json",
+                                             "buffer": json.dumps(bad).encode()})
+                    expect(page.locator(".mochi-voice-profile-status")).to_contain_text("Voice profile not loaded")
+                    # Invalid profile must not partially overwrite any setting.
+                    expect(page.get_by_role("slider", name="Pitch", exact=True)).to_have_value("185")
+                    expect(page.get_by_role("slider", name="Brightness")).to_have_value("0.55")
+                    with page.expect_download() as exported:
+                        page.get_by_role("button", name="Save voice profile", exact=True).click()
+                    assert json.loads(Path(exported.value.path()).read_text(encoding="utf-8")) == preset
                     page.get_by_role("slider", name="Pitch", exact=True).fill("185")
                     page.get_by_role("slider", name="Formant scale").fill("0.91")
                     page.get_by_role("slider", name="Feminine resonance").fill("0.75")
@@ -112,6 +140,7 @@ def main():
                     assert profile["voice_depth"] == .91 and profile["feminine_resonance"] == .75
                     assert profile["breathiness"] == .08 and profile["vocal_weight"] == .8
                     assert profile["pitch_expression"] == .35 and profile["emotional_intensity"] == .5
+                    assert profile["upper_formant_presence"] == .55
                     assert preview.value.request.post_data_json["rate"] == .9
                     page.wait_for_function("document.querySelector('audio[data-mochi-speech]')?.currentTime > 0.15", timeout=15000)
                     page.get_by_role("button", name="Stop speaking", exact=True).click()
@@ -306,7 +335,18 @@ def main():
                     with page.expect_response(lambda r: r.url == url + "/speak" and r.status == 200) as reset_preview:
                         page.get_by_role("button", name="Voice preview", exact=True).click()
                     assert reset_preview.value.request.post_data_json["profile"]["vocal_weight"] == .65
+                    assert reset_preview.value.request.post_data_json["profile"]["upper_formant_presence"] == 0
                     assert reset_preview.value.request.post_data_json["pitch"] == 175
+                    page.get_by_role("button", name="Stop speaking", exact=True).click()
+                    with page.expect_file_chooser() as chooser:
+                        page.get_by_role("button", name="Load voice profile", exact=True).click()
+                    chooser.value.set_files({"name": "voice-reference.json", "mimeType": "application/json",
+                                             "buffer": json.dumps(preset).encode()})
+                    expect(page.locator(".mochi-voice-profile-status")).to_contain_text("Voice profile loaded")
+                    expect(page.get_by_role("slider", name="Pitch", exact=True)).to_have_value("185")
+                    with page.expect_response(lambda r: r.url == url + "/speak" and r.status == 200) as loaded_preview:
+                        page.get_by_role("button", name="Voice preview", exact=True).click()
+                    assert loaded_preview.value.request.post_data_json["profile"]["voice_depth"] == .91
                     page.get_by_role("button", name="Stop speaking", exact=True).click()
                     assert adapter.calls == 0, "Operator workflow invoked the model"
                     assert not errors, errors

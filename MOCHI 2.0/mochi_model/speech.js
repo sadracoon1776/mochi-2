@@ -1,7 +1,7 @@
 // Offline playback of MOCHI's original formant voice. No browser speech service.
 (function () {
   'use strict';
-  const {name: identityName, controls: profileControls} = window.MochiVoiceProfile;
+  const {name: identityName, controls: profileControls, file_format: profileFormat, file_limit: profileLimit} = window.MochiVoiceProfile;
   const DEMO = "Hello! I'm Mochi. This is my own voice. What shall we learn today?";
   const loadNumber = (key, fallback, min, max) => {
     try {
@@ -10,6 +10,27 @@
       return Number.isFinite(value) && value >= min && value <= max ? value : fallback;
     } catch (_) { return fallback; }
   };
+
+  function validateDocument(document) {
+    if (!document || typeof document !== 'object' || Array.isArray(document) ||
+        Object.keys(document).length !== 2 || !Object.hasOwn(document, 'format') ||
+        !Object.hasOwn(document, 'settings') || document.format !== profileFormat)
+      throw new Error('Not a MOCHI voice profile.');
+    const {settings} = document;
+    if (!settings || typeof settings !== 'object' || Array.isArray(settings) ||
+        Object.keys(settings).length !== profileControls.length)
+      throw new Error('Profile must contain exactly the acoustic settings.');
+    const checked = Object.create(null);
+    for (const {key, min, max, step} of profileControls) {
+      const value = settings[key];
+      if (!Object.hasOwn(settings, key) || typeof value !== 'number' ||
+          !Number.isFinite(value) || value < min || value > max ||
+          Math.abs((value - min) / step - Math.round((value - min) / step)) > 1e-6)
+        throw new Error('Invalid acoustic setting: ' + key);
+      checked[key] = value;
+    }
+    return checked;
+  }
 
   // Keep requests short enough to render promptly even on small CPUs. Preserve
   // punctuation and word boundaries (very long unbroken runs are split).
@@ -131,6 +152,7 @@
     heading.textContent = identityName + ' · experimental warm alto';
     panel.appendChild(heading);
     const rows = [];
+    let editVersion = 0;
     const range = (spec) => {
       const {label, key, min, max, step, suffix} = spec;
       const wrapper = document.createElement('label');
@@ -146,6 +168,7 @@
       };
       sync();
       input.addEventListener('input', () => {
+        editVersion++;
         player.settings[key] = Number(input.value);
         try { localStorage.setItem('mochi_voice_' + key, String(player.settings[key])); } catch (_) {}
         sync();
@@ -159,6 +182,7 @@
     reset.type = 'button';
     reset.textContent = 'Reset voice identity';
     reset.addEventListener('click', () => {
+      editVersion++;
       player.stop();
       for (const spec of profileControls) {
         player.settings[spec.key] = spec.default;
@@ -167,6 +191,64 @@
       for (const sync of rows) sync();
     });
     panel.appendChild(reset);
+
+    // Portable settings only: the selected file never leaves this browser.
+    // No code, URLs, model checkpoints, media samples, or other fields allowed.
+    const status = document.createElement('div');
+    status.setAttribute('role', 'status');
+    status.className = 'mochi-voice-profile-status';
+    const file = document.createElement('input');
+    file.type = 'file';
+    file.accept = '.json,application/json';
+    file.hidden = true;
+    file.setAttribute('aria-label', 'Voice profile file');
+    panel.appendChild(file);
+    const load = document.createElement('button');
+    load.type = 'button';
+    load.textContent = 'Load voice profile';
+    load.addEventListener('click', () => { if (allowed()) file.click(); });
+    file.addEventListener('change', async () => {
+      const selected = file.files[0];
+      file.value = '';
+      if (!selected) return;
+      const version = ++editVersion;
+      try {
+        if (selected.size > profileLimit) throw new Error('Profile file is too large.');
+        const document = JSON.parse((await selected.text()).replace(/^\uFEFF/, ''));
+        const checked = validateDocument(document);
+        if (version !== editVersion || !allowed()) {
+          status.textContent = 'Voice profile was not loaded because the voice controls changed.';
+          return;
+        }
+        // Validate the entire document before mutating any setting.
+        player.stop();
+        for (const spec of profileControls) {
+          player.settings[spec.key] = checked[spec.key];
+          try { localStorage.setItem('mochi_voice_' + spec.key, String(checked[spec.key])); } catch (_) {}
+        }
+        for (const sync of rows) sync();
+        status.textContent = 'Voice profile loaded. Press Voice preview to audition it.';
+      } catch (error) {
+        status.textContent = 'Voice profile not loaded: ' + error.message;
+      }
+    });
+    panel.appendChild(load);
+    const save = document.createElement('button');
+    save.type = 'button';
+    save.textContent = 'Save voice profile';
+    save.addEventListener('click', () => {
+      const document = {format: profileFormat, settings: {...player.settings}};
+      try { validateDocument(document); }
+      catch (error) { status.textContent = 'Voice profile not saved: ' + error.message; return; }
+      const url = URL.createObjectURL(new Blob([JSON.stringify(document, null, 2) + '\n'], {type: 'application/json'}));
+      const anchor = window.document.createElement('a');
+      anchor.href = url; anchor.download = 'mochi-voice-profile.json';
+      window.document.body.appendChild(anchor);
+      anchor.click(); anchor.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      status.textContent = 'Voice profile exported as a local JSON file.';
+    });
+    panel.append(save, status);
     details.appendChild(panel);
     parent.appendChild(details);
   }

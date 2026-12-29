@@ -271,6 +271,11 @@ class Voice:
         self.smoothed_pitch = None
         self.pitch_alpha = 1 - math.exp(-1 / (SAMPLE_RATE * .022))
         self.voiced = [Resonator() for _ in range(4)]
+        # Optional parallel upper-formant reinforcement, separate from the
+        # tract length and post-filter brightness controls. Zero is identical
+        # to the original warm base voice.
+        self.presence = [Resonator() for _ in range(3)] if profile.upper_formant_presence else []
+        self.previous_source = 0.
         self.noisy = [Resonator() for _ in range(3)]
         self.rng = random.Random(27)  # repeatable voice; no external samples
         self.samples = array("f")
@@ -287,7 +292,8 @@ class Voice:
             self.previous = None
             self.phrase_samples += n
             # Clear resonance tails through a closure; no old vowel carries into a word.
-            for r in self.voiced + self.noisy:
+            self.previous_source = 0.
+            for r in self.voiced + self.noisy + self.presence:
                 r.y1 = r.y2 = 0
             return
         if start is not None:
@@ -312,9 +318,13 @@ class Voice:
                 # A cascade of vocal-tract resonators preserves the relative
                 # formant peaks. Equalize overall level for close vowels.
                 vocal_gain = .045 * (700 / target[0]) ** 1.5
-                for r, f, bw in zip(self.voiced, identity.resonances(target, self.profile), bandwidth):
+                formants = identity.resonances(target, self.profile)
+                for r, f, bw in zip(self.voiced, formants, bandwidth):
                     r.coeff(f, bw)
                     r.g = 1 - r.a - r.b
+                if self.presence:
+                    for r, f, bw in zip(self.presence, formants[1:], (150, 230, 330)):
+                        r.coeff(f, bw)
             value = 0.0
             if start is not None:
                 requested_pitch = self.pitch * (pitch_start + (pitch_end - pitch_start) * frac)
@@ -344,6 +354,14 @@ class Voice:
                 source += self.breath_rng.uniform(-1., 1.) * .55 * self.profile.breathiness
                 v = self.voiced
                 value = volume * vocal_gain * v[3].step(v[2].step(v[1].step(v[0].step(source))))
+                if self.presence:
+                    # A differentiated glottal source emphasizes higher
+                    # harmonics without changing F0 or copying a recorded voice.
+                    edge = source - self.previous_source
+                    self.previous_source = source
+                    p = self.presence
+                    value += volume * self.profile.upper_formant_presence * (
+                        .78 * p[0].step(edge) + .60 * p[1].step(edge) + .25 * p[2].step(edge))
             if noise:
                 source = self.rng.uniform(-1.0, 1.0)
                 r = self.noisy

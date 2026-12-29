@@ -149,6 +149,42 @@ class FormantTests(unittest.TestCase):
         self.assertLess(gain(identity.brightness_filter, identity.DEFAULT, 10000), -.8)
         self.assertLess(abs(gain(identity.brightness_filter, identity.DEFAULT, 2000)), .1)
 
+    def test_upper_formant_presence_differs_from_brightness(self):
+        def high_energy(presence):
+            speaker = formant.Voice(185, 1, identity.validated_profile({"upper_formant_presence": presence}))
+            speaker.emit(.35, formant.VOWELS["EH"], formant.VOWELS["EH"])
+            # Goertzel-style projection at harmonic frequencies around formant 3.
+            audio = speaker.samples[2400:6400]
+            def energy(f):
+                c = sum(x*math.cos(math.tau*f*i/formant.SAMPLE_RATE) for i,x in enumerate(audio))
+                s = sum(x*math.sin(math.tau*f*i/formant.SAMPLE_RATE) for i,x in enumerate(audio))
+                return c*c+s*s
+            return sum(energy(f) for f in range(185*11,185*19,185))/max(
+                sum(energy(f) for f in range(185,185*6,185)), 1e-12)
+        self.assertGreater(high_energy(.8), high_energy(0) * 4)
+
+    def test_portable_voice_document_contains_only_settings(self):
+        document = identity.profile_document(
+            pitch=185, rate=.95, profile={"voice_depth": .92, "brightness": .8})
+        data = json.loads(json.dumps(document))
+        self.assertEqual(identity.validated_document(data), data["settings"])
+        self.assertEqual(data["settings"]["voice_depth"], .92)
+        self.assertEqual(len(data["settings"]), len(identity.CONTROLS)+2)
+        settings = dict(data["settings"])
+        pitch, rate = settings.pop("pitch"), settings.pop("rate")
+        self.assertEqual(formant.synthesize("Hello.", pitch=pitch, rate=rate, profile=settings),
+                         formant.synthesize("Hello.", pitch=185, rate=.95,
+                                            profile={"voice_depth": .92, "brightness": .8}))
+        for bad in (None, {}, {"format": "unknown", "settings": data["settings"]},
+                    {**data, "source_audio": "private.wav"},
+                    {**data, "settings": {**data["settings"], "command": "do something"}},
+                    {**data, "settings": {k:v for k,v in data["settings"].items() if k!="rate"}},
+                    {**data, "settings": {**data["settings"], "pitch": 181}},
+                    {**data, "settings": {**data["settings"], "voice_depth": True}},
+                    {**data, "settings": {**data["settings"], "brightness": float("nan")}}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                identity.validated_document(bad)
+
     def test_profile_rejects_untrusted_values_and_unknown_fields(self):
         for profile in ([], "warm", {"voice_depth": .85}, {"breathiness": True},
                         {"vocal_weight": float("nan")}, {"pitch_expression": float("inf")},

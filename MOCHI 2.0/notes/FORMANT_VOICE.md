@@ -10,7 +10,7 @@ The same player serves the primary Mochi-2 Interface.html and classic fallback.
   and microphone recognition are off.
 - **Read aloud**: opt in to spoken replies; the switch is remembered locally.
 - **Voice settings**: persist pitch (100–240 Hz), speed (0.75–1.30×), and
-  eight independent acoustic controls; the default fundamental frequency is
+  nine independent acoustic controls; the default fundamental frequency is
   175 Hz. **Reset voice identity** restores the tuned profile, while old
   explicitly saved pitch/speed preferences remain valid until changed/reset.
 - **Stop speaking**: cancel playback and any outstanding audio fetch; new chat
@@ -40,6 +40,7 @@ tension or singing vibrato scales aren't used in this handmade speech engine.
 | Emotional intensity | 0.35 | Stress energy, stressed-vowel timing and phrase pauses, not a different voice |
 | Subtle glottal fry | 0.08 | Irregular glottal onsets only in low-register phrases; no regular singing vibrato |
 | Brightness | 0.55 | A gentle -2.25 dB high shelf centered at 8.4 kHz |
+| Upper-formant presence | 0.00 | Optional parallel reinforcement of F2–F4 from a differentiated glottal source; zero preserves the original base waveform |
 
 The ordinary ARPAbet vowels retain their distinct acoustic targets. Front
 vowels receive less F2 scaling than back vowels to preserve their contrast.
@@ -51,7 +52,17 @@ The UI spec is emitted by the loopback host from the same validated control
 definitions used by synthesis. Owner settings persist locally in the browser;
 each utterance snapshots them so moving sliders mid-reply cannot change its
 voice halfway through. There is no emotional inference or automatic voice
-switching. The reset button puts all settings back on the base profile.
+switching. The reset button puts all settings back on the base profile. Upper-formant presence remains zero in the base profile, so auditioning a brighter reference does not change the default voice.
+
+**Load voice profile** accepts a small local JSON file in the portable
+`mochi-voice-profile/1` format. **Save voice profile** exports the current
+settings in the same format. Files contain only the complete set of eleven
+numeric controls, no recordings, text, code, model weights, or links.
+Import validates every field, range, and slider step before applying anything;
+invalid or stale selections leave settings unchanged. A profile import is
+a local browser operation, not a document upload or chat memory operation.
+This makes it practical to audition acoustic settings derived from a private
+vocal reference without storing the reference itself in a repository.
 
 ## Signal path
 

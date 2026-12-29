@@ -9,6 +9,8 @@ import math
 from dataclasses import dataclass
 
 NAME = "MOCHI Voice Identity 1.0"
+PROFILE_FORMAT = "mochi-voice-profile/1"
+PROFILE_LIMIT = 8192
 DEFAULT_PITCH = 175
 DEFAULT_RATE = 1.0
 PITCH_MIN, PITCH_MAX = 100, 240
@@ -25,6 +27,7 @@ class VoiceIdentity:
     emotional_intensity: float = .35
     glottal_fry: float = .08
     brightness: float = .55
+    upper_formant_presence: float = 0.
 
 
 DEFAULT = VoiceIdentity()
@@ -39,6 +42,7 @@ CONTROLS = (
     ("emotional_intensity", "Emotional intensity", 0, 1, .01, ""),
     ("glottal_fry", "Subtle glottal fry", 0, 1, .01, ""),
     ("brightness", "Brightness", 0, 1, .01, ""),
+    ("upper_formant_presence", "Upper-formant presence", 0, 1, .01, ""),
 )
 
 
@@ -71,7 +75,38 @@ def ui_spec():
     for key, label, low, high, step, suffix in CONTROLS:
         result.append({"key": key, "label": label, "min": low, "max": high,
                        "step": step, "suffix": suffix, "default": getattr(DEFAULT, key)})
-    return {"name": NAME, "controls": result}
+    return {"name": NAME, "controls": result, "file_format": PROFILE_FORMAT, "file_limit": PROFILE_LIMIT}
+
+
+def validated_document(document):
+    """A portable profile contains only the complete set of numeric controls."""
+    if not isinstance(document, dict) or set(document) != {"format", "settings"} or document["format"] != PROFILE_FORMAT:
+        raise ValueError("Not a MOCHI voice profile.")
+    values = document["settings"]
+    specs = ui_spec()["controls"]
+    if not isinstance(values, dict) or set(values) != {spec["key"] for spec in specs}:
+        raise ValueError("Voice profile must contain all and only the acoustic settings.")
+    for spec in specs:
+        key = spec["key"]
+        value = values[key]
+        low, high, step = spec["min"], spec["max"], spec["step"]
+        if type(value) not in (int, float) or not low <= value <= high:
+            raise ValueError(f"Invalid voice setting: {key}.")
+        # Imported values must agree with the actual slider resolution.
+        index = (value - low) / step
+        if abs(index - round(index)) > 1e-6:
+            raise ValueError(f"Voice setting is off its slider step: {key}.")
+    return dict(values)
+
+
+def profile_document(*, pitch=DEFAULT_PITCH, rate=DEFAULT_RATE, profile=None):
+    """Construct a local JSON preset, without song data or voice recordings."""
+    identity = validated_profile(profile)
+    settings = {"pitch": pitch, "rate": rate,
+                **{key: getattr(identity, key) for key, *_ in CONTROLS}}
+    document = {"format": PROFILE_FORMAT, "settings": settings}
+    validated_document(document)
+    return document
 
 
 def resonances(target, profile):
