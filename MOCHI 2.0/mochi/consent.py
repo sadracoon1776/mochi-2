@@ -7,6 +7,9 @@ from uuid import uuid4
 from .core import utc_now
 from .encrypted_state import EncryptedStateStore
 
+MEMORY_READ_PURPOSE = "include owner-scoped memories in conversation context"
+MEMORY_WRITE_PURPOSE = "save durable owner-scoped memory"
+
 ACTION_SCOPES = MappingProxyType({
     "memory.read": "memory.read", "memory.write": "memory.write",
     "memory.export": "memory.export", "identity.propose": "identity.propose",
