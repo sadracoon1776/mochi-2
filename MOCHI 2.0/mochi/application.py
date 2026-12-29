@@ -129,6 +129,8 @@ class MochiApplication:
         try:
             saved = read_json(self._session_path, {})
         except json.JSONDecodeError:
+            if getattr(self.runtime, "state_encryption_enabled", False):
+                raise ValueError("Encrypted conversation session state is malformed.")
             return {}
         except OSError:
             return {}
