@@ -107,6 +107,30 @@ class CollectiveKnowledgeStore:
             if event.get("event_sha256") != event_digest:
                 raise PermissionError("Collective knowledge provenance event digest mismatch.")
             previous = event_digest
+        status = record.get("status")
+        review = record.get("review")
+        if status == "pending_independent_review":
+            if review is not None or len(events) != 1 or record.get("trust") != "untrusted":
+                raise PermissionError("Pending package review state is inconsistent.")
+        elif status in {"validated_for_reference", "rejected"}:
+            expected_decision = "validate" if status == "validated_for_reference" else "reject"
+            if (
+                not isinstance(review, dict)
+                or review.get("decision") != expected_decision
+                or review.get("reviewer_agent_id") == record.get("author_agent_id")
+                or len(events) < 2
+                or events[-1].get("event") != "independently_reviewed"
+                or events[-1].get("agent_id") != review.get("reviewer_agent_id")
+                or events[-1].get("decision") != expected_decision
+            ):
+                raise PermissionError("Reviewed package state does not match its provenance.")
+            expected_trust = "validated_reference" if expected_decision == "validate" else "untrusted"
+            if record.get("trust") != expected_trust:
+                raise PermissionError("Reviewed package trust label is inconsistent.")
+        else:
+            raise PermissionError("Collective knowledge package has an unknown lifecycle state.")
+        if record.get("execution_authorized") is not False or record.get("memory_write_authorized") is not False:
+            raise PermissionError("Collective knowledge package contains an unauthorized capability flag.")
 
     def _load(self) -> dict[str, Any]:
         try:
