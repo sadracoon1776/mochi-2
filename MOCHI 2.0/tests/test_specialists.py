@@ -6,6 +6,8 @@ import unittest
 from pathlib import Path
 
 from mochi.specialists import SpecialistRegistry
+from mochi.evidence_store import EvidenceStore
+from mochi.reviewer_registry import ReviewerRegistry
 from mochi.task_planning import AgentTaskPlanner
 from mochi.workspace import AgentWorkspace, AgentWorkspaceStore
 
@@ -27,11 +29,25 @@ class SpecialistRegistryTests(unittest.TestCase):
         plan = self.planner.create_plan(title, ["Complete reviewed task"])
         step = plan["steps"][0]
         saved = self.planner._load(plan["plan_id"])
+        evidence = EvidenceStore(self.workspace).capture(
+            "Independent specialist review fixture.", source_uri="test://specialists",
+            source_type="test-fixture", captured_by="test-operator", operator_authorized=True,
+        )
+        reviewer = ReviewerRegistry(self.workspace).register(
+            "independent-reviewer", "human", registered_by="test-operator", operator_authorized=True,
+        )
         saved["steps"][0]["result_verification"] = {
             "verification_id": "a" * 32,
             "execution_id": "execution-" + step["step_id"],
             "status": "passed",
             "reviewer_id": "independent-reviewer",
+            "reviewer_type": "human",
+            "reviewer_registered_at": reviewer["registered_at"],
+            "reviewer_registered_by": reviewer["registered_by"],
+            "criteria": [{"criterion": "Fixture criterion", "status": "verified", "evidence": "Checked.",
+                          "evidence_refs": [{"evidence_id": evidence["evidence_id"], "sha256": evidence["sha256"]}]}],
+            "claims": [{"claim": "Fixture claim", "classification": "verified", "evidence": "Checked.",
+                        "evidence_refs": [{"evidence_id": evidence["evidence_id"], "sha256": evidence["sha256"]}]}],
             "independent_review": True,
         }
         self.planner._save(saved)
