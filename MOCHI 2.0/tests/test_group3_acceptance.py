@@ -12,6 +12,9 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from mochi.evidence_store import EvidenceStore
+from mochi.action_executor import BoundedActionExecutor, ExecutionApprovalStore
+from mochi.action_proposals import ActionProposalStore
+from mochi.plan_actions import PlanActionCoordinator
 from mochi.evidence_acquisition import EvidenceAcquirer
 from mochi.model_routing import ModelRoutingPolicy
 from mochi.objectives import AgentObjectiveAccess, ObjectiveStore
@@ -151,8 +154,37 @@ class Group3AcceptanceTests(unittest.TestCase):
                 reason="Operator reviewed the task and configured model.",
             )
 
+            workspace.write_file(
+                "sources/release.txt",
+                "Primary release source: the assessment must cite current release requirements.",
+            )
             started = planner.start_task(plan_id, first)
             self.assertEqual(started["task"]["status"], "in_progress")
+            proposals = ActionProposalStore(Path(directory) / "action-proposals.json")
+            approvals = ExecutionApprovalStore(Path(directory) / "action-approvals.json")
+            bounded_executor = BoundedActionExecutor(
+                proposals, store, approvals,
+                audit_path=Path(directory) / "action-executions.json",
+            )
+            action_bridge = PlanActionCoordinator(
+                planner, proposals, approvals, bounded_executor,
+            )
+            proposal = action_bridge.propose(
+                plan_id, first,
+                "read_workspace_document", "Read the release source",
+                "The task requires the current source material.",
+                ["workspace.read"], {"path": "sources/release.txt"},
+            )["proposal"]
+            action_bridge.approve(
+                plan_id, first, proposal["proposal_id"],
+                approved_scopes=["workspace.read"],
+                reason="Operator approved this exact bounded source read.",
+                operator_authorized=True,
+            )
+            action_result = action_bridge.execute(plan_id, first, proposal["proposal_id"])
+            self.assertEqual(action_result["status"], "executed")
+            self.assertIn("current release requirements", action_result["result"]["content"])
+            self.assertFalse(action_result["task_completed"])
             execution = TaskModelExecutor(
                 planner, routing, {"local": FakeAdapter()},
             ).execute(
