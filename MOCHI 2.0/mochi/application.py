@@ -636,7 +636,6 @@ class MochiApplication:
         *,
         session_id: str | None = None,
         memory_consent_id: str | None = None,
-        memory_write_consent_id: str | None = None,
     ) -> dict[str, Any]:
         """Run one bounded turn with separately scoped, explicit memory consent."""
         owner = self._validate_text(agent_id, "agent_id", 128)
@@ -659,18 +658,15 @@ class MochiApplication:
         memory_access_authorized = self.runtime.consent_ledger is None
         memory_scopes = None if self.runtime.consent_ledger is None else set()
         if self.runtime.consent_ledger is not None and memory_consent_id is not None:
-            self.runtime.authorize_consent(
+            read_grant = self.runtime.authorize_consent(
                 memory_consent_id, subject=owner, action="memory.read",
                 purpose=MEMORY_READ_PURPOSE,
             )
             memory_access_authorized = True
-            memory_scopes.add("memory.read")
-        if self.runtime.consent_ledger is not None and memory_write_consent_id is not None:
-            self.runtime.authorize_consent(
-                memory_write_consent_id, subject=owner, action="memory.write",
-                purpose=MEMORY_WRITE_PURPOSE,
-            )
-            memory_scopes.add("memory.write")
+            # One-time consent authorizes this host-side context retrieval only.
+            # Persistent consent may also enable owner-scoped read tools for this turn.
+            if not read_grant.get("one_time"):
+                memory_scopes.add("memory.read")
         memories = (
             self._memory_context(self.runtime, owner, prompt)
             if memory_access_authorized else []
