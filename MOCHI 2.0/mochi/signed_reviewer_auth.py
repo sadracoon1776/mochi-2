@@ -5,6 +5,7 @@ import hashlib
 import json
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
+from threading import Lock
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -15,6 +16,7 @@ NONCES_PATH = "verification/reviewer_nonces.json"
 MAX_NONCES = 2000
 MAX_CLOCK_SKEW = timedelta(minutes=5)
 PURPOSE = "task_result_review"
+_NONCE_LOCK = Lock()
 
 
 def canonical_reviewer_attestation(payload: dict[str, str]) -> bytes:
@@ -120,24 +122,25 @@ class SignedReviewerAuthenticator:
         except (InvalidSignature, ValueError) as exc:
             raise PermissionError("Reviewer attestation signature verification failed.") from exc
 
-        data = self._load_nonces()
-        if any(
-            item.get("reviewer_id") == reviewer_id and item.get("nonce") == nonce
-            for item in data["nonces"]
-        ):
-            raise PermissionError("Reviewer attestation nonce has already been used.")
-        if len(data["nonces"]) >= MAX_NONCES:
-            raise ValueError("Reviewer nonce ledger has reached its record limit.")
         attestation_id = hashlib.sha256(canonical + signature_bytes).hexdigest()
-        data["nonces"].append({
-            "reviewer_id": reviewer_id,
-            "nonce": nonce,
-            "attestation_id": attestation_id,
-            "used_at": current.astimezone(timezone.utc).isoformat(),
-        })
-        self.workspace.write_file(
-            NONCES_PATH, json.dumps(data, ensure_ascii=False, indent=2), overwrite=True,
-        )
+        with _NONCE_LOCK:
+            data = self._load_nonces()
+            if any(
+                item.get("reviewer_id") == reviewer_id and item.get("nonce") == nonce
+                for item in data["nonces"]
+            ):
+                raise PermissionError("Reviewer attestation nonce has already been used.")
+            if len(data["nonces"]) >= MAX_NONCES:
+                raise ValueError("Reviewer nonce ledger has reached its record limit.")
+            data["nonces"].append({
+                "reviewer_id": reviewer_id,
+                "nonce": nonce,
+                "attestation_id": attestation_id,
+                "used_at": current.astimezone(timezone.utc).isoformat(),
+            })
+            self.workspace.write_file(
+                NONCES_PATH, json.dumps(data, ensure_ascii=False, indent=2), overwrite=True,
+            )
         return {
             "authenticated": True,
             "subject_id": reviewer_id,
