@@ -84,7 +84,7 @@ class CollectiveKnowledgeTests(unittest.TestCase):
                 decision="validate", reason="Evidence checked.",
                 operator_authorized=False,
             )
-        with self.assertRaises(KeyError):
+        with self.assertRaises(PermissionError):
             self.store.review(
                 item["package_id"], "agent-b", [self.origin_ref],
                 decision="validate", reason="Wrong workspace evidence.",
