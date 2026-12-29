@@ -908,10 +908,10 @@ class MochiRuntime:
     ) -> dict[str, Any]:
         if self.consent_ledger is None:
             raise PermissionError("No consent ledger is configured; sensitive access is denied.")
+        self._assert_audit_healthy()
         record = self.consent_ledger.authorize(
             consent_id, subject=subject, action=action, purpose=purpose,
         )
-        self._assert_audit_healthy()
         self._audit("consent_authorized", {
             "consent_id": record["consent_id"], "subject": subject,
             "action": action, "purpose": purpose,
@@ -1234,9 +1234,9 @@ class MochiRuntime:
 
     def get_agent_record(
         self, agent_id: str, *, memory_limit: int = 20,
-        include_memories: bool = True,
+        include_memories: bool = True, memory_consent_id: str | None = None,
     ) -> dict[str, Any]:
-        """Return identity and recovery metadata, optionally including private memories."""
+        """Return identity metadata and, only with consent, the private memory view."""
         key = agent_id.strip()
         profile = self._agents.get(key)
         if profile is None:
@@ -1246,6 +1246,14 @@ class MochiRuntime:
         if authoritative is not None:
             result["identity"] = authoritative
             result["persistent_identity"] = self.identity_substrate.snapshot()
+        if include_memories and self.consent_ledger is not None:
+            if memory_consent_id is None:
+                raise PermissionError("Explicit memory.read consent is required.")
+            from .consent import MEMORY_READ_PURPOSE
+            self.authorize_consent(
+                memory_consent_id, subject=key, action="memory.read",
+                purpose=MEMORY_READ_PURPOSE,
+            )
         result["personal_memories"] = (
             self.memory.recall_agent(key, limit=memory_limit)
             if include_memories else []
