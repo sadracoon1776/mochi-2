@@ -299,3 +299,28 @@ controlled local network when operators provide valid TLS certificates and
 pin the directory signing key out of band. It does not provide automatic
 directory-key rotation, global prekey reservation, or a distributed replay
 database; those remain deployment-level responsibilities.
+
+
+## Evidence-backed collaboration benchmark
+
+`AgentEvaluationEngine.evaluate_collaboration_benchmark()` now compares a
+single-agent baseline with two or more distinct specialist agents on the same
+explicit rubric. Each task reference is resolved through
+`load_verified_task()`; provider-reported success, unreviewed output, missing
+evidence, invalid reviewer provenance, or an unverified task earns no rubric
+credit. The collaborative score is the union of independently verified
+criteria across specialist workspaces, so repeating the same criterion does
+not inflate the score.
+
+The report includes solo and collective rubric coverage, percentage-point and
+relative improvement, per-criterion comparison, verified/unverified task
+counts, evidence-reference counts, and the reviewers involved. A benchmark is
+labelled insufficient when its solo baseline or all collaborative results lack
+verified evidence. The application facade accepts only registered agents and
+constructs each owner-scoped workspace itself. The report is read-only and
+cannot change trust, memory, execution authorization, or routing.
+
+The benchmark provides a repeatable measurement mechanism, not a guarantee
+that collaboration will always win. Operators must run matched tasks against
+the same rubric and compare actual model/provider deployments; fixture tests
+only validate the scoring and governance logic.
