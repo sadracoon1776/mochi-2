@@ -28,10 +28,11 @@ class SpecialistRegistryTests(unittest.TestCase):
         step = plan["steps"][0]
         saved = self.planner._load(plan["plan_id"])
         saved["steps"][0]["result_verification"] = {
-            "verification_id": "review-" + step["step_id"],
+            "verification_id": "a" * 32,
             "execution_id": "execution-" + step["step_id"],
             "status": "passed",
             "reviewer_id": "independent-reviewer",
+            "independent_review": True,
         }
         self.planner._save(saved)
         self.planner.update_step(plan["plan_id"], step["step_id"], "completed", note="Reviewed.")
