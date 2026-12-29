@@ -232,4 +232,32 @@ specialists.assign_task(
 
 A specialist profile does not grant tools or permissions. Only pending tasks can be assigned, every required skill must be declared by the specialist, and assignment history plus a competency snapshot are retained on the task. Disabled specialists are excluded from recommendations and cannot receive assignments.
 
+### Advisory model routing
 
+The host can supply the model profiles it has actually configured and ask MOCHI to recommend a capability tier for a task. This is a developer API, not an automatic runtime model switch or a browser chat command.
+
+```python
+from mochi.model_routing import ModelRoutingPolicy
+
+routing = ModelRoutingPolicy(workspace, [
+    {"model_id": "local", "provider": "local", "model": "mochi-tiny",
+     "tier": "local", "capability": 1},
+    {"model_id": "standard", "provider": "ollama", "model": "qwen-small",
+     "tier": "standard", "capability": 2},
+    {"model_id": "reasoning", "provider": "remote", "model": "reasoning-model",
+     "tier": "reasoning", "capability": 4},
+], specialist_registry=specialists)
+
+decision = routing.route(
+    task_id=task_id,
+    task_summary="Review the release and identify regressions.",
+    complexity="complex",
+    risk="high",
+    required_skills=["research", "source verification"],
+    specialist_id=researcher["specialist_id"],
+)
+```
+
+Capability levels are host-declared configuration, not benchmark claims or provider discovery. Complexity and risk establish a minimum capability floor; the policy selects the least-capable enabled configured profile that meets it. If no profile meets the floor, the result explicitly requests human review rather than inventing a model. Specialist context is checked against the specialist's enabled status and declared skills, then snapshotted with the routing decision.
+
+An operator can record an override with `routing.override(decision_id, model_id, reason=..., operator_authorized=True)`; only enabled, configured profiles are eligible. Decisions and overrides are retained in the agent workspace. Routing never calls a provider, executes a task, grants tools, or changes action approvals. The existing local/Ollama/remote provider adapters remain separate.
