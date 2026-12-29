@@ -21,6 +21,8 @@ from pathlib import Path
 from typing import Any
 
 from mochi.consent import ConsentLedger, GovernancePolicy
+from mochi.operator_key_registry import OperatorKeyRegistry
+from mochi.operator_sessions import OperatorSessionAuthenticator
 from mochi.encrypted_state import EncryptedStateStore
 from mochi.identity_substrate import IdentitySubstrate
 from mochi.core import (
@@ -174,6 +176,35 @@ def build_runtime(data_dir: Path | None = None) -> MochiRuntime:
             ),
             GovernancePolicy(),
         )
+    operator_authenticator = None
+    operator_session = None
+    operator_env = (
+        os.environ.get("MOCHI_OPERATOR_ROOT_PUBLIC_KEY", "").strip(),
+        os.environ.get("MOCHI_OPERATOR_REGISTRY_JSON", "").strip(),
+        os.environ.get("MOCHI_OPERATOR_REGISTRY_SIGNATURE", "").strip(),
+        os.environ.get("MOCHI_OPERATOR_ATTESTATION_JSON", "").strip(),
+    )
+    if any(operator_env):
+        if not all(operator_env) or consent_key is None or consent_recovery_key is None:
+            raise ValueError("Signed operator sessions require all operator registry inputs and encrypted consent keys.")
+        try:
+            registry_payload = json.loads(operator_env[1])
+            attestation = json.loads(operator_env[3])
+            minimum_revision = int(os.environ.get("MOCHI_OPERATOR_MINIMUM_REVISION", "0"))
+        except (TypeError, ValueError):
+            raise ValueError("Operator registry, attestation, or minimum revision configuration is invalid.") from None
+        verified_registry = OperatorKeyRegistry(
+            root_public_key=operator_env[0], minimum_revision=minimum_revision,
+        ).verify(registry_payload, operator_env[2])
+        nonce_store = EncryptedStateStore(
+            folder / "operator_nonces.enc", consent_key,
+            recovery_key=consent_recovery_key,
+        )
+        operator_authenticator = OperatorSessionAuthenticator(
+            registry=verified_registry, nonce_store=nonce_store,
+        )
+        operator_session = operator_authenticator.authenticate(attestation)
+
     runtime = MochiRuntime(
         personality=PersonalityEngine(),
         lessons=LessonLedger(folder / "lessons.json"),
@@ -189,6 +220,8 @@ def build_runtime(data_dir: Path | None = None) -> MochiRuntime:
         identity_substrate=identity_substrate,
         identity_agent_id="mochi",
         consent_ledger=consent_ledger,
+        operator_session_authenticator=operator_authenticator,
+        operator_session=operator_session,
     )
     if identity_bootstrap_source is not None:
         runtime._audit("identity_substrate_bootstrapped", {
@@ -206,13 +239,21 @@ def build_supervisor(data_dir: Path | None = None) -> MochiSupervisor:
             "Persistent host startup requires all encrypted identity and consent keys. "
             "Provision the four MOCHI_*_KEY environment variables before starting."
         )
+    if runtime.operator_session_authenticator is None or runtime.operator_session is None:
+        raise RuntimeError(
+            "Persistent host startup requires a root-verified registry and a signed runtime.start operator attestation."
+        )
+    runtime.require_operator_sessions = True
+    runtime.operator_session_authenticator.authorize(runtime.operator_session, "runtime.start")
     return MochiSupervisor(runtime)
 
 
 def command_start(_: argparse.Namespace) -> int:
     """Start the local supervisor and keep persistent services available."""
     supervisor = build_supervisor()
-    result = supervisor.start(host_start_authorized=True)
+    result = supervisor.start(
+        host_start_authorized=True, operator_session=supervisor.runtime.operator_session,
+    )
     print(json.dumps(result, indent=2))
     print("MOCHI is running. Press Ctrl+C to shut down.")
     try:
