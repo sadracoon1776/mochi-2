@@ -291,3 +291,31 @@ selection = task_models.confirm(
 Recommendations are linked to pending or in-progress tasks. If a task already has an operator-approved specialist assignment, routing uses that specialist and rejects a conflicting specialist ID. A newer recommendation supersedes an older one; only the current decision can be confirmed. Confirmation rechecks that the selected profile is still enabled and unchanged in the router's configured model list. Missing suitable models cannot be confirmed.
 
 Confirmation records the model selection on the task but does not start the task, invoke a provider, grant tools, or change action approvals. Provider invocation and execution authorization remain separate host responsibilities.
+
+### Governed single-provider task execution
+
+A host can execute a task only after it has been started, a model recommendation has been explicitly confirmed, and an adapter has been explicitly registered for that model ID.
+
+```python
+from mochi.task_execution import TaskModelExecutor
+
+# The mapping is supplied by the host. No discovery or fallback occurs.
+executor = TaskModelExecutor(
+    planner,
+    routing,
+    providers={"reasoning": configured_reasoning_adapter},
+)
+
+result = executor.execute(
+    plan["plan_id"], task_id,
+    system_prompt="You are MOCHI. Analyze carefully and state uncertainty.",
+    task_input="Review the approved task materials.",
+    operator_authorized=True,
+)
+```
+
+The executor verifies the current task selection against routing history and the enabled model configuration, checks the adapter's model name, and invokes only that adapter. A successful response is retained as unverified model output; it does not complete the task. The operator or an independent verifier must review the result and provide completion evidence through the task planner.
+
+Provider failures are recorded without storing raw exception text or secrets, and the task is blocked for review. There is no automatic retry or provider fallback. A retry requires an explicit failure review, a task restart, and `retry_failed=True`. If the host stops during a call and leaves an execution marked `running`, an operator must explicitly recover it with `recover_interrupted(..., operator_authorized=True, reason=...)` before a reviewed retry.
+
+The executor invokes no tools and does not alter action approvals. The provider receives a bounded task context and operator input; its output remains untrusted until independently checked.
