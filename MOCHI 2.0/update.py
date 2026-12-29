@@ -49,6 +49,8 @@ def _target(name: str) -> Path:
     root = HERE.resolve()
     parts = PurePosixPath(name).parts
     target = HERE.joinpath(*parts)
+    if target.is_symlink():
+        raise ValueError(f"Refusing to replace a symbolic link: {name}")
     parent = HERE
     for part in parts[:-1]:
         parent = parent / part
