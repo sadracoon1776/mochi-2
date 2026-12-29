@@ -65,7 +65,13 @@ class TaskResultVerificationTests(unittest.TestCase):
             operator_authorized=True,
         )
         self.execution_id = result["execution"]["execution_id"]
-        self.verifier = TaskResultVerifier(self.planner)
+        self.verifier = TaskResultVerifier(
+            self.planner,
+            reviewer_authenticator=lambda reviewer_id, reviewer_type: {
+                "authenticated": True, "subject_id": reviewer_id,
+                "auth_method": "test-host-auth", "attestation_id": "test-attestation-" + reviewer_id,
+            },
+        )
         ReviewerRegistry(self.workspace).register(
             "reviewer-1", "human", registered_by="test-operator", operator_authorized=True,
         )
