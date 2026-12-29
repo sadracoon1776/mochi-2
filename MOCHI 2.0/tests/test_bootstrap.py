@@ -36,6 +36,13 @@ class BootstrapTests(unittest.TestCase):
         with patch.dict("os.environ", {"MOCHI_LOCAL_PORT": "not-a-port"}):
             self.assertEqual(bootstrap.main(["--skip-update", "--skip-dependencies", "--no-ollama"]), 2)
 
+    @patch("bootstrap._existing_mochi", return_value=False)
+    @patch("update.main", return_value=1)
+    @patch("bootstrap._enter_venv")
+    def test_failed_update_stops_before_runtime_start(self, enter_venv, update_main, existing):
+        self.assertEqual(bootstrap.main([]), 2)
+        enter_venv.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
