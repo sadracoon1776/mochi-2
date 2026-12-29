@@ -125,6 +125,32 @@ class OperatorSessionTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             self.auth.authorize(forged, "identity.review")
 
+    def test_identity_substrate_requires_signed_session_in_strict_mode(self):
+        session = self.auth.authenticate(self.attestation(permission="identity.review"))
+        with tempfile.TemporaryDirectory() as temporary:
+            identity = IdentitySubstrate(
+                EncryptedStateStore(Path(temporary) / "identity.enc", Fernet.generate_key()),
+                "mochi",
+                operator_session_authenticator=self.auth,
+                require_operator_sessions=True,
+            )
+            identity.initialize(
+                {"name": "Mochi", "personality": ["curious", "warm"]},
+                operator_authorized=True, operator_session=session,
+            )
+            with self.assertRaises(PermissionError):
+                identity.update(
+                    {"name": "Mochi", "personality": ["curious", "steady"]},
+                    reason="must require signed identity review",
+                    operator_authorized=True,
+                )
+            updated = identity.update(
+                {"name": "Mochi", "personality": ["curious", "steady"]},
+                reason="signed identity review",
+                operator_authorized=True, operator_session=session,
+            )
+            self.assertEqual(updated["version"], 2)
+
     def test_secure_runtime_rejects_boolean_consent_authorization(self):
         attestation = self.attestation(permission="consent.manage")
         session = self.auth.authenticate(attestation)
