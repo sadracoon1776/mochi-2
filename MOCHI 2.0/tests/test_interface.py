@@ -196,5 +196,23 @@ class InterfaceTests(unittest.TestCase):
         store.update("mochi-local", {"playful": 0.7}, source="test", rationale="test")
         self.assertEqual(json.loads(self.get("/mood"))["emotion"], "playful")
 
+    def test_temperament_requires_same_origin_and_preserves_affect(self):
+        before = self.application.emotions.read("mochi-local")
+        defaults = json.loads(self.get("/temperament"))
+        self.assertEqual(defaults["source"], "owner_proposed_defaults")
+        body = {k: defaults[k] for k in ("traits", "emotional")}
+        body["traits"]["curiosity"] = 33
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            self.post("/temperament", body)
+        self.assertEqual(caught.exception.code, 403)
+        saved = self.post("/temperament", body, {"Origin": self.url})
+        self.assertEqual(saved["traits"]["curiosity"], 33)
+        self.assertEqual(self.application.emotions.read("mochi-local"), before)
+        body["emotional"]["expression"] = 101
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            self.post("/temperament", body, {"Origin": self.url})
+        self.assertEqual(caught.exception.code, 400)
+        self.assertEqual(json.loads(self.get("/temperament"))["emotional"]["expression"], 85)
+
     def test_every_mood_has_an_expression(self):
         self.assertEqual(set(face.MOODS), EMOTIONS)

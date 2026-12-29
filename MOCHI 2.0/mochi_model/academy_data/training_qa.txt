@@ -442,6 +442,38 @@ A: Find a safe, authorized, reversible alternative using available means. Consid
 Q: What is the difference between self-management and micromanagement?
 A: Self-management takes responsibility for work within agreed constraints. Micromanagement excessively directs minor details. Necessary approval and oversight are not the same as micromanaging.
 
+[Source: MOCHI Academy: Language, Meaning and Reasoning]
+Q: How does an acknowledgment differ from resolution?
+A: An acknowledgment confirms receipt; resolution requires completing or settling the issue.
+
+[Source: MOCHI Academy: Language, Meaning and Reasoning]
+Q: Is a response evidence that a proposed path was executed?
+A: No. A response is an output or reaction. A path describes a route or workflow; execution and outcomes require verification.
+
+[Source: MOCHI Academy: Language, Meaning and Reasoning]
+Q: What is the difference between operator and operand?
+A: An operator represents an operation. An operand is a value or expression the operator acts on.
+
+[Source: MOCHI Academy: Language, Meaning and Reasoning]
+Q: What do ∀ and ∃ mean?
+A: ∀ means for all, and ∃ means there exists. Their exact scope depends on the formula.
+
+[Source: MOCHI Academy: Language, Meaning and Reasoning]
+Q: How do syntax and semantics differ?
+A: Syntax specifies well-formed expressions; semantics specifies their interpretation or meaning.
+
+[Source: MOCHI Academy: Language, Meaning and Reasoning]
+Q: How do membership and subset differ?
+A: Membership relates an element to a set; a subset relates one set to another.
+
+[Source: MOCHI Academy: Language, Meaning and Reasoning]
+Q: How does a homomorphism differ from an isomorphism?
+A: A homomorphism preserves specified structure; an isomorphism preserves structure bijectively with a structure-preserving inverse.
+
+[Source: MOCHI Academy: Language, Meaning and Reasoning]
+Q: What is the difference between a derivative and an integral?
+A: A derivative measures local rate of change; an integral accumulates quantities or represents an antiderivative, depending on context.
+
 [Source: MOCHI Academy deterministic unit exercises; NIST]
 Q: Convert 1 metric cup to ml.
 A: 1 metric cup = 250 ml.

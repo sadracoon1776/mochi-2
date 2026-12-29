@@ -75,12 +75,16 @@ class InterfaceHandler(Base):
 
     def do_GET(self):
         path = urlsplit(self.path).path
-        if path not in ("/classic", "/mood", "/connectors"):
+        if path not in ("/classic", "/mood", "/connectors", "/temperament"):
             return super().do_GET()
         if not self._request_allowed():
             return
         if path == "/classic":
             return Base._send_page(self)
+        if path == "/temperament":
+            if self._origin():
+                return self._send_json(403, {"error": "origin_not_allowed"})
+            return self._send_json(200, self.application.temperament.read())
         if path == "/connectors":
             if self._origin():
                 return self._send_json(403, {"error": "origin_not_allowed"})
@@ -127,7 +131,7 @@ class InterfaceHandler(Base):
 
     def do_POST(self):
         path = urlsplit(self.path).path
-        if path not in ("/panel", "/pat", "/connectors"):
+        if path not in ("/panel", "/pat", "/connectors", "/temperament"):
             return super().do_POST()
         if not self._request_allowed():
             return
@@ -135,11 +139,22 @@ class InterfaceHandler(Base):
             return self._send_json(403, {"error": "origin_not_allowed"})
         if self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/json":
             return self._send_json(415, {"error": "content_type_must_be_application_json"})
-        if path == "/connectors":
+        if path in ("/connectors", "/temperament"):
             # Credential configuration is available only to the served primary
             # page. No extension, foreign origin, or Origin-less caller may set it.
             if self.headers.get("Origin") != f"http://{self.headers.get('Host', '')}":
                 return self._send_json(403, {"error": "same_origin_settings_required"})
+            if path == "/temperament":
+                try:
+                    size = int(self.headers.get("Content-Length", "0"))
+                    if not 0 < size <= 4096:
+                        return self._send_json(413, {"error": "invalid_profile_size"})
+                    body = json.loads(self.rfile.read(size).decode("utf-8"))
+                    return self._send_json(200, self.application.temperament.save(body))
+                except (ValueError, TypeError, UnicodeDecodeError):
+                    return self._send_json(400, {"error": "Every profile setting must be an integer from 0 to 100."})
+                except OSError:
+                    return self._send_json(503, {"error": "Could not save local temperament."})
             return self._configure_connectors()
         try:
             size = int(self.headers.get("Content-Length", "0"))

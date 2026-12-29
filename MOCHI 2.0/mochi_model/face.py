@@ -20,9 +20,13 @@ SIGNALS = {"frustration": "worried", "uncertainty": "curious", "confidence": "ha
 
 def expression(application, owner):
     """A mood you set wins over a passing signal, except a loss. None means nothing in particular."""
-    signals = TemporaryState(application.runtime.memory).read(owner)
+    state = getattr(application, "temporary_state", None) or TemporaryState(application.runtime.memory)
+    signals = state.read(owner)
     if "grief" in signals:
         return "sad"
+    profile = getattr(application, "temperament", None)
+    if profile and profile.parameters_for(owner)["expression"] == 0:
+        return None  # suppress decorative expression, never serious chat guidance
     if application.emotions is not None:
         levels = {k: v for k, v in application.emotions.read(owner)["intensities"].items() if v}
         if levels:

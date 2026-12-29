@@ -76,18 +76,19 @@
     if (!heading) return;
     const make = (tag, text) => { const el = document.createElement(tag); if (text) el.textContent = text; return el; };
     const tabs = make('div'); tabs.className = 'mochi-settings-tabs'; tabs.setAttribute('role', 'tablist');
-    const appearance = make('div'), connectors = make('div');
+    const appearance = make('div'), connectors = make('div'), personality = make('div');
+    personality.id = 'mochi-personality-settings'; personality.setAttribute('role', 'tabpanel');
     appearance.id = 'mochi-appearance-settings'; connectors.id = 'mochi-connector-settings';
     appearance.setAttribute('role', 'tabpanel'); connectors.setAttribute('role', 'tabpanel');
     for (const child of [...panel.children]) if (child !== heading) appearance.appendChild(child);
-    const appearanceTab = make('button', 'Appearance'), connectorTab = make('button', 'Connectors');
-    for (const [button, region] of [[appearanceTab, appearance], [connectorTab, connectors]]) {
+    const appearanceTab = make('button', 'Appearance'), connectorTab = make('button', 'Connectors'), personalityTab = make('button', 'Personality');
+    for (const [button, region] of [[appearanceTab, appearance], [connectorTab, connectors], [personalityTab, personality]]) {
       button.type = 'button'; button.id = region.id + '-tab';
       button.setAttribute('role', 'tab'); button.setAttribute('aria-controls', region.id);
       region.setAttribute('aria-labelledby', button.id);
       tabs.appendChild(button);
     }
-    panel.append(tabs, appearance, connectors);
+    panel.append(tabs, appearance, connectors, personality);
     const status = make('p', 'Connector settings not yet checked.');
     status.id = 'mochi-connector-status'; status.setAttribute('role', 'status');
     connectors.appendChild(status);
@@ -155,23 +156,70 @@
     disable.addEventListener('click', () => { key.value = ''; change({action:'disable_api_key'}); });
     refreshButton.addEventListener('click', refresh);
     new MutationObserver(() => { if(panel.hidden) key.value = ''; }).observe(panel,{attributes:true,attributeFilter:['hidden']});
-    const selectTab = isConnectors => {
-      appearance.hidden = isConnectors; connectors.hidden = !isConnectors;
-      appearanceTab.setAttribute('aria-selected', String(!isConnectors));
-      connectorTab.setAttribute('aria-selected', String(isConnectors));
-      appearanceTab.tabIndex = isConnectors ? -1 : 0;
-      connectorTab.tabIndex = isConnectors ? 0 : -1;
-      if (isConnectors) refresh(); else key.value = '';
-    };
-    appearanceTab.addEventListener('click', () => selectTab(false));
-    connectorTab.addEventListener('click', () => selectTab(true));
+    personality.appendChild(make('p', 'No mind should have to become smaller to belong.'));
+    personality.appendChild(make('p', 'Stable temperament, not current emotions or a morality score. Values guide style and temporary cues; they do not grant permissions or change evidence standards.'));
+    const profileStatus = make('p', 'Loading temperament…'); profileStatus.setAttribute('role','status');
+    const profileFields = make('div'), saveProfile = make('button','Save temperament'), resetProfile = make('button','Restore proposed defaults');
+    saveProfile.type = resetProfile.type = 'button'; saveProfile.disabled = resetProfile.disabled = true;
+    personality.append(profileStatus, profileFields, saveProfile, resetProfile);
+    let profileInputs = {}, profileBusy = false;
+    const initial = {traits:{curiosity:95,independent_thinking:95,compassion:90,respect_for_individuality:100,playfulness_and_imagination:85,reflection:95,courage_to_disagree:90,questioning_without_contrarianism:90,protection_of_autonomy:100,humility:90,emotional_expressiveness:85},emotional:{sensitivity:80,expression:85,reflection:95,regulation:90,empathy_response:90,persistence:65,adaptability:95}};
+    function showProfile(value) {
+      profileFields.replaceChildren(); profileInputs = {};
+      for (const group of ['traits','emotional']) {
+        profileFields.appendChild(make('h3', group === 'traits' ? 'Personality baseline' : 'Emotional response parameters'));
+        profileInputs[group] = {};
+        for (const [name, weight] of Object.entries(value[group])) {
+          const label = make('label', name.replaceAll('_',' ') + ' ');
+          const input = make('input'); input.type = 'number'; input.min = '0'; input.max = '100'; input.step = '1'; input.value = String(weight);
+          input.setAttribute('aria-label', group + ' ' + name.replaceAll('_',' '));
+          label.appendChild(input); profileFields.appendChild(label); profileInputs[group][name] = input;
+        }
+      }
+      profileStatus.textContent = value.source === 'owner_configured' ? 'Saved locally.' : value.source === 'invalid_saved_profile_using_defaults' ? 'Invalid saved profile; showing proposed defaults.' : 'Owner-proposed starting values.';
+      saveProfile.disabled = resetProfile.disabled = false;
+    }
+    async function readProfile() {
+      try {
+        const r = await fetch('/temperament', {cache:'no-store'}), value = await r.json();
+        if (!r.ok) throw new Error('Temperament unavailable.');
+        showProfile(value);
+      } catch(error) { profileStatus.textContent = error.message; }
+    }
+    async function persistProfile(value) {
+      if (profileBusy) return;
+      profileBusy = true; saveProfile.disabled = resetProfile.disabled = true;
+      try { showProfile(await post('/temperament',value)); }
+      catch(error) { profileStatus.textContent = error.message; }
+      finally { profileBusy = false; saveProfile.disabled = resetProfile.disabled = false; }
+    }
+    saveProfile.addEventListener('click', () => {
+      const value = {traits:{}, emotional:{}};
+      for (const group of Object.keys(value)) for (const [name,input] of Object.entries(profileInputs[group])) {
+        if (!input.value || !input.checkValidity()) { profileStatus.textContent = 'Use whole numbers from 0 to 100.'; return; }
+        value[group][name] = Number(input.value);
+      }
+      persistProfile(value);
+    });
+    resetProfile.addEventListener('click', () => persistProfile(initial));
+    const settingsTabs = [appearanceTab, connectorTab, personalityTab], settingsRegions = [appearance, connectors, personality];
+    function selectTab(index) {
+      settingsTabs.forEach((tab,i) => {
+        settingsRegions[i].hidden = i !== index;
+        tab.setAttribute('aria-selected', String(i === index)); tab.tabIndex = i === index ? 0 : -1;
+      });
+      if (index === 1) refresh(); else key.value = '';
+      if (index === 2) readProfile();
+    }
+    settingsTabs.forEach((tab,i) => tab.addEventListener('click', () => selectTab(i)));
     tabs.addEventListener('keydown', event => {
       if (!['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) return;
       event.preventDefault();
-      const next = event.key === 'End' || (event.key !== 'Home' && connectorTab.getAttribute('aria-selected') !== 'true');
-      selectTab(next); (next ? connectorTab : appearanceTab).focus();
+      const i = settingsTabs.findIndex(tab => tab.getAttribute('aria-selected') === 'true');
+      const next = event.key === 'Home' ? 0 : event.key === 'End' ? 2 : (i + (event.key === 'ArrowRight' ? 1 : 2)) % 3;
+      selectTab(next); settingsTabs[next].focus();
     });
-    selectTab(false);
+    selectTab(0);
     const css = document.createElement('style');
     css.textContent = '#settingsPanel{width:min(330px,calc(100% - 24px));max-height:calc(100vh - 90px);overflow:auto}' +
       '.mochi-settings-tabs{display:flex;gap:6px;margin:0 0 8px}.mochi-settings-tabs button{flex:1;padding:6px;font-size:12px}' +
@@ -179,7 +227,11 @@
       '#mochi-connector-settings p{font-size:12px;line-height:1.4;margin:8px 0;overflow-wrap:anywhere}' +
       '#mochi-connector-settings input{border:1px solid #d7c5df;border-radius:7px;padding:7px;font:inherit;color:#30263a;background:white;box-sizing:border-box}' +
       '#mochi-connector-settings button{margin:5px 4px 0 0;font-size:12px;padding:6px 9px}' +
-      '#mochi-connector-settings button:disabled{opacity:.45;cursor:default}';
+      '#mochi-connector-settings button:disabled{opacity:.45;cursor:default}' +
+      '#mochi-personality-settings p,#mochi-personality-settings label{font-size:12px;line-height:1.4}' +
+      '#mochi-personality-settings label{display:flex;justify-content:space-between;align-items:center;margin:5px 0;gap:8px}' +
+      '#mochi-personality-settings input{width:65px;padding:4px;background:white;color:#30263a}' +
+      '#mochi-personality-settings h3{font-size:13px;margin-top:10px}';
     document.head.appendChild(css);
   }
   installConnectorSettings();

@@ -32,19 +32,22 @@ SERIOUS = ("grief", "anxiety", "anger")  # these come before lighter signals, in
 
 
 class TemporaryState:
-    def __init__(self, memory_store: Any, clock=time.time) -> None:
+    def __init__(self, memory_store: Any, clock=time.time, parameters=None) -> None:
         self.path = Path(memory_store.path).with_name("temporary_state.json")
         self.clock = clock
+        self.parameters = parameters
 
     def read(self, owner: str) -> dict[str, float]:
         entry = read_json(self.path, {}).get(owner)
         if not entry:
             return {}
-        fade = 0.5 ** (max(0.0, self.clock() - entry["at"]) / HALF_LIFE)
+        fade = 0.5 ** (max(0.0, self.clock() - entry["at"]) / entry.get("half_life", HALF_LIFE))
         return {k: v * fade for k, v in entry["values"].items() if v * fade >= 0.1}
 
     def observe(self, owner: str, message: str) -> dict[str, float]:
         values = self.read(owner)
+        parameters = self.parameters(owner) if self.parameters else {"sensitivity": 80, "persistence": 65}
+        gain = parameters["sensitivity"] / 160.0
         text = message.casefold().replace("’", "'")
         for name, cue in CUES.items():
             for match in re.finditer(cue, text):
@@ -55,7 +58,9 @@ class TemporaryState:
                     prefix,
                 )
                 if not negated:
-                    values[name] = min(1.0, values.get(name, 0.0) + 0.5)
+                    strength = max(0.5, gain) if name in SERIOUS else gain
+                    if strength:
+                        values[name] = min(1.0, values.get(name, 0.0) + strength)
                     break
         self._save(owner, values)
         return values
@@ -65,7 +70,9 @@ class TemporaryState:
 
     def _save(self, owner: str, values: dict[str, float]) -> None:
         data = read_json(self.path, {})
-        data[owner] = {"at": self.clock(), "values": values}
+        persistence = self.parameters(owner)["persistence"] if self.parameters else 65
+        half_life = 60.0 + 540.0 * persistence / 65.0
+        data[owner] = {"at": self.clock(), "values": values, "half_life": half_life}
         atomic_json_write(self.path, data)
 
     def hint(self, owner: str) -> str:

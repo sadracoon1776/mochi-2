@@ -14,6 +14,7 @@ from uuid import uuid4
 from .core import MochiRuntime, atomic_json_write, read_json
 from .emotions import EmotionStore
 from .temporary_state import TemporaryState
+from .personality import TemperamentProfile
 from .evidence_review import EvidenceReviewQueue
 from .ingestion import KnowledgeLedger
 from .learning_proposals import LearningProposalStore
@@ -47,7 +48,8 @@ class MochiApplication:
         self.runtime = runtime
         emotion_path = Path(runtime.memory.path).parent / "emotions.json"
         self.emotions = emotions or EmotionStore(emotion_path)
-        self.temporary_state = TemporaryState(runtime.memory)
+        self.temperament = TemperamentProfile(emotion_path.with_name("temperament.json"))
+        self.temporary_state = TemporaryState(runtime.memory, parameters=self.temperament.parameters_for)
         data_dir = Path(runtime.memory.path).parent
         self.knowledge_ledger = KnowledgeLedger(data_dir / "knowledge.json")
         self.evidence_reviews = EvidenceReviewQueue(
@@ -953,7 +955,11 @@ class MochiApplication:
             if value is not None
         }
         # A mood you set earlier, such as playful, doesn't compete with news of a loss
-        grieving = "grief" in self.temporary_state.read(owner)
+        signals = self.temporary_state.read(owner)
+        grieving = "grief" in signals
+        temperament = self.temperament.guidance(owner, serious=any(name in signals for name in ("grief", "anxiety", "anger")))
+        if temperament:
+            context_lines.append(temperament)
         if known_emotions and not grieving:
             context_lines.append(
                 "EXPLICITLY RECORDED AFFECT SIGNALS (not inferred or proof of subjective experience): "
