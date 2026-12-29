@@ -425,6 +425,13 @@ class MochiApplication:
         # Host-only reader; never passed to an agent or model.
         return AgentTaskPlanner(AgentWorkspace(self.runtime.workspace, owner)).list_plans()
 
+    def agent_activity_report(
+        self, agent_id: str, *, limit: int = 50,
+    ) -> dict[str, Any]:
+        """Return owner-scoped operational observations without private task content."""
+        self._require_registered_agent(agent_id)
+        return self.runtime.telemetry.reflection_snapshot(agent_id, limit=limit)
+
     def _require_registered_agent(self, agent_id: str) -> dict[str, Any]:
         """Check registry metadata only; never load the agent's private memories."""
         owner = self._validate_text(agent_id, "agent_id", 128)
@@ -936,7 +943,7 @@ class MochiApplication:
             "integrated_services": [
                 "identity", "model_adapter", "conversation_context", "owner_memory",
                 "emotion_records", "temporary_tone_state", "functional_internal_state", "objectives", "private_task_plans",
-                "observation_gateway", "evidence_review", "learning_proposals", "knowledge_reconciliation", "knowledge_confidence", "knowledge_lifecycle", "collective_knowledge", "collective_workflows", "agent_evaluation", "circuit_breaker", "signed_agent_messages", "encrypted_agent_transport", "atomic_replay_store", "action_proposals", "audit",
+                "observation_gateway", "privacy_minimal_activity_journal", "self_review_reports", "evidence_review", "learning_proposals", "knowledge_reconciliation", "knowledge_confidence", "knowledge_lifecycle", "collective_knowledge", "collective_workflows", "agent_evaluation", "circuit_breaker", "signed_agent_messages", "encrypted_agent_transport", "atomic_replay_store", "action_proposals", "audit",
             ],
             "conversation_persistence": "saved_locally",
             "durable_memory": "explicit_owner_scoped",
