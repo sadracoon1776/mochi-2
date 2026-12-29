@@ -1,0 +1,210 @@
+"""One Windows-friendly entry point for updates, dependencies, Ollama, and MOCHI chat."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+import webbrowser
+from pathlib import Path
+
+PACKAGE = Path(__file__).resolve().parent
+ROOT = PACKAGE.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+VENV_DIR = ROOT / ".venv"
+OLLAMA_URL = "http://127.0.0.1:11434/api/tags"
+
+
+def _http_ready(url: str, timeout: float = 0.6) -> bool:
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(url, timeout=timeout) as response:
+            return 200 <= response.status < 300
+    except (OSError, urllib.error.URLError, TimeoutError):
+        return False
+
+
+def _existing_mochi(port: int) -> bool:
+    url = f"http://127.0.0.1:{port}/health"
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(url, timeout=0.6) as response:
+            payload = json.loads(response.read(4096).decode("utf-8"))
+        if payload.get("status") != "ready":
+            return False
+        print(f"MOCHI is already running at http://127.0.0.1:{port}")
+        webbrowser.open(f"http://127.0.0.1:{port}")
+        return True
+    except (OSError, urllib.error.URLError, TimeoutError, ValueError):
+        return False
+
+
+def _start_ollama(disabled: bool = False):
+    """Start a local Ollama server only when installed and not already running."""
+    if (disabled or os.environ.get("MOCHI_BRAIN", "").strip().lower() == "off"
+            or os.environ.get("MOCHI_MODEL_PROVIDER", "local").strip().lower() == "remote"):
+        print("Ollama startup skipped.")
+        return None
+    if _http_ready(OLLAMA_URL):
+        print("Ollama is already running.")
+        return None
+    executable = shutil.which("ollama")
+    if not executable:
+        print("Ollama isn't installed; MOCHI will use its bundled local model.")
+        return None
+
+    flags = 0
+    options = {}
+    if os.name == "nt":
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        options["creationflags"] = flags
+    else:
+        options["start_new_session"] = True
+    try:
+        process = subprocess.Popen(
+            [executable, "serve"], cwd=ROOT,
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, **options,
+        )
+    except OSError as error:
+        print(f"Couldn't start Ollama ({error}); the bundled model remains available.")
+        return None
+
+    for _ in range(20):
+        if _http_ready(OLLAMA_URL):
+            print("Ollama started.")
+            return process
+        if process.poll() is not None:
+            break
+        time.sleep(0.5)
+    print("Ollama didn't become ready; MOCHI will use its bundled local model.")
+    return process
+
+
+def _stop_owned_process(process) -> None:
+    if process is None or process.poll() is not None:
+        return
+    process.terminate()
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=5)
+
+
+def _venv_python() -> Path:
+    return VENV_DIR / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+
+
+def _inside_venv() -> bool:
+    try:
+        return Path(sys.prefix).resolve() == VENV_DIR.resolve()
+    except OSError:
+        return False
+
+
+def _enter_venv(args) -> int | None:
+    """Create an isolated environment once, then continue using its interpreter."""
+    if _inside_venv():
+        return None
+    python = _venv_python()
+    if not python.is_file():
+        if VENV_DIR.exists():
+            raise RuntimeError(
+                f"The existing virtual environment is incomplete: {VENV_DIR}. "
+                "Repair or remove that folder, then launch MOCHI again."
+            )
+        print("Creating MOCHI's isolated Python environment...")
+        subprocess.run([sys.executable, "-m", "venv", str(VENV_DIR)], cwd=ROOT, check=True)
+    command = [str(python), str(Path(__file__).resolve()), "--skip-update"]
+    if args.skip_dependencies:
+        command.append("--skip-dependencies")
+    if args.no_ollama:
+        command.append("--no-ollama")
+    if args.retrain:
+        command.append("--retrain")
+    command.extend(["--steps", str(args.steps)])
+    return subprocess.run(command, cwd=ROOT, check=False).returncode
+
+
+def _ensure_dependencies() -> None:
+    variant = os.environ.get("MOCHI_TORCH_VARIANT", "").strip().lower()
+    if variant not in {"cpu", "gpu"}:
+        # CUDA is only selected when an NVIDIA runtime is actually present.
+        # Apple Silicon uses the standard wheel so PyTorch can use MPS.
+        variant = "gpu" if sys.platform == "darwin" or shutil.which("nvidia-smi") else "cpu"
+    requirements = PACKAGE / f"requirements-{variant}.txt"
+    if not requirements.is_file():
+        raise FileNotFoundError(f"Missing dependency file: {requirements}")
+    print(f"Checking and installing required Python packages ({variant} PyTorch build)...")
+    subprocess.run(
+        [sys.executable, "-m", "pip", "install", "-r", str(requirements)],
+        cwd=ROOT, check=True,
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--skip-update", action="store_true")
+    parser.add_argument("--skip-dependencies", action="store_true")
+    parser.add_argument("--no-ollama", action="store_true")
+    parser.add_argument("--retrain", action="store_true")
+    parser.add_argument("--steps", type=int, default=3000)
+    args = parser.parse_args(argv)
+
+    if sys.version_info < (3, 10):
+        print("MOCHI requires Python 3.10 or newer.")
+        return 2
+
+    os.chdir(ROOT)
+    try:
+        port = int(os.environ.get("MOCHI_LOCAL_PORT", "8000"))
+    except ValueError:
+        print("MOCHI_LOCAL_PORT must be a valid port number.")
+        return 2
+    if not 1 <= port <= 65535:
+        print("MOCHI_LOCAL_PORT must be between 1 and 65535.")
+        return 2
+    if _existing_mochi(port):
+        return 0
+
+    if not args.skip_update:
+        try:
+            from update import main as check_updates
+            if check_updates() != 0:
+                print("The updater couldn't complete safely; MOCHI will not start.")
+                return 2
+        except (OSError, ValueError, RuntimeError) as error:
+            print(f"Update check skipped: {error}")
+
+    try:
+        venv_result = _enter_venv(args)
+        if venv_result is not None:
+            return venv_result
+        if not args.skip_dependencies:
+            _ensure_dependencies()
+    except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
+        print(f"Dependency setup failed: {error}")
+        return 2
+
+    ollama_process = _start_ollama(args.no_ollama)
+    command = [sys.executable, "-m", "mochi_model.launch", "--steps", str(args.steps)]
+    if args.retrain:
+        command.append("--retrain")
+    try:
+        return subprocess.run(command, cwd=ROOT, check=False).returncode
+    except OSError as error:
+        print(f"Couldn't launch MOCHI: {error}")
+        return 2
+    finally:
+        _stop_owned_process(ollama_process)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
