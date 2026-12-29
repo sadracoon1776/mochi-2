@@ -18,6 +18,7 @@
   style.textContent = '#messages{max-height:min(34vh,320px)}' +  // room to read a review
     '#messages .msg{white-space:pre-wrap;overflow-wrap:anywhere}' +
     '.quick{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}' +
+    '.quick button:disabled{opacity:.4;cursor:default}' +
     '.quick button,.quick a{font:inherit;font-size:12px;color:inherit;background:transparent;' +
     'border:1px solid currentColor;border-radius:999px;padding:3px 10px;cursor:pointer;text-decoration:none}';
   document.head.appendChild(style);
@@ -43,7 +44,7 @@
   }
   async function ask(prompt) {
     const command = await post('/panel', {prompt});
-    if (typeof command.text === 'string') return command.text;
+    if (typeof command.text === 'string') return {text: command.text, command: true};
     let reply;
     try {
       reply = await post('/chat', {prompt, session_id: session});
@@ -55,7 +56,26 @@
     session = reply.session_id || session;
     try { if (session) localStorage.setItem('mochi-session', session); } catch (e) {}
     const extra = /^help[.!?]?$/i.test(prompt) ? NEW_COMMANDS : '';
-    return (reply.text || '(empty reply)') + extra;
+    return {text: (reply.text || '(empty reply)') + extra, command: false};
+  }
+  // Approve and Reject buttons, so nobody has to type a review code
+  function addDecisions(bubble, text) {
+    for (const [, code, title] of text.matchAll(/^- ([0-9a-f]{12}): (.*)$/gm)) {
+      const row = document.createElement('div');
+      row.className = 'quick';
+      for (const [label, word] of [['Approve', 'approve'], ['Reject', 'reject']]) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = label + ' ' + (title.length > 32 ? title.slice(0, 32) + '\u2026' : title);
+        button.addEventListener('click', () => {
+          if (busy) return;
+          row.querySelectorAll('button').forEach((each) => { each.disabled = true; });
+          say(word + ' review ' + code);
+        });
+        row.appendChild(button);
+      }
+      bubble.appendChild(row);
+    }
   }
   async function say(prompt) {
     if (busy || !prompt) return false;
@@ -65,7 +85,9 @@
     mood('thinking');
     try {
       const reply = await ask(prompt);
-      waiting.textContent = reply;
+      waiting.textContent = reply.text;
+      // never from the model's own words, only from MOCHI's review list
+      if (reply.command && /^review( queue)?[.!?]*$/i.test(prompt)) addDecisions(waiting, reply.text);
       mood('happy');
     } catch (error) {
       waiting.textContent = "I couldn't answer (" + error.message + '). Is the MOCHI window still open?';
