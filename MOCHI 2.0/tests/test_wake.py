@@ -141,7 +141,7 @@ class WakeCommandTests(unittest.TestCase):
             ), redirect_stdout(output):
                 with patch.dict("os.environ", fresh_environment(), clear=True):
                     first_result = run.command_wake(args)
-                self.assertEqual(first_result, 0)
+                self.assertEqual(first_result, 0, output.getvalue())
                 with patch.dict("os.environ", fresh_environment(), clear=True):
                     first_runtime = run.build_runtime(data_dir)
                 first_identity = first_runtime.identity_substrate.snapshot()
