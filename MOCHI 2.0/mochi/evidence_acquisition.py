@@ -87,3 +87,29 @@ class EvidenceAcquirer:
             "acquired_at": datetime.now(timezone.utc).isoformat(),
             "source_trust": "unverified",
         }
+
+
+
+def public_https_resolver(fetcher: Callable[[str], tuple[str, str]] | None = None) -> Callable[[str], dict[str, Any]]:
+    """Adapt Mochi's SSRF-hardened public HTTPS fetcher to the evidence interface.
+
+    The existing ingestion fetcher enforces HTTPS, public-address validation,
+    redirect validation, response-size limits, and text-only extraction.
+    A custom fetcher is intended for tests or a host-approved equivalent.
+    """
+    if fetcher is None:
+        from .ingestion import fetch_public_page
+        fetcher = fetch_public_page
+    if not callable(fetcher):
+        raise TypeError("Public HTTPS fetcher must be callable.")
+
+    def resolve(source_uri: str) -> dict[str, Any]:
+        canonical_uri, content = fetcher(source_uri)
+        return {
+            "content": content,
+            "canonical_uri": canonical_uri,
+            "source_type": "public_https",
+            "title": "",
+        }
+
+    return resolve
