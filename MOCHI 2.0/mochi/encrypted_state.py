@@ -10,12 +10,12 @@ import json
 from pathlib import Path
 from typing import Any
 
-from cryptography.fernet import Fernet, InvalidToken, MultiFernet
+from cryptography.fernet import Fernet, InvalidToken
 
 from .core import atomic_json_write, read_json
 
 
-ENCRYPTED_STATE_SCHEMA = 1
+ENCRYPTED_STATE_SCHEMA = 2
 ENCRYPTION_ALGORITHM = "fernet"
 
 
@@ -33,10 +33,8 @@ class EncryptedStateStore:
         if recovery_key is not None and not isinstance(recovery_key, bytes):
             raise TypeError("Recovery key must be bytes or an ASCII Fernet key.")
         try:
-            keys = [Fernet(key)]
-            if recovery_key is not None and recovery_key != key:
-                keys.append(Fernet(recovery_key))
-            self._cipher = MultiFernet(keys)
+            self._cipher = Fernet(key)
+            self._recovery_cipher = Fernet(recovery_key) if recovery_key is not None else None
             self._recovery_key = recovery_key
         except (TypeError, ValueError) as exc:
             raise ValueError("A valid Fernet key supplied by the host is required.") from exc
@@ -55,7 +53,7 @@ class EncryptedStateStore:
         envelope = read_json(self.path, None)
         if not isinstance(envelope, dict):
             raise ValueError("Encrypted state envelope is malformed.")
-        if envelope.get("schema_version") != ENCRYPTED_STATE_SCHEMA:
+        if envelope.get("schema_version") not in {1, ENCRYPTED_STATE_SCHEMA}:
             raise ValueError("Unsupported encrypted state schema.")
         if envelope.get("algorithm") != ENCRYPTION_ALGORITHM:
             raise ValueError("Unsupported encrypted state algorithm.")
@@ -64,9 +62,18 @@ class EncryptedStateStore:
             raise ValueError("Encrypted state ciphertext is missing.")
         try:
             plaintext = self._cipher.decrypt(token.encode("ascii"))
+        except InvalidToken as primary_error:
+            recovery_token = envelope.get("recovery_ciphertext")
+            if not isinstance(recovery_token, str) or self._recovery_cipher is None:
+                raise ValueError("Private state authentication/decryption failed; refusing to load it.") from primary_error
+            try:
+                plaintext = self._recovery_cipher.decrypt(recovery_token.encode("ascii"))
+            except InvalidToken as recovery_error:
+                raise ValueError("Primary and recovery keys could not authenticate private state.") from recovery_error
+        try:
             value = json.loads(plaintext.decode("utf-8"))
-        except (InvalidToken, UnicodeError, ValueError, TypeError) as exc:
-            raise ValueError("Private state authentication/decryption failed; refusing to load it.") from exc
+        except (UnicodeError, ValueError, TypeError) as exc:
+            raise ValueError("Decrypted private state is not valid JSON.") from exc
         if not isinstance(value, dict):
             raise ValueError("Decrypted private state must be a JSON object.")
         return value
@@ -86,15 +93,12 @@ class EncryptedStateStore:
         except (TypeError, ValueError) as exc:
             raise ValueError("A valid new Fernet key is required.") from exc
         value = self.load()
-        previous_cipher, previous_recovery = self._cipher, self._recovery_key
-        keys = [new_primary]
-        if previous_recovery is not None and previous_recovery != new_key:
-            keys.append(Fernet(previous_recovery))
-        self._cipher = MultiFernet(keys)
+        previous_cipher = self._cipher
+        self._cipher = new_primary
         try:
             self.save(value)
         except Exception:
-            self._cipher, self._recovery_key = previous_cipher, previous_recovery
+            self._cipher = previous_cipher
             raise
 
     def save(self, value: dict[str, Any]) -> None:
@@ -107,8 +111,11 @@ class EncryptedStateStore:
         except (TypeError, ValueError) as exc:
             raise TypeError("Private state must contain JSON-compatible values only.") from exc
         token = self._cipher.encrypt(plaintext).decode("ascii")
-        atomic_json_write(self.path, {
+        envelope = {
             "schema_version": ENCRYPTED_STATE_SCHEMA,
             "algorithm": ENCRYPTION_ALGORITHM,
             "ciphertext": token,
-        })
+        }
+        if self._recovery_cipher is not None:
+            envelope["recovery_ciphertext"] = self._recovery_cipher.encrypt(plaintext).decode("ascii")
+        atomic_json_write(self.path, envelope)
