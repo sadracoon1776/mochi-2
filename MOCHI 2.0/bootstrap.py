@@ -119,7 +119,11 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     os.chdir(ROOT)
-    port = int(os.environ.get("MOCHI_LOCAL_PORT", "8000"))
+    try:
+        port = int(os.environ.get("MOCHI_LOCAL_PORT", "8000"))
+    except ValueError:
+        print("MOCHI_LOCAL_PORT must be a valid port number.")
+        return 2
     if not 1 <= port <= 65535:
         print("MOCHI_LOCAL_PORT must be between 1 and 65535.")
         return 2
