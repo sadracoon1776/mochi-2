@@ -329,12 +329,22 @@ Provider responses are retained as unverified model output. A model-backed task 
 ```python
 from mochi.task_verification import TaskResultVerifier
 
-# Host callback must authenticate the currently signed-in reviewer and return
-# {authenticated: True, subject_id: reviewer_id, auth_method: "...",
-#  attestation_id: "..."} from the host's identity provider.
+from mochi.operator_key_registry import OperatorKeyRegistry
+from mochi.signed_reviewer_auth import SignedReviewerAuthenticator
+
+# The root public key is pinned by the host. The signed registry grants the
+# reviewer the narrow "task.result.review" permission.
+verified_registry = OperatorKeyRegistry(
+    root_public_key=pinned_operator_root_public_key,
+).verify(operator_registry_payload, operator_registry_signature)
+reviewer_auth = SignedReviewerAuthenticator(
+    workspace,
+    registry=verified_registry,
+    attestations={"release-reviewer": current_reviewer_attestation},
+)
 verifier = TaskResultVerifier(
     planner,
-    reviewer_authenticator=host_identity_provider.authenticate_reviewer,
+    reviewer_authenticator=reviewer_auth.authenticate_reviewer,
 )
 # evidence is a registered snapshot returned by EvidenceAcquirer.acquire(...).
 review = verifier.review(
@@ -421,7 +431,7 @@ reviewers.register(
 
 verifier = TaskResultVerifier(
     planner,
-    reviewer_authenticator=host_identity_provider.authenticate_reviewer,
+    reviewer_authenticator=reviewer_auth.authenticate_reviewer,
 )
 review = verifier.review(
     plan["plan_id"], task_id, execution_id,
