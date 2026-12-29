@@ -411,7 +411,9 @@ class AgentEvaluationEngine:
         ))
         solo_score = len(solo_covered) / len(criteria)
         collective_score = len(collective_covered) / len(criteria)
-        enough_evidence = solo["verified"] and any(item["verified"] for item in collaborative)
+        enough_evidence = solo["verified"] and sum(
+            item["verified"] for item in collaborative
+        ) >= 2
         if not enough_evidence:
             assessment = "insufficient_evidence"
         elif collective_score > solo_score:
