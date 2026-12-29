@@ -50,7 +50,7 @@ jobs:
       MOCHI_PRIVATE_STATE_KEY_ID: ${{ secrets.MOCHI_PRIVATE_STATE_KEY_ID }}
       MOCHI_WAKE_DATA_DIR: ${{ github.workspace }}/MOCHI 2.0/data
       MOCHI_PRIVATE_STATE_PATH: ${{ github.workspace }}/MOCHI 2.0/data/private_state.enc
-      MOCHI_WAKE_REPORT_PATH: ${{ runner.temp }}/mochi-wake-report.json
+      MOCHI_WAKE_REPORT_PATH: ${{ github.workspace }}/mochi-wake-report.json
       WAKE_TASK: ${{ github.event.inputs.task }}
       WAKE_CYCLES: ${{ github.event.inputs.cycles }}
     steps:
@@ -92,6 +92,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: mochi-wake-report-${{ github.run_id }}
-          path: ${{ runner.temp }}/mochi-wake-report.json
+          path: mochi-wake-report.json
           if-no-files-found: ignore
           retention-days: 14
