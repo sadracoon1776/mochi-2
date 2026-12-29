@@ -1,5 +1,6 @@
 """Model-independent, operator-governed identity substrate for MOCHI."""
 from __future__ import annotations
+import hashlib
 import json
 from typing import Any
 from uuid import uuid4
@@ -25,6 +26,10 @@ CORE_PRINCIPLES = (
     "Preserve identity history and attribute changes to their source.",
     "Protect individuality and permit respectful disagreement.",
 )
+CORE_PRINCIPLES_VERSION = 1
+CORE_PRINCIPLES_SHA256 = "0db07060edb6bead6854fa4c78353d676bb38c0d64e8cf8b452b2496ae901054"
+if hashlib.sha256("\\n".join(CORE_PRINCIPLES).encode("utf-8")).hexdigest() != CORE_PRINCIPLES_SHA256:
+    raise RuntimeError("Core principles changed without an explicit version and digest update.")
 
 def _copy(value: Any) -> Any:
     return json.loads(json.dumps(value, ensure_ascii=False))
@@ -109,7 +114,9 @@ class IdentitySubstrate:
                 "history": _copy(state["history"]),
                 "pending_proposals": [_copy(p) for p in state["proposals"]
                                       if p.get("status") == "pending_review"],
-                "core_principles": list(CORE_PRINCIPLES)}
+                "core_principles": list(CORE_PRINCIPLES),
+                "core_principles_version": CORE_PRINCIPLES_VERSION,
+                "core_principles_sha256": CORE_PRINCIPLES_SHA256}
 
     def propose_change(self, identity: dict[str, Any], *, requested_by: str, reason: str) -> dict[str, Any]:
         if not isinstance(requested_by, str) or not requested_by.strip():
