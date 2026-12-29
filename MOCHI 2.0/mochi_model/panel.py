@@ -19,7 +19,15 @@ def _memory(store, owner, memory_id):
 
 
 def _steps(data):
-    return "".join(f"\n   {number}. {step}" for number, step in enumerate(data["steps"], 1))
+    text = "".join(f"\n   {number}. {step}" for number, step in enumerate(data["steps"], 1))
+    # one line each, so a saved reason can't pose as another review item
+    trouble = [" ".join(item.split()) for item in data.get("failures", [])[:5]]
+    changed = [" ".join(f"{c['before']} -> {c['after']}".split())
+               for c in data.get("corrections", [])[:5] if c["before"] != c["after"]]
+    for title, items in (("Went wrong before", trouble), ("Steps you changed", changed)):
+        if items:
+            text += f"\n   {title}:" + "".join(f"\n     * {item}" for item in items)
+    return text
 
 
 def _review(application, owner):

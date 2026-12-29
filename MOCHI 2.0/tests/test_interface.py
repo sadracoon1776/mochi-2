@@ -8,6 +8,7 @@ from http.server import HTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
+from mochi import skills
 from mochi.application import MochiApplication
 from mochi_model import interface
 from run import build_runtime
@@ -29,6 +30,7 @@ class InterfaceTests(unittest.TestCase):
         app.connect_agent(agent_id="mochi-local", identity={"name": "Mochi"}, adapter=Echo(),
                           consent=True, operator_authorized=True, declared_capabilities=["text_generation"])
         app.model_info = {"provider": "local", "model": "test"}
+        self.application = app
         handler = type("Handler", (interface.InterfaceHandler,), {"application": app})
         server = HTTPServer(("127.0.0.1", 0), handler)
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -83,3 +85,17 @@ class InterfaceTests(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as caught:
             self.post("/panel", {"prompt": "review"}, {"Origin": "http://evil.example"})
         self.assertEqual(caught.exception.code, 403)
+
+    def test_a_stuck_step_is_shown_with_the_skill_and_given_to_the_model(self):
+        for text in ("Plan: build site = write pages; publish", "blocked 1: the editor crashed",
+                     "done 1", "done 2", "Plan: build site = write pages; publish", "done 1", "done 2"):
+            self.post("/chat", {"prompt": text})
+        listing = self.command("review")
+        self.assertIn("Went wrong before", listing)
+        self.assertIn("the editor crashed", listing)
+        code = listing.split("- ", 1)[1].split(":", 1)[0]
+        self.command(f"approve review {code}")
+        self.assertIn("the editor crashed", self.command("skills"))
+        app = self.application
+        lines = skills.context(app.runtime.memory, "mochi-local", "how do I build the site?")
+        self.assertIn("went wrong before: write pages: the editor crashed", lines[0])

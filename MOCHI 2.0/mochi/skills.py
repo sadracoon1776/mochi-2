@@ -130,5 +130,12 @@ def relevant(store: Any, owner: str, message: str) -> list[dict]:
 
 
 def context(store: Any, owner: str, message: str) -> list[str]:
-    return [f"- {i['data']['name']} v{i['data']['version']}: " + "; ".join(i["data"]["steps"])[:600]
-            for i in relevant(store, owner, message)]
+    lines = []
+    for item in relevant(store, owner, message):
+        data = item["data"]
+        line = f"- {data['name']} v{data['version']}: " + "; ".join(data["steps"])[:600]
+        trouble = " | ".join(" ".join(f.split()) for f in data.get("failures", [])[:3])
+        if trouble:
+            line += f" (went wrong before: {trouble[:400]})"
+        lines.append(line)
+    return lines
