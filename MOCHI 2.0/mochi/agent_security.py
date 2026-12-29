@@ -198,10 +198,14 @@ class SignedAgentMessageGateway:
         replay_path: Path | None = None,
         *,
         clock: Callable[[], datetime] | None = None,
+        audit_callback: Callable[[str, dict[str, Any]], None] | None = None,
     ) -> None:
+        if audit_callback is not None and not callable(audit_callback):
+            raise TypeError("audit_callback must be callable.")
         self.keys = key_registry
         self.replay_path = replay_path or key_registry.path.with_name(REPLAY_FILE)
         self.clock = clock or (lambda: datetime.now(timezone.utc))
+        self.audit_callback = audit_callback
 
     def sign(self, message: dict[str, Any], private_key: Ed25519PrivateKey) -> dict[str, Any]:
         if not isinstance(private_key, Ed25519PrivateKey):
@@ -262,6 +266,18 @@ class SignedAgentMessageGateway:
             raise PermissionError("Message signature verification failed.") from exc
 
         message_id = normalized["message_id"]
+        if self.audit_callback is not None:
+            payload_digest = hashlib.sha256(_canonical(normalized["payload"])).hexdigest()
+            self.audit_callback("agent_message_authenticated", {
+                "message_id": message_id,
+                "sender": sender,
+                "recipient": normalized["recipient"],
+                "message_type": normalized["message_type"],
+                "key_id": auth["key_id"],
+                "payload_sha256": payload_digest,
+                "trust": "authenticated_untrusted",
+                "execution_authorized": False,
+            })
         with _REPLAY_LOCK:
             data = self._load_replays()
             if message_id in data["message_ids"]:
