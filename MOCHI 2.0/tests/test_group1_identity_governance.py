@@ -1,4 +1,5 @@
 import json
+import os
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -10,6 +11,7 @@ from mochi.application import MochiApplication, MEMORY_READ_PURPOSE, MEMORY_WRIT
 from mochi.encrypted_state import EncryptedStateStore
 from mochi.identity_substrate import CORE_PRINCIPLES, IdentitySubstrate
 from mochi.personality import AffectRegulator
+from run import build_runtime
 
 class EncryptedStateTests(unittest.TestCase):
     def test_ciphertext_contains_no_plaintext_and_wrong_key_fails_closed(self):
@@ -375,6 +377,41 @@ class RuntimeIdentityConsentIntegrationTests(unittest.TestCase):
         self.assertEqual(read_only.recall(), [])
         with self.assertRaises(PermissionError):
             read_only.remember("write scope is absent")
+
+
+class RuntimeBootstrapTests(unittest.TestCase):
+    def test_cli_runtime_bootstraps_and_reopens_encrypted_identity_and_consent(self):
+        with tempfile.TemporaryDirectory() as folder:
+            keys = {
+                "MOCHI_IDENTITY_STATE_KEY": Fernet.generate_key().decode("ascii"),
+                "MOCHI_IDENTITY_RECOVERY_KEY": Fernet.generate_key().decode("ascii"),
+                "MOCHI_CONSENT_STATE_KEY": Fernet.generate_key().decode("ascii"),
+                "MOCHI_CONSENT_RECOVERY_KEY": Fernet.generate_key().decode("ascii"),
+            }
+            with patch.dict(os.environ, keys, clear=True):
+                first = build_runtime(Path(folder))
+                self.assertIsNotNone(first.identity_substrate)
+                self.assertIsNotNone(first.consent_ledger)
+                identity_before = first.identity_substrate.snapshot()
+                second = build_runtime(Path(folder))
+                self.assertEqual(second.identity_substrate.snapshot(), identity_before)
+                self.assertTrue(second.verify_audit_log()["valid"])
+
+    def test_cli_runtime_rejects_partial_secure_key_configuration(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with patch.dict(os.environ, {
+                "MOCHI_IDENTITY_STATE_KEY": Fernet.generate_key().decode("ascii"),
+            }, clear=True):
+                with self.assertRaises(ValueError):
+                    build_runtime(Path(folder))
+
+    def test_cli_runtime_without_host_keys_does_not_invent_or_persist_a_key(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with patch.dict(os.environ, {}, clear=True):
+                runtime = build_runtime(Path(folder))
+                self.assertIsNone(runtime.identity_substrate)
+                self.assertIsNone(runtime.consent_ledger)
+                self.assertFalse((Path(folder) / "identity.enc").exists())
 
 if __name__ == "__main__":
     unittest.main()
