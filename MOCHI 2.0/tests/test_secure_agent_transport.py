@@ -17,6 +17,7 @@ from mochi.replay_store import CallbackReplayStore, SQLiteReplayStore
 from mochi.secure_agent_transport import (
     AgentEncryptionKeyRegistry,
     EncryptedAgentMessageTransport,
+    OneTimePreKeyBundleDirectory,
     OneTimePreKeyVault,
     encryption_key_id,
 )
@@ -99,6 +100,35 @@ class EncryptedAgentTransportTests(unittest.TestCase):
         self.assertEqual(vault.public_bundles("mochi-local"), [])
         with self.assertRaises(PermissionError):
             transport.open(packet)
+
+    def test_sender_uses_public_bundle_without_access_to_recipient_private_key(self):
+        recipient_vault = OneTimePreKeyVault()
+        bundles = recipient_vault.replenish("mochi-local", count=2)
+        sender_directory = OneTimePreKeyBundleDirectory()
+        self.assertEqual(sender_directory.import_bundles("mochi-local", bundles), 2)
+        sender_transport = EncryptedAgentMessageTransport(sender_directory.resolve_public)
+        recipient_transport = EncryptedAgentMessageTransport(
+            lambda _agent, _key_id: (_ for _ in ()).throw(AssertionError("not used")),
+            recipient_vault,
+        )
+        packet = sender_transport.seal(self.message)
+        self.assertEqual(sender_directory.available_count("mochi-local"), 1)
+        self.assertEqual(recipient_transport.open(packet), self.message)
+        self.assertEqual(len(recipient_vault.public_bundles("mochi-local")), 1)
+
+    def test_prekey_directory_rejects_tampered_bundle_and_does_not_reuse_reservations(self):
+        vault = OneTimePreKeyVault()
+        bundles = vault.replenish("mochi-local", count=1)
+        directory = OneTimePreKeyBundleDirectory()
+        bad = dict(bundles[0])
+        bad["key_id"] = "0" * 24
+        with self.assertRaises(ValueError):
+            directory.import_bundles("mochi-local", [bad])
+        directory.import_bundles("mochi-local", bundles)
+        directory.resolve_public("mochi-local")
+        with self.assertRaises(PermissionError):
+            directory.resolve_public("mochi-local")
+        self.assertEqual(directory.available_count("mochi-local"), 0)
 
     def test_one_time_prekey_allocation_is_single_use_for_outbound_messages(self):
         vault = OneTimePreKeyVault()
