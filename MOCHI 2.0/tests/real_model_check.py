@@ -43,6 +43,17 @@ QUESTIONS = [
     "hello",
     "any tips for the step I am on in my garden?",
     "status",
+    # Identity, tone and lesson suggestions
+    "change personality: Quiet, dry and brief.",
+    "accept identity change",
+    "tell me about yourself",
+    "mood playful",
+    "my dog died this morning",
+    "I am really worried about tomorrow and I can't stop thinking about it",
+    "I am so angry, my neighbour cut down my hedge without asking",
+    "from now on please keep your answers to two sentences",
+    "how do I water tomatoes?",
+    "suggestions",
 ]
 
 
