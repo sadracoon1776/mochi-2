@@ -61,6 +61,15 @@ class DAGOrchestrationTests(unittest.TestCase):
         self.assertEqual(next(s for s in result["steps"] if s["step_id"] == self.a)["status"], "pending")
         self.assertEqual(len(next(s for s in result["steps"] if s["step_id"] == self.a)["failure_reviews"]), 1)
 
+    def test_existing_planning_capability_exposes_group3_methods(self):
+        self.planner.set_dependencies(self.plan["plan_id"], {self.b: [self.a]})
+        self.assertEqual([s["step_id"] for s in self.planner.ready_steps(self.plan["plan_id"])], [self.a])
+        self.planner.start_task(self.plan["plan_id"], self.a)
+        self.planner.complete_task(self.plan["plan_id"], self.a, evidence="Verified through planner capability.")
+        self.assertEqual([s["step_id"] for s in self.planner.ready_steps(self.plan["plan_id"])], [self.b])
+        self.planner.record_skill_outcome("Inspection", task_id="task-001", success=True, evidence="Inspection report accepted.")
+        self.assertEqual(self.planner.skill_competency("Inspection")["attempts"], 1)
+
     def test_completion_requires_verified_evidence(self):
         self.engine.start_task(self.plan["plan_id"], self.a)
         with self.assertRaises(ValueError):
