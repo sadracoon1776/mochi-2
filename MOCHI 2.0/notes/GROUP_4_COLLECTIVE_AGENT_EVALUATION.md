@@ -273,3 +273,29 @@ the distributed services listed above and tests against the actual deployment
 topology. Collaboration quality must be measured against a defined task
 rubric and a solo-agent baseline; task count or provider-reported success alone
 is not evidence that collaboration improved answer quality.
+
+
+## Network-served signed discovery snapshots
+
+`mochi.secure_agent_directory_http` now provides a read-only host-controlled
+HTTP endpoint for the signed public directory snapshot. The host creates the
+listener but starts and stops it explicitly. `GET /v1/agent-directory`
+publishes the current Ed25519-signed snapshot; `GET /health` returns minimal
+readiness metadata. There are no remote enrollment, key-revocation, or
+prekey-replenishment routes. Those operations remain operator-controlled on
+the directory host.
+
+The companion `fetch_authenticated_agent_directory()` client accepts HTTPS
+for network hosts and permits plain HTTP only on loopback for local testing.
+HTTPS uses Python's default certificate and hostname validation; after
+transport validation, the client also checks the pinned directory signing key,
+directory ID, snapshot signature, expiry, and strict trust-neutral entry
+schema. The test suite covers successful LAN-style discovery over loopback,
+wrong signer pins, unsafe non-loopback plaintext URLs, read-only behavior, and
+TLS enforcement for non-loopback listener binds.
+
+This completes a usable authenticated directory distribution path for a
+controlled local network when operators provide valid TLS certificates and
+pin the directory signing key out of band. It does not provide automatic
+directory-key rotation, global prekey reservation, or a distributed replay
+database; those remain deployment-level responsibilities.
