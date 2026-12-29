@@ -42,6 +42,26 @@ def wanted(name: str) -> bool:
     return False
 
 
+def _target(name: str) -> Path:
+    """Resolve an allowed path without following any local symlink outside the install."""
+    if not wanted(name):
+        raise ValueError(f"Refusing to access an unapproved path: {name}")
+    root = HERE.resolve()
+    parts = PurePosixPath(name).parts
+    target = HERE.joinpath(*parts)
+    parent = HERE
+    for part in parts[:-1]:
+        parent = parent / part
+        if parent.is_symlink():
+            raise ValueError(f"Refusing to follow a symbolic-link directory: {parent}")
+        if parent.exists() and not parent.is_dir():
+            raise ValueError(f"An update parent path is not a directory: {parent}")
+    resolved_parent = target.parent.resolve()
+    if resolved_parent != root and root not in resolved_parent.parents:
+        raise ValueError(f"Update path escapes the installation folder: {name}")
+    return target
+
+
 def newer_files(data: bytes) -> dict[str, bytes]:
     """Validate the archive and return only approved, changed program files."""
     if len(data) > MAX_ARCHIVE_BYTES:
@@ -68,9 +88,7 @@ def newer_files(data: bytes) -> dict[str, bytes]:
                 raise ValueError(f"The update archive contains a duplicate path: {name}")
             seen.add(name)
             new = archive.read(entry)
-            target = HERE / name
-            if target.is_symlink():
-                raise ValueError(f"Refusing to replace a symbolic link: {name}")
+            target = _target(name)
             if not target.exists() or target.read_bytes().replace(b"\r\n", b"\n") != new.replace(b"\r\n", b"\n"):
                 changed[name] = new
     return changed
@@ -96,15 +114,14 @@ def install_files(changed: dict[str, bytes]) -> Path | None:
     """Install as one recoverable transaction; restore every touched file on failure."""
     if not changed:
         return None
-    backup = HERE / "backups" / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    backup_root = HERE / "backups"
+    if backup_root.is_symlink():
+        raise ValueError("Refusing to write backups through a symbolic link.")
+    backup = backup_root / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     originals: dict[str, bytes | None] = {}
     try:
         for name, new in changed.items():
-            if not wanted(name):
-                raise ValueError(f"Refusing to install an unapproved path: {name}")
-            target = HERE / name
-            if target.is_symlink():
-                raise ValueError(f"Refusing to replace a symbolic link: {name}")
+            target = _target(name)
             old = target.read_bytes() if target.is_file() else None
             originals[name] = old
             if old is not None:
