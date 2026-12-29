@@ -10,7 +10,7 @@ from . import backup, face, panel, pats, server
 PACKAGE = Path(__file__).resolve().parent
 NAME = "Mochi-2 Interface.html"
 # Canonical UI lives at repository root; the second path supports packaged installs.
-PLACES = (PACKAGE.parent / NAME, PACKAGE.parent.parent / NAME)
+PLACES = (PACKAGE.parent.parent / NAME, PACKAGE.parent / NAME)
 Base = server.MochiHandler
 
 
