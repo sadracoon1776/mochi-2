@@ -131,10 +131,15 @@ def _enter_venv(args) -> int | None:
 
 
 def _ensure_dependencies() -> None:
-    requirements = ROOT / "requirements.txt"
+    variant = os.environ.get("MOCHI_TORCH_VARIANT", "").strip().lower()
+    if variant not in {"cpu", "gpu"}:
+        # CUDA is only selected when an NVIDIA runtime is actually present.
+        # Apple Silicon uses the standard wheel so PyTorch can use MPS.
+        variant = "gpu" if sys.platform == "darwin" or shutil.which("nvidia-smi") else "cpu"
+    requirements = ROOT / f"requirements-{variant}.txt"
     if not requirements.is_file():
         raise FileNotFoundError(f"Missing dependency file: {requirements}")
-    print("Checking and installing required Python packages...")
+    print(f"Checking and installing required Python packages ({variant} PyTorch build)...")
     subprocess.run(
         [sys.executable, "-m", "pip", "install", "-r", str(requirements)],
         cwd=ROOT, check=True,
