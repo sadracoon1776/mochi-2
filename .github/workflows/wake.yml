@@ -1,19 +1,19 @@
 name: Mochi scheduled wake
 
-"on":
+on:
   schedule:
     - cron: "17 */6 * * *"
   workflow_dispatch:
     inputs:
       task:
-        type: string
         description: Bounded review task for this wake
         required: false
+        type: string
         default: "Review approved objectives and identify one evidence-backed next step."
       cycles:
-        type: choice
         description: Maximum autonomous cycles
         required: false
+        type: choice
         options:
           - "1"
           - "2"
@@ -51,6 +51,8 @@ jobs:
       MOCHI_WAKE_DATA_DIR: ${{ github.workspace }}/MOCHI 2.0/data
       MOCHI_PRIVATE_STATE_PATH: ${{ github.workspace }}/MOCHI 2.0/data/private_state.enc
       MOCHI_WAKE_REPORT_PATH: ${{ runner.temp }}/mochi-wake-report.json
+      WAKE_TASK: ${{ github.event.inputs.task }}
+      WAKE_CYCLES: ${{ github.event.inputs.cycles }}
     steps:
       - uses: actions/checkout@v4
 
@@ -59,8 +61,7 @@ jobs:
         with:
           path: MOCHI 2.0/data
           key: mochi-wake-v1-${{ github.ref_name }}-${{ github.run_id }}
-          restore-keys: |
-            mochi-wake-v1-${{ github.ref_name }}-
+          restore-keys: mochi-wake-v1-${{ github.ref_name }}-
 
       - uses: actions/setup-python@v5
         with:
@@ -77,22 +78,17 @@ jobs:
         working-directory: MOCHI 2.0
 
       - name: Run bounded wake
-        env:
-          WAKE_TASK: ${{ inputs.task || 'Review approved objectives and identify one evidence-backed next step.' }}
-          WAKE_CYCLES: ${{ inputs.cycles || '1' }}
         run: |
-          python -c "import argparse, os, run; raise SystemExit(run.command_wake(argparse.Namespace(cycles=max(1, min(3, int(os.environ['WAKE_CYCLES']))), task=os.environ['WAKE_TASK'])))"
+          python -c "import argparse, os, run; task=os.environ.get('WAKE_TASK') or 'Review approved objectives and identify one evidence-backed next step.'; cycles=int(os.environ.get('WAKE_CYCLES') or '1'); raise SystemExit(run.command_wake(argparse.Namespace(cycles=max(1, min(3, cycles)), task=task)))"
         working-directory: MOCHI 2.0
 
       - name: Save encrypted Mochi runtime state
-        if: success()
         uses: actions/cache/save@v4
         with:
           path: MOCHI 2.0/data
           key: mochi-wake-v1-${{ github.ref_name }}-${{ github.run_id }}
 
       - name: Publish privacy-minimized wake report
-        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: mochi-wake-report-${{ github.run_id }}
