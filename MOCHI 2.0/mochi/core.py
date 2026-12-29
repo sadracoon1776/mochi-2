@@ -679,8 +679,17 @@ class MochiRuntime:
         self._agents = self._load_registry()
         self._adapters: dict[str, AgentAdapter] = {}
         if self.identity_substrate is not None and self.identity_agent_id in self._agents:
-            approved_seal = self._seals()[1].get(self.identity_agent_id, {}).get("identity")
+            seal_path = Path(self.registry_path).with_name("identity_seal.json")
+            try:
+                seal_data = self._seals()[1]
+            except (OSError, ValueError):
+                seal_data = {}
+            if not isinstance(seal_data, dict):
+                seal_data = {}
+            seal_entry = seal_data.get(self.identity_agent_id, {})
+            approved_seal = seal_entry.get("identity") if isinstance(seal_entry, dict) else None
             if approved_seal != self._agents[self.identity_agent_id]["identity"]:
+                atomic_json_write(seal_path, seal_data)
                 self.seal_identity(self.identity_agent_id)
                 self._identity_reconciled_on_load = True
         if self._identity_reconciled_on_load:
