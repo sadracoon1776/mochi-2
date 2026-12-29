@@ -449,6 +449,7 @@ def command_wake(args: argparse.Namespace) -> int:
                         "persistent_mochi_wake" if persistence_enabled
                         else "manual_github_workflow_dispatch"
                     ),
+                    operator_session=(runtime.operator_session if persistence_enabled else None),
                 )
             else:
                 identity = runtime.get_agent_record(
