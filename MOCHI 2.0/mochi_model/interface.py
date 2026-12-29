@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import backup, face, panel, server
+from . import backup, face, panel, pats, server
 
 PACKAGE = Path(__file__).resolve().parent
 NAME = "Mochi-2 Interface.html"
@@ -22,7 +22,9 @@ class InterfaceHandler(Base):
         head, tag, tail = found.read_bytes().rpartition(b"</body>")
         if not tag:
             return super()._send_page()
-        page = head + b"<script>\n" + (PACKAGE / "bridge.js").read_bytes() + b"</script>" + tag + tail
+        scripts = b"".join(b"<script>\n" + (PACKAGE / name).read_bytes() + b"</script>"
+                           for name in ("bridge.js", "pats.js"))
+        page = head + scripts + tag + tail
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(page)))
@@ -46,7 +48,8 @@ class InterfaceHandler(Base):
         return self._send_json(200, {"emotion": emotion})
 
     def do_POST(self):
-        if urlsplit(self.path).path != "/panel":
+        path = urlsplit(self.path).path
+        if path not in ("/panel", "/pat"):
             return super().do_POST()
         if not self._request_allowed():
             return
@@ -57,13 +60,17 @@ class InterfaceHandler(Base):
             if not 0 < size <= server.MAX_BODY_BYTES:
                 return self._send_json(413, {"error": "request_too_large_or_empty"})
             body = json.loads(self.rfile.read(size).decode("utf-8"))
-            prompt = body["prompt"]
+            prompt = body["zone" if path == "/pat" else "prompt"]
             if not isinstance(prompt, str) or len(prompt) > 8000:
                 raise ValueError
         except (ValueError, KeyError, TypeError):
             return self._send_json(400, {"error": "expected_prompt"})
+        if path == "/pat":
+            return self._send_json(200, {"noted": pats.record(self.application, server.AGENT_ID, prompt)})
         try:
             reply = backup.handle(self.application, prompt)
+            if reply is None:
+                reply = pats.handle(self.application, server.AGENT_ID, prompt)
             if reply is None:
                 reply = panel.handle(self.application, server.AGENT_ID, prompt)
         except (ValueError, KeyError, PermissionError) as error:
