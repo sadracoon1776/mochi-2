@@ -1,0 +1,16 @@
+{
+  "kind": "application_acceptance_synthetic_no_native_model",
+  "passed": 9,
+  "total": 9,
+  "checks": {
+    "source_attributed_recall": true,
+    "conflicting_records_not_resolved": true,
+    "excludes_superseded_and_other_owner": true,
+    "absent_evidence_abstention": true,
+    "unapproved_skill_not_reused": true,
+    "reviewed_skill_planning": true,
+    "plan_requires_explicit_save": true,
+    "owner_can_save_plan": true,
+    "no_ollama_requests": true
+  }
+}

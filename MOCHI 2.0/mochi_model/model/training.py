@@ -1,7 +1,7 @@
 """Train MOCHI's native transformer locally; maintain legacy checkpoints.
 
 Byte-token model training is opt-in, writes a separate checkpoint by default,
-and measures a held-out tail loss. No remote provider or training service is used.
+and measures held-out tail loss or a grouped Q/A validation split. No remote provider or training service is used.
 """
 from __future__ import annotations
 import argparse
@@ -13,6 +13,7 @@ from pathlib import Path
 from .corpus import PACKAGE_ROOT, prepare_corpus
 from .core import LEGACY_ARCHITECTURE, build_model, require_torch, validate_architecture
 from .tokenizer import ByteTokenizer, CharacterTokenizer
+from .dataset import read_text, validate_split
 
 DEFAULT_STEPS = 3000
 BATCH_SIZE = 32
@@ -35,7 +36,7 @@ def train(corpus_path: Path = PACKAGE_ROOT / "build" / "corpus.txt",
           checkpoint_path: Path = PACKAGE_ROOT / "build" / "mochi_tiny_v1.pt", *,
           steps: int = DEFAULT_STEPS, tokenizer: str = "character", seed: int = 42,
           architecture: dict | None = None, validation_fraction: float = 0.1,
-          batch_size: int = BATCH_SIZE) -> dict:
+          batch_size: int = BATCH_SIZE, validation_corpus: Path | None = None) -> dict:
     if type(steps) is not int or not 1 <= steps <= 1_000_000:
         raise ValueError("steps must be an integer between 1 and 1,000,000.")
     if type(seed) is not int or not 0 <= seed <= 2**31 - 1:
@@ -50,7 +51,16 @@ def train(corpus_path: Path = PACKAGE_ROOT / "build" / "corpus.txt",
     if tokenizer == "character" and architecture != LEGACY_ARCHITECTURE:
         raise ValueError("Legacy character checkpoints require the legacy architecture; use byte for custom architecture.")
     block = architecture["block_size"]
+    if validation_corpus is not None:
+        if tokenizer != "byte":
+            raise ValueError("Explicit Q/A splits require the byte tokenizer.")
+        if (corpus_path.name != "corpus.txt" or checkpoint_path.suffix != ".pt"
+                or checkpoint_path.resolve().parent != corpus_path.resolve().parent
+                or checkpoint_path.exists() or checkpoint_path.with_suffix(".json").exists()):
+            raise ValueError("Explicit splits require a new .pt checkpoint beside corpus.txt.")
     if not corpus_path.is_file():
+        if validation_corpus is not None:
+            raise FileNotFoundError("Explicit training corpus is missing.")
         prepare_corpus(output_path=corpus_path)
     if corpus_path.stat().st_size > MAX_CORPUS_BYTES:
         raise ValueError("Corpus exceeds the native trainer size limit.")
@@ -67,7 +77,16 @@ def train(corpus_path: Path = PACKAGE_ROOT / "build" / "corpus.txt",
     validation_size = max(block + 1, int(len(encoded) * validation_fraction))
     # The validation tail never supplies training batches; small datasets can
     # still train but correctly report that evaluation was unavailable.
-    if len(encoded) - validation_size > block:
+    validation_hash = None
+    if validation_corpus is not None:
+        validation_text = read_text(validation_corpus)
+        validate_split(text, validation_text)
+        validation_hash = hashlib.sha256(validation_text.encode("utf-8")).hexdigest()
+        train_data = encoded
+        val_data = torch.tensor(codec.encode(validation_text), dtype=torch.long)
+        if len(val_data) < 2:
+            raise ValueError("Validation data needs at least two tokens.")
+    elif len(encoded) - validation_size > block:
         train_data, val_data = encoded[:-validation_size], encoded[-validation_size:]
     else:
         train_data, val_data = encoded, None
@@ -91,7 +110,18 @@ def train(corpus_path: Path = PACKAGE_ROOT / "build" / "corpus.txt",
             return None
         model.eval()
         with torch.inference_mode():
-            value = round(float(loss_on(val_data, evaluation=True).item()), 6)
+            if validation_corpus is not None:
+                # Score every next token once, in bounded non-overlapping
+                # context windows. Include the final partial window.
+                total = 0.0
+                for start in range(0, len(val_data) - 1, block):
+                    end = min(start + block, len(val_data) - 1)
+                    x = val_data[start:end].unsqueeze(0).to(device)
+                    y = val_data[start + 1:start + 1 + x.shape[1]].to(device)
+                    total += F.cross_entropy(model(x).reshape(-1, codec.vocab_size), y, reduction="sum").item()
+                value = round(total / (len(val_data) - 1), 6)
+            else:
+                value = round(float(loss_on(val_data, evaluation=True).item()), 6)
         model.train()
         return value
 
@@ -111,6 +141,11 @@ def train(corpus_path: Path = PACKAGE_ROOT / "build" / "corpus.txt",
                   "final_loss": after_validation, "training_tokens": len(train_data),
                   "validation_tokens": len(val_data) if val_data is not None else 0,
                   "warning": "Loss on a held-out tail is not evidence of factual accuracy or generalization; repeated corpus text may overlap."}
+    if validation_corpus is not None:
+        evaluation.update(method="grouped_qa_all_validation_next_tokens",
+                          validation_sha256=validation_hash,
+                          scored_validation_tokens=len(val_data) - 1,
+                          warning="Lexically separated Q/A loss is not a semantic accuracy benchmark.")
     fmt, version = ("mochi-local-byte-gpt", 2) if tokenizer == "byte" else ("mochi-tiny-character-gpt", 1)
     corpus_hash = hashlib.sha256(corpus_bytes).hexdigest()
     checkpoint = {"format": fmt, "format_version": version,
@@ -136,6 +171,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--corpus", type=Path, default=PACKAGE_ROOT / "build" / "corpus.txt")
     parser.add_argument("--checkpoint", type=Path)
+    parser.add_argument("--validation-corpus", type=Path)
     parser.add_argument("--steps", type=int, default=DEFAULT_STEPS)
     parser.add_argument("--tokenizer", choices=("character", "byte"), default="character")
     parser.add_argument("--seed", type=int, default=42)
@@ -145,10 +181,15 @@ def main(argv=None):
     parser.add_argument("--heads", type=int, default=LEGACY_ARCHITECTURE["heads"])
     parser.add_argument("--layers", type=int, default=LEGACY_ARCHITECTURE["layers"])
     args = parser.parse_args(argv)
+    if args.validation_corpus is not None and (args.checkpoint is None
+            or args.checkpoint.resolve().parent != args.corpus.resolve().parent
+            or args.checkpoint.exists()
+            or args.checkpoint.suffix != ".pt"):
+        parser.error("Explicit splits require a new .pt checkpoint in the training corpus directory.")
     out = args.checkpoint or PACKAGE_ROOT / "build" / ("mochi_tiny_v2.pt" if args.tokenizer == "byte" else "mochi_tiny_v1.pt")
     config = {k: getattr(args, k) for k in LEGACY_ARCHITECTURE}
     print(json.dumps(train(args.corpus, out, steps=args.steps, tokenizer=args.tokenizer, seed=args.seed,
-                           batch_size=args.batch_size, architecture=config), indent=2))
+                           batch_size=args.batch_size, architecture=config, validation_corpus=args.validation_corpus), indent=2))
     return 0
 
 

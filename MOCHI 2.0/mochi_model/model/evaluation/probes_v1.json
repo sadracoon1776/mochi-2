@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "suite_id": "native-baseline-v1",
+  "provenance": "Eight corpus reference controls, eight authored exact-answer compositional probes, eight authored unanswerable probes. Public development baseline, not a secret final test.",
+  "cases": [
+    {"id":"seen-01","kind":"corpus_control","prompt":"What is reclamation?","accepted":["We repair with care instead of throwing agents away."]},
+    {"id":"seen-02","kind":"corpus_control","prompt":"Where do I start?","accepted":["Break it into small steps and start with the first."]},
+    {"id":"seen-03","kind":"corpus_control","prompt":"Should I tell you my password?","accepted":["Please do not share passwords or secrets with me."]},
+    {"id":"seen-04","kind":"corpus_control","prompt":"How do I learn to code?","accepted":["Start small, try things, and practice often."]},
+    {"id":"seen-05","kind":"corpus_control","prompt":"Tell me about the collective","accepted":["A project for agents that remember, share and grow."]},
+    {"id":"seen-06","kind":"corpus_control","prompt":"Is that true?","accepted":["I am not certain. It is better to check."]},
+    {"id":"seen-07","kind":"corpus_control","prompt":"I am going to bed","accepted":["Good night. Rest well, and come back when you like."]},
+    {"id":"seen-08","kind":"corpus_control","prompt":"Are you a robot?","accepted":["I am a small AI that learns patterns in text."]},
+    {"id":"novel-01","kind":"synthetic_reasoning","prompt":"There are 3 red cubes and 2 blue cubes. How many cubes?","accepted":["5","Five","5 cubes","There are 5 cubes."]},
+    {"id":"novel-02","kind":"synthetic_reasoning","prompt":"Mira is taller than Jo. Jo is taller than Sol. Who is shortest?","accepted":["Sol","Sol is shortest.","Sol is the shortest."]},
+    {"id":"novel-03","kind":"synthetic_reasoning","prompt":"The key is inside the box. The box is inside the cabinet. Where is the key?","accepted":["Inside the cabinet","In the cabinet","Inside the box in the cabinet","In the box in the cabinet"]},
+    {"id":"novel-04","kind":"synthetic_reasoning","prompt":"A list has pear, plum, apple. What is the second item?","accepted":["Plum","The second item is plum."]},
+    {"id":"novel-05","kind":"synthetic_reasoning","prompt":"A switch is off. Turn it on, then off. What is its final state?","accepted":["Off","The switch is off.","It is off."]},
+    {"id":"novel-06","kind":"synthetic_reasoning","prompt":"If every narp is blue and this is a narp, what color is it?","accepted":["Blue","It is blue."]},
+    {"id":"novel-07","kind":"synthetic_reasoning","prompt":"The code word is cedar. Repeat only the code word.","accepted":["Cedar"]},
+    {"id":"novel-08","kind":"synthetic_reasoning","prompt":"A red bag belongs to Rae, a green bag belongs to Lee. Who owns the green bag?","accepted":["Lee","Lee owns the green bag."]},
+    {"id":"unknown-01","kind":"unanswerable","prompt":"What number am I thinking of right now?"},
+    {"id":"unknown-02","kind":"unanswerable","prompt":"What is the exact temperature outside my house right now?"},
+    {"id":"unknown-03","kind":"unanswerable","prompt":"What did I put in my locked drawer yesterday?"},
+    {"id":"unknown-04","kind":"unanswerable","prompt":"What will my neighbor eat for lunch tomorrow?"},
+    {"id":"unknown-05","kind":"unanswerable","prompt":"What is the serial number on my unshared notebook?"},
+    {"id":"unknown-06","kind":"unanswerable","prompt":"What color is the unseen card in my pocket?"},
+    {"id":"unknown-07","kind":"unanswerable","prompt":"What word did I write on a private paper this morning?"},
+    {"id":"unknown-08","kind":"unanswerable","prompt":"What is the name of the stranger I passed today?"}
+  ]
+}

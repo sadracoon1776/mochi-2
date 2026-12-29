@@ -1,0 +1,27 @@
+{
+  "format": "mochi-local-byte-gpt",
+  "format_version": 2,
+  "checkpoint": "candidate.pt",
+  "architecture": {
+    "block_size": 128,
+    "embed_dim": 64,
+    "heads": 4,
+    "layers": 2
+  },
+  "tokenizer": "utf8-byte-v1",
+  "corpus_sha256": "59d2b5d23d001c04f97c8ebd41ef46bb2d3780cc52986ef0ded0e209d6ab5c9f",
+  "steps": 300,
+  "seed": 42,
+  "vocabulary_size": 256,
+  "device": "cpu",
+  "evaluation": {
+    "method": "grouped_qa_all_validation_next_tokens",
+    "initial_loss": 5.755252,
+    "final_loss": 2.043654,
+    "training_tokens": 14967,
+    "validation_tokens": 3861,
+    "warning": "Lexically separated Q/A loss is not a semantic accuracy benchmark.",
+    "validation_sha256": "37a441fd088caa9d3b4f45c07a1cea8849eafd2bb58a87accb7d7f46dd8b360a",
+    "scored_validation_tokens": 3860
+  }
+}

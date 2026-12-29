@@ -1,0 +1,15 @@
+{
+  "input_records": 201,
+  "unique_records": 201,
+  "groups": 68,
+  "training_records": 161,
+  "validation_records": 40,
+  "seed": 42,
+  "target_fraction": 0.2,
+  "question_similarity": 0.85,
+  "schema_version": 1,
+  "source_sha256": "c15ad35a5517795a33abe5cbb1ce41d21fb0a0181bd2a07e96ff86aec208a23a",
+  "train_sha256": "59d2b5d23d001c04f97c8ebd41ef46bb2d3780cc52986ef0ded0e209d6ab5c9f",
+  "validation_sha256": "37a441fd088caa9d3b4f45c07a1cea8849eafd2bb58a87accb7d7f46dd8b360a",
+  "warning": "Exact Q/A deduplication and lexical groups only. Inspect semantic overlap before training."
+}
