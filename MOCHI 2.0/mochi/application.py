@@ -25,14 +25,13 @@ from . import retrieval, links, skills
 from .review_queue import UnifiedReviewQueue
 from .agent_evaluation import AgentEvaluationEngine
 from .collective_learning import CollectiveKnowledgeStore
+from .consent import MEMORY_READ_PURPOSE, MEMORY_WRITE_PURPOSE
 
 MAX_SESSIONS = 200
 MAX_HISTORY_MESSAGES = 20
 MAX_CONTEXT_CHARS = 8_000
 MAX_SESSION_ID_CHARS = 80
 MAX_TEACHING_CHARS = 5_000
-MEMORY_READ_PURPOSE = "include owner-scoped memories in conversation context"
-MEMORY_WRITE_PURPOSE = "save durable owner-scoped memory"
 
 
 class MochiApplication:
