@@ -15,7 +15,8 @@ from uuid import uuid4
 from .competency import SkillCompetencyTracker
 from .orchestration import DAGTaskOrchestrator
 from .task_planning import AgentTaskPlanner
-from .task_evidence import load_verified_task\nfrom .evidence_store import EvidenceStore
+from .task_evidence import load_verified_task
+from .evidence_store import EvidenceStore
 
 EXECUTIONS_PATH = "routing/executions.json"
 MAX_CRITERIA = 50
