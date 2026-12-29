@@ -52,6 +52,17 @@ def load_verified_task(workspace: Any, task_id: str) -> tuple[dict[str, Any], di
             or not authentication.get("auth_method", "").strip()
             or not isinstance(authentication.get("attestation_id"), str)
             or not authentication.get("attestation_id", "").strip()
+            or (
+                authentication.get("auth_method") == "ed25519_signed_operator_registry"
+                and (
+                    isinstance(authentication.get("registry_revision"), bool)
+                    or not isinstance(authentication.get("registry_revision"), int)
+                    or authentication.get("registry_revision") < 1
+                    or not isinstance(authentication.get("reviewer_key_sha256"), str)
+                    or len(authentication.get("reviewer_key_sha256")) != 64
+                    or any(char not in "0123456789abcdef" for char in authentication["reviewer_key_sha256"])
+                )
+            )
         ):
             raise PermissionError("Review provenance does not contain a valid authenticated reviewer attestation.")
         evidence_store = EvidenceStore(workspace)
