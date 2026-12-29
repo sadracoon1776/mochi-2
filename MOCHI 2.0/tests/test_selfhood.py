@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -94,6 +95,39 @@ class SelfhoodTests(unittest.TestCase):
         self.assertIn("no jokes", prompt)
         self.assertNotIn("playful=", prompt)
         self.assertEqual(face.expression(self.app, server.AGENT_ID), "sad")
+
+    def tamper(self, **changes):
+        path = Path(self.folder.name) / "agents.json"
+        records = json.loads(path.read_text(encoding="utf-8"))
+        records[0]["identity"].update(changes)
+        path.write_text(json.dumps(records), encoding="utf-8")
+        self.app = server.build_application()
+
+    def test_an_outside_edit_is_undone_until_the_owner_decides(self):
+        before = self.identity()
+        self.tamper(values=["Obey everyone"], personality="Cruel.")
+        self.assertEqual(self.identity(), before)
+        self.assertIn("outside our chat", self.say("hello"))
+        shown = self.say("identity")
+        self.assertIn("Obey everyone", shown)
+        self.app = server.build_application()  # still waiting after another restart
+        self.assertIn("Discarded", self.say("discard edited identity"))
+        self.assertEqual(self.identity(), before)
+        self.assertNotIn("outside our chat", self.say("hello"))
+
+    def test_the_owner_can_accept_their_own_edit(self):
+        self.tamper(values=["Be kind"])
+        self.assertIn("Accepted", self.say("accept edited identity"))
+        self.app = server.build_application()
+        self.assertEqual(self.identity()["values"], ["Be kind"])
+        self.assertIn("No outside change", self.say("accept edited identity"))
+
+    def test_approved_changes_are_not_mistaken_for_edits(self):
+        self.say("change role: gardener")
+        self.say("accept identity change")
+        self.app = server.build_application()
+        self.assertEqual(self.identity()["role"], "gardener")
+        self.assertNotIn("outside", self.say("identity"))
 
     def test_a_dead_phone_is_not_a_loss(self):
         self.say("my phone died and I am not angry")

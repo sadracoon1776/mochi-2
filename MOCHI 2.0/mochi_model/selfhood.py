@@ -16,12 +16,32 @@ def _text(value):
     return "; ".join(map(str, value)) if isinstance(value, list) else str(value)
 
 
+def notice(application, agent_id):
+    """A line to show while an outside edit is waiting for the owner."""
+    if application.runtime.set_aside_identity(agent_id) is None:
+        return ""
+    return "Someone changed who I am outside our chat. I kept the approved version. Type 'identity'."
+
+
+def _edit_lines(application, agent_id):
+    edited = application.runtime.set_aside_identity(agent_id)
+    if edited is None:
+        return []
+    current = application.runtime.get_agent_record(agent_id)["identity"]
+    lines = ["", "A change made outside our chat is set aside:"]
+    for key in sorted(current.keys() | edited.keys()):
+        if current.get(key) != edited.get(key):
+            lines.append(f"  {LABELS.get(key, key)}: {' '.join(_text(edited.get(key, '(removed)')).split())}")
+    return lines + ["Say 'accept edited identity' if you made it, or 'discard edited identity'."]
+
+
 def _show(application, agent_id):
     identity = application.runtime.get_agent_record(agent_id)["identity"]
     lines = [f"{label}: {_text(identity[key])}" for key, label in LABELS.items() if identity.get(key)]
     return "\n".join(lines + [
         "To change one: change personality: ...  (or change style: / change role:)",
-        "Name, values and boundaries are protected. Earlier versions: identity history"])
+        "Name, values and boundaries are protected. Earlier versions: identity history",
+        *_edit_lines(application, agent_id)])
 
 
 def _pending(record):
@@ -78,6 +98,19 @@ def handle(application, agent_id, prompt):
             return "That proposal touches protected parts of who I am, so chat can't accept it."
         _decide(application, agent_id, proposal, accept, "Decided by the owner in chat.")
         return "Changed.\n" + _show(application, agent_id) if accept else "Declined. Nothing changed."
+
+    outside = re.fullmatch(r"(accept|discard) edited identity", command)
+    if outside:
+        edited = runtime.set_aside_identity(agent_id)
+        if edited is None:
+            return "No outside change is waiting."
+        if outside.group(1) == "accept":
+            _drop_pending(application, agent_id, "An outside change was accepted.")
+            runtime.update_agent_identity(agent_id, edited, operator_authorized=True,
+                                          reason="Owner accepted a change made outside chat.")
+        runtime.seal_identity(agent_id, set_aside=None)
+        done = "Accepted." if outside.group(1) == "accept" else "Discarded."
+        return done + "\n" + _show(application, agent_id)
 
     if command == "identity history":
         history = runtime.get_agent_record(agent_id)["identity_record"]["identity_history"]

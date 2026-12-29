@@ -51,6 +51,8 @@ def build_application() -> MochiApplication:
     identity = next((a["identity"] for a in runtime.list_agents() if a.get("agent_id") == AGENT_ID), identity)
     application.connect_agent(agent_id=AGENT_ID, identity=identity, adapter=adapter,
         consent=True, operator_authorized=True, declared_capabilities=["text_generation"])
+    if runtime.check_identity(AGENT_ID):
+        print("Who MOCHI is was changed outside MOCHI. She is using the approved version. Type 'identity'.")
     return application
 
 class MochiHandler(BaseHTTPRequestHandler):

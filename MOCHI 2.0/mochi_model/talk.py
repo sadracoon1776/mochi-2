@@ -439,6 +439,10 @@ def respond(application, agent_id, prompt, session_id=None):
     if result.get("text") and prompt.strip() and not STATE["private"]:
         application.record_turn(agent_id, session_id, prompt.strip(), result["text"],
                                 replace=STATE["modelled"])
+    if _plain(prompt) in ("hi", "hello", "hey", "good morning", "good afternoon", "good evening"):
+        warning = selfhood.notice(application, agent_id)
+        if warning:
+            result = {**result, "text": f"{result.get('text', '')}\n{warning}"}
     # Added after the turn is saved, so the model doesn't learn to write these lines itself
     outside = bool(documents.LAST.get(agent_id) or packs.USED.get(agent_id))
     notice = intentions.auto_approve(application, agent_id, waiting, outside)

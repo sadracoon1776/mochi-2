@@ -1144,8 +1144,43 @@ class MochiRuntime:
         })
         profile["identity"] = updated
         self._save_registry()
+        self.seal_identity(key)
         self._audit("agent_identity_updated", {"agent_id": key, "identity_version": version})
         return self.get_agent_record(key)
+
+    def _seals(self) -> tuple[Path, dict[str, Any]]:
+        path = Path(self.registry_path).with_name("identity_seal.json")
+        return path, read_json(path, {})
+
+    def seal_identity(self, agent_id: str, **changes: Any) -> None:
+        """Keep a second copy of the approved identity, to notice edits made to the registry."""
+        path, seals = self._seals()
+        entry = {"set_aside": None, **seals.get(agent_id, {})}
+        entry["identity"] = self._agents[agent_id]["identity"]
+        entry.update(changes)
+        seals[agent_id] = entry
+        atomic_json_write(path, seals)
+
+    def set_aside_identity(self, agent_id: str) -> dict[str, Any] | None:
+        """An identity found edited outside MOCHI, still waiting for the owner."""
+        return self._seals()[1].get(agent_id, {}).get("set_aside")
+
+    def check_identity(self, agent_id: str) -> bool:
+        """Put the approved identity back if the registry was edited. True if it was.
+
+        The edit is kept for the owner to accept or discard. Someone who edits both
+        files, or deletes the seal, is not detected.
+        """
+        approved = self._seals()[1].get(agent_id, {}).get("identity")
+        current = self._agents[agent_id]["identity"]
+        if approved is None or approved == current:
+            if approved is None:
+                self.seal_identity(agent_id)
+            return False
+        self.seal_identity(agent_id, identity=approved, set_aside=current)  # keep the edit first
+        self.update_agent_identity(
+            agent_id, approved, reason="Undid a change made outside MOCHI.", operator_authorized=True)
+        return True
 
     def propose_agent_identity(
         self, agent_id: str, identity: dict[str, Any], *, reason: str,
