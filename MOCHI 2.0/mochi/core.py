@@ -1216,7 +1216,7 @@ class MochiRuntime:
         updated = self._validated_identity(identity)
         if key == self.identity_agent_id and self.identity_substrate is not None:
             persistent = self.identity_substrate.update(
-                updated, reason=reason, operator_authorized=True,
+                updated, reason=reason, operator_authorized=operator_authorized,
             )
             updated = persistent["identity"]
         record = profile["identity_record"]
@@ -1240,6 +1240,67 @@ class MochiRuntime:
         self.seal_identity(key)
         self._audit("agent_identity_updated", {"agent_id": key, "identity_version": version})
         return self.get_agent_record(key)
+
+    def propose_identity_change(
+        self, agent_id: str, identity: dict[str, Any], *,
+        requested_by: str, reason: str,
+    ) -> dict[str, Any]:
+        """Record a proposed identity revision without changing active identity."""
+        key = agent_id.strip()
+        if key != self.identity_agent_id or self.identity_substrate is None:
+            raise PermissionError("Identity proposals are available only through the configured persistent identity.")
+        proposal = self.identity_substrate.propose_change(
+            identity, requested_by=requested_by, reason=reason,
+        )
+        self._assert_audit_healthy()
+        self._audit("identity_change_proposed", {
+            "agent_id": key, "proposal_id": proposal["proposal_id"],
+            "requested_by": requested_by,
+        })
+        return proposal
+
+    def review_identity_change(
+        self, agent_id: str, proposal_id: str, *, accept: bool,
+        review_reason: str, operator_authorized: bool,
+    ) -> dict[str, Any]:
+        """Apply or reject a persistent identity proposal through operator review."""
+        if operator_authorized is not True:
+            raise PermissionError("Operator authorization is required to review identity.")
+        key = agent_id.strip()
+        if key != self.identity_agent_id or self.identity_substrate is None:
+            raise PermissionError("Identity reviews are available only through the configured persistent identity.")
+        self._assert_audit_healthy()
+        result = self.identity_substrate.review_proposal(
+            proposal_id, accept=accept, review_reason=review_reason,
+            operator_authorized=True,
+        )
+        if accept:
+            profile = self._agents.get(key)
+            if profile is not None:
+                updated = self.identity_substrate.snapshot()["identity"]
+                record = profile["identity_record"]
+                version = int(record.get("version", 1)) + 1
+                timestamp = utc_now()
+                record["identity_history"].append({
+                    "version": version, "identity": updated, "at": timestamp,
+                    "reason": review_reason.strip(),
+                    "source": "reviewed_identity_proposal",
+                    "proposal_id": proposal_id,
+                })
+                record["version"], record["updated_at"] = version, timestamp
+                record["recovery_history"].append({
+                    "event": "identity_updated_from_reviewed_proposal",
+                    "at": timestamp, "identity_version": version,
+                    "proposal_id": proposal_id,
+                })
+                profile["identity"] = updated
+                self._save_registry()
+                self.seal_identity(key)
+        self._audit("identity_change_reviewed", {
+            "agent_id": key, "proposal_id": proposal_id,
+            "decision": "accepted" if accept else "rejected",
+        })
+        return result
 
     def _seals(self) -> tuple[Path, dict[str, Any]]:
         path = Path(self.registry_path).with_name("identity_seal.json")
