@@ -15,7 +15,7 @@ from uuid import uuid4
 
 from mochi.emotions import EMOTIONS
 
-from . import brain, collective, documents, intentions, knowledge, memory, notes, packs, rehab, voice
+from . import brain, collective, documents, intentions, knowledge, memory, neural_voice, notes, packs, rehab, voice
 from . import academy, consent, dictionary, kitchen, memory_conflicts, offline_reasoning, preferences, selfhood
 
 UNKNOWN = "I don't know that yet."
@@ -602,6 +602,10 @@ def chat(application, agent_id, prompt, session_id=None):
              or packs.handle(application, agent_id, prompt))
     if reply:
         return say(reply)
+    if q in ("openvoice status", "set up openvoice", "setup openvoice"):
+        result = neural_voice.status(neural_voice.directory_for(Path(application.runtime.registry_path).parent))
+        return say(result["message"] + (" Choose OpenVoice in Voice settings." if result["ready"] else
+                   " First-time setup is explicit; offline mode never downloads the models."))
     if q in ("set up voice", "set up pdf"):
         if brain._locked():
             return say("Offline lock is active; optional download/setup is disabled.")

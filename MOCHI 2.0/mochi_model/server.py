@@ -15,7 +15,7 @@ from mochi import policy
 from mochi.emotions import EmotionStore
 from .model.provider import LocalModelAdapter
 from . import brain, datacheck, documents, formant, packs, talk, voice
-from . import consent, voice_identity
+from . import consent, voice_identity, neural_voice
 
 HOST, DEFAULT_PORT, MAX_BODY_BYTES = "127.0.0.1", 8000, 24_000
 MAX_AUDIO_BYTES = 2_500_000  # a little over a minute of speech
@@ -23,7 +23,9 @@ AGENT_ID = "mochi-local"
 
 def speech_script():
     # The player's controls and validation share Python's canonical profile.
-    spec = json.dumps(voice_identity.ui_spec(), ensure_ascii=True, separators=(",", ":"))
+    config = voice_identity.ui_spec()
+    config["neural_defaults"] = {"strength": neural_voice.DEFAULT_STRENGTH, "noise": neural_voice.DEFAULT_CONVERSION_NOISE}
+    spec = json.dumps(config, ensure_ascii=True, separators=(",", ":"))
     script = (Path(__file__).resolve().parent / "speech.js").read_bytes()
     return b"window.MochiVoiceProfile=" + spec.encode("ascii") + b";\n" + script
 
@@ -114,6 +116,11 @@ class MochiHandler(BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "no-store")
             self.end_headers(); self.wfile.write(script)
             return
+        if path == "/voice/status":
+            if self._origin():
+                return self._send_json(403, {"error": "origin_not_allowed"})
+            data = Path(self.application.runtime.registry_path).parent if self.application else DATA_DIR
+            return self._send_json(200, neural_voice.status(neural_voice.directory_for(data)))
         if path == "/health":
             return self._send_json(200, {"status": "ready", "agent": AGENT_ID,
                 "model": self.application.model_info["model"], "provider": self.application.model_info["provider"], "protocol": "MOCHI/1.0", "offline_locked": brain._locked()})
@@ -138,16 +145,30 @@ class MochiHandler(BaseHTTPRequestHandler):
         try:
             if path == "/speak":
                 # No external extension (even an authorized chat extension) may
-                # use the local synthesis endpoint. It never invokes the model.
+                # use the local utility. It never invokes the conversation model.
                 if self._origin():
                     return self._send_json(403, {"error": "origin_not_allowed"})
-                if not set(body).issubset({"text", "pitch", "rate", "profile", "excitation"}) or "text" not in body:
-                    return self._send_json(400, {"error": "expected_text_and_optional_pitch_rate_profile_excitation"})
-                if "profile" in body and not isinstance(body["profile"], dict):
-                    return self._send_json(400, {"error": "expected_voice_profile_object"})
-                audio = formant.synthesize(body["text"], pitch=body.get("pitch", formant.DEFAULT_PITCH),
-                                          rate=body.get("rate", formant.DEFAULT_RATE), profile=body.get("profile"),
-                                          excitation=body.get("excitation"))
+                engine = body.get("engine", "formant")
+                if engine not in ("formant", "openvoice", "piper"):
+                    return self._send_json(400, {"error": "unknown_voice_engine"})
+                if engine in ("openvoice", "piper"):
+                    allowed = {"engine", "text", "rate"}
+                    if engine == "openvoice":
+                        allowed |= {"strength", "noise"}
+                    if not set(body).issubset(allowed) or "text" not in body:
+                        return self._send_json(400, {"error": "Neural speech accepts text, speed and optional OpenVoice conversion controls; formant controls apply only to the original voice."})
+                    data = Path(self.application.runtime.registry_path).parent if self.application else DATA_DIR
+                    audio = neural_voice.synthesize(neural_voice.directory_for(data), body["text"], rate=body.get("rate", 1.), engine=engine,
+                                                    strength=body.get("strength", neural_voice.DEFAULT_STRENGTH),
+                                                    noise=body.get("noise", neural_voice.DEFAULT_CONVERSION_NOISE))
+                else:
+                    if not set(body).issubset({"engine", "text", "pitch", "rate", "profile", "excitation"}) or "text" not in body:
+                        return self._send_json(400, {"error": "expected_text_and_optional_pitch_rate_profile_excitation"})
+                    if "profile" in body and not isinstance(body["profile"], dict):
+                        return self._send_json(400, {"error": "expected_voice_profile_object"})
+                    audio = formant.synthesize(body["text"], pitch=body.get("pitch", formant.DEFAULT_PITCH),
+                                              rate=body.get("rate", formant.DEFAULT_RATE), profile=body.get("profile"),
+                                              excitation=body.get("excitation"))
                 self.send_response(200)
                 self.send_header("Content-Type", "audio/wav")
                 self.send_header("Content-Length", str(len(audio)))

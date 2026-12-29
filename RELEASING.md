@@ -31,7 +31,7 @@ a ZIP, or rotate its trust anchor automatically.
 2. At the repository root, export that tag (replace `v2.0.1` with the actual tag):
 
    ```text
-   git archive --format=zip --prefix=mochi-2/ --output=mochi-update.zip v2.0.1 "MOCHI 2.0" "Mochi-2 Interface.html"
+   git archive --format=zip --prefix=mochi-2/ --output=mochi-update.zip v2.0.1 "MOCHI 2.0" "Mochi-2 Interface.html" "OpenVoice-main/LICENSE" "OpenVoice-main/openvoice" "MOCHI Voice Sample 1.mp4" "MOCHI Voice Sample 2.mp4"
    python tools/sign_update.py sign ../mochi-release.private.pem mochi-update.zip
    ```
 
@@ -42,7 +42,10 @@ a ZIP, or rotate its trust anchor automatically.
 The detached signature is 64 raw bytes: Ed25519 over
 `b"MOCHI 2.0 signed update archive v1\0" + SHA256(archive_bytes).digest()`.
 It authenticates the entire ZIP before decompression. The ZIP still goes through the
-existing path allowlist, archive checks, backup and rollback. The trusted key file
+existing path allowlist, archive checks, backup and rollback. The OpenVoice
+converter runtime modules and license are installed within the app; the named default
+reference clips are installed only if absent (existing owner audio is never replaced).
+Optional model weights are not included. The trusted key file
 is not an allowed update path.
 
 ## Client migration / first run

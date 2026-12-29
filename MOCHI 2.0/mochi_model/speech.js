@@ -1,9 +1,9 @@
-// Offline playback of MOCHI's original formant voice. No browser speech service.
+// Offline playback of MOCHI's original or OpenVoice neural voice. No browser speech service.
 (function () {
   'use strict';
   const {name: identityName, controls: profileControls, file_format: profileFormat,
          legacy_file_format: legacyFormat, file_limit: profileLimit, excitation_size: excitationSize,
-         legacy_missing_controls: legacyMissingControls} = window.MochiVoiceProfile;
+         legacy_missing_controls: legacyMissingControls, neural_defaults: neuralDefaults} = window.MochiVoiceProfile;
   const DEMO = "Hello! I'm Mochi. This is my own voice. What shall we learn today?";
   const loadNumber = (key, fallback, min, max) => {
     try {
@@ -55,16 +55,16 @@
 
   // Keep requests short enough to render promptly even on small CPUs. Preserve
   // punctuation and word boundaries (very long unbroken runs are split).
-  function chunks(text) {
+  function chunks(text, limit = 220) {
     const result = [];
     let rest = String(text).replace(/https?:\/\/\S+/gi, ' link ').trim();
     while (rest) {
-      if (rest.length <= 220) { result.push(rest); break; }
-      const window = rest.slice(0, 220);
+      if (rest.length <= limit) { result.push(rest); break; }
+      const window = rest.slice(0, limit);
       const sentence = Math.max(window.lastIndexOf('. '), window.lastIndexOf('? '),
         window.lastIndexOf('! '), window.lastIndexOf('\n'));
       const boundary = sentence >= 40 ? sentence + 1 : Math.max(window.lastIndexOf(' '), window.lastIndexOf('\n'));
-      const cut = boundary > 0 ? boundary : 220;
+      const cut = boundary > 0 ? boundary : limit;
       result.push(rest.slice(0, cut).trim());
       rest = rest.slice(cut).trim();
     }
@@ -82,6 +82,14 @@
         const stored = localStorage.getItem('mochi_voice_excitation');
         if (stored !== null) this.excitation = validateExcitation(JSON.parse(stored));
       } catch (_) { this.excitation = null; }
+      this.engine = 'formant';
+      this.hasEnginePreference = false;
+      try {
+        const savedEngine = localStorage.getItem('mochi_voice_engine');
+        if (['formant', 'openvoice', 'piper'].includes(savedEngine)) { this.engine = savedEngine; this.hasEnginePreference = true; }
+      } catch (_) {}
+      this.neuralStrength = loadNumber('mochi_openvoice_strength', neuralDefaults.strength, 0, 1);
+      this.neuralNoise = loadNumber('mochi_openvoice_noise', neuralDefaults.noise, 0, .5);
       this.controller = null;
       this.current = null;
       window.addEventListener('pagehide', () => this.stop());
@@ -101,13 +109,17 @@
       // one consistent identity, even if a slider is moved mid-playback.
       const {pitch, rate, ...profile} = this.settings;
       const excitation = this.excitation ? this.excitation.slice() : null;
+      if (this.engineReady) await this.engineReady;
+      if (signal.aborted) return;
+      const engine = this.engine;
+      const strength = this.neuralStrength, noise = this.neuralNoise;
       try {
-        for (const part of chunks(text)) {
+        for (const part of chunks(text, engine === 'formant' ? 220 : 120)) {
           if (signal.aborted) break;
           const response = await fetch('/speak', {
             method: 'POST', headers: {'Content-Type': 'application/json'},
             cache: 'no-store', signal,
-            body: JSON.stringify({text: part, pitch, rate, profile, excitation})
+            body: JSON.stringify(engine === 'openvoice' ? {text: part, rate, engine, strength, noise} : engine === 'piper' ? {text: part, rate, engine} : {text: part, pitch, rate, profile, excitation, engine})
           });
           if (!response.ok) {
             let message = 'Local synthesis failed (' + response.status + ').';
@@ -181,7 +193,7 @@
     const sourceLabel = document.createElement('div');
     sourceLabel.className = 'mochi-voice-source';
     const syncSource = () => {
-      sourceLabel.textContent = player.excitation ? 'Voice source: reference-derived pulse' : 'Voice source: original oscillator';
+      sourceLabel.textContent = player.engine === 'openvoice' ? 'Voice source: local OpenVoice V2 conversion' : player.engine === 'piper' ? 'Voice source: local Piper base voice (no conversion)' : player.excitation ? 'Voice source: reference-derived pulse' : 'Voice source: original oscillator';
     };
     syncSource();
     panel.appendChild(sourceLabel);
@@ -195,6 +207,101 @@
     };
     const rows = [];
     let editVersion = 0;
+    const engineLabel = document.createElement('label');
+    engineLabel.style.display = 'block';
+    engineLabel.textContent = 'Speech engine: ';
+    const engineSelect = document.createElement('select');
+    engineSelect.setAttribute('aria-label', 'Speech engine');
+    for (const [id, label] of [['formant', 'Original synthesizer (offline)'], ['openvoice', 'OpenVoice V2 (local neural voice)'], ['piper', 'Piper (clear local voice)']]) {
+      const choice = document.createElement('option');
+      choice.value = id; choice.textContent = label;
+      engineSelect.appendChild(choice);
+    }
+    engineSelect.value = player.engine;
+    engineLabel.appendChild(engineSelect);
+    panel.appendChild(engineLabel);
+    const engineStatus = document.createElement('div');
+    engineStatus.className = 'mochi-voice-engine-status';
+    engineStatus.setAttribute('role', 'status');
+    panel.appendChild(engineStatus);
+    let statusGeneration = 0;
+    const refreshEngineStatus = async () => {
+      const version = ++statusGeneration;
+      if (player.engine === 'formant') {
+        engineStatus.textContent = 'Original synthesizer: no setup required.';
+        return;
+      }
+      engineStatus.textContent = 'Checking local neural voice files…';
+      try {
+        const response = await fetch('/voice/status', {cache: 'no-store'});
+        const value = await response.json();
+        if (!response.ok) throw new Error(value.error || 'Status unavailable');
+        if (version !== statusGeneration || player.engine === 'formant') return;
+        engineStatus.textContent = player.engine === 'piper' ? (value.piper_ready ? 'Piper is installed locally. This mode bypasses voice conversion for cleaner pronunciation.' : value.message) : value.message + (value.ready ? ' Lower conversion noise or reference strength if vocals sound rough.' : '');
+      } catch (_) {
+        if (version === statusGeneration) engineStatus.textContent = 'Could not check the local OpenVoice installation.';
+      }
+    };
+    const setEngine = (engine) => {
+      if (!['formant','openvoice','piper'].includes(engine)) return;
+      editVersion++;
+      player.stop();
+      player.engine = engine;
+      player.hasEnginePreference = true;
+      engineSelect.value = engine;
+      try { localStorage.setItem('mochi_voice_engine', engine); } catch (_) {}
+      for (const sync of rows) sync();
+      syncSource();
+      refreshEngineStatus();
+    };
+    engineSelect.addEventListener('change', () => setEngine(engineSelect.value));
+    refreshEngineStatus();
+    // Prefer the owner-approved clean voice only when it is installed and no
+    // engine has been explicitly selected. This is a local status check, not setup.
+    if (!player.hasEnginePreference) {
+      player.engineReady = fetch('/voice/status', {cache: 'no-store'})
+        .then(response => response.ok ? response.json() : null)
+        .then(value => {
+          if (value?.piper_ready && !player.hasEnginePreference) {
+            player.engine = 'piper';
+            engineSelect.value = 'piper';
+            for (const sync of rows) sync();
+            syncSource();
+            refreshEngineStatus();
+          }
+        }).catch(() => {});
+    }
+    const vowelPreview = document.createElement('button');
+    vowelPreview.type = 'button';
+    vowelPreview.textContent = 'Vowel practice preview';
+    vowelPreview.addEventListener('click', () => {
+      if (allowed()) player.speak("A, E, I, O, U. Beat, bit, bet, bat, but, boot, book. Hello, I'm Mochi.");
+    });
+    panel.appendChild(vowelPreview);
+    const neuralRange = (label, property, key, max, step) => {
+      const wrapper = document.createElement('label');
+      wrapper.style.display = 'block';
+      const title = document.createElement('span');
+      const input = document.createElement('input');
+      input.type = 'range'; input.min = 0; input.max = max; input.step = step;
+      input.setAttribute('aria-label', label);
+      const sync = () => {
+        input.value = player[property];
+        input.disabled = player.engine !== 'openvoice';
+        title.textContent = label + ': ' + player[property] + ' ';
+      };
+      sync();
+      input.addEventListener('input', () => {
+        player[property] = Number(input.value);
+        try { localStorage.setItem(key, String(player[property])); } catch (_) {}
+        sync();
+      });
+      wrapper.append(title, input);
+      panel.appendChild(wrapper);
+      rows.push(sync);
+    };
+    neuralRange('Reference strength', 'neuralStrength', 'mochi_openvoice_strength', 1, .05);
+    neuralRange('Conversion noise', 'neuralNoise', 'mochi_openvoice_noise', .5, .05);
     const range = (spec) => {
       const {label, key, min, max, step, suffix} = spec;
       const wrapper = document.createElement('label');
@@ -206,6 +313,7 @@
       input.setAttribute('aria-label', label);
       const sync = () => {
         input.value = player.settings[key];
+        input.disabled = player.engine !== 'formant' && key !== 'rate';
         value.textContent = label + ': ' + player.settings[key] + suffix + ' ';
       };
       sync();
@@ -225,7 +333,7 @@
     reset.textContent = 'Reset voice identity';
     reset.addEventListener('click', () => {
       editVersion++;
-      player.stop();
+      setEngine('formant');
       for (const spec of profileControls) {
         player.settings[spec.key] = spec.default;
         try { localStorage.removeItem('mochi_voice_' + spec.key); } catch (_) {}
@@ -239,7 +347,7 @@
     oscillator.textContent = 'Use original oscillator';
     oscillator.addEventListener('click', () => {
       editVersion++;
-      player.stop();
+      setEngine('formant');
       storeExcitation(null);
     });
     panel.appendChild(oscillator);
@@ -274,7 +382,8 @@
           return;
         }
         // Validate the entire document before mutating any setting.
-        player.stop();
+        // Portable acoustic presets apply to the original oscillator only.
+        setEngine('formant');
         for (const spec of profileControls) {
           player.settings[spec.key] = checked.settings[spec.key];
           try { localStorage.setItem('mochi_voice_' + spec.key, String(checked.settings[spec.key])); } catch (_) {}

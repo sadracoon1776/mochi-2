@@ -21,6 +21,11 @@ SIGNATURE_BYTES = 64
 SIGNATURE_CONTEXT = b"MOCHI 2.0 signed update archive v1\0"
 FOLDER = "MOCHI 2.0"
 INTERFACE = "Mochi-2 Interface.html"
+VOICE_REFERENCES = frozenset({"MOCHI Voice Sample 1.mp4", "MOCHI Voice Sample 2.mp4"})
+OPENVOICE_RUNTIME = frozenset({"OpenVoice-main/LICENSE", *(
+    f"OpenVoice-main/openvoice/{name}" for name in
+    ("__init__.py", "models.py", "commons.py", "attentions.py", "modules.py", "transforms.py")
+)})
 MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
 MAX_TOTAL_UNPACKED = 768 * 1024 * 1024
 MAX_ARCHIVE_ENTRIES = 20_000
@@ -91,6 +96,10 @@ def wanted(name: str) -> bool:
     if (not name or not _portable_parts(name) or name.endswith("/") or ".." in path.parts or path.is_absolute()
             or ":" in name or "\\" in name or not path.parts):
         return False
+    # Only the six reviewed vendor modules and their license. Never install
+    # arbitrary vendor demos, executable dependencies, checkpoints or media.
+    if name in OPENVOICE_RUNTIME or name in VOICE_REFERENCES:
+        return True
     if path.parts[0] == "packs":
         return len(path.parts) == 2 and path.suffix == ".zip"
     if path.parts[0] in ("mochi", "mochi_model"):
@@ -171,6 +180,10 @@ def newer_files(data: bytes) -> dict[str, bytes]:
             parts = entry.filename.split("/", 2)
             if len(parts) == 2 and parts[1] == INTERFACE:
                 name = INTERFACE
+            elif len(parts) == 2 and parts[1] in VOICE_REFERENCES:
+                name = parts[1]
+            elif len(parts) == 3 and parts[1] == "OpenVoice-main" and "OpenVoice-main/" + parts[2] in OPENVOICE_RUNTIME:
+                name = "OpenVoice-main/" + parts[2]
             elif len(parts) == 3 and parts[1] == FOLDER and wanted(parts[2]):
                 name = parts[2]
                 # Knowledge packs may be user-installed or customized; only add missing packs.
@@ -178,6 +191,12 @@ def newer_files(data: bytes) -> dict[str, bytes]:
                     continue
             else:
                 continue
+            # Defaults are only added when missing, including an existing
+            # repository-root sample. Never overwrite an owner's audio.
+            if name in VOICE_REFERENCES:
+                root_sample = HERE.parent / name if HERE.name == FOLDER else HERE / name
+                if (HERE / name).exists() or (HERE / name).is_symlink() or root_sample.exists() or root_sample.is_symlink():
+                    continue
             key = name.casefold()
             if key in seen:
                 raise ValueError(f"The update archive contains a duplicate path: {name}")

@@ -42,6 +42,27 @@ class UpdaterTests(unittest.TestCase):
                 changed = update.newer_files(buffer.getvalue())
             self.assertEqual(set(changed), {"requirements.txt", "mochi_model/launch.py", "Mochi-2 Interface.html", "packs/new.zip"})
 
+    def test_openvoice_runtime_and_missing_reference_only(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            app = root / update.FOLDER
+            app.mkdir()
+            (root / "MOCHI Voice Sample 1.mp4").write_bytes(b"owner")
+            with patch.object(update, "HERE", app):
+                buffer = io.BytesIO()
+                with zipfile.ZipFile(buffer, "w") as archive:
+                    archive.writestr("repo/OpenVoice-main/LICENSE", "MIT")
+                    archive.writestr("repo/OpenVoice-main/openvoice/models.py", "reviewed")
+                    archive.writestr("repo/OpenVoice-main/demo.py", "ignored")
+                    archive.writestr("repo/OpenVoice-main/checkpoints/model.pth", "ignored")
+                    archive.writestr("repo/MOCHI Voice Sample 1.mp4", b"default")
+                    archive.writestr("repo/MOCHI Voice Sample 2.mp4", b"default")
+                changed = update.newer_files(buffer.getvalue())
+                self.assertEqual(set(changed), {"OpenVoice-main/LICENSE", "OpenVoice-main/openvoice/models.py", "MOCHI Voice Sample 2.mp4"})
+                update.install_files(changed)
+                self.assertEqual((root / "MOCHI Voice Sample 1.mp4").read_bytes(), b"owner")
+                self.assertEqual((app / "MOCHI Voice Sample 2.mp4").read_bytes(), b"default")
+
     def test_newer_files_rejects_archive_symbolic_links(self):
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w") as archive:

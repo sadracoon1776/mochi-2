@@ -24,7 +24,7 @@ from playwright.sync_api import expect, sync_playwright
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from mochi.application import MochiApplication
-from mochi_model import brain, interface, voice_identity
+from mochi_model import brain, formant, interface, neural_voice, voice_identity
 from run import build_runtime
 
 
@@ -98,6 +98,33 @@ def main():
                     page.get_by_text("Voice settings", exact=True).click()
                     expect(page.get_by_role("slider", name="Pitch", exact=True)).to_have_value("175")
                     expect(page.get_by_role("slider", name="Formant scale")).to_have_value("0.9")
+                    # Exercise neural selection, controls and payload contract with a
+                    # deterministic WAV fixture (real model inference tested separately).
+                    engine = page.get_by_role("combobox", name="Speech engine")
+                    with patch.object(neural_voice, "status", return_value={"ready": True, "piper_ready":True, "message":"Local models ready"}), \
+                         patch.object(neural_voice, "synthesize", side_effect=lambda directory,text,**kw: formant.synthesize(text, rate=kw["rate"])):
+                        engine.select_option("openvoice")
+                        expect(page.locator(".mochi-voice-engine-status")).to_contain_text("Local models ready")
+                        expect(page.get_by_role("slider", name="Pitch", exact=True)).to_be_disabled()
+                        expect(page.get_by_role("slider", name="Speed", exact=True)).to_be_enabled()
+                        page.get_by_role("slider", name="Reference strength").fill("0.65")
+                        page.get_by_role("slider", name="Conversion noise").fill("0.1")
+                        with page.expect_response(lambda r: r.url == url + "/speak" and r.status == 200) as neural:
+                            page.get_by_role("button", name="Voice preview", exact=True).click()
+                        assert neural.value.request.post_data_json["strength"] == .65
+                        assert neural.value.request.post_data_json["noise"] == .1
+                        assert neural.value.request.post_data_json["engine"] == "openvoice"
+                        page.wait_for_function("document.querySelector('audio[data-mochi-speech]')?.currentTime > 0.15", timeout=15000)
+                        page.get_by_role("button", name="Stop speaking", exact=True).click()
+                        engine.select_option("piper")
+                        expect(page.get_by_role("slider", name="Conversion noise")).to_be_disabled()
+                        with page.expect_response(lambda r: r.url == url + "/speak" and r.status == 200) as clean:
+                            page.get_by_role("button", name="Voice preview", exact=True).click()
+                        assert set(clean.value.request.post_data_json) == {"engine", "text", "rate"}
+                        assert clean.value.request.post_data_json["engine"] == "piper"
+                        page.get_by_role("button", name="Stop speaking", exact=True).click()
+                        engine.select_option("formant")
+                        expect(page.get_by_role("slider", name="Pitch", exact=True)).to_be_enabled()
                     # Portable owner settings import is a browser-local file
                     # operation, not Add document, memory or an external upload.
                     fixture_pulse = [math.exp(-((min(i,128-i))/5)**2) for i in range(128)]

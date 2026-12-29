@@ -13,7 +13,7 @@ import wave
 from http.server import HTTPServer
 from unittest.mock import patch
 
-from mochi_model import formant, interface, voice, voice_identity as identity
+from mochi_model import formant, interface, neural_voice, voice, voice_identity as identity
 
 
 def read_wav(raw):
@@ -322,6 +322,30 @@ class LocalSpeechEndpointTests(unittest.TestCase):
         with self.request({"text": "hello"}, Host="elsewhere.invalid") as response:
             self.assertEqual(response.status, 403)
 
+    def test_neural_routes_are_explicit_and_local(self):
+        audio = formant.synthesize("Hello.")
+        with patch.object(neural_voice, "synthesize", return_value=audio) as render:
+            with self.request({"engine":"openvoice", "text":"Hello.", "rate":.9, "strength":.65, "noise":.1}, Origin=self.url) as response:
+                self.assertEqual(response.status, 200)
+                self.assertEqual(response.read(), audio)
+            self.assertEqual(render.call_args.kwargs, {"engine":"openvoice", "rate":.9, "strength":.65, "noise":.1})
+            with self.request({"engine":"piper", "text":"Hello."}) as response:
+                self.assertEqual(response.status, 200)
+            self.assertEqual(render.call_args.kwargs["engine"], "piper")
+            for body in ({"engine":"other","text":"hello"}, {"engine":"piper","text":"hello","noise":.2},
+                         {"engine":"openvoice","text":"hello","pitch":200}):
+                with self.request(body) as response:
+                    self.assertEqual(response.status, 400)
+            with self.request({"engine":"openvoice","text":"Hello."}, Origin="https://elsewhere.invalid") as response:
+                self.assertEqual(response.status, 403)
+            self.assertEqual(render.call_count, 2)
+        with patch.object(neural_voice, "status", return_value={"ready":False,"piper_ready":True}):
+            with self.opener.open(self.url + "/voice/status") as response:
+                self.assertEqual(json.load(response), {"ready":False,"piper_ready":True})
+            with self.assertRaises(urllib.error.HTTPError) as error:
+                self.opener.open(urllib.request.Request(self.url + "/voice/status", headers={"Origin":"https://elsewhere.invalid"}))
+            self.assertEqual(error.exception.code, 403)
+
     def test_classic_ui_has_the_shared_local_player(self):
         with self.opener.open(self.url + "/classic", timeout=10) as result:
             self.assertIn(b'<script src="/speech.js"></script>', result.read())
@@ -331,7 +355,7 @@ class LocalSpeechEndpointTests(unittest.TestCase):
             self.assertIn(b"fetch('/speak'", js)
             self.assertTrue(js.startswith(b"window.MochiVoiceProfile="))
             config = json.loads(js.split(b"=", 1)[1].split(b";\n", 1)[0])
-            self.assertEqual(config, identity.ui_spec())
+            self.assertEqual(config, {**identity.ui_spec(), "neural_defaults": {"strength": neural_voice.DEFAULT_STRENGTH, "noise": neural_voice.DEFAULT_CONVERSION_NOISE}})
             self.assertNotIn(b"speechSynthesis", js)
 
 

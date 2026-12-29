@@ -97,7 +97,9 @@ def subsequent_mask(length):
     return mask
 
 
-@torch.jit.script
+# MOCHI compatibility: newer PyTorch builds may omit the legacy TorchScript
+# decorator. The pure tensor function has the same eager-mode semantics.
+@getattr(torch.jit, "script", lambda fn: fn)
 def fused_add_tanh_sigmoid_multiply(input_a, input_b, n_channels):
     n_channels_int = n_channels[0]
     in_act = input_a + input_b
