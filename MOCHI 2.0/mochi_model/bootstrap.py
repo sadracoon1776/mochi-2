@@ -139,14 +139,18 @@ def _ensure_dependencies() -> None:
         # CUDA is only selected when an NVIDIA runtime is actually present.
         # Apple Silicon uses the standard wheel so PyTorch can use MPS.
         variant = "gpu" if sys.platform == "darwin" or shutil.which("nvidia-smi") else "cpu"
-    requirements = PACKAGE / f"requirements-{variant}.txt"
+    requirements = ROOT / "requirements.txt"
     if not requirements.is_file():
         raise FileNotFoundError(f"Missing dependency file: {requirements}")
+    command = [sys.executable, "-m", "pip", "install"]
+    if variant == "cpu":
+        command.extend([
+            "--index-url", "https://download.pytorch.org/whl/cpu",
+            "--extra-index-url", "https://pypi.org/simple",
+        ])
+    command.extend(["-r", str(requirements), "torch>=2.6,<3.0"])
     print(f"Checking and installing required Python packages ({variant} PyTorch build)...")
-    subprocess.run(
-        [sys.executable, "-m", "pip", "install", "-r", str(requirements)],
-        cwd=ROOT, check=True,
-    )
+    subprocess.run(command, cwd=ROOT, check=True)
 
 
 def main(argv: list[str] | None = None) -> int:
