@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from .core import MochiRuntime, atomic_json_write
+from .core import MochiRuntime, atomic_json_write, read_json
 from .emotions import EmotionStore
 from .temporary_state import TemporaryState
 from .evidence_review import EvidenceReviewQueue
@@ -127,7 +127,7 @@ class MochiApplication:
     def _load_sessions(self) -> dict[str, dict[str, Any]]:
         """Load bounded, owner-scoped dialogue without trusting persisted roles."""
         try:
-            saved = json.loads(self._session_path.read_text(encoding="utf-8"))
+            saved = read_json(self._session_path, {})
         except (OSError, ValueError):
             return {}
         if not isinstance(saved, dict):
@@ -207,6 +207,7 @@ class MochiApplication:
         consent: bool,
         operator_authorized: bool,
         declared_capabilities: list[str] | None = None,
+        operator_session: Any | None = None,
     ) -> dict[str, Any]:
         """Connect one model through MOCHI's explicit introduction lifecycle."""
         # A returning agent is already on record; introducing it again would fail.
@@ -224,13 +225,19 @@ class MochiApplication:
             adapter=adapter,
             consent=consent,
             operator_authorized=operator_authorized,
+            operator_session=operator_session,
         )
         self._adapters[agent_id] = adapter
         return connected
 
-    def start_host(self, *, host_start_authorized: bool) -> dict[str, Any]:
-        """Start explicitly registered input services after host authorization."""
-        return self.supervisor.start(host_start_authorized=host_start_authorized)
+    def start_host(
+        self, *, host_start_authorized: bool, operator_session: Any | None = None,
+    ) -> dict[str, Any]:
+        """Start explicitly registered input services after signed host authorization."""
+        return self.supervisor.start(
+            host_start_authorized=host_start_authorized,
+            operator_session=operator_session,
+        )
 
     def submit_observation(
         self, agent_id: str, *, modality: str, content: str | dict[str, Any] | bytes,
@@ -589,11 +596,13 @@ class MochiApplication:
     def review_action_proposal(
         self, agent_id: str, proposal_id: str, *, accept: bool, reason: str,
         operator_authorized: bool, consent_id: str | None = None,
+        operator_session: Any | None = None,
     ) -> dict[str, Any]:
         """Record an operator review; acceptance requires consent and still does not execute."""
         return self.runtime.review_action_proposal(
             agent_id, proposal_id, accept=accept, reason=reason,
             operator_authorized=operator_authorized, consent_id=consent_id,
+            operator_session=operator_session,
         )
 
     @staticmethod
