@@ -112,6 +112,7 @@ class Group1AcceptanceTests(unittest.TestCase):
                 first_runtime.introduce_agent(
                     agent_id="mochi", identity=identity,
                     declared_capabilities=["text_generation"],
+                    operator_session=first_runtime.operator_session,
                 )
                 first_runtime.evaluate_agent("mochi")
                 first_runtime.register_agent(
