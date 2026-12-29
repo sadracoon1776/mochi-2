@@ -15,7 +15,7 @@ from mochi.evidence_store import EvidenceStore
 from mochi.action_executor import BoundedActionExecutor, ExecutionApprovalStore
 from mochi.action_proposals import ActionProposalStore
 from mochi.plan_actions import PlanActionCoordinator
-from mochi.evidence_acquisition import EvidenceAcquirer
+from mochi.evidence_acquisition import EvidenceAcquirer, public_https_resolver
 from mochi.model_routing import ModelRoutingPolicy
 from mochi.objectives import AgentObjectiveAccess, ObjectiveStore
 from mochi.operator_key_registry import OperatorKeyRegistry, canonical_registry_payload
@@ -198,15 +198,15 @@ class Group3AcceptanceTests(unittest.TestCase):
 
             acquirer = EvidenceAcquirer(
                 workspace,
-                {"acceptance-source-resolver": lambda uri: {
-                    "content": "Primary source confirms the release assessment requirement.",
-                    "canonical_uri": uri,
-                    "source_type": "test-fixture",
-                    "title": "Primary release source",
-                }},
+                {"acceptance-public-https": public_https_resolver(
+                    lambda uri: (
+                        uri,
+                        "Primary source confirms the release assessment requirement.",
+                    ),
+                )},
             )
             snapshot = acquirer.acquire(
-                "acceptance-source-resolver", "test://primary-release-source",
+                "acceptance-public-https", "https://example.test/primary-release-source",
                 operator_authorized=True,
             )
             ReviewerRegistry(workspace).register(
@@ -335,7 +335,7 @@ class Group3AcceptanceTests(unittest.TestCase):
                 retry_result["execution"]["retry_of"], running[0]["execution_id"],
             )
             second_evidence = acquirer.acquire(
-                "acceptance-source-resolver", "test://final-release-source",
+                "acceptance-public-https", "https://example.test/final-release-source",
                 operator_authorized=True,
             )
             restarted_verifier = TaskResultVerifier(
