@@ -641,6 +641,47 @@ class MochiApplication:
             workspaces[owner] = AgentWorkspace(self.runtime.workspace, owner)
         return AgentEvaluationEngine().evaluate_collective(workspaces)
 
+    def evaluate_collaboration_benchmark(
+        self,
+        benchmark_id: str,
+        expected_criteria: list[str],
+        solo_task: dict[str, str],
+        collaborative_tasks: list[dict[str, str]],
+    ) -> dict[str, Any]:
+        """Compare a solo baseline with independent specialists on one rubric."""
+        from .workspace import AgentWorkspace
+
+        if not isinstance(solo_task, dict) or not isinstance(solo_task.get("agent_id"), str):
+            raise ValueError("A registered solo baseline task reference is required.")
+        if not isinstance(collaborative_tasks, list) or not 2 <= len(collaborative_tasks) <= 100:
+            raise ValueError("A collaboration benchmark requires 2–100 specialist task references.")
+        solo_owner = self._validate_text(solo_task["agent_id"], "solo agent_id", 128)
+        normalized_solo = {"agent_id": solo_owner, "task_id": solo_task.get("task_id")}
+        normalized_collaborative = []
+        owners = [solo_owner]
+        for item in collaborative_tasks:
+            if not isinstance(item, dict) or not isinstance(item.get("agent_id"), str):
+                raise ValueError("Each collaborative task must identify a registered agent.")
+            owner = self._validate_text(item["agent_id"], "collaborative agent_id", 128)
+            normalized_collaborative.append({
+                "agent_id": owner, "task_id": item.get("task_id"),
+            })
+            owners.append(owner)
+        if len(set(owners)) != len(owners):
+            raise ValueError("Solo and collaborative benchmark agents must all be distinct.")
+
+        workspaces = {}
+        for owner in owners:
+            self._require_registered_agent(owner)
+            workspaces[owner] = AgentWorkspace(self.runtime.workspace, owner)
+        return AgentEvaluationEngine().evaluate_collaboration_benchmark(
+            benchmark_id,
+            expected_criteria,
+            workspaces,
+            normalized_solo,
+            normalized_collaborative,
+        )
+
     def evaluate_correlated_failures(
         self, agent_ids: list[str], *,
         window_seconds: int = 300, minimum_agents: int = 2,
