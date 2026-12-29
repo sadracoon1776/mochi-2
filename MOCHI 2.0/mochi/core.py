@@ -637,6 +637,8 @@ class MochiRuntime:
         from .runtime_telemetry import RuntimeTelemetryCollector
         self.telemetry = RuntimeTelemetryCollector()
         self.personality = personality or PersonalityEngine()
+        from .personality import AffectRegulator
+        self.affect_regulator = AffectRegulator()
         self.lessons = lessons or LessonLedger()
         if approved_lesson_store is not None and not callable(getattr(approved_lesson_store, "accepted_lessons", None)):
             raise TypeError("Approved lesson store must expose accepted_lessons().")
@@ -1460,6 +1462,7 @@ class MochiRuntime:
         *,
         human_approved: bool = False,
         requires_approval: bool = False,
+        expression_context: dict[str, bool] | None = None,
     ) -> dict[str, Any]:
         key = agent_id.strip()
         clean_task = task.strip()
@@ -1491,6 +1494,13 @@ class MochiRuntime:
                 )
             ),
         )
+        if expression_context is not None:
+            expression = self.affect_regulator.regulate(expression_context)
+            prompt += (
+                "\\nEXPRESSION GUIDANCE (style only; never changes reasoning, identity, "
+                "permissions, or safety policy):\\n"
+                + json.dumps(expression, ensure_ascii=False, sort_keys=True)
+            )
         request_id = f"req-{uuid4().hex[:12]}"
         self._audit("task_dispatched", {"request_id": request_id, "agent_id": key})
         self.telemetry.task_started(key, len(clean_task))
