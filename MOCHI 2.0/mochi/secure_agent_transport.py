@@ -220,9 +220,13 @@ class OneTimePreKeyVault:
                 })
             return created
 
-    def public_bundles(self, agent_id: str) -> list[dict[str, str]]:
-        """Export and reserve every currently unissued public prekey."""
+    def claim_public_bundles(
+        self, agent_id: str, *, count: int = 10,
+    ) -> list[dict[str, str]]:
+        """Atomically claim up to count public prekeys for one authenticated requester."""
         owner = self._validate_agent(agent_id)
+        if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= 100:
+            raise ValueError("Prekey claim count must be between 1 and 100.")
         now = datetime.now(timezone.utc)
         with self._lock:
             self._prune(owner, now)
@@ -237,7 +241,22 @@ class OneTimePreKeyVault:
                     "key_id": key_id,
                     "public_key": _b64(_public_bytes(private_key.public_key())),
                 })
+                if len(bundles) >= count:
+                    break
+            if not bundles:
+                raise PermissionError("Recipient has no unreserved one-time prekeys; replenish its pool.")
             return bundles
+
+    def public_bundles(self, agent_id: str) -> list[dict[str, str]]:
+        """Export and reserve every currently unissued public prekey."""
+        owner = self._validate_agent(agent_id)
+        now = datetime.now(timezone.utc)
+        with self._lock:
+            self._prune(owner, now)
+            available = self.available_count(owner)
+            if available == 0:
+                return []
+            return self.claim_public_bundles(owner, count=available)
 
     def available_count(self, agent_id: str) -> int:
         owner = self._validate_agent(agent_id)
