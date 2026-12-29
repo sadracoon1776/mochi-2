@@ -89,6 +89,25 @@ class SpecialistRegistryTests(unittest.TestCase):
                 researcher["specialist_id"], ["research"], operator_authorized=True,
             )
 
+    def test_reassignment_preserves_assignment_history(self):
+        first = self.make_specialist("Researcher", ["research"])
+        second = self.make_specialist("Writer", ["research"])
+        self.registry.assign_task(
+            self.planner, self.plan["plan_id"], self.task_id,
+            first["specialist_id"], ["research"], operator_authorized=True,
+        )
+        self.registry.assign_task(
+            self.planner, self.plan["plan_id"], self.task_id,
+            second["specialist_id"], ["research"], operator_authorized=True,
+        )
+        saved = self.planner.get_plan(self.plan["plan_id"])["steps"][0]
+        self.assertEqual(len(saved["assignment_history"]), 2)
+        self.assertEqual(
+            [x["specialist_id"] for x in saved["assignment_history"]],
+            [first["specialist_id"], second["specialist_id"]],
+        )
+        self.assertEqual(saved["assignment"]["specialist_id"], second["specialist_id"])
+
     def test_duplicate_outcome_is_rejected_and_persists(self):
         researcher = self.make_specialist("Researcher", ["research"])
         args = dict(
