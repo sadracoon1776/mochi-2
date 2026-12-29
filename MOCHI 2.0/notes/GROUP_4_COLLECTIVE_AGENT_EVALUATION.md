@@ -121,3 +121,26 @@ including concurrent task execution, host process interruption, cross-agent
 knowledge validation, malicious/poisoned package rejection, and recovery
 verification on both supported CI platforms. Passing unit tests alone does not
 establish that a live multi-agent deployment has met that target.
+
+
+## Multi-agent acceptance harness
+
+`tests/test_group4_multi_agent_acceptance.py` now exercises the integrated
+workflow with two separately registered agents and distinct private workspaces.
+Each agent receives its own deterministic provider adapter, creates and routes a
+private task, obtains operator confirmation, and records its own execution.
+The research agent publishes a knowledge package using its own evidence
+register; the review agent must provide evidence from its separate register.
+The test rejects author self-review and cross-workspace evidence reuse, then
+checks that independent validation remains reference-only and that publish and
+review events appear in the host audit log.
+
+A second acceptance test simulates a provider process interruption. It confirms
+that a running record is not silently retried, an operator must classify the
+interruption, the failure review must explicitly authorize a retry, and only
+then can the task resume. The retry must link back to the interrupted execution.
+
+These tests use deterministic local adapters rather than live external
+providers. They validate MOCHI's application/runtime integration and governance
+boundaries, not provider uptime, production network transport, or a live
+deployment's operational readiness.
