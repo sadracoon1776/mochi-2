@@ -517,6 +517,8 @@ def command_wake(args: argparse.Namespace) -> int:
             print(json.dumps(wake_report, indent=2))
         return 0
     except Exception as exc:
+        if os.environ.get("MOCHI_WAKE_DEBUG_ERRORS", "").strip() == "1":
+            raise
         # Provider errors and model output must not leak credentials or private
         # response content into GitHub Actions logs.
         print(
