@@ -113,6 +113,41 @@ class MochiApplicationTests(unittest.TestCase):
         self.assertFalse(self.app.status()["agents"][0]["emotion_state_recorded"])
         self.assertIsNotNone(self.app.status()["agents"][0]["functional_state_updated_at"])
 
+    def test_agent_evaluation_facade_is_owner_scoped_and_read_only(self):
+        result = self.app.evaluate_agent("mochi-test")
+        self.assertEqual(result["agent_id"], "mochi-test")
+        self.assertEqual(result["assessment"], "insufficient_evidence")
+        self.assertFalse(result["automatic_trust_change"])
+        self.assertFalse(result["automatic_routing_change"])
+        self.assertFalse(result["automatic_disable"])
+
+    def test_collective_evaluation_facade_uses_registered_agents_only(self):
+        self.app.connect_agent(
+            agent_id="mochi-second",
+            identity={"name": "Second", "role": "assistant", "specialization": "tests"},
+            adapter=RecordingAdapter(),
+            consent=True,
+            operator_authorized=True,
+        )
+        result = self.app.evaluate_collective(["mochi-second", "mochi-test"])
+        self.assertEqual(result["agent_count"], 2)
+        self.assertEqual(
+            [item["agent_id"] for item in result["agents"]],
+            ["mochi-second", "mochi-test"],
+        )
+        self.assertFalse(result["automatic_trust_change"])
+        with self.assertRaises(KeyError):
+            self.app.evaluate_collective(["unknown-agent"])
+        with self.assertRaises(ValueError):
+            self.app.evaluate_collective(["mochi-test", "mochi-test"])
+
+    def test_circuit_breaker_facade_only_returns_advice(self):
+        advice = self.app.circuit_breaker_advice("mochi-test")
+        self.assertEqual(advice["status"], "no_trigger")
+        self.assertFalse(advice["automatic_disable"])
+        self.assertFalse(advice["automatic_retry"])
+        self.assertFalse(advice["automatic_routing_change"])
+
     def test_plans_and_objectives_use_the_same_owner_scoped_runtime(self):
         # The facade receives an explicit owner; no implicit cross-agent routing.
         plan = self.app.create_plan(
