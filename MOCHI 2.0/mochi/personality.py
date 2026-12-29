@@ -1,7 +1,7 @@
 """Context-sensitive affect expression, separate from reasoning and policy."""
 from __future__ import annotations
 
-class PersonalityEngine:
+class AffectRegulator:
     """Map explicit host context signals to communication style, never authority.
 
     No sentiment score, emotion classifier, model self-report, or user mood
