@@ -1,14 +1,22 @@
 """Group 3 acceptance test: governed objective execution across a restart."""
 from __future__ import annotations
 
+import base64
 import tempfile
 import unittest
 from pathlib import Path
+from datetime import datetime, timezone
+from uuid import uuid4
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from mochi.evidence_store import EvidenceStore
 from mochi.evidence_acquisition import EvidenceAcquirer
 from mochi.model_routing import ModelRoutingPolicy
 from mochi.objectives import AgentObjectiveAccess, ObjectiveStore
+from mochi.operator_key_registry import OperatorKeyRegistry, canonical_registry_payload
+from mochi.signed_reviewer_auth import SignedReviewerAuthenticator, PURPOSE, canonical_reviewer_attestation
 from mochi.reviewer_registry import ReviewerRegistry
 from mochi.specialists import SpecialistRegistry
 from mochi.task_execution import TaskModelExecutor
@@ -18,6 +26,14 @@ from mochi.task_routing import TaskModelCoordinator
 from mochi.task_verification import TaskResultVerifier
 from mochi.task_reporting import ObjectiveCompletionReporter
 from mochi.workspace import AgentWorkspace, AgentWorkspaceStore
+
+
+def public_key_b64(private_key):
+    raw = private_key.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    )
+    return base64.b64encode(raw).decode("ascii")
 
 
 MODELS = [
@@ -46,6 +62,46 @@ class Group3AcceptanceTests(unittest.TestCase):
             store = AgentWorkspaceStore(Path(directory) / "workspace.json")
             workspace = AgentWorkspace(store, "group3-acceptance")
             planner = AgentTaskPlanner(workspace)
+            root_key = Ed25519PrivateKey.generate()
+            reviewer_key = Ed25519PrivateKey.generate()
+            registry_payload = {
+                "version": 1,
+                "revision": 1,
+                "operators": [{
+                    "reviewer_id": "acceptance-human-reviewer",
+                    "public_key": public_key_b64(reviewer_key),
+                    "permissions": ["task.result.review"],
+                    "status": "active",
+                }],
+            }
+            registry_signature = base64.b64encode(
+                root_key.sign(canonical_registry_payload(registry_payload))
+            ).decode("ascii")
+            verified_operator_registry = OperatorKeyRegistry(
+                root_public_key=public_key_b64(root_key),
+            ).verify(registry_payload, registry_signature)
+
+            def reviewer_authenticator():
+                nonce = uuid4().hex
+                issued_at = datetime.now(timezone.utc).isoformat()
+                attestation_payload = {
+                    "reviewer_id": "acceptance-human-reviewer",
+                    "purpose": PURPOSE,
+                    "nonce": nonce,
+                    "issued_at": issued_at,
+                }
+                signature = base64.b64encode(
+                    reviewer_key.sign(canonical_reviewer_attestation(attestation_payload))
+                ).decode("ascii")
+                authenticator = SignedReviewerAuthenticator(
+                    workspace,
+                    registry=verified_operator_registry,
+                    attestations={"acceptance-human-reviewer": {
+                        "nonce": nonce, "issued_at": issued_at, "signature": signature,
+                    }},
+                )
+                return authenticator.authenticate_reviewer
+
             objective_access = AgentObjectiveAccess(
                 ObjectiveStore(Path(directory) / "objectives.json"), "group3-acceptance",
             )
@@ -127,11 +183,7 @@ class Group3AcceptanceTests(unittest.TestCase):
             )
             verifier = TaskResultVerifier(
                 planner,
-                reviewer_authenticator=lambda reviewer_id, reviewer_type: {
-                    "authenticated": True, "subject_id": reviewer_id,
-                    "auth_method": "acceptance-host-auth",
-                    "attestation_id": "acceptance-attestation-" + reviewer_id,
-                },
+                reviewer_authenticator=reviewer_authenticator(),
             )
             review = verifier.review(
                 plan_id, first, execution["execution"]["execution_id"],
