@@ -96,6 +96,16 @@ class AgentTaskPlanner:
         step = next((item for item in plan["steps"] if item["step_id"] == step_id), None)
         if step is None:
             raise KeyError(f"Unknown step: {step_id}")
+        if status == "completed" and step.get("model_execution_ids"):
+            review = step.get("result_verification")
+            if (
+                not isinstance(review, dict)
+                or review.get("status") != "passed"
+                or review.get("execution_id") != step["model_execution_ids"][-1]
+            ):
+                raise PermissionError(
+                    "Model-backed tasks require a passed independent review of the latest execution before completion."
+                )
         previous_status, previous_note = step.get("status", "pending"), step.get("note", "")
         if previous_status != status or previous_note != note:
             history = step.setdefault("outcome_history", [])
