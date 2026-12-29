@@ -200,11 +200,12 @@ class Group1AcceptanceTests(unittest.TestCase):
                     "Complete the evidence-backed task",
                 )
                 resumed_store = AgentWorkspaceStore(root / "workspaces.json")
-                resumed_planner = AgentTaskPlanner(AgentWorkspace(resumed_store, "mochi"))
+                resumed_workspace = AgentWorkspace(resumed_store, "mochi")
+                resumed_planner = AgentTaskPlanner(resumed_workspace)
                 resumed_plan = resumed_planner.get_plan(plan["plan_id"])
                 self.assertEqual(resumed_plan["steps"][0]["status"], "in_progress")
                 resumed_routing = ModelRoutingPolicy(
-                    AgentWorkspace(resumed_store, "mochi"),
+                    resumed_workspace,
                     [{"model_id": "task", "provider": "local", "model": "task-model",
                       "tier": "local", "capability": 1}],
                 )
