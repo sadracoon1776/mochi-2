@@ -208,6 +208,13 @@ def command_status(_: argparse.Namespace) -> int:
     connected = sum(1 for agent in agents if agent.get("status") == "connected")
     print(f"Known agents in persistent registry: {len(agents)}")
     print(f"Connected adapters this session: {connected}")
+    identity_state = (
+        runtime.identity_substrate.snapshot()
+        if runtime.identity_substrate is not None else None
+    )
+    print(f"Identity authority: {'encrypted_substrate' if identity_state else 'legacy_registry'}")
+    print(f"Identity version: {identity_state['version'] if identity_state else 'not configured'}")
+    print(f"Consent governance: {'configured' if runtime.consent_ledger is not None else 'not configured'}")
     print("Provider: not configured")
     print("Mode: local operator-controlled runtime")
     return 0
