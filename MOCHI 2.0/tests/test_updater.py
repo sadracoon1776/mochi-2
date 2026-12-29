@@ -10,7 +10,7 @@ import update
 
 class UpdaterTests(unittest.TestCase):
     def test_allowed_files_and_protected_paths(self):
-        for name in ("requirements.txt", "requirements-cpu.txt", "requirements-gpu.txt", "bootstrap.py", "MOCHI.bat", "Mochi-2 Interface.html",
+        for name in ("requirements.txt", "bootstrap.py", "MOCHI.bat", "Mochi-2 Interface.html", "mochi_model/bootstrap.py",
                      "mochi/core.py", "mochi_model/launch.py", "packs/basic.zip"):
             with self.subTest(name=name):
                 self.assertTrue(update.wanted(name))
