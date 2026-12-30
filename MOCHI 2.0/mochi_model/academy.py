@@ -175,6 +175,12 @@ def direct_question(prompt):
     # Only exact curated questions or explicitly mapped paraphrases bypass
     # the model; historical prose and fiction are not generic fact retrieval.
     key = _question(prompt)
+    if key in {"what are the emerald tablets of thoth", "what is the emerald tablets of thoth",
+               "what are the emerald tablets of thoth the atlantean", "tell me about the emerald tablets of thoth"}:
+        return read("emerald-tablets")
+    if key in {"what are verified sumerian texts", "tell me about sumerian texts",
+               "what are the sumerian texts", "where can i find sumerian translations"}:
+        return read("sumerian-texts")
     aliases = {"what are the six senses": "what is proprioception sometimes called a sixth sense",
                "what is autonomy": "what is bounded agent autonomy",
                "what is the sixth sense": "what is proprioception sometimes called a sixth sense",

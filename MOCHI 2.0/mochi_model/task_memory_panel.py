@@ -1,0 +1,175 @@
+"""Local owner view and explicit memory references to reviewed task evidence.
+
+References are not claims or trusted memories. Only the current persisted,
+scope-bound result can be displayed; nothing grants action authority.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import threading
+
+from mochi.task_evidence import load_verified_task, task_scope_sha256
+from mochi.task_planning import AgentTaskPlanner
+from mochi.workspace import AgentWorkspace
+
+CATEGORY = "task_verification_ref"
+SOURCE = "owner_reviewed_task_reference"
+_SAVE_LOCK = threading.Lock()
+TASK_ID = r"[a-f0-9]{32}:[a-f0-9]{32}"
+SHA = r"[a-f0-9]{64}"
+HELP = (
+    "Task reviews — list local task IDs (status only).\n"
+    "Task review PLAN:STEP — check the current evidence-bound independent review.\n"
+    "Task remember PLAN:STEP HASH — save only a reference to that exact review.\n"
+    "Task recall PLAN:STEP — recheck the saved reference against current evidence.\n"
+    "Operator-reported completion is not independent verification. No claims are copied into memory."
+)
+
+
+def _canonical(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def _current(workspace, task_id):
+    plan, step = load_verified_task(workspace, task_id)
+    review = step["result_verification"]
+    history = step.get("verification_history")
+    scope = task_scope_sha256(plan, step)
+    if (not step.get("model_execution_ids") or review.get("task_scope_sha256") != scope
+            or not isinstance(history, list) or not history or history[-1] != review
+            or not re.fullmatch(r"[a-f0-9]{32}", review["verification_id"])
+            or not isinstance(review.get("execution_id"), str)
+            or not re.fullmatch(r"[a-f0-9]{32}", review["execution_id"])
+            or any(not isinstance(item.get("claim"), str) or not item["claim"].strip()
+                   or len(item["claim"]) > 500 for item in review["claims"])):
+        raise PermissionError("A current scope-bound review of the latest execution is required.")
+    provenance = plan.get("objective_provenance")
+    if provenance is not None and (
+        not isinstance(provenance, dict) or provenance.get("agent_id") != workspace.agent_id
+    ):
+        raise PermissionError("Task belongs to a different owner.")
+    # Hash all review fields, including claims, criteria, evidence references,
+    # scope, reviewer and execution IDs. The memory payload contains none of
+    # those actual claims or evidence text.
+    reference = {
+        "schema": "task-review-reference-v1", "owner": workspace.agent_id,
+        "task_id": task_id, "verification_id": review["verification_id"],
+        "execution_id": review["execution_id"], "task_scope_sha256": scope,
+        "review_sha256": hashlib.sha256(_canonical(review).encode("utf-8")).hexdigest(),
+    }
+    digest = hashlib.sha256(_canonical(reference).encode("utf-8")).hexdigest()
+    return {**reference, "reference_sha256": digest}, review
+
+
+def _status(workspace, task_id):
+    # Avoid leaking another owner's plan or unreviewed claims. A manual
+    # completed checklist step may be described only as operator-reported.
+    try:
+        pid, sid = task_id.split(":")
+        plan = AgentTaskPlanner(workspace).get_plan(pid)
+        step = next(item for item in plan["steps"] if item["step_id"] == sid)
+        provenance = plan.get("objective_provenance")
+        if provenance is not None and (
+            not isinstance(provenance, dict) or provenance.get("agent_id") != workspace.agent_id
+        ):
+            raise PermissionError
+        if step.get("status") == "completed" and not step.get("model_execution_ids"):
+            return "Operator-reported completion only; no independent task verification. Nothing saved."
+        if step.get("status") in {"pending", "in_progress", "blocked"}:
+            return "Task not independently verified as completed (" + step["status"] + "). Nothing saved."
+    except (KeyError, StopIteration, ValueError, TypeError, AttributeError, PermissionError):
+        pass
+    return "Task not currently verified: review missing, failed, inaccessible, stale, or evidence no longer validates. Nothing saved."
+
+
+def _show(reference, review):
+    # Claims are quoted as reviewer findings, never treated as broadly
+    # established facts. Preview is bounded; the digest binds the full review.
+    claims = review["claims"]
+    lines = [
+        "Current task review: independently reviewed completion within the recorded scope.",
+        f"Task: {reference['task_id']}",
+        f"Review: {reference['verification_id']}",
+        f"Reference SHA-256: {reference['reference_sha256']}",
+        f"Reviewer-classified findings: {len(claims)} (not independent corroboration or permission to act).",
+    ]
+    for claim in claims[:5]:
+        statement = " ".join(claim["claim"].split())[:300]
+        lines.append(f"- Reviewed finding: {statement}")
+    if len(claims) > 5:
+        lines.append("Showing first 5; the digest binds the complete review.")
+    return "\n".join(lines)
+
+
+def handle(application, owner, text):
+    command = " ".join(text.strip().split()).lower()
+    if not re.match(r"^task (?:reviews|review|remember|recall)(?:\s|$)", command):
+        return None
+    if owner != "mochi-local":
+        raise PermissionError("Only the local owner panel may access task-review references.")
+    runtime = application.runtime
+    runtime._require_operator_session(None, "task.result.review", legacy_authorized=True)
+    runtime._assert_audit_healthy()
+    if runtime.consent_ledger is not None:
+        raise PermissionError("Strict consent requires an authorized host workflow; task references are unavailable from chat.")
+    workspace = AgentWorkspace(runtime.workspace, owner)
+    if command == "task reviews":
+        lines = []
+        for plan in AgentTaskPlanner(workspace).list_plans():
+            provenance = plan.get("objective_provenance")
+            if provenance is not None and (
+                not isinstance(provenance, dict) or provenance.get("agent_id") != owner
+            ):
+                continue
+            for step in plan["steps"]:
+                task_id = f"{plan['plan_id']}:{step['step_id']}"
+                if not re.fullmatch(TASK_ID, task_id):
+                    continue
+                title = " ".join(str(step.get("title", "")).split())[:100]
+                lines.append(f"{task_id} — {title} (recorded status: {step.get('status')}; verification not checked)")
+                if len(lines) >= 20:
+                    break
+            if len(lines) >= 20:
+                break
+        return ("\n".join(lines) or "No local tasks recorded.") + "\n" + HELP
+    parsed = re.fullmatch(rf"task (review|recall) ({TASK_ID})", command)
+    save = re.fullmatch(rf"task remember ({TASK_ID}) ({SHA})", command)
+    if not (parsed or save):
+        return HELP
+    task_id = save[1] if save else parsed[2]
+    try:
+        reference, review = _current(workspace, task_id)
+    except (KeyError, TypeError, AttributeError, ValueError, PermissionError):
+        return _status(workspace, task_id)
+    content = _canonical(reference)
+    # Exact references only; imported/untrusted or forged-source notes are not
+    # authoritative. The current review must independently revalidate above.
+    def saved():
+        return any(r.get("category") == CATEGORY and r.get("source") == SOURCE
+                   and r.get("trust") == "local" and r.get("content") == content
+                   for r in runtime.memory.records_for_agent(owner))
+    if save:
+        if save[2] != reference["reference_sha256"]:
+            return "Review changed or hash did not match. Nothing saved. Reopen Task review."
+        with _SAVE_LOCK:
+            # Revalidate inside the deduplication gate. A subsequent workspace
+            # change will invalidate recall; the pointer is never a fact.
+            try:
+                current, _ = _current(workspace, task_id)
+            except (KeyError, TypeError, AttributeError, ValueError, PermissionError):
+                return _status(workspace, task_id)
+            if current != reference:
+                return "Review changed. Nothing saved. Reopen Task review."
+            if saved():
+                return "That exact task-review reference is already saved."
+            application.remember(owner, content, category=CATEGORY, source=SOURCE,
+                                 tags=["task-review-reference"])
+        return "Saved only the exact task-review reference. No claims copied into memory, no training or permissions changed."
+    if parsed[1] == "recall":
+        if not saved():
+            return "No saved reference matches this current review. It may be missing or stale. Reopen Task review."
+        return "Saved reference revalidated against current evidence.\n" + _show(reference, review)
+    return (_show(reference, review) +
+            f"\nTo save only the reference: Task remember {task_id} {reference['reference_sha256']}")

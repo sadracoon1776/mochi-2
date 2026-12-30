@@ -1,0 +1,26 @@
+Verified Sumerian literature: a source-led reading guide
+
+These are attested Sumerian-language compositions, edited and translated by scholars from surviving cuneiform manuscripts. They are evidence for ancient literature, not proof that every event described happened. The modern Emerald Tablets of Thoth by Doreal are not a verified Sumerian translation.
+
+Primary scholarly archive: Electronic Text Corpus of Sumerian Literature (ETCSL), University of Oxford, 1998–2006. Black, Cunningham, Ebeling, Flückiger-Hawker, Robson, Taylor and Zólyomi. Approximately 394 compositions, with transliterations, English translations and bibliographies. The archive is a historical edition, not an automatically updated consensus.
+https://www.orinst.ox.ac.uk/electronic-text-corpus-sumerian-literature-etcsl
+
+The revised corpus is separately available for noncommercial study under CC BY-NC-SA 3.0 according to CLARIN and the computational Assyriology documentation. Keep that license and attribution with the downloaded edition; it is not bundled or relicensed here.
+https://www.clarin.eu/resource-families/electronic-text-corpus-sumerian-literature-revised-edition
+https://hdl.handle.net/20.500.14106/2518
+https://oracc.museum.upenn.edu/compass/downloads/2_4_Data_Acquisition_ETCSL.html
+
+The instructions of Šuruppag (ETCSL 5.6.1). Wisdom literature presented as a father's counsel to his son. It preserves practical social advice alongside assumptions particular to its historical setting. Translation and manuscript variants: https://etcsl.orinst.ox.ac.uk/section5/tr561.htm
+Transliteration: https://etcsl.orinst.ox.ac.uk/cgi-bin/etcsl.cgi?text=c.5.6.1
+This is useful for examining the distinction between a historical recommendation and a rule that is justified today.
+
+Inana's descent to the nether world (ETCSL 1.4.1). Mythological narrative about the goddess's descent and the contingency plan she gives her minister. Compare the translation with its underlying composite reading and manuscript variants. https://etcsl.orinst.ox.ac.uk/section1/tr141.htm
+
+The Flood story (ETCSL 1.7.4). Fragmentary narrative about Zi-ud-sura and a great flood; gaps remain throughout surviving material. Do not fill in a broken passage from another tradition without explicit attribution. https://etcsl.orinst.ox.ac.uk/section1/tr174.htm
+
+The Sumerian king list (ETCSL 2.1.1). A record of the transfer of kingship among cities, mixing legendary and historical elements. Some reign lengths are extraordinary, and manuscripts disagree. It requires independent corroboration for chronological claims. https://etcsl.orinst.ox.ac.uk/section2/tr211.htm
+
+Artifact-level verification: Cuneiform Digital Library Initiative (CDLI), https://cdli.earth/ . CDLI supplies catalog records and available photographs, transliterations and translations. Record the artifact ID, language, edition, author, archaeological provenance and uncertainty. Check individual translation licenses.
+Open Richly Annotated Cuneiform Corpus (Oracc), https://oracc.museum.upenn.edu/doc/about/aboutoracc/ . Its default license is CC BY-SA 3.0; individual projects and third-party materials can use different terms.
+
+Study method: keep wording, translation, editorial reconstruction and your interpretation distinct. Ellipses, uncertain signs, restored text and manuscript variants are meaningful evidence of uncertainty. Do not interpret ritual, mythology or ancient social norms as scientific fact or operating instructions. This original guide identifies scholarly source editions rather than reproducing their full translations. Use local documents for downloaded, licensed copies; no runtime internet request is triggered by reading this guide.

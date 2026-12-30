@@ -117,3 +117,142 @@ class TemperamentProfile:
             + ("Serious context overrides playfulness; respond plainly and with care."
                if serious else "Playfulness is optional and must fit the context.")
         )
+
+
+# Explicit self-report vocabulary only. Neither surrounding emotional words
+# nor another person's reported feelings are a mood classification.
+_SELF_REPORT_GROUPS = {
+    "positive": ("excited", "proud", "happy", "glad", "thrilled", "relieved", "pleased"),
+    "difficulty": ("frustrated", "disappointed", "upset", "discouraged", "overwhelmed", "annoyed"),
+    "anxiety": ("nervous", "anxious", "worried", "stressed", "scared", "afraid"),
+    "sadness": ("sad", "lonely", "unhappy"),
+    "anger": ("angry", "furious", "livid"),
+    "certainty": ("certain", "sure", "confident", "convinced"),
+    "uncertainty": ("uncertain", "confused", "unsure"),
+}
+_SELF_REPORT_LABELS = {label: group for group, labels in _SELF_REPORT_GROUPS.items() for label in labels}
+
+
+def explicit_self_report(prompt):
+    """Return (explicit label, group, remainder) or None; no inference/persistence."""
+    import re
+    if not isinstance(prompt, str) or not 0 < len(prompt) <= 600:
+        return None
+    text = " ".join(prompt.strip().replace("’", "'").split())
+    pattern = (r"^i(?:\s+am|'m|m|\s+feel)(?:\s+feeling)?\s+"
+               r"(?:(?:really|very|quite|somewhat|pretty|deeply|so|extremely|a bit|a little)\s+){0,2}("
+               + "|".join(sorted(_SELF_REPORT_LABELS, key=len, reverse=True)) + r")\b(.*)$")
+    match = re.fullmatch(pattern, text, re.I)
+    if not match:
+        return None
+    label, tail = match[1].casefold(), match[2].strip()
+    if tail.startswith("?") or re.match(r"^(?:if|when)\b", tail, re.I):
+        return None  # a question/condition about feelings is not a present self-report
+    return label, _SELF_REPORT_LABELS[label], tail
+
+
+def respond_to_self_report(prompt, *, redact_context=False):
+    """Compose a bounded conversational response without using affect as evidence.
+
+    This is an explicit-expression path, not a mental-state predictor, therapist,
+    learned emotion model or general-purpose answer generator. Unsupported factual
+    questions request context rather than inventing an answer. The caller must
+    run safety, consent, existing reference tools and deduction first.
+    """
+    import re
+    report = explicit_self_report(prompt)
+    if report is None:
+        return None
+    label, group, tail = report
+    words = tail.casefold()
+    circumstance = re.split(r"[.!?;]|\b(?:but|however)\b", words, maxsplit=1)[0]
+    completion = bool(re.search(
+        r"(?:\b(?:because|that)\s+i\s+(?:(?:just|finally|successfully)\s+)?"
+        r"(?:finished|completed|passed|solved|submitted)\b"
+        r"|\b(?:of|after)\s+(?:finishing|completing|solving|passing|building|submitting)\b)", circumstance))
+    completion = completion and not re.search(r"\b(?:if|when|might|will|hope to|plan to|going to|tomorrow|next week|next month)\b", circumstance)
+    uncertainty = bool(re.search(r"\b(?:might be wrong|may be wrong|could be wrong|not sure|unsure|"
+                                 r"whether (?:it|that|the answer) is correct|check (?:my|the) answer)\b", words))
+    outcome_question = bool(re.search(r"(?:\bdoes (?:that|this|it) mean\b|\bwill i\b|\bdoes feeling\b)"
+                                     r"[^?!.]*(?:fail|go wrong|never|won't|not succeed)", words))
+    help_request = bool(re.search(r"\b(?:suggest|recommend|help me|what should i do|what can i do|"
+                                  r"how (?:can|should) i (?:improve|fix|prepare|cope))\b", words))
+    revise = bool(re.search(r"\b(?:draft|revision|essay|design|attempt|version)\b", words))
+    repeated_failure = bool(re.search(r"\b(?:keep(?:s)? (?:failing|breaking|falling apart|going wrong)|"
+                                      r"stuck|repeatedly|won't (?:work|hold|stay)|not working)\b", words))
+    evidence = re.search(r"\b(?:the only evidence is|all i know is|the only thing i observed is)"
+                         r"\s+(?:that\s+)?([^.!?;]{1,120})(?=[.!?;]|$)", tail, re.I)
+    # Host-provided expression guidance continues to be isolated from
+    # permissions, identity, conclusions and source confidence.
+    expression = AffectRegulator().regulate({
+        "conflict_present": False,
+        "user_needs_support": group in {"difficulty", "anxiety", "sadness", "anger"},
+        "urgent": False,
+        "uncertainty_high": group in {"certainty", "uncertainty"} or uncertainty or outcome_question,
+        "positive_milestone": group == "positive" and completion,
+    })["expressive_state"]
+
+    if group == "certainty" and evidence:
+        claim = re.split(r"[.!?;]", tail, maxsplit=1)[0].strip()
+        claim = re.sub(r"^that\s+", "", claim, flags=re.I)
+        observed = evidence[1].strip()
+        if not redact_context and 0 < len(claim) <= 120:
+            text = (f"Feeling {label} is not independent evidence. You described the claim "
+                    f"“{claim}” and the evidence “{observed}”. I haven't established that the "
+                    "observation proves the claim. What could directly confirm it?")
+        else:
+            text = (f"Feeling {label} is not independent evidence. I can help distinguish what "
+                    "you observed from what you concluded. What would directly confirm it?")
+        intent = "separate_reported_confidence_from_evidence"
+    elif group == "certainty":
+        text = (f"Feeling {label} doesn't establish whether a claim is correct. What have you "
+                "observed or checked? We can compare that evidence with the conclusion.")
+        intent = "request_evidence"
+    elif group == "positive" and completion and uncertainty:
+        text = ("Well done on getting through it. Being proud of the effort doesn't establish "
+                "that the result is right. Recheck the original requirements one at a time, "
+                "then compare your answer with them. Which part are you least sure about?")
+        intent = "recognize_progress_and_recheck"
+    elif group == "anxiety" and outcome_question:
+        text = (f"Feeling {label} does not tell us what will happen. Try one small step you "
+                "can prepare before you start. Which part are you most unsure about?")
+        intent = "separate_feeling_from_outcome"
+    elif group in {"difficulty", "anger", "uncertainty"} and help_request and revise:
+        text = (f"I hear that you're feeling {label}. "
+                "Pick the single part that least meets your goal, decide what it should do "
+                "better, and revise just that part first. If you share it, I can help you review it.")
+        intent = "one_revision_step"
+    elif group in {"difficulty", "anger", "uncertainty"} and repeated_failure:
+        text = ("That sounds frustrating. Start with the first point where it goes wrong; "
+                "change one thing at a time and see what happens. What fails first?")
+        intent = "isolate_first_failure"
+    elif group == "positive" and completion:
+        text = ("Well done on getting it finished! What part of the work are you most pleased with?")
+        intent = "recognize_reported_milestone"
+    elif "?" in tail and not help_request:
+        # The accompanying question may need domain knowledge. We don't use
+        # the user's feeling to supply it or send a sensitive self-report
+        # through the generic failure/lesson-capture path.
+        text = (f"I hear that you're feeling {label}. That doesn't settle the other question. "
+                "Could you ask the question separately with the relevant details, so I can check it rather than guess?")
+        intent = "clarify_separate_question"
+    elif group == "positive":
+        text = ("That's nice to hear. What else is going well today?")
+        intent = "acknowledge_positive_report"
+    elif group == "anger":
+        text = ("That sounds upsetting. Let's separate what happened from what you think it means, "
+                "without escalating it. What happened directly?")
+        intent = "acknowledge_without_escalation"
+    elif group in {"difficulty", "uncertainty"}:
+        text = (f"I hear that you're feeling {label}. We can focus on one manageable part first. "
+                "What is the biggest sticking point?")
+        intent = "acknowledge_and_focus"
+    elif group == "anxiety":
+        text = (f"I hear that you're feeling {label}. Let's separate what you know from what "
+                "you're worried might happen. What is the immediate concern?")
+        intent = "acknowledge_uncertainty"
+    else:
+        text = (f"I'm sorry you're feeling {label}. Would it help to talk through what happened, "
+                "or focus on a small next step?")
+        intent = "acknowledge_and_offer_choice"
+    return {"text": text, "intent": intent, "expression": expression}

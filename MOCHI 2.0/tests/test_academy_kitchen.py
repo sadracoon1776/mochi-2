@@ -84,7 +84,7 @@ class KitchenTests(unittest.TestCase):
 class AcademyTests(unittest.TestCase):
     def test_every_bundled_reference_verified_readable_and_bounded(self):
         books = academy.catalog()
-        self.assertEqual(len(books), 13)
+        self.assertEqual(len(books), 15)
         self.assertEqual(sum(b["gutenberg"] for b in books.values()), 5)
         for key, book in books.items():
             with self.subTest(book=key):
@@ -97,6 +97,24 @@ class AcademyTests(unittest.TestCase):
                 self.assertIn(book["title"], academy.read(key))
         self.assertIn("Fiction: not factual evidence", academy.read("fairy-tales"))
         self.assertIn("Historical text", academy.read("liberty"))
+
+    def test_esoteric_reference_distinguishes_legend_from_evidence(self):
+        guide = academy._text("emerald-tablets")
+        self.assertIn("not a reproduction", guide)
+        self.assertIn("different historical alchemical text", guide)
+        self.assertIn("not independently authenticated", guide)
+        self.assertIn("Historical text:", academy.handle("What are the Emerald Tablets of Thoth?"))
+        self.assertIn("1939", academy.handle("Book: emerald-tablets 1"))
+        self.assertIn("not a source of factual authority", guide)
+        self.assertIn("Book: emerald-tablets", academy.find("emerald-tablets", "Newton"))
+
+    def test_sumerian_source_distinctions(self):
+        text = academy._text("sumerian-texts")
+        self.assertIn("not a verified Sumerian translation", text)
+        self.assertIn("ETCSL 5.6.1", text)
+        self.assertIn("CC BY-NC-SA 3.0", text)
+        self.assertIn("Historical text:", academy.handle("Tell me about Sumerian texts"))
+        self.assertIn("Book: sumerian-texts", academy.find("sumerian-texts", "manuscripts"))
 
     def test_reference_lookup_and_search(self):
         self.assertIn("proprioception", academy.handle("What are the six senses?").lower())

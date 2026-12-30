@@ -182,6 +182,34 @@
       "raw_sha256": "c6d84f91c1fd97e75d9e8d6c66f5dbbd9fac35347b0dfc3cf84bd1191ab31192",
       "raw_bytes": 15253,
       "gutenberg": false
+    },
+    {
+      "id": "emerald-tablets",
+      "title": "The Emerald Tablets of Thoth: Esoteric Literature Study Guide",
+      "author": "MOCHI Academy (original commentary; Doreal work reference)",
+      "kind": "historical esoteric literature guide",
+      "source": "1939 edition bibliographic record: https://books.google.com/books/about/The_Emerald_tablets_of_Thoth_the_Atlante.html?id=PsBCPgAACAAJ ; historical distinction: https://www.cabinet.ox.ac.uk/node/7588 ; source references in text.",
+      "rights": "Original contextual study note only; modern book text not reproduced; redistribution rights unverified.",
+      "file": "emerald-tablets.txt",
+      "bytes": 2705,
+      "sha256": "afc9c57bff4dc4a1a67c1293d17f55e7e5a835b97594cc7c6fb5923672a514c5",
+      "raw_sha256": "afc9c57bff4dc4a1a67c1293d17f55e7e5a835b97594cc7c6fb5923672a514c5",
+      "raw_bytes": 2705,
+      "gutenberg": false
+    },
+    {
+      "id": "sumerian-texts",
+      "title": "Verified Sumerian Literature: Scholarly Source Guide",
+      "author": "MOCHI Academy (original commentary; ETCSL scholarly references)",
+      "kind": "historical literature guide",
+      "source": "University of Oxford ETCSL: https://www.orinst.ox.ac.uk/electronic-text-corpus-sumerian-literature-etcsl ; revised archive: https://hdl.handle.net/20.500.14106/2518 ; composition-specific sources in text.",
+      "rights": "Original guide; no full translated texts reproduced or relicensed. ETCSL revised edition separately distributed under CC BY-NC-SA 3.0.",
+      "file": "sumerian-texts.txt",
+      "bytes": 3699,
+      "sha256": "c07a839c982e7b122eb28df2c9f4fc470ad4de5a4e0eb00751c155e9b6908205",
+      "raw_sha256": "c07a839c982e7b122eb28df2c9f4fc470ad4de5a4e0eb00751c155e9b6908205",
+      "raw_bytes": 3699,
+      "gutenberg": false
     }
   ]
 }

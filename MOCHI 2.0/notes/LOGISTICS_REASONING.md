@@ -14,3 +14,24 @@ MOCHI's existing task planner and DAG scheduler can now be used in ordinary loca
 Simple checklist plans still accept the older `Done N` shorthand without dependency or evidence requirements. Explicit dependency plans freeze graph structure and step numbering once work begins or the plan is paused. Completed tasks cannot reopen; create a new plan for altered work. Corrupt older graph states (e.g. a completed dependent with unfinished prerequisites) are rejected for scheduling rather than silently treated as satisfied. Operator-approved failure reviews are also required for explicitly orchestrated blocks even when no dependencies were declared.
 
 All processing is local. The schedule is based on the current saved plan, not monitored real-world progress.
+
+## Task verification to owner memory and chat
+
+The existing local owner panel exposes completed task reviews through
+`Task reviews` (task IDs and recorded status), `Task review PLAN:STEP` (current
+review evidence check), `Task remember PLAN:STEP HASH` (explicit exact reference
+save), and `Task recall PLAN:STEP` (resolve that saved reference again).
+The review must pass the existing `load_verified_task` checks, bind the
+latest execution to the current task definition, and match the latest review
+history. Basic operator-reported task completion remains distinct from
+independent result verification.
+
+Memory stores only a hidden owner-approved reference (task, review, execution,
+scope and review digest), never model output or reviewed claim/evidence text.
+Normal reasoning/recall does not treat that reference as a fact. The chat
+panel revalidates source evidence and an exact digest for every reference save
+or recall; a failed, unknown, changed or inaccessible task cannot become a
+verified memory. A new verification requires a new explicit save. No access
+to another agent's workspace, new authority, skill approval, network call,
+or model training follows from the command. Strict consent requires a separate
+authorized host flow; the chat panel cannot bypass it.

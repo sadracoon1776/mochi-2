@@ -5,7 +5,7 @@ import re
 
 from mochi import consolidation, continuity, links, retrieval, skills
 from mochi.governance import Registry
-from . import academy, brain_panel, consolidation_panel, dictionary, kitchen, memory, rehab_panel, workspace_panel
+from . import academy, brain_panel, consolidation_panel, dictionary, kitchen, memory, rehab_panel, workspace_panel, task_memory_panel
 
 REASON = "Decided by the owner in chat."
 MAX_SHOWN = 4000  # longer items can't be approved here, so you always see all of what you approve
@@ -163,6 +163,9 @@ def handle(application, owner, text):
     if result is not None:
         return result
     result = workspace_panel.handle(application, owner, text)
+    if result is not None:
+        return result
+    result = task_memory_panel.handle(application, owner, text)
     if result is not None:
         return result
     result = consolidation_panel.handle(application, owner, text)

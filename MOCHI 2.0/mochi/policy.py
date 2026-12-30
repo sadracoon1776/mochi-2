@@ -4,7 +4,7 @@
 # They steer what MOCHI treats as yours, approved or shareable.
 OWNER_ONLY = frozenset({
     "note", "lesson", "shared", "setting", "approved_suggestion", "reviewed_suggestion",
-    "reply_preference", "superseded",
+    "reply_preference", "superseded", "task_verification_ref",
 })
 
 

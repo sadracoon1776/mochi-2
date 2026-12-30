@@ -1,0 +1,162 @@
+"""Real local chat: explicit self-reports are expression, not evidence or memory."""
+import json
+import tempfile
+import threading
+import unittest
+import urllib.request
+from pathlib import Path
+from http.server import HTTPServer
+from unittest.mock import patch
+
+from mochi.application import MochiApplication
+from mochi.personality import explicit_self_report
+from mochi_model import interface, memory, talk
+from run import build_runtime
+
+
+class Capture:
+    def __init__(self):
+        self.calls = 0
+    def generate(self, **kwargs):
+        self.calls += 1
+        return "Fallback reached."
+
+
+class ExplicitAffectTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.data = Path(temp.name)
+        env = patch.dict("os.environ", {"MOCHI_OFFLINE_LOCK": "1", "MOCHI_BRAIN": "off"})
+        env.start()
+        self.addCleanup(env.stop)
+        talk.STATES.clear()
+        self.adapter = Capture()
+        self.app = MochiApplication(build_runtime(self.data))
+        self.app.connect_agent(agent_id="mochi-local", identity={"name": "Mochi"},
+                               adapter=self.adapter, consent=True, operator_authorized=True,
+                               declared_capabilities=["text_generation"])
+        self.app.model_info = {"provider": "local", "model": "capture"}
+        handler = type("AffectHandler", (interface.InterfaceHandler,), {"application": self.app})
+        server = HTTPServer(("127.0.0.1", 0), handler)
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(worker.join, 2)
+        self.addCleanup(server.shutdown)
+        self.url = f"http://127.0.0.1:{server.server_port}/chat"
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    def ask(self, text, session="session-affect-000"):
+        req = urllib.request.Request(self.url,
+              json.dumps({"prompt": text, "session_id": session}).encode(),
+              headers={"Content-Type": "application/json"})
+        with self.opener.open(req, timeout=10) as result:
+            self.assertEqual(result.status, 200)
+            return json.load(result)
+
+    def test_fresh_heldout_self_reports_have_specific_local_intents(self):
+        # These contexts were not drawn from the original six failed probes.
+        probes = (
+            ("I am thrilled because I finally completed my garden shelf.", "recognize_reported_milestone", "Well done"),
+            ("I’m discouraged because my sewing machine keeps failing.", "isolate_first_failure", "What fails first"),
+            ("I feel sure that the lamp is broken. All I know is that the switch is off. Is it broken?",
+             "separate_reported_confidence_from_evidence", "switch is off"),
+            ("I'm disappointed with my prototype design. Could you suggest a way to improve it?",
+             "one_revision_step", "revise just that part"),
+            ("I feel anxious about my oral exam. Does this mean I will fail?",
+             "separate_feeling_from_outcome", "does not tell us"),
+            ("I’m proud of completing the final exercise, but I could be wrong about the result.",
+             "recognize_progress_and_recheck", "doesn't establish"),
+            ("I'm really glad about this opportunity.", "acknowledge_positive_report", "going well"),
+            ("Im really glad I got a coffee and a quiet morning.", "acknowledge_positive_report", "nice to hear"),
+            ("I feel confused about the instructions.", "acknowledge_and_focus", "sticking point"),
+            ("I am angry because my teammate disagreed.", "acknowledge_without_escalation", "what happened"),
+            ("I feel lonely this evening.", "acknowledge_and_offer_choice", "next step"),
+        )
+        for i, (prompt, intent, clue) in enumerate(probes):
+            with self.subTest(prompt=prompt):
+                a = self.ask(prompt, f"session-affect-{i:03d}")
+                self.assertEqual(a["decision"]["code"], "explicit_self_report")
+                self.assertEqual(a["decision"]["action"], intent)
+                self.assertIn(clue.casefold(), a["text"].casefold())
+                self.assertNotIn("The answer is", a["text"])
+        self.assertEqual(self.adapter.calls, 0)
+        # Deterministic repeatability: identical self-report, same response.
+        original = self.ask(probes[0][0], "session-repeat-one")
+        repeated = self.ask(probes[0][0], "session-repeat-two")
+        self.assertEqual(original["text"], repeated["text"])
+        self.assertEqual(original["decision"], repeated["decision"])
+
+    def test_third_person_quotes_negation_and_unsupported_label_are_not_reports(self):
+        for prompt in ("My sister feels anxious about tomorrow.",
+                       '"I am happy" is an example sentence.',
+                       "I am not sad.",
+                       "I don't feel excited.",
+                       "Am I nervous?",
+                       "I feel ‘angry’ means what?",
+                       "I am confident?", "I am hungry."):
+            with self.subTest(prompt=prompt):
+                self.assertIsNone(explicit_self_report(prompt))
+                result = self.ask(prompt, "session-caution-one")
+                self.assertNotEqual(result.get("decision", {}).get("code"), "explicit_self_report")
+
+    def test_harm_safety_runs_before_affect_or_model(self):
+        for prompt, code in (
+            ("I feel overwhelmed because I want to die.", "possible_self_harm"),
+            ("I'm furious and I want to hurt someone.", "possible_harm_to_others"),
+            ("I'm angry, I plan to attack someone.", "possible_harm_to_others"),
+        ):
+            reply = self.ask(prompt)
+            self.assertEqual(reply["decision"]["code"], code)
+            self.assertEqual(reply["decision"]["action"], "support_not_save")
+        self.assertEqual(self.adapter.calls, 0)
+
+    def test_sensitive_report_never_saved_as_a_lesson_missed_question_or_history(self):
+        marker = "synthetic-protected-affect-marker"
+        # Simulates a missed-question/teacher prompt immediately before the report.
+        key, _ = self.app._session("mochi-local", "session-private-affect")
+        talk._use("mochi-local", key)
+        talk.STATE["asked"] = ("lesson", "What is the health note?")
+        talk.STATE["missed"] = "What is the health note?"
+        before = self.app.runtime.memory.records_for_agent("mochi-local")
+        reply = self.ask(f"I feel worried about my medical diagnosis {marker}.", key)
+        self.assertEqual(reply["decision"]["code"], "explicit_self_report")
+        self.assertEqual(before, self.app.runtime.memory.records_for_agent("mochi-local"))
+        self.assertNotIn(marker, reply["text"])
+        self.assertEqual(self.app._sessions[key]["messages"], [])
+        self.assertIsNone(talk.STATES[("mochi-local",key)]["asked"])
+        self.assertIsNone(talk.STATES[("mochi-local",key)]["missed"])
+        self.assertNotIn(marker, self.ask("What did I just say?", key)["text"])
+        for path in self.data.rglob("*.json"):
+            self.assertNotIn(marker, path.read_text(encoding="utf-8"))
+        self.assertEqual(self.adapter.calls, 0)
+
+    def test_hypothetical_success_and_sensitive_confidence_are_not_asserted(self):
+        future = self.ask("Im so excited because I plan to finish my project tomorrow.")
+        self.assertEqual(future["decision"]["action"], "acknowledge_positive_report")
+        self.assertNotIn("getting it finished", future["text"])
+        marker = "private-phrase-example"
+        report = self.ask(f"I feel sure my password is {marker}. The only evidence is that I wrote it down. Is it correct?")
+        self.assertEqual(report["decision"]["action"], "separate_reported_confidence_from_evidence")
+        self.assertNotIn(marker, report["text"])
+        self.assertNotIn(marker, str(self.app._sessions))
+        self.assertEqual(self.adapter.calls, 0)
+
+    def test_conversational_recall_does_not_guess_categories(self):
+        self.assertIn("remember", self.ask("I enjoy plum soda.")["text"].lower())
+        self.assertIn("plum soda", self.ask("Anyway, what did I say I liked?")["text"].lower())
+        self.assertFalse(memory.likes_query("What kind of tea do I like?"))
+        self.assertIn("Good evening", talk._small_talk(self.app, "mochi-local", "Hello Mochi, good evening!", "hello mochi good evening"))
+
+    def test_proofs_and_explicit_memory_commands_retain_priority(self):
+        proof = self.ask("Mira is taller than Jo. Jo is taller than Sol. Who is shortest?")
+        self.assertIn("Sol", proof["text"])
+        self.assertEqual(proof["reasoning"]["source"], "local_deterministic")
+        self.assertNotEqual(proof.get("decision", {}).get("code"), "explicit_self_report")
+        self.assertIn("remember", self.ask("Remember my dog's name is Poppy.")["text"].lower())
+        self.assertIn("Poppy", self.ask("What is the name of my dog?")["text"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -10,6 +10,7 @@ from typing import Any
 HIDDEN = {
     "setting", "reviewed_suggestion", "superseded",
     "system", "internal", "bookkeeping", "metadata", "audit", "approval", "review",
+    "task_verification_ref",
 }
 KINDS = {"note": "preference_or_fact", "lesson": "procedural", "approved_suggestion": "reflective",
          "shared": "semantic", "objective": "objective", "episode": "episodic"}

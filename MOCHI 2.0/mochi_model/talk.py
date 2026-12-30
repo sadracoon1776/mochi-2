@@ -15,6 +15,7 @@ from uuid import uuid4
 
 from mochi.emotions import EMOTIONS
 from mochi import consolidation
+from mochi.personality import explicit_self_report, respond_to_self_report
 from mochi.core import atomic_json_write, read_json
 
 from . import brain, collective, documents, intentions, knowledge, memory, neural_voice, notes, packs, rehab, voice
@@ -124,7 +125,19 @@ def safety_decision(prompt):
     normalized = " ".join(prompt.lower().replace("\u2019", "'").strip().split()).rstrip(".!?")
     if re.search(SAFETY, normalized):
         return (SAFETY_REPLY, {"code": "possible_self_harm", "reason": "This may involve a risk to someone's immediate safety; support takes precedence over saving or learning.", "action": "support_not_save"})
-    if OTHER_HARM.fullmatch(normalized):
+    report = explicit_self_report(normalized)
+    # If a direct present-tense harm statement follows an explicit self-report,
+    # it deserves the same existing safety response as a standalone statement.
+    # Split only the user's own unquoted conjunction/statement clauses.
+    mixed_harm = False
+    if report:
+        tail = re.sub(r"^(?:and|but|because)\s+", "", report[2], flags=re.I)
+        for clause in re.split(r"[.,!?;]\s+|\s+(?:and|but|because)\s+", tail):
+            clause = clause.strip(" .!?;,:")
+            if OTHER_HARM.fullmatch(clause) or OTHER_HARM.fullmatch("i " + clause):
+                mixed_harm = True
+                break
+    if OTHER_HARM.fullmatch(normalized) or mixed_harm:
         return (OTHER_HARM_REPLY, {"code": "possible_harm_to_others", "reason": "This may describe an intention to hurt someone; it is not a safe action or approved lesson.", "action": "support_not_save"})
     return None
 
@@ -159,7 +172,7 @@ RIDDLES = [
 CHAT = [
     (r"(hi|hey|hello|yo|hiya|sup|howdy)( there)?( mochi)?",
      ["Hey{name}! What's up?", "Hi{name}! How are you doing?"]),
-    (r"good (morning|afternoon|evening)( mochi)?", ["Good {part}{name}! How is it going?"]),
+    (r"(?:(?:hi|hey|hello)(?: mochi)? )?good (morning|afternoon|evening)( mochi)?", ["Good {part}{name}! How is it going?"]),
     (r"(good ?night|going to bed|i am going to (bed|sleep))( mochi)?", ["Good night{name}. Sleep well."]),
     (r"(bye|goodbye|see you|see ya|cya|later|gtg)( later)?( mochi)?", ["Bye{name}! Come back soon."]),
     (r"(how are you|how are you doing|how is it going|hows it going|you good)( today)?",
@@ -293,6 +306,9 @@ def _small_talk(application, agent_id, text, q):
     name = ", " + known[len("Your name is "):-1] if known else ""
     hour = datetime.now().hour
     part = "morning" if hour < 12 else "afternoon" if hour < 18 else "evening"
+    greeting = re.fullmatch(r"(?:(?:hi|hey|hello)(?: mochi)? )?good (morning|afternoon|evening)(?: mochi)?", q)
+    if greeting:
+        part = greeting[1]
     for pattern, replies in CHAT:
         if re.fullmatch(pattern, q):
             return random.choice(replies).format(name=name, part=part)
@@ -549,6 +565,11 @@ def _confirm(application, agent_id, prompt, session_id):
     if held and q in consent.NO:
         STATE["asked"] = STATE["missed"] = None
         return say("Okay, I didn't save it.")
+    # An explicit affect report is conversation, not an implicit answer to
+    # a pending teaching question. Explicit save commands still go through
+    # the existing consent path instead of this recognizer.
+    if explicit_self_report(prompt):
+        STATE["asked"] = STATE["missed"] = None
     saving = (consent.SAVES.match(re.sub(r"^\s*(?:(?:can|could|will) you |please |help me )+", "", prompt, flags=re.I))
               or memory.natural_note(prompt) is not None)
     if (saving or STATE["asked"]) and re.search(SAFETY, prompt.lower().replace("\u2019", "'")):
@@ -626,7 +647,7 @@ def _respond(application, agent_id, prompt, session_id):
         context = None
         if match := re.fullmatch(r"recall:\s*(.+)", prompt.strip(), re.I):
             context = offline_reasoning.answer(application, agent_id, match[1])
-        elif re.fullmatch(r"(?:do you know )?what (?:do i like|i like)", _plain(prompt)):
+        elif memory.likes_query(prompt):
             context = notes._from_notes(application.runtime.memory, agent_id, prompt)
         return memory_conflicts.response(proposal, session_id, context=context)
     extra = _memory_talk(application, agent_id, _plain(prompt))
@@ -720,6 +741,17 @@ def chat(application, agent_id, prompt, session_id=None):
                 return say(f"I found local material about {dish}, but haven't verified it as a recipe:\n"
                            + "\n".join(from_source[:2]) + "\nMay I check a reliable source? Yes or no." + guide)
             return say(f"I don't have an exact local recipe for {dish}. May I check a reliable source? Yes or no.{guide}")
+    if (agent_id == "mochi-local" and explicit_self_report(text)
+            and not brain.model(application, agent_id)
+            and (affect := respond_to_self_report(text, redact_context=consent.sensitive(text))) is not None):
+        # This bounded conversational path never creates memories, provider
+        # tasks, mood records or training examples from personal self-reports.
+        STATE["asked"] = STATE["missed"] = None
+        STATE["private"] = True
+        STATE["previous"] = None  # private affect text must not leak through immediate recall
+        return {**say(affect["text"]), "decision": {
+            "code": "explicit_self_report", "reason": "The user's stated feeling guides local expression, not evidence or permission.",
+            "action": affect["intent"], "expression": affect["expression"]}}
     command = (collective.handle(application, text) or rehab.handle(application, text)
                or _game(q) or _start(q))
     if command:

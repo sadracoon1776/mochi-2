@@ -168,7 +168,7 @@ def existing(application, owner, session_id, prompt):
         return None
     q = consolidation.normalized(prompt).replace("favourite", "favorite").replace("colour", "color")
     recall = re.fullmatch(r"recall:\s*(.+)", q)
-    likes = re.fullmatch(r"(?:do you know )?what (?:do i like|i like)", q)
+    likes = memory.likes_query(prompt)
     slot_query = re.fullmatch(r"(?:what|who) is my (.+)", q)
     if not (recall or likes or slot_query):
         return None

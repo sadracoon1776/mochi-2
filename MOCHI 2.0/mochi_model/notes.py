@@ -342,7 +342,7 @@ def _from_notes(store, agent_id, question):
             if found:
                 return f"You live {found.group(1).lower()} {found.group(2)}."
         return None
-    if re.fullmatch(r"(?:do you know )?what (?:do i like|i like)", q):
+    if memory.likes_query(q):
         from mochi import consolidation
         likes, dislikes = {}, set()
         for fact in facts:

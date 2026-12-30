@@ -28,6 +28,8 @@ ACADEMY_GLOSSARY_ASSETS = frozenset({
     "mochi_model/academy_data/learning-pipelines.txt",
     "mochi_model/academy_data/breads-pizza.txt",
     "mochi_model/academy_data/stews-pantry.txt",
+    "mochi_model/academy_data/emerald-tablets.txt",
+    "mochi_model/academy_data/sumerian-texts.txt",
     "mochi_model/academy_data/training_qa.txt",
 })
 # Only the exact bundled, integrity-checked language assets are replaceable.

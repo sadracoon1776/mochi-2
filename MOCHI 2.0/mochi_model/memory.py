@@ -63,6 +63,16 @@ def natural_name(text):
     return name.title() if name.islower() else name
 
 
+def likes_query(text):
+    """Exact generic preference-recall forms; do not infer a subject category."""
+    if not isinstance(text, str):
+        return False
+    q = " ".join(text.casefold().strip().rstrip(".?! ").split())
+    q = re.sub(r"^(?:anyway|so|well),? ", "", q)
+    return bool(re.fullmatch(
+        r"(?:do you (?:know|remember) )?what (?:do i like|i like|did i say i liked|did i tell you i liked|did i say i like)", q))
+
+
 def natural_note(text):
     """Recognize a narrow set of durable chat facts without writing anything.
 
