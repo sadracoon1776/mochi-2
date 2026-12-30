@@ -17,13 +17,14 @@ from uuid import uuid4
 
 from mochi import consolidation
 from mochi.core import atomic_json_write, read_json, utc_now
-from . import consent, offline_reasoning
+from . import consent, offline_reasoning, distinction
 
 STATES={"observed","parked","ready","resolved_reference","addressed_teaching"}
 GAPS={"information_gap","conflicting_evidence","insufficient_evidence"}
 LIMIT=40
 REPORT_LIMIT=20
 REPORT_HISTORY=8
+REPORT_MAX_BYTES=1024*1024
 REPORT_KINDS={"unknown","fictional","real"}
 REPORT_STATES={"parked","owner_clarified","supported_reference","conflicting_reference","reference_missing"}
 
@@ -90,7 +91,7 @@ def _report_path(application,owner):
 
 def _report_records(application,owner):
     path=_report_path(application,owner)
-    if path.exists() and path.stat().st_size>128000:
+    if path.exists() and path.stat().st_size>REPORT_MAX_BYTES:
         raise ValueError("Deferred report archive is too large.")
     value=read_json(path,{"schema":1,"reports":[]})
     if not isinstance(value,dict) or value.get("schema")!=1 or set(value)!={"schema","reports"}:
@@ -128,6 +129,10 @@ def _report_records(application,owner):
 
 def _write_reports(application,owner,data):
     application.runtime._assert_audit_healthy()
+    # Reject a write that the bounded reader could not reopen. Preserve the
+    # previous complete report history instead of poisoning the archive.
+    if len(json.dumps(data,ensure_ascii=False,indent=2).encode("utf-8"))+1>REPORT_MAX_BYTES:
+        raise ValueError("Deferred report archive capacity reached.")
     atomic_json_write(_report_path(application,owner),data)
 
 
@@ -445,50 +450,15 @@ def _handle_report(application,owner,text):
         return "Deferred report could not be safely saved or rechecked. Nothing was promoted to knowledge."
 
 
-_KEYWORD_ALIASES={
-    "kid":"child","boy":"child","girl":"child","children":"child",
-    "youngster":"child","schoolchild":"child",
-    # Preserve vehicle subtypes. A lorry is a truck; a bus is not a car.
-    "automobile":"car","automobiles":"car","cars":"car",
-    "lorry":"truck","lorries":"truck","trucks":"truck","buses":"bus","motorcoach":"bus",
-    "hit":"collision","struck":"collision","crash":"collision","accident":"collision",
-    "eroding":"erosion","eroded":"erosion","migratory":"migration","migrating":"migration","cranes":"crane",
-    "timetable":"schedule","draught":"draft","inundated":"flood","flooded":"flood","flooding":"flood",
-    "fiction":"fictional","story":"fictional","stories":"fictional",
-}
-_KEYWORD_STOP=set("the a an that this was is were been by to of for and or it in "
-                  "unknown unidentified unnamed reportedly context outcome report incident person "
-                  "what when which who where how new could would should found out after all "
-                  "just really real got someone something about told i you they we "
-                  "changed altered reported reportedly delayed observed allegedly damaged "
-                  "happened update latest did has have had get hear heard any after still involved ".split())
 _REPORT_INDEX={}
-
-
-def _report_words(text):
-    text=re.sub(r"\briverbanks?\b","river bank",text.casefold())
-    # This established idiom is a different sense, not a river/finance bank.
-    text=re.sub(r"\bbanks? of (?:fog|mist|clouds)\b","atmospheric fog",text)
-    normalized={_KEYWORD_ALIASES.get(word,word) for word in re.findall(r"[a-z][a-z0-9-]{2,40}",text)
-                if word not in _KEYWORD_STOP}
-    # Classification and generic review words are cues to recheck, not topic
-    # identity. Otherwise any unrelated fictional question wakes every story.
-    return normalized-{"fictional","account","said","classification","verified","unverified"}
-
-
-def _report_numbers(text):
-    # Label numbers are discriminators, not evidence. Never let numbers alone
-    # select a report or merge separately identified events.
-    return set(re.findall(r"(?<!\w)\d{1,8}(?!\w)",text))
 
 
 def report_candidates(application,owner,text):
     """Small independent wake-up gate; advisory only, no writes or model calls."""
     if not _allowed(application,owner) or not isinstance(text,str) or len(text)>800 or consent.sensitive(text):
         return []
-    words=_report_words(text)
-    numbers=_report_numbers(text)
-    if not words:
+    query=distinction.report_query(text)
+    if not query[0]:
         return []
     path=_report_path(application,owner)
     try:
@@ -499,52 +469,20 @@ def report_candidates(application,owner,text):
         if cached is None or cached[0]!=stamp:
             with _LOCK:
                 rows=_report_records(application,owner)["reports"]
-                index=tuple((r["id"],r["history"][-1]["state"],_report_words(r["label"]+" "+r["initial"]),
-                             _report_numbers(r["label"]),r["label"],r["initial"]) for r in rows)
+                index=tuple((r["id"],r["history"][-1]["state"],distinction.report_words(r["label"]+" "+r["initial"]),
+                             distinction.report_numbers(r["label"]),r["label"],r["initial"]) for r in rows)
             if len(_REPORT_INDEX)>=8:
                 _REPORT_INDEX.pop(next(iter(_REPORT_INDEX)))
             _REPORT_INDEX[key]=(stamp,index)
         else:
             index=cached[1]
-        # A generic "actually" or "story" does not identify an old event.
-        # Only an explicit discovery/revision cue can admit a single topic word.
-        correction=bool(re.search(r"\b(?:found out what happened|turns out|it was just a story|new evidence about|correction to)\b",text,re.I))
-        vehicles={"bus","car","truck"}
-        contrasted=({"guitar","drum","fish"}, {"bird","construction"}, {"marine","document"},
-                    {"garden","hospital"}, {"window","letter"}, {"river","savings"})
-        multi_topic=bool(re.search(r"\b(?:and|or|versus|vs|both|compare|between)\b",text,re.I))
         hits=[]
         for ident,state,known,label_numbers,label,initial in index:
-            overlap=words&known
-            if numbers and label_numbers and not numbers&label_numbers:
-                continue
-            # Related concepts are not interchangeable identities. Reject a
-            # mismatching explicit subtype even if its broad class overlaps.
-            asked_vehicle=words&vehicles
-            saved_vehicle=known&vehicles
-            if asked_vehicle and saved_vehicle and not asked_vehicle&saved_vehicle:
-                continue
-            if any(words&group and known&group and not (words&known&group) for group in contrasted):
-                continue
-            # Multiple senses in an unstructured phrase require clarification,
-            # rather than pretending its shared word selects either report.
-            if not multi_topic and any(len(words&group)>1 and known&group and (words&group)!=(known&group) for group in contrasted):
-                continue
-            # A draft can be a text or airflow. Require its distinguishing object
-            # rather than activating a window report on a cold-drink draft.
-            if "draft" in known and known&{"window","letter"} and not words&known&{"window","letter"}:
-                continue
-            if saved_vehicle and "collision" in known:
-                if not (asked_vehicle or "vehicle" in words or "collision" in words or correction):
-                    continue
-                if "vehicle" in words and saved_vehicle:
-                    overlap.add("vehicle")
-            if len(overlap)>=2 or (len(overlap)==1 and correction):
-                item={"id":ident,"state":state,"matched_keywords":sorted(overlap | (numbers & label_numbers)),
+            matched=distinction.report_overlap(query,known,label_numbers)
+            if matched:
+                item={"id":ident,"state":state,"matched_keywords":list(matched),
                       "label":label,"signal":"candidate_only","authority":"none"}
-                # Equal relevance must not be decided by random UUIDs or
-                # insertion order. Stable text keys are navigation only.
-                hits.append(((-len(item["matched_keywords"]),label.casefold(),initial.casefold()),item))
+                hits.append(((-len(matched),label.casefold(),initial.casefold()),item))
         hits.sort(key=lambda pair:pair[0])
         count=len(hits)
         return [{**item,"total_matches":count,"additional_matches":max(0,count-3)}

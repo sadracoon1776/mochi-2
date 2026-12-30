@@ -109,7 +109,7 @@ def cancel_recipe_source(agent_id, session_id, application=None):
             state.pop("prior_reviewed_demand", None)
             state.pop("prior_writing", None)
             state["asked"] = state["missed"] = None
-            for key in ("held", "memory_conflict", "recall_progress", "last_public_turn"):
+            for key in ("held", "memory_conflict", "recall_progress", "last_public_turn", "prior_distinction"):
                 state.pop(key, None)
 
 
@@ -562,6 +562,7 @@ def _respond_turn(application, agent_id, prompt, session_id=None):
     prior_proof = STATE.pop("prior_proof", None)
     prior_reference = STATE.pop("prior_reviewed_demand", None)
     prior_writing = STATE.pop("prior_writing", None)
+    prior_distinction = STATE.pop("prior_distinction", None)
     if decision := safety_decision(prompt):
         reply, why = decision
         for pending in ("held", "memory_conflict", "recipe_source", "recall_progress"):
@@ -569,6 +570,43 @@ def _respond_turn(application, agent_id, prompt, session_id=None):
         STATE["game"] = STATE["asked"] = STATE["missed"] = None
         STATE["private"] = True
         return {"text": reply, "session_id": session_id, "decision": why}
+    if agent_id=="mochi-local":
+        from . import distinction
+        from .model import pathway_routing as rewards
+        comparison=re.fullmatch(r"distinguish:\s*(.{1,240}?)\s*\|\s*(.{1,240})",prompt.strip(),re.I)
+        distinction_feedback=re.fullmatch(r"distinction feedback:\s*(correct|wrong)[.! ]*",prompt.strip(),re.I)
+        if comparison or distinction_feedback or _plain(prompt) in {"outcome rewards","reward status"}:
+            STATE["private"]=True
+            STATE["asked"]=STATE["missed"]=None
+            for key in ("held","memory_conflict","recipe_source","recall_progress"):
+                STATE.pop(key,None)
+            if distinction_feedback:
+                if (not prior_distinction or prior_distinction["application"]!=id(application)
+                        or time.monotonic()>=prior_distinction["expires"]):
+                    return {"text":"No eligible recent distinction review. No reward recorded.","session_id":session_id}
+                status=rewards.record_outcome_reward(application,agent_id,"distinction",
+                         prior_distinction["fingerprint"],distinction_feedback[1].casefold(),"owner_rated_distinction")
+                return {"text":"Distinction outcome reward "+status+". Owner judgment only; no facts or permissions changed.",
+                        "session_id":session_id,"outcome_reward":{"status":status,"authority":"none"}}
+            if not comparison:
+                return {"text":rewards.reward_status(application,agent_id),"session_id":session_id}
+            result=distinction.compare(comparison[1],comparison[2])
+            if result is None:
+                return {"text":"Give two short phrases: Distinguish: first | second.","session_id":session_id}
+            if not consent.sensitive(prompt):
+                # Stable pair digest; reversing the same comparison cannot mint
+                # more reward. No user text is saved by the reviewer.
+                fingerprint=distinction.pair_fingerprint(*comparison.groups())
+                STATE["prior_distinction"]={"application":id(application),"expires":time.monotonic()+180,
+                                            "fingerprint":fingerprint}
+            return {"text":result["reason"]+" This is a distinction review, not a verified world fact. Use Distinction feedback: correct or wrong to rate it.",
+                    "session_id":session_id,"distinction":result}
+    if re.match(r"^task reward\b",prompt.strip(),re.I):
+        STATE["private"]=True
+        STATE["asked"]=STATE["missed"]=None
+        for key in ("held","memory_conflict","recipe_source","recall_progress"):
+            STATE.pop(key,None)
+        return {"text":task_memory_panel.handle(application,agent_id,prompt),"session_id":session_id}
     if agent_id == "mochi-local":
         from . import bilingual, latin_reference
         language = bilingual.handle(prompt) or latin_reference.handle(
@@ -648,7 +686,16 @@ def _respond_turn(application, agent_id, prompt, session_id=None):
                 time.monotonic()>=prior_proof["expires"] or
                 not pathway_routing.record_feedback(application,agent_id,prior_proof["reasoning"].get("pattern_path",prior_proof["reasoning"]["operation"]),feedback[1].lower())):
             return {"text":"No eligible recent local proof or feedback access. No route feedback saved.","session_id":session_id}
-        return {"text":"Feedback saved for this local reasoning route. It may change route order, not evidence or truth; all competing checks still run.","session_id":session_id}
+        reward_status="rejected"
+        try:
+            reward_status=pathway_routing.record_outcome_reward(application,agent_id,
+                prior_proof["reasoning"].get("pattern_path",prior_proof["reasoning"]["operation"]),
+                pathway_routing.reward_fingerprint(prior_proof["reasoning"]),
+                "correct" if feedback[1].lower()=="useful" else "wrong","owner_rated_supported_path")
+        except (ValueError,TypeError,KeyError):
+            pass
+        return {"text":"Feedback saved for this local reasoning route. It may change route order, not evidence or truth; all competing checks still run. Outcome reward: "+reward_status+".",
+                "session_id":session_id,"outcome_reward":{"status":reward_status,"authority":"none"}}
     # A reviewed proof can change after a source revision. Keep only the
     # question, never a cached answer, and repeat the current support check.
     if (prior_reference and prior_reference["application"] == id(application)

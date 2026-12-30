@@ -11,6 +11,8 @@ import json
 import math
 import random
 import re
+import sqlite3
+from contextlib import closing
 from functools import lru_cache
 from pathlib import Path
 
@@ -252,17 +254,213 @@ def _feedback_state(application):
     return data
 
 
+# Outcome scores are a separate, bounded signal beside the existing
+# reinforcement counters. The identity is a digest of a reviewed result, not
+# a turn count, so repeating the same example cannot mint more reward.
+REWARD_POINTS={"correct":2,"wrong":-3}
+_REWARD_BASES={"owner_rated_supported_path","owner_rated_distinction","independent_task_review"}
+_REWARD_LIMIT=8192
+_REWARD_MAX_BYTES=8*1024*1024
+
+
+def _reward_path(application):
+    return Path(application.runtime.registry_path).with_name("outcome_rewards.sqlite3")
+
+
+def _legacy_reward_path(application):
+    return _reward_path(application).with_suffix(".json")
+
+
+def _reward_route_allowed(route,basis):
+    return ((basis=="owner_rated_supported_path" and route in FEEDBACK_OPERATIONS) or
+            (basis=="owner_rated_distinction" and route=="distinction") or
+            (basis=="independent_task_review" and route=="verified_task"))
+
+
+def _valid_reward_row(row):
+    return (isinstance(row,dict) and set(row)=={"route","basis","outcome","points"}
+            and _reward_route_allowed(row["route"],row["basis"])
+            and row["outcome"] in REWARD_POINTS
+            and type(row["points"]) is int and row["points"]==REWARD_POINTS[row["outcome"]]
+            and (row["basis"]!="independent_task_review" or row["outcome"]=="correct"))
+
+
+def _legacy_rewards(application):
+    """Preserve a pre-release JSON ledger if one exists; never delete it."""
+    from mochi.core import read_json
+    path=_legacy_reward_path(application)
+    if path.is_symlink() or (path.exists() and path.stat().st_size>128_000):
+        raise ValueError("Legacy outcome reward archive is not safely readable.")
+    data=read_json(path,{"schema":1,"events":{}})
+    if (not isinstance(data,dict) or set(data)!={"schema","events"} or data["schema"]!=1
+            or not isinstance(data["events"],dict) or len(data["events"])>min(_REWARD_LIMIT,240)):
+        raise ValueError("Invalid legacy outcome reward archive.")
+    for key,row in data["events"].items():
+        if not re.fullmatch(r"[a-f0-9]{64}",key) or not _valid_reward_row(row):
+            raise ValueError("Invalid legacy outcome reward event.")
+    return data["events"]
+
+
+def _reward_schema(connection):
+    if connection.execute("PRAGMA user_version").fetchone()[0]!=1:
+        raise ValueError("Unknown reward ledger version.")
+    columns=tuple(row[1] for row in connection.execute("PRAGMA table_info(outcome_events)"))
+    if columns!=("event_id","route","basis","outcome","points"):
+        raise ValueError("Invalid reward ledger schema.")
+
+
+def _check_reward_file(path):
+    if path.is_symlink() or (path.exists() and (not path.is_file() or path.stat().st_size>_REWARD_MAX_BYTES)):
+        raise ValueError("Outcome reward archive exceeds its bounded size or is not a regular file.")
+
+
+def _reward_state(application):
+    """Explicit inspection, not the hot-path aggregation."""
+    path=_reward_path(application)
+    _check_reward_file(path)
+    if not path.exists():
+        return {"schema":1,"events":_legacy_rewards(application)}
+    with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True,timeout=1)) as connection:
+        _reward_schema(connection)
+        events={}
+        for key,route,basis,outcome,points in connection.execute(
+                "SELECT event_id,route,basis,outcome,points FROM outcome_events LIMIT ?",(_REWARD_LIMIT+1,)):
+            row={"route":route,"basis":basis,"outcome":outcome,"points":points}
+            if not re.fullmatch(r"[a-f0-9]{64}",key) or not _valid_reward_row(row) or key in events:
+                raise ValueError("Invalid outcome reward event.")
+            events[key]=row
+        if len(events)>_REWARD_LIMIT:
+            raise ValueError("Outcome reward archive exceeds its record bound.")
+        return {"schema":1,"events":events}
+
+
+def reward_fingerprint(proof):
+    """Hash one structured reviewed result; reorder equivalent evidence safely."""
+    if not isinstance(proof,dict):
+        raise ValueError("A structured proof is required.")
+    values=proof.get("evidence",[])
+    if not isinstance(values,(list,tuple)) or not 1<=len(values)<=64:
+        raise ValueError("Proof must contain bounded evidence.")
+    canonical=lambda value:json.dumps(value,sort_keys=True,ensure_ascii=False,separators=(",",":"))
+    evidence=sorted(set(canonical(row) for row in values))
+    data=canonical([proof.get("operation"),proof.get("pattern_path"),proof.get("status"),evidence])
+    if len(data)>16_000:
+        raise ValueError("Evidence is too long.")
+    return hashlib.sha256(data.encode("utf-8")).hexdigest()
+
+
+def record_outcome_reward(application,owner,route,fingerprint,outcome,basis):
+    """Owner-rated or independently checked outcome, never generated reward."""
+    if (not _feedback_allowed(application,owner) or not isinstance(fingerprint,str)
+            or not re.fullmatch(r"[a-f0-9]{64}",fingerprint)
+            or basis not in _REWARD_BASES or not _reward_route_allowed(route,basis)
+            or outcome not in REWARD_POINTS
+            or (basis=="independent_task_review" and outcome!="correct")):
+        return "rejected"
+    try:
+        application.runtime._require_operator_session(None,"knowledge.review",legacy_authorized=True)
+        application.runtime._assert_audit_healthy()
+        event_id=hashlib.sha256(("outcome-v1|"+route+"|"+basis+"|"+fingerprint).encode()).hexdigest()
+        with _FEEDBACK_LOCK:
+            path=_reward_path(application)
+            _check_reward_file(path)
+            new=not path.exists()
+            legacy=_legacy_rewards(application) if new else {}
+            path.parent.mkdir(parents=True,exist_ok=True)
+            # SQLite's rollback journal and unique key give an atomic indexed
+            # update without rewriting thousands of reward records per turn.
+            with closing(sqlite3.connect(path,timeout=1)) as connection, connection:
+                connection.execute("BEGIN IMMEDIATE")
+                if new:
+                    connection.execute("""CREATE TABLE outcome_events(
+                        event_id TEXT PRIMARY KEY NOT NULL CHECK(length(event_id)=64 AND event_id NOT GLOB '*[^0-9a-f]*'),
+                        route TEXT NOT NULL, basis TEXT NOT NULL,
+                        outcome TEXT NOT NULL,
+                        points INTEGER NOT NULL CHECK((outcome='correct' AND points=2) OR (outcome='wrong' AND points=-3)))""")
+                    connection.execute("CREATE INDEX outcome_route_idx ON outcome_events(route)")
+                    connection.execute("PRAGMA user_version=1")
+                    for key,row in legacy.items():
+                        connection.execute("INSERT INTO outcome_events VALUES(?,?,?,?,?)",
+                                           (key,row["route"],row["basis"],row["outcome"],row["points"]))
+                _reward_schema(connection)
+                previous=connection.execute("SELECT route,basis,outcome,points FROM outcome_events WHERE event_id=?",(event_id,)).fetchone()
+                row=(route,basis,outcome,REWARD_POINTS[outcome])
+                if previous==row:
+                    return "duplicate"
+                if previous is None:
+                    count=connection.execute("SELECT COUNT(*) FROM outcome_events").fetchone()[0]
+                    if count>=_REWARD_LIMIT:
+                        return "full"
+                    connection.execute("INSERT INTO outcome_events VALUES(?,?,?,?,?)",(event_id,*row))
+                else:
+                    if not _valid_reward_row(dict(zip(("route","basis","outcome","points"),previous))) or previous[:2]!=row[:2]:
+                        raise ValueError("Existing reward identity does not match.")
+                    connection.execute("UPDATE outcome_events SET outcome=?, points=? WHERE event_id=?",(row[2],row[3],event_id))
+                return "updated" if previous is not None else "recorded"
+    except (ValueError,KeyError,TypeError,OSError,PermissionError,sqlite3.Error):
+        return "rejected"
+
+
+def _reward_stats(application):
+    grouped={}
+    path=_reward_path(application)
+    with _FEEDBACK_LOCK:
+        _check_reward_file(path)
+        if path.exists():
+            with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True,timeout=1)) as connection:
+                _reward_schema(connection)
+                rows=connection.execute("SELECT route,basis,outcome,points,COUNT(*) FROM outcome_events GROUP BY route,basis,outcome,points").fetchall()
+            count=sum(row[4] for row in rows)
+            if count>_REWARD_LIMIT:
+                raise ValueError("Reward count exceeds its bound.")
+            for route,basis,outcome,points,n in rows:
+                if not _valid_reward_row({"route":route,"basis":basis,"outcome":outcome,"points":points}):
+                    raise ValueError("Invalid reward aggregate.")
+                part=grouped.setdefault(route,{"points":0,"events":0})
+                part["points"]+=points*n
+                part["events"]+=n
+        else:
+            for row in _legacy_rewards(application).values():
+                part=grouped.setdefault(row["route"],{"points":0,"events":0})
+                part["points"]+=row["points"]
+                part["events"]+=1
+    return grouped
+
+
+def reward_status(application,owner):
+    if not _feedback_allowed(application,owner):
+        return "Outcome rewards require authorized local owner access."
+    try:
+        grouped=_reward_stats(application)
+        if not grouped:
+            return "No reviewed outcome rewards yet. Reward is not generated from confidence or repetition."
+        return ("Historical outcome rewards (not current truth or permission):\n"+
+                "\n".join(f"- {name}: {row['points']:+d} points from {row['events']} distinct outcomes"
+                            for name,row in sorted(grouped.items()))+
+                "\nCorrect +2; wrong -3. The same reviewed outcome cannot mint points repeatedly. All reasoning checks still run.")
+    except (ValueError,KeyError,TypeError,OSError,sqlite3.Error):
+        return "Outcome rewards could not be read safely. Default routing remains available."
+
+
 def preferred_routes(application, owner):
     if not _feedback_allowed(application,owner):
         return ()
     try:
         with _FEEDBACK_LOCK:
             rows = _feedback_state(application)["routes"]
-        # Explicitly positive feedback can make a route more salient. A
-        # negative label can reduce positive salience, but never suppress evaluation.
-        ordered=sorted(rows, key=lambda name: (-(rows[name]["useful"]-rows[name]["wrong"]),name))
-        return tuple(FEEDBACK_OPERATIONS[name] for name in ordered
-                     if rows[name]["useful"] > rows[name]["wrong"])
+        try:
+            rewards=_reward_stats(application)
+        except (ValueError,KeyError,TypeError,OSError,sqlite3.Error):
+            rewards={}
+        # Shrink outcome score toward zero for small samples. It changes
+        # salience only, separately from accumulated reinforcement votes.
+        def score(name):
+            reinforcement=rows.get(name,{"useful":0,"wrong":0})
+            reward=rewards.get(name,{"points":0,"events":0})
+            return reinforcement["useful"]-reinforcement["wrong"] + reward["points"]/(reward["events"]+2)
+        eligible=(set(rows)|set(rewards))&set(FEEDBACK_OPERATIONS)
+        ordered=sorted(eligible,key=lambda name:(-score(name),name))
+        return tuple(FEEDBACK_OPERATIONS[name] for name in ordered if score(name)>0)
     except (ValueError,KeyError,TypeError,OSError):
         return ()
 

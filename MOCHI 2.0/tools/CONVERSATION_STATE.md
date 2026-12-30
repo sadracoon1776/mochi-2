@@ -53,3 +53,34 @@ an exact claim such as `Report ID is fictional` or
 reviewed roots into Infinity Chess and recomputes support/conflict.
 A revised/retired source withdraws its support; neither an owner
 correction nor a reviewed source alone establishes absolute truth.
+
+## Distinction reviewer and outcome-based rewards
+
+The dedicated `distinction.py` is a bounded read-only specialist, not
+a third language-model checkpoint. The existing report relevance path
+calls its shared lexical/contextual gate. `Distinguish: phrase A | phrase B`
+reviews wording, curated word variants, exact typed active/passive
+roles, incompatible values, polarity, numbers/operators, time qualifiers,
+and contextual subtypes. Unrecognized equivalence stays uncertain. No
+comparison becomes a new fact, permission, or memory lesson.
+
+Use `Distinction feedback: correct` or `Distinction feedback: wrong` on
+the immediately preceding local distinction review. `Reasoning feedback:
+useful/wrong` still updates the existing reinforcement vote and separately
+scores the reviewed deterministic outcome. For independently verified task
+results, `Task review PLAN:STEP` displays the exact reference hash;
+`Task reward PLAN:STEP HASH` awards one outcome only while that review
+revalidates. Manual completion, stale scope, failed verification or a
+mismatched reference cannot earn a task reward. `Outcome rewards` displays
+the separate historical totals.
+
+The indexed local SQLite reward store is capped at 8,192 distinct digests (8 MiB file limit), with +2 for a correctly
+rated outcome and −3 for a wrong one. Repeated identical reviewed outcomes
+do not mint points; a changed owner judgment replaces the earlier score.
+Reversing the same two phrases or reordering the same proof's evidence
+does not create a second identity. A legacy pre-release JSON reward ledger is preserved and copied into SQLite on the next authorized reward write. The user-rated and independent-review
+bases are distinguished; owner agreement is not independent proof. No
+prompt, answer, evidence text or credential is placed in the reward ledger.
+Bounded reward averages influence reasoning path salience alongside the
+existing reinforcement counts, never evidence, action permissions,
+truth, or model weights. All competing checks still run.

@@ -24,6 +24,7 @@ HELP = (
     "Task review PLAN:STEP — check the current evidence-bound independent review.\n"
     "Task remember PLAN:STEP HASH — save only a reference to that exact review.\n"
     "Task recall PLAN:STEP — recheck the saved reference against current evidence.\n"
+    "Task reward PLAN:STEP HASH — score one independently verified outcome, never manual completion.\n"
     "Task alternatives PLAN:STEP / What alternatives are there for the task TITLE? — read-only recovery routes.\n"
     "Was the task TITLE verified? / What do you remember about the task TITLE? — exact title lookup.\n"
     "Operator-reported completion is not independent verification. No claims are copied into memory."
@@ -238,7 +239,7 @@ def _alternatives(workspace, task_id):
 def handle(application, owner, text):
     command = " ".join(text.strip().split()).lower()
     demand = named_demand(text)
-    if not demand and not re.match(r"^task (?:reviews|review|remember|recall|alternatives)(?:\s|$)", command):
+    if not demand and not re.match(r"^task (?:reviews|review|remember|recall|alternatives|reward)(?:\s|$)", command):
         return None
     if owner != "mochi-local":
         raise PermissionError("Only the local owner panel may access task-review references.")
@@ -290,14 +291,15 @@ def handle(application, owner, text):
         return result
     parsed = re.fullmatch(rf"task (review|recall) ({TASK_ID})", command)
     save = re.fullmatch(rf"task remember ({TASK_ID}) ({SHA})", command)
-    if not (parsed or save):
+    reward = re.fullmatch(rf"task reward ({TASK_ID}) ({SHA})", command)
+    if not (parsed or save or reward):
         return HELP
-    task_id = save[1] if save else parsed[2]
+    task_id = (reward or save)[1] if (reward or save) else parsed[2]
     try:
         reference, review = _current(workspace, task_id)
     except (KeyError, TypeError, AttributeError, ValueError, PermissionError):
         status=_status(workspace, task_id)
-        return status + ("\n"+_alternatives(workspace,task_id) if not save and parsed[1]=="review" else "")
+        return status + ("\n"+_alternatives(workspace,task_id) if parsed and not save and parsed[1]=="review" else "")
     if demand:
         # A task may be renamed, duplicated, or re-reviewed while selecting
         # it. Recheck the exact owner-visible demand before publishing.
@@ -315,6 +317,20 @@ def handle(application, owner, text):
         return any(r.get("category") == CATEGORY and r.get("source") == SOURCE
                    and r.get("trust") == "local" and r.get("content") == content
                    for r in runtime.memory.records_for_agent(owner))
+    if reward:
+        if reward[2] != reference["reference_sha256"]:
+            return "Review changed or hash did not match. No reward recorded. Reopen Task review."
+        from .model import pathway_routing
+        with _SAVE_LOCK:
+            try:
+                current,_=_current(workspace,task_id)
+            except (KeyError,TypeError,AttributeError,ValueError,PermissionError):
+                return _status(workspace,task_id)
+            if current!=reference:
+                return "Review changed; no reward recorded."
+            status=pathway_routing.record_outcome_reward(application,owner,"verified_task",
+                      reference["reference_sha256"],"correct","independent_task_review")
+            return "Independently reviewed task outcome reward "+status+". No action, claim, or permission changed."
     if save:
         if save[2] != reference["reference_sha256"]:
             return "Review changed or hash did not match. Nothing saved. Reopen Task review."
@@ -337,4 +353,5 @@ def handle(application, owner, text):
             return "No saved reference matches this current review. It may be missing or stale. Reopen Task review."
         return "Saved reference revalidated against current evidence.\n" + _show(reference, review)
     return (_show(reference, review) +
-            f"\nTo save only the reference: Task remember {task_id} {reference['reference_sha256']}")
+            f"\nTo save only the reference: Task remember {task_id} {reference['reference_sha256']}"
+            f"\nTo score the verified outcome once: Task reward {task_id} {reference['reference_sha256']}")

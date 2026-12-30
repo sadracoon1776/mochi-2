@@ -3,8 +3,11 @@ import json
 import sqlite3
 from pathlib import Path
 
-# Conversations and missed questions are left out: MOCHI carries on without them
-OPTIONAL = {"sessions.json", "unknown.json"}
+# Conversations, missed questions and outcome rewards are optional support
+# state. Rewards fail closed to neutral ordering if unreadable; do not block
+# the entire assistant or silently replace damaged evidence.
+OPTIONAL = {"sessions.json", "unknown.json", "outcome_rewards.json"}
+OPTIONAL_DATABASES = {"outcome_rewards.sqlite3"}
 
 
 def damaged(folder):
@@ -17,6 +20,8 @@ def damaged(folder):
             except (OSError, ValueError, RecursionError):
                 bad.append(path)
     for path in sorted(Path(folder).glob("*.sqlite3")):
+        if path.name in OPTIONAL_DATABASES:
+            continue
         try:
             connection = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1.0)
             try:

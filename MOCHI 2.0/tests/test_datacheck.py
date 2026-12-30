@@ -17,6 +17,12 @@ class DataCheckTests(unittest.TestCase):
         atomic_json_write(self.data / "memory.json", [])
         self.assertEqual(datacheck.damaged(self.data), [])
 
+    def test_optional_reward_archive_does_not_block_the_backend(self):
+        for name in ("outcome_rewards.sqlite3", "outcome_rewards.json"):
+            (self.data / name).write_bytes(b"damaged reward history")
+        self.assertEqual(datacheck.damaged(self.data), [])
+        self.assertEqual((self.data / "outcome_rewards.sqlite3").read_bytes(),b"damaged reward history")
+
     def test_damaged_files_are_named_and_left_alone(self):
         (self.data / "memory.json").write_bytes(b"")
         (self.data / "objectives.json").write_text("{broken", "utf-8")
