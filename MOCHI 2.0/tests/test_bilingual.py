@@ -2,6 +2,7 @@
 import hashlib
 import lzma
 import sqlite3
+from contextlib import closing
 import tempfile
 import unittest
 from pathlib import Path
@@ -41,7 +42,7 @@ class LanguageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);folder=root/"reference";folder.mkdir()
             db=root/"fixture.sqlite3"
-            with sqlite3.connect(db) as con:
+            with closing(sqlite3.connect(db)) as con, con:
                 con.execute("CREATE TABLE entry(id TEXT PRIMARY KEY,lemma TEXT,headword TEXT,body TEXT)")
                 con.executemany("INSERT INTO entry VALUES(?,?,?,?)",[
                     ("f1","liber1","liber1","free"),
