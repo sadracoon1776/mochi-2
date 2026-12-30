@@ -4,10 +4,12 @@ Reading replies aloud is separate: formant.py synthesizes MOCHI’s original voi
 """
 import io
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
+import threading
 import urllib.request
 import wave
 import zipfile
@@ -16,6 +18,10 @@ from pathlib import Path
 NAME = "vosk-model-small-en-us-0.15"  # English, about 40 MB
 URL = f"https://alphacephei.com/vosk/models/{NAME}.zip"
 _model = None
+_model_path = None
+_model_lock = threading.Lock()
+MAX_RECORDING_BYTES = 2_500_000
+MAX_RECORDING_SECONDS = 80
 
 ONES = ("zero one two three four five six seven eight nine ten eleven twelve thirteen "
         "fourteen fifteen sixteen seventeen eighteen nineteen").split()
@@ -45,6 +51,11 @@ def ready(data):
 
 def setup(data):
     """Install the recognizer and download its English model. Run only when asked."""
+    if os.environ.get("MOCHI_OFFLINE_LOCK", "").strip() == "1":
+        raise ValueError("Offline lock is active; Vosk setup downloads are disabled.")
+    # A working recognizer does not need another installation or download.
+    if ready(data):
+        return
     subprocess.run([sys.executable, "-m", "pip", "install", "vosk==0.3.45"], check=True)
     target = Path(data)
     if not (target / NAME).is_dir():
@@ -62,21 +73,39 @@ def setup(data):
 
 def transcribe(data, audio):
     """Turn a 16-bit mono WAV recording into text."""
-    global _model
+    global _model, _model_path
     if not ready(data):
         raise ValueError("Voice isn't set up yet. Type: set up voice")
+    if not isinstance(audio, bytes) or not 0 < len(audio) <= MAX_RECORDING_BYTES:
+        raise ValueError("That recording is empty or too large.")
     import vosk
     try:
         with wave.open(io.BytesIO(audio)) as sound:
             if sound.getnchannels() != 1 or sound.getsampwidth() != 2:
                 raise ValueError("The recording must be 16-bit mono.")
-            rate, frames = sound.getframerate(), sound.readframes(sound.getnframes())
+            rate, count = sound.getframerate(), sound.getnframes()
+            if not 8000 <= rate <= 48000 or not 0 < count <= rate * MAX_RECORDING_SECONDS:
+                raise ValueError("The recording must be 8–48 kHz and at most 80 seconds.")
+            frames = sound.readframes(count)
+            if len(frames) != count * 2:
+                raise ValueError("That recording is incomplete.")
     except (wave.Error, EOFError):
         raise ValueError("That wasn't a readable recording.")
-    if _model is None:
-        vosk.SetLogLevel(-1)
-        _model = vosk.Model(str(Path(data) / NAME))
-    listener = vosk.KaldiRecognizer(_model, rate)
+    # Vosk model initialization is expensive. Parallel requests share one
+    # model per selected model directory, but each recording gets an
+    # independent recognizer. Loading for a different store cannot silently
+    # reuse a stale model. Keep a local strong reference while recognizing.
+    path = (Path(data) / NAME).resolve()
+    with _model_lock:
+        if _model is None or _model_path != path:
+            vosk.SetLogLevel(-1)
+            try:
+                model = vosk.Model(str(path))
+            except Exception as error:
+                raise ValueError("Could not load the local Vosk model; check its installed files.") from error
+            _model, _model_path = model, path
+        model = _model
+    listener = vosk.KaldiRecognizer(model, rate)
     parts = []
     for start in range(0, len(frames), 8000):
         if listener.AcceptWaveform(frames[start:start + 8000]):

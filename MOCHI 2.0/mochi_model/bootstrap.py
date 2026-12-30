@@ -139,13 +139,15 @@ def _enter_venv(args) -> int | None:
         command.append("--offline")
     if args.retrain:
         command.append("--retrain")
+    if args.wheelhouse:
+        command.extend(["--wheelhouse", str(args.wheelhouse)])
     if args.setup_openvoice:
         command.append("--setup-openvoice")
     command.extend(["--steps", str(args.steps)])
     return subprocess.run(command, cwd=ROOT, check=False).returncode
 
 
-def _ensure_dependencies(*, offline=False) -> None:
+def _ensure_dependencies(*, offline=False, wheelhouse: Path | None = None) -> None:
     variant = os.environ.get("MOCHI_TORCH_VARIANT", "").strip().lower()
     if variant not in {"cpu", "gpu"}:
         # CUDA is only selected when an NVIDIA runtime is actually present.
@@ -157,15 +159,21 @@ def _ensure_dependencies(*, offline=False) -> None:
     packages = ["-r", str(requirements), "torch>=2.6,<3.0"]
     # Make a healthy, previously installed local environment boot offline.
     # pip checks the complete requirements graph, not just two imports.
+    local_options = ["--no-index"]
+    if wheelhouse is not None:
+        wheelhouse = wheelhouse.resolve()
+        if not wheelhouse.is_dir():
+            raise RuntimeError("The local wheelhouse directory does not exist.")
+        local_options.extend(["--find-links", str(wheelhouse), "--only-binary=:all:"])
     local = subprocess.run(
-        [sys.executable, "-m", "pip", "--disable-pip-version-check", "install",
-         "--no-index", *packages], cwd=ROOT, check=False,
+        [sys.executable, "-m", "pip", "--isolated", "--disable-pip-version-check", "install",
+         *local_options, *packages], cwd=ROOT, check=False,
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
     if local.returncode == 0:
         return
-    if offline:
-        raise RuntimeError("Offline dependency check failed. Install requirements once while online, then relaunch offline.")
+    if offline or wheelhouse is not None:
+        raise RuntimeError("Offline dependency check failed. Provide a complete compatible wheelhouse or install requirements once while online, then relaunch offline.")
     command = [sys.executable, "-m", "pip", "install"]
     if variant == "cpu":
         command.extend([
@@ -183,6 +191,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--update", action="store_true", help="Explicitly check for signed updates.")
     parser.add_argument("--offline", action="store_true", help="Lock provider routing offline, disallow update and dependency downloads.")
     parser.add_argument("--skip-dependencies", action="store_true")
+    parser.add_argument("--wheelhouse", type=Path, help="Install required dependencies only from a local wheel directory (no package index).")
     parser.add_argument("--setup-openvoice", action="store_true", help="Explicit one-time online setup of the optional local neural voice.")
     parser.add_argument("--no-ollama", action="store_true")
     parser.add_argument("--retrain", action="store_true")
@@ -193,6 +202,14 @@ def main(argv: list[str] | None = None) -> int:
         print("MOCHI requires Python 3.10 or newer.")
         return 2
 
+    # Resolve a user's relative directory before changing working directory or
+    # entering the venv. A wheelhouse implies fully offline provider routing.
+    if args.wheelhouse is not None:
+        args.wheelhouse = args.wheelhouse.resolve()
+        if not args.wheelhouse.is_dir():
+            print("The local wheelhouse directory does not exist.")
+            return 2
+        args.offline = True
     os.chdir(ROOT)
     if args.setup_openvoice and (args.offline or os.environ.get("MOCHI_OFFLINE_LOCK", "").strip() == "1"):
         print("OpenVoice installation requires an explicit online setup. Offline launch never downloads voice models.")
@@ -240,7 +257,7 @@ def main(argv: list[str] | None = None) -> int:
         if venv_result is not None:
             return venv_result
         if not args.skip_dependencies:
-            _ensure_dependencies(offline=args.offline)
+            _ensure_dependencies(offline=args.offline, wheelhouse=args.wheelhouse)
         if args.setup_openvoice:
             from mochi.core import DATA_DIR
             from mochi_model import neural_voice

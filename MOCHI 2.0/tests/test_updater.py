@@ -250,6 +250,57 @@ class SignedUpdateTests(unittest.TestCase):
         self.assertFalse((self.root / "data").exists())
         self.assertEqual(download.call_args_list[0].args, (update.SIGNATURE_SOURCE, 64))
 
+    def test_signed_local_release_restores_real_language_assets_offline(self):
+        from mochi_model import dictionary, formant
+        app = Path(update.__file__).resolve().parent
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            for path in sorted(update.LANGUAGE_ASSETS):
+                archive.writestr("repo/MOCHI 2.0/" + path, (app / path).read_bytes())
+            archive.writestr("repo/MOCHI 2.0/mochi_model/lexicon/unapproved.xzpart", b"ignored")
+            archive.writestr("repo/MOCHI 2.0/mochi_model/build/model.pt", b"ignored")
+            archive.writestr("repo/MOCHI 2.0/data/memory.json", b"overwrite attempt")
+        data = buffer.getvalue()
+        local = self.root / "release.zip"
+        local.write_bytes(data)
+        Path(str(local) + ".sig").write_bytes(self.private_key.sign(update.signing_message(data)))
+        memory = self.root / "data/memory.json"
+        memory.parent.mkdir()
+        memory.write_bytes(b"owner memory")
+        before = self.key_path.read_bytes()
+        with patch.object(update, "_download", side_effect=AssertionError("network accessed")):
+            self.assertEqual(update.main(["--archive", str(local), "--yes"]), 0)
+            self.assertEqual(update.main(["--archive", str(local), "--yes"]), 0)
+        for path in update.LANGUAGE_ASSETS:
+            self.assertEqual((self.root / path).read_bytes(), (app / path).read_bytes())
+        self.assertEqual(memory.read_bytes(), b"owner memory")
+        self.assertEqual(self.key_path.read_bytes(), before)
+        self.assertFalse((self.root / "mochi_model/lexicon/unapproved.xzpart").exists())
+        self.assertFalse((self.root / "mochi_model/build/model.pt").exists())
+        dictionary._database.cache_clear()
+        formant.lexicon.cache_clear()
+        try:
+            with patch.object(dictionary, "ROOT", self.root / "mochi_model/lexicon"), patch.object(
+                    formant, "DATA", self.root / "mochi_model/pronunciation"):
+                answer = dictionary.handle("Sense: distinction | earned an honor")
+                self.assertIn("high status", answer.lower())
+                self.assertIn("Princeton WordNet", answer)
+                self.assertIn("because", formant.lexicon())
+                audio = formant.synthesize("Because learning matters.")
+                self.assertTrue(audio.startswith(b"RIFF"))
+                self.assertGreater(len(audio), 1000)
+        finally:
+            dictionary._database.cache_clear()
+            formant.lexicon.cache_clear()
+
+    def test_local_archive_rejects_tampering_and_does_not_fall_back_online(self):
+        local = self.root / "release.zip"
+        local.write_bytes(self.data + b"tampered")
+        Path(str(local) + ".sig").write_bytes(self.signature)
+        with patch.object(update, "_download", side_effect=AssertionError("network accessed")):
+            self.assertEqual(update.main(["--archive", str(local), "--yes"]), 0)
+        self.assertEqual(self.target.read_bytes(), b"old")
+
     def test_tampered_archive_and_wrong_key_are_rejected_before_zip_processing(self):
         wrong_signature = Ed25519PrivateKey.generate().sign(update.signing_message(self.data))
         for signature, data in [(self.signature, self.data + b"tamper"), (wrong_signature, self.data)]:

@@ -120,6 +120,129 @@ def save(application, agent_id, content):
     return [item["content"] for item in old]
 
 
+def lessons(application, agent_id):
+    """Current owner-authored, well-formed lessons, oldest first."""
+    result = []
+    for record in retrieval.owned(application.runtime.memory, agent_id):
+        if record.get("category") != "lesson" or record.get("trust") != "local":
+            continue
+        question, separator, answer = record["content"].partition(" = ")
+        if separator and any(c.isalnum() for c in question) and answer.strip():
+            result.append((record, question, answer))
+    return result
+
+
+def matching_lessons(application, agent_id, question):
+    signature = consolidation.question_signature(question)
+    return [(record, taught, answer) for record, taught, answer in lessons(application, agent_id)
+            if consolidation.question_signature(taught) == signature]
+
+
+def save_lesson(application, agent_id, question, answer):
+    """Explicit reteaching repairs all recognized aliases, never a fuzzy guess.
+
+    A local owner teaching is a confirmed instruction, not independent proof.
+    Original conflicting answers remain hidden in the revision history. Same
+    answer under a distinct recognized wording may still be kept.
+    """
+    question, answer = question.strip(), answer.strip()
+    if not any(c.isalnum() for c in question) or not answer:
+        return None
+    existing = matching_lessons(application, agent_id, question)
+    value = consolidation.statement_normalized(answer)
+    old = [record for record, _, before in existing
+           if consolidation.statement_normalized(before) != value]
+    duplicate = next((record for record, taught, before in reversed(existing)
+                      if consolidation.normalized(taught) == consolidation.normalized(question)
+                      and consolidation.statement_normalized(before) == value), None)
+    if duplicate is not None and not old:
+        return {"status": "duplicate", "previous": []}
+    # Reusing an existing record still modifies the owner's store; keep the
+    # same consent guard as natural-note corrections.
+    if duplicate is not None and application.runtime.consent_ledger is not None:
+        raise PermissionError("Explicit memory.write consent is required.")
+    new = duplicate or application.remember(
+        agent_id, f"{question} = {answer}", category="lesson",
+        source="chat_correction" if old else "chat_command",
+    )
+    retrieval.supersede_many(application.runtime.memory, old, new)
+    return {"status": "updated" if old else "learned",
+            "previous": list(dict.fromkeys(r["content"].partition(" = ")[2] for r in old))}
+
+
+def lesson_answer(application, agent_id, question):
+    """Only answer exact or recognized equivalent questions directly.
+
+    Similar question wording can be evidence for recall, but is not enough
+    to substitute an answer for a distinct question.
+    """
+    matches = matching_lessons(application, agent_id, question)
+    if not matches:
+        return None
+    answers = {consolidation.statement_normalized(answer) for _, _, answer in matches}
+    if len(answers) > 1:
+        return ("I have conflicting saved answers for that question. I won't choose one. "
+                "To correct them, use Teach: question = answer.")
+    return matches[-1][2]
+
+
+def stored_location(application, agent_id, question):
+    """Answer recognized storage queries only from explicitly saved notes."""
+    signature = consolidation.question_signature(question)
+    if signature[0] != "stored-at":
+        return None
+    if agent_id != "mochi-local" or application.runtime.consent_ledger is not None:
+        return "Storage recall requires authorized local owner memory access."
+    matching = {}
+    for record in notes(application, agent_id):
+        claim = consolidation.note_signature(record["content"])
+        if claim[:2] == signature:
+            matching[claim[2]] = record["content"]
+    if not matching:
+        return None
+    if len(matching) > 1:
+        return ("You saved more than one location for that item. I won't choose one: " +
+                "; ".join(matching.values()) + ". Use Correct note to update a saved location.")
+    return "You told me: " + next(iter(matching.values())).rstrip(".! ") + "."
+
+
+def routines(application, agent_id, text):
+    """Recall only habits/routines explicitly described by the local owner."""
+    q = consolidation.normalized(text)
+    query = re.fullmatch(r"(?:what are my (?:habits|routines)|what do i usually do|show (?:my )?(?:habits|routines))"
+                         r"(?: (?:in|during|on) (?:the )?(morning|evening|day|week))?"
+                         r"(?:\s*:\s*(.+))?", q)
+    if not query:
+        return None
+    if agent_id != "mochi-local" or application.runtime.consent_ledger is not None:
+        return "Routine recall requires authorized local owner memory access."
+    rows = []
+    for record in notes(application, agent_id):
+        content = record["content"]
+        explicit = re.match(r"^i (?:usually|normally)\s+|^my (?:morning|evening|daily|weekly) routine is\s+",
+                            content, re.I)
+        if not explicit:
+            continue
+        if query[1]:
+            period = {"day": "daily", "week": "weekly"}.get(query[1], query[1])
+            if query[1] not in retrieval.words(content) and period not in retrieval.words(content):
+                continue
+        if query[2] and not retrieval.words(query[2]) <= retrieval.words(content):
+            continue
+        rows.append(record)
+    if not rows:
+        return "I don't have a matching routine you've explicitly told me about."
+    # Return only current original wording. Similar phrases are not evidence
+    # that a habit happened more often; we never infer from casual chat.
+    from . import local_clock
+    clock = local_clock.clock_for(application)
+    shown = list(reversed(rows))[:8]
+    lines = [f"- {retrieval.preview(record['content'], query[2] or record['content'])} "
+             f"(saved {clock.saved_date(record) or 'date unknown'})" for record in shown]
+    return ("Routines you've explicitly told me about (not observed habits):\n" +
+            "\n".join(lines) + (f"\n{len(rows)-8} more; narrow by topic." if len(rows) > 8 else ""))
+
+
 def take_back(application, agent_id, text):
     """'My dog is not Max' or 'I no longer like tea' removes the note that says so, and only that."""
     said = text.strip().rstrip(".! ").replace("’", "'")

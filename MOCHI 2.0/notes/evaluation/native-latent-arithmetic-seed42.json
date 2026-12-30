@@ -1,0 +1,163 @@
+{
+  "kind": "native-latent-path-v1",
+  "architecture": {
+    "block_size": 64,
+    "embed_dim": 48,
+    "heads": 4,
+    "layers": 2
+  },
+  "seed": 42,
+  "steps_per_variant": 800,
+  "threads": 2,
+  "batch_size": 24,
+  "path_count": 4,
+  "scope": "Synthetic modular arithmetic and missing operands; opaque latent codes, not natural-language traces.",
+  "metrics": "Full byte-vocabulary argmax exact match; oracle-any-path is diagnostic, not deployable accuracy.",
+  "train_count": 421,
+  "test_count": 104,
+  "transfer_count": 104,
+  "dataset_sha256": "1d5520340e7d35688b0b66dadf72b20afb0ca132e1c1968036727e7651d7704e",
+  "variants": {
+    "direct": {
+      "checkpoint_sha256": "4b38c5e068b33ef8fe508ba428dbe9ba3dc70cfd91f01bb315061852523cbb24",
+      "bytes": 346725,
+      "training_seconds": 8.35,
+      "held_out": {
+        "correct": 20,
+        "count": 104,
+        "answer_nll": 3.430885,
+        "families": {
+          "add_multiply": {
+            "correct": 7,
+            "count": 25
+          },
+          "multiply_add": {
+            "correct": 8,
+            "count": 25
+          },
+          "subtract_add": {
+            "correct": 1,
+            "count": 25
+          },
+          "add_subtract": {
+            "correct": 0,
+            "count": 25
+          },
+          "missing": {
+            "correct": 4,
+            "count": 4
+          }
+        },
+        "milliseconds_per_question": 0.1385
+      },
+      "wording_transfer": {
+        "correct": 12,
+        "count": 104,
+        "answer_nll": 4.416051,
+        "families": {
+          "add_multiply": {
+            "correct": 2,
+            "count": 25
+          },
+          "multiply_add": {
+            "correct": 5,
+            "count": 25
+          },
+          "subtract_add": {
+            "correct": 3,
+            "count": 25
+          },
+          "add_subtract": {
+            "correct": 2,
+            "count": 25
+          },
+          "missing": {
+            "correct": 0,
+            "count": 4
+          }
+        },
+        "milliseconds_per_question": 0.1567
+      }
+    },
+    "latent": {
+      "checkpoint_sha256": "07b4cac2b9366785c76ec9b4c9559af9e37a226a9137ba06b9f73a04e5ab4558",
+      "bytes": 346725,
+      "training_seconds": 36.41,
+      "held_out": {
+        "correct": 19,
+        "count": 104,
+        "answer_nll": 2.880306,
+        "families": {
+          "add_multiply": {
+            "correct": 4,
+            "count": 25
+          },
+          "multiply_add": {
+            "correct": 6,
+            "count": 25
+          },
+          "subtract_add": {
+            "correct": 4,
+            "count": 25
+          },
+          "add_subtract": {
+            "correct": 1,
+            "count": 25
+          },
+          "missing": {
+            "correct": 4,
+            "count": 4
+          }
+        },
+        "milliseconds_per_question": 1.022,
+        "path_usage": [
+          0.17691,
+          0.32537,
+          0.25779,
+          0.23993
+        ],
+        "effective_paths": 3.9106,
+        "highest_prior_path_correct": 20,
+        "oracle_any_path_correct": 24
+      },
+      "wording_transfer": {
+        "correct": 10,
+        "count": 104,
+        "answer_nll": 2.439088,
+        "families": {
+          "add_multiply": {
+            "correct": 3,
+            "count": 25
+          },
+          "multiply_add": {
+            "correct": 0,
+            "count": 25
+          },
+          "subtract_add": {
+            "correct": 1,
+            "count": 25
+          },
+          "add_subtract": {
+            "correct": 2,
+            "count": 25
+          },
+          "missing": {
+            "correct": 4,
+            "count": 4
+          }
+        },
+        "milliseconds_per_question": 1.345,
+        "path_usage": [
+          0.20946,
+          0.61681,
+          0.11072,
+          0.06301
+        ],
+        "effective_paths": 2.8386,
+        "highest_prior_path_correct": 10,
+        "oracle_any_path_correct": 21
+      }
+    }
+  },
+  "promoted": false
+}

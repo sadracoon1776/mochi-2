@@ -1,6 +1,5 @@
 """Memory commands handled by plain Python, so the small model isn't needed."""
 import ast
-import difflib
 import operator
 import re
 from datetime import datetime
@@ -298,6 +297,8 @@ def handle(application, agent_id, prompt):
         return answer
     if (dated := local_clock.recall_on(application,agent_id,text)) is not None:
         return dated
+    if (routine := memory.routines(application, agent_id, text)) is not None:
+        return routine
     store = application.runtime.memory
 
     def notes():
@@ -330,49 +331,33 @@ def handle(application, agent_id, prompt):
     if command == "help":
         return ("Remember that ...\nWhat do you remember?\nForget that\nForget note 1\nCorrect note 1: ...\nWhat did we talk about?\nSuggestions\nApprove suggestion 1\nReject suggestion 1\nApproved suggestions\nFrom now on, ...\nPreferences\nForget preference 1\nIdentity\nChange personality: ...\nIdentity history\nAuto approve on\nUndo lesson\nForget our conversation\n"
                 "Teach: question = answer\nWhat did I teach you?\nForget lesson: question\n"
+                "Show my routines\nRecall on yesterday\nRecall last 7 days\nRecall between 2026-01-01 and 2026-01-31: topic\n"
                 "Plan: title = step; step\nShow plans\nDone 1\nNext step\nBlocked 2: reason\nHelp me plan ...\nSave plan\nDrop plan\nResume plan\nRead: https://...\nShow sources\nTrust source 1\nFact from 1 = ...\nFacts\nFind: word\n"
                 "What is 12 x 8?\nWhat time is it?\nWhat is the date?\nWhat can you do?\nWhat don't you know?\nStatus\nWhere were we?\nObjective: ... because ...\nObjectives\nSuggestions\nDocuments\nRemove document 1\nPacks\nPack info 1\nWhere did that come from?\nPack review\nRemove pack 1\nTell me about ...\nNext part\nSearch documents: word\nSet up voice\nCollective help")
-    lessons = list(reversed([r for r in retrieval.owned(store, agent_id)
-                             if r.get("category") == "lesson" and r.get("trust") == "local"]))
     if command == "what did i teach you":
+        from mochi import consolidation
         newest = {}
-        for item in lessons:
-            newest.setdefault(_clean(item["content"].split(" = ", 1)[0]), item["content"])
-        dates = {}
-        for item in lessons:
-            dates.setdefault(_clean(item["content"].split(" = ", 1)[0]), item.get("created_at", "")[:10])
-        return "\n".join(f"- {value} (you taught me, {dates[key]})" for key, value in newest.items()) \
-            or "No lessons yet."
-    drop = re.match(r"forget lesson:\s*(.+)", text, re.I)
+        for record, question, answer in reversed(memory.lessons(application, agent_id)):
+            key = (consolidation.question_signature(question), consolidation.statement_normalized(answer))
+            newest.setdefault(key, record)
+        return "\n".join(f"- {r['content']} (you taught me, {r.get('created_at', '')[:10]})"
+                         for r in newest.values()) or "No lessons yet."
+    drop = re.fullmatch(r"forget lesson:\s*(.+)", text, re.I)
     if drop:
-        found = [i for i in lessons if _clean(i["content"].split(" = ", 1)[0]) == _clean(drop.group(1))]
-        for item in found:
-            retrieval.erase(store, item["memory_id"], agent_id)
+        found = memory.matching_lessons(application, agent_id, drop.group(1))
+        for record, _, _ in found:
+            retrieval.erase(store, record["memory_id"], agent_id)
         return "I forgot that lesson." if found else "I couldn't find that lesson."
 
-    # Teaching: "Teach: question = answer" works at once, with no retraining
-    lesson = re.match(r"teach:\s*([^=]+?)\s*=\s*(.+)", text, re.I | re.S)
-    if text.lower().startswith("teach:") and not (lesson and _clean(lesson.group(1)) and lesson.group(2).strip()):
-        return "A lesson needs both parts: Teach: question = answer"
-    if lesson:
-        older = [i for i in lessons if _clean(i["content"].split(" = ", 1)[0]) == _clean(lesson.group(1))]
-        from mochi.consolidation import statement_normalized
-        if older and statement_normalized(older[0]["content"].partition(" = ")[2]) == statement_normalized(lesson.group(2)):
+    # Teaching works at once without changing model weights.
+    lesson = re.fullmatch(r"teach:\s*([^=]+?)\s*=\s*(.+)", text, re.I | re.S)
+    if text.lower().startswith("teach:"):
+        if not lesson or not (result := memory.save_lesson(application, agent_id, lesson[1], lesson[2])):
+            return "A lesson needs both parts: Teach: question = answer"
+        if result["status"] == "duplicate":
             return "I already have that lesson."
-        new = application.remember(
-            agent_id, f"{lesson.group(1)} = {lesson.group(2)}",
-            category="lesson", source="chat_command",
-        )
-        for item in older:  # keep history, but hide previous answers from retrieval
-            retrieval.supersede(store, item, new)
-        before = older[0]["content"].partition(" = ")[2] if older else ""
-        if before and before != lesson.group(2):
-            return f"I updated that lesson. Before, the answer was: {before}"
+        if result["status"] == "updated":
+            return "I updated that lesson. Before, the answer was: " + "; ".join(result["previous"])
         return "Thanks, I learned that."
-    taught = {}
-    for item in lessons:
-        question, separator, answer = item["content"].partition(" = ")
-        if separator and _clean(question):  # skip a half-empty lesson saved by an older version
-            taught.setdefault(_clean(question), answer)  # the newest lesson wins
-    match = difflib.get_close_matches(_clean(text), list(taught), n=1, cutoff=0.85) if _clean(text) else []
-    return taught[match[0]] if match else _from_notes(store, agent_id, text)
+    return (memory.lesson_answer(application, agent_id, text)
+            or memory.stored_location(application, agent_id, text) or _from_notes(store, agent_id, text))

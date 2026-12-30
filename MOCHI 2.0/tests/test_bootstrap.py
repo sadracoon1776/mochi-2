@@ -1,4 +1,5 @@
 import json
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -50,6 +51,19 @@ class BootstrapTests(unittest.TestCase):
             bootstrap._ensure_dependencies(offline=True)
         run.assert_called_once()
         self.assertIn("--no-index", run.call_args.args[0])
+
+    @patch("mochi_model.bootstrap.subprocess.run")
+    def test_wheelhouse_never_falls_back_to_online_install(self, run):
+        with tempfile.TemporaryDirectory() as directory:
+            run.return_value.returncode = 1
+            with self.assertRaisesRegex(RuntimeError, "Offline dependency"):
+                bootstrap._ensure_dependencies(wheelhouse=Path(directory))
+            run.assert_called_once()
+            command = run.call_args.args[0]
+            self.assertIn("--no-index", command)
+            self.assertIn("--only-binary=:all:", command)
+            self.assertEqual(command[command.index("--find-links") + 1], str(Path(directory).resolve()))
+            self.assertIn("--isolated", command)
 
     @patch("mochi_model.bootstrap.webbrowser.open")
     @patch("mochi_model.bootstrap.urllib.request.build_opener")

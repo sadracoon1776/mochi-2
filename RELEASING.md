@@ -54,6 +54,58 @@ Install the new verifier from a trusted checkout or manually verified package on
 an old unsigned updater cannot establish a secure trust root on its own. If you have
 not provisioned a verified public key, updates remain disabled. Normal launches are local-first and do not contact update servers. Run `UPDATE.bat` or `MOCHI.bat --update` explicitly; an existing isolated environment is used when present. On a fresh machine install dependencies before checking updates.
 
+## Offline release installation and language-data migration
+
+The new updater accepts a locally supplied signed archive using its existing
+trusted public key. No network is contacted on this path:
+
+```text
+UPDATE.bat --archive "D:\MOCHI-releases\mochi-update.zip"
+```
+
+The adjacent `mochi-update.zip.sig` is required; use `--signature PATH`
+if it has a different name. The same signature, archive validation, approval,
+backup, rollback and path restrictions apply as for an online update.
+
+The former signed updater did not permit the 13 WordNet and two CMUdict
+binary parts. If upgrading an installation using that older verifier,
+run its signed update once to install the new updater, then run the update
+again against the same reviewed release **before** launching MOCHI. The
+second pass recognizes the exact bundled language files. From the new
+updater onward, a local signed archive is sufficient. Do not copy private
+memory, model weights, or trust keys into the archive; those paths remain
+protected. A fresh trusted checkout already includes all language parts.
+
+A disposable migration using an ephemeral Ed25519 key verified both passes,
+all 15 binary parts, dictionary lookup and handmade speech synthesis, while
+preserving synthetic owner memory and an existing local checkpoint. This
+does not publish a release or prove installation on every Windows machine.
+
+## Prepare a fresh offline installation
+
+Python and the CPU dependency wheels for the target OS, Python version and
+architecture must be available before disconnecting. On a matching connected
+machine, prepare a local folder from the trusted package indexes:
+
+```text
+python -m pip download --only-binary=:all: --dest wheels --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple "torch>=2.6,<3.0" -r "MOCHI 2.0/requirements.txt"
+```
+
+Copy that folder and the verified MOCHI checkout to the offline machine. From
+the app directory, run:
+
+```text
+MOCHI.bat --wheelhouse "D:\MOCHI-releases\wheels"
+```
+
+On Linux use `python mochi_model/bootstrap.py --wheelhouse /path/to/wheels`.
+This creates the isolated environment, installs only local binary wheels
+with no package index, and enables the offline provider lock. Incomplete
+or incompatible wheelhouses fail closed instead of attempting a download.
+The native model and handmade voice are bundled; optional neural voice or
+speech recognition assets must be prepared separately. The Linux and
+Windows wheels are not interchangeable.
+
 **Current limits:** this protocol authenticates archives but does not yet enforce
 monotonic release versions or expiration. An older correctly signed archive can still
 verify if served as latest. Key rotation/revocation requires a separately verified

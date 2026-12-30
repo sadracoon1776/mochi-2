@@ -27,6 +27,16 @@ ACADEMY_GLOSSARY_ASSETS = frozenset({
     "mochi_model/academy_data/language-reasoning.txt",
     "mochi_model/academy_data/training_qa.txt",
 })
+# Only the exact bundled, integrity-checked language assets are replaceable.
+# Do not allow arbitrary binary files, owner text, runtime databases or weights.
+LANGUAGE_ASSETS = frozenset({
+    "mochi_model/lexicon/manifest.json",
+    "mochi_model/lexicon/LICENSE.txt",
+    *(f"mochi_model/lexicon/wordnet-{index:02d}.xzpart" for index in range(13)),
+    "mochi_model/pronunciation/LICENSE",
+    "mochi_model/pronunciation/SOURCE.md",
+    *(f"mochi_model/pronunciation/cmudict-{index:02d}.xzpart" for index in range(2)),
+})
 VOICE_REFERENCES = frozenset({"MOCHI Voice Sample 1.mp4", "MOCHI Voice Sample 2.mp4"})
 OPENVOICE_RUNTIME = frozenset({"OpenVoice-main/LICENSE", *(
     f"OpenVoice-main/openvoice/{name}" for name in
@@ -86,6 +96,15 @@ def _download(url: str, limit: int) -> bytes:
     return data
 
 
+def _local_asset(path: Path, limit: int) -> bytes:
+    """Read an explicitly selected local release without fetching anything."""
+    with path.open("rb") as handle:
+        data = handle.read(limit + 1)
+    if not data or len(data) > limit:
+        raise ValueError("A local release asset is empty or exceeds its size limit.")
+    return data
+
+
 def _portable_parts(name: str) -> bool:
     # The same release must address the same files on Windows and POSIX.
     reserved = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)),
@@ -104,7 +123,7 @@ def wanted(name: str) -> bool:
         return False
     # Only the six reviewed vendor modules and their license. Never install
     # arbitrary vendor demos, executable dependencies, checkpoints or media.
-    if name in OPENVOICE_RUNTIME or name in VOICE_REFERENCES or name in ACADEMY_GLOSSARY_ASSETS:
+    if name in OPENVOICE_RUNTIME or name in VOICE_REFERENCES or name in ACADEMY_GLOSSARY_ASSETS or name in LANGUAGE_ASSETS:
         return True
     if path.parts[0] == "packs":
         return len(path.parts) == 2 and path.suffix == ".zip"
@@ -279,15 +298,20 @@ def install_files(changed: dict[str, bytes]) -> Path | None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--yes", action="store_true", help="Install without an interactive confirmation.")
+    parser.add_argument("--archive", type=Path, help="Install a local signed ZIP; no network access.")
+    parser.add_argument("--signature", type=Path, help="Detached signature for --archive (default: ZIP filename plus .sig).")
     args = parser.parse_args(argv)
+    if args.signature and not args.archive:
+        parser.error("--signature requires --archive")
 
-    print("Checking GitHub for signed MOCHI releases...")
+    print("Checking local signed MOCHI release..." if args.archive else "Checking GitHub for signed MOCHI releases...")
     try:
         public_key = _trusted_public_key()
-        signature = _download(SIGNATURE_SOURCE, SIGNATURE_BYTES)
+        signature = (_local_asset(args.signature or Path(str(args.archive) + ".sig"), SIGNATURE_BYTES)
+                     if args.archive else _download(SIGNATURE_SOURCE, SIGNATURE_BYTES))
         if len(signature) != SIGNATURE_BYTES:
             raise ValueError("The release signature is missing or malformed.")
-        data = _download(SOURCE, MAX_ARCHIVE_BYTES)
+        data = _local_asset(args.archive, MAX_ARCHIVE_BYTES) if args.archive else _download(SOURCE, MAX_ARCHIVE_BYTES)
         verify_update(data, signature, public_key)
         print("Release signature verified.")
         changed = newer_files(data)

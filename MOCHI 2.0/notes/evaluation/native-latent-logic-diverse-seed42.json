@@ -1,0 +1,148 @@
+{
+  "kind": "native-latent-path-v1",
+  "architecture": {
+    "block_size": 64,
+    "embed_dim": 48,
+    "heads": 4,
+    "layers": 2
+  },
+  "seed": 42,
+  "dataset": "logic-diverse",
+  "steps_per_variant": 1600,
+  "threads": 2,
+  "batch_size": 24,
+  "path_count": 4,
+  "scope": "Synthetic relational propositions; opaque latent codes, not natural-language traces.",
+  "metrics": "Full byte-vocabulary argmax exact match; oracle-any-path is diagnostic, not deployable accuracy.",
+  "train_count": 4336,
+  "test_count": 288,
+  "transfer_count": 288,
+  "dataset_sha256": "6da1499b8eccd495fc8af426abf5040861fdd453aeb3c5737ff435af477f9ce7",
+  "variants": {
+    "direct": {
+      "checkpoint_sha256": "8032c2e3882f5ede20da504ebac628d3b3ff2ff8fea98b827a69c0ab30364ecc",
+      "bytes": 346725,
+      "training_seconds": 73.96,
+      "held_out": {
+        "correct": 262,
+        "count": 288,
+        "answer_nll": 0.202246,
+        "families": {
+          "ordered": {
+            "correct": 67,
+            "count": 72
+          },
+          "either": {
+            "correct": 69,
+            "count": 72
+          },
+          "equal": {
+            "correct": 57,
+            "count": 72
+          },
+          "mixed": {
+            "correct": 69,
+            "count": 72
+          }
+        },
+        "milliseconds_per_question": 0.1283
+      },
+      "wording_transfer": {
+        "correct": 189,
+        "count": 288,
+        "answer_nll": 1.327564,
+        "families": {
+          "ordered": {
+            "correct": 23,
+            "count": 72
+          },
+          "either": {
+            "correct": 57,
+            "count": 72
+          },
+          "equal": {
+            "correct": 56,
+            "count": 72
+          },
+          "mixed": {
+            "correct": 53,
+            "count": 72
+          }
+        },
+        "milliseconds_per_question": 0.141
+      }
+    },
+    "latent": {
+      "checkpoint_sha256": "a870210095e80f9c567de6a3431af7ed306f6df271b3e0e45fcf637c685d48a2",
+      "bytes": 346725,
+      "training_seconds": 150.25,
+      "held_out": {
+        "correct": 262,
+        "count": 288,
+        "answer_nll": 0.214415,
+        "families": {
+          "ordered": {
+            "correct": 70,
+            "count": 72
+          },
+          "either": {
+            "correct": 67,
+            "count": 72
+          },
+          "equal": {
+            "correct": 56,
+            "count": 72
+          },
+          "mixed": {
+            "correct": 69,
+            "count": 72
+          }
+        },
+        "milliseconds_per_question": 1.7842,
+        "path_usage": [
+          0.27895,
+          0.28567,
+          0.09593,
+          0.33945
+        ],
+        "effective_paths": 3.6902,
+        "highest_prior_path_correct": 260,
+        "oracle_any_path_correct": 288
+      },
+      "wording_transfer": {
+        "correct": 136,
+        "count": 288,
+        "answer_nll": 1.796503,
+        "families": {
+          "ordered": {
+            "correct": 18,
+            "count": 72
+          },
+          "either": {
+            "correct": 30,
+            "count": 72
+          },
+          "equal": {
+            "correct": 56,
+            "count": 72
+          },
+          "mixed": {
+            "correct": 32,
+            "count": 72
+          }
+        },
+        "milliseconds_per_question": 1.8194,
+        "path_usage": [
+          0.31344,
+          0.37054,
+          0.16695,
+          0.14907
+        ],
+        "effective_paths": 3.7214,
+        "highest_prior_path_correct": 133,
+        "oracle_any_path_correct": 288
+      }
+    }
+  },
+  "promoted": false
+}

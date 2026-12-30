@@ -1,6 +1,7 @@
 """Files you add, kept as plain text in the data folder, so MOCHI can answer from them."""
 import io
 import math
+import os
 import re
 import subprocess
 import sys
@@ -128,6 +129,8 @@ def passages(application, message, limit=3):
 
 
 def install_pdf():
+    if os.environ.get("MOCHI_OFFLINE_LOCK", "").strip() == "1":
+        raise ValueError("Offline lock is active; PDF setup downloads are disabled.")
     subprocess.run([sys.executable, "-m", "pip", "install", "pypdf==7.4.2"], check=True)
 
 

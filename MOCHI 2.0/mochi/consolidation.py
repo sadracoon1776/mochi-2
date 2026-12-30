@@ -58,6 +58,11 @@ def note_signature(text):
     for pattern in (r"my ([a-z][a-z -]{0,39})'s name is (.+)", r"my ([a-z][a-z -]{0,39}) is (?:named|called) (.+)"):
         if (found := re.fullmatch(pattern, s)) and _plain_object(found[2]):
             return ("named", found[1], found[2])
+    # Household locations: store/keep are interchangeable only in this
+    # bounded frame. Preserve preposition, determiner and location exactly.
+    found = re.fullmatch(r"i (?:keep|store) ((?:my|the) .+?) (in|on|at) (.+)", s)
+    if found and _plain_object(found[1]) and _plain_object(found[3]):
+        return ("stored-at", found[1], found[2] + " " + found[3])
     # Simple, precisely reversed geography statement: both subject and
     # object must be uncomplicated phrases; no qualifiers are stripped.
     if (found := re.fullmatch(r"the capital of (.+) is (.+)", s)) and all(_plain_object(t) for t in found.groups()):
@@ -80,6 +85,10 @@ def question_signature(text):
                     r"what is (.+)'s capital", r"what's the capital of (.+)"):
         if (found := re.fullmatch(pattern, s)) and _plain_object(found[1]):
             return ("capital-of", found[1])
+    for pattern in (r"where do i (?:keep|store) ((?:my|the) .+)",
+                    r"where (?:is|are) ((?:my|the) .+?) (?:kept|stored)"):
+        if (found := re.fullmatch(pattern, s)) and _plain_object(found[1]):
+            return ("stored-at", found[1])
     return ("literal", normalized(text))
 
 
@@ -95,7 +104,7 @@ def meaning_match(question, record):
         return bool(sep and question_signature(question) == question_signature(taught))
     if record.get("category") == "note":
         query, statement = question_signature(question), note_signature(target)
-        return query[0] == "capital-of" and statement[:2] == query
+        return query[0] in {"capital-of", "stored-at"} and statement[:2] == query
     return False
 
 
@@ -175,7 +184,7 @@ def compatible(a, b):
         return bool(sep and bsep and statement_normalized(aa) == statement_normalized(ba))
     x, y = note_signature(left), note_signature(right)
     # Don't join known contradictory relation values even via a reviewed bridge.
-    if x[0] == y[0] and x[0] in {"favorite", "named", "capital-of"} and x[1] == y[1] and x[2] != y[2]:
+    if x[0] == y[0] and x[0] in {"favorite", "named", "capital-of", "stored-at"} and x[1] == y[1] and x[2] != y[2]:
         return False
     if {x[0], y[0]} == {"liking", "not-liking"}:
         return False

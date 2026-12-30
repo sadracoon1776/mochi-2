@@ -290,32 +290,15 @@ def _wav_bytes(out):
     return buffer.getvalue()
 
 
-# Numeric measurement symbols are expanded for speech only, never chat or
-# conversion math. Restrict to unambiguous case-sensitive SI symbols.
-_SPOKEN_UNITS = {"mL": "milliliter", "ml": "milliliter", "kg": "kilogram",
-                 "mg": "milligram", "g": "gram", "cm": "centimeter",
-                 "mm": "millimeter", "km": "kilometer"}
-_UNIT_PATTERN = re.compile(
-    r"(?<![\w.,])([0-9]+(?:\.[0-9]+)?)\s*(mL|ml|kg|mg|g|cm|mm|km)\b"
-)
-
-
 def pronunciation_text(text: str) -> str:
-    """Local grapheme corrections without altering displayed conversation text.
+    """Local speech-only corrections, shared with the handmade synthesizer.
 
-    The pinned phonemizer mispronounces MOCHI /mɑːtʃaɪ/. Mowchee
-    maps to /moʊtʃiː/ and preserves sentence punctuation and possessives.
-    Measurement expansion avoids spelling out units such as kg and mL.
+    The pinned Piper phonemizer mispronounces MOCHI /mɑːtʃaɪ/. Mowchee
+    preserves the owner's approved pronunciation. Keep the original chat.
     """
-    text = re.sub(r"\bmochi\b", "Mowchee", text, flags=re.IGNORECASE)
-
-    def unit(match):
-        quantity, symbol = match.groups()
-        singular = quantity.split(".")[0].lstrip("0") == "1" and (
-            "." not in quantity or set(quantity.split(".")[1]) <= {"0"})
-        return quantity + " " + _SPOKEN_UNITS[symbol] + ("" if singular else "s")
-
-    return _UNIT_PATTERN.sub(unit, text)
+    from .speech_text import normalize_measurements, plain_speech
+    text = normalize_measurements(plain_speech(text))
+    return re.sub(r"\bmochi\b", "Mowchee", text, flags=re.IGNORECASE)
 
 
 class LocalPiper:

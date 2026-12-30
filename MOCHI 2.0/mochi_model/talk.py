@@ -15,6 +15,7 @@ from uuid import uuid4
 
 from mochi.emotions import EMOTIONS
 from mochi import consolidation
+from mochi.core import atomic_json_write, read_json
 
 from . import brain, collective, documents, intentions, knowledge, memory, neural_voice, notes, packs, rehab, voice
 from . import academy, consent, dictionary, kitchen, memory_conflicts, offline_reasoning, preferences, selfhood
@@ -265,40 +266,49 @@ def _small_talk(application, agent_id, text, q):
     return None
 
 
-def _missed(application, text=None):
+def _missed_path(application, agent_id):
+    # The old unscoped list may mix owners. Keep it untouched on disk but
+    # don't attribute it to anyone. New queues have a hashed owner filename.
+    import hashlib
+    name = hashlib.sha256(agent_id.encode("utf-8")).hexdigest() + ".json"
+    return Path(application.runtime.registry_path).parent / "unknown_by_owner" / name
+
+
+def _missed(application, agent_id, text=None):
     """Keep a short list of questions MOCHI couldn't answer."""
-    path = Path(application.runtime.registry_path).parent / "unknown.json"
+    path = _missed_path(application, agent_id)
     try:
-        items = json.loads(path.read_text(encoding="utf-8"))
+        items = read_json(path, [])
         if not isinstance(items, list):
             items = []
+        else:
+            items = [q for q in items if isinstance(q, str) and len(q) <= 200
+                     and not consent.sensitive(q)][-50:]
     except (OSError, ValueError):
         items = []
-    if text and text not in items:
+    if text and not consent.sensitive(text) and text not in items:
         items = (items + [text])[-50:]
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(items, indent=2), encoding="utf-8")
+        atomic_json_write(path, items)
     return items
 
 
-def _forget_missed(application, question):
-    path = Path(application.runtime.registry_path).parent / "unknown.json"
-    items = [m for m in _missed(application) if m != question]
+def _forget_missed(application, agent_id, question):
+    path = _missed_path(application, agent_id)
+    signature = consolidation.question_signature(question)
+    items = [m for m in _missed(application, agent_id)
+             if consolidation.question_signature(m) != signature]
     if path.is_file():
-        path.write_text(json.dumps(items, indent=2), encoding="utf-8")
+        atomic_json_write(path, items)
 
 
 def _learn(application, agent_id, question, answer):
-    if not (notes._clean(question.rstrip("?. ")) and answer.strip()):
-        return  # nothing to look up later
-    application.remember(agent_id, f"{question.rstrip('?. ')} = {answer}",
-                         category="lesson", source="chat_command")
-    _forget_missed(application, question)
+    if memory.save_lesson(application, agent_id, question.rstrip("?. "), answer) is not None:
+        _forget_missed(application, agent_id, question)
 
 
 def _ask(application, agent_id):
     """Pick something to be curious about: a question it missed, else one about you."""
-    missed = [m for m in _missed(application) if "=" not in m]
+    missed = [m for m in _missed(application, agent_id) if "=" not in m]
     if missed:
         STATE["asked"] = ("lesson", missed[-1])
         return f"I couldn't answer this earlier: \"{missed[-1]}\"\nWhat should I say? (or 'skip')"
@@ -375,7 +385,7 @@ def _reflect(application, agent_id):
     """Where things stand, counted from what is stored. No claims about feelings."""
     store = application.runtime.memory
     count = lambda category: len(store.recall_agent(agent_id, limit=1000, category=category))
-    missed = len(_missed(application))
+    missed = len(_missed(application, agent_id))
     current = application.runtime.objectives.current(agent_id)
     lines = [f"So far I hold this much. Notes from you: {count('note')}. Lessons you taught me: {count('lesson')}. "
              f"Sourced facts: {len(knowledge.facts(application))}. Documents: {len(documents.saved(application))}.",
@@ -490,13 +500,18 @@ def _confirm(application, agent_id, prompt, session_id):
         STATE["private"] = True
         return result
     if held and q in consent.NO:
+        STATE["asked"] = STATE["missed"] = None
         return say("Okay, I didn't save it.")
     saving = (consent.SAVES.match(re.sub(r"^\s*(?:(?:can|could|will) you |please |help me )+", "", prompt, flags=re.I))
               or memory.natural_note(prompt) is not None)
     if (saving or STATE["asked"]) and re.search(SAFETY, prompt.lower().replace("\u2019", "'")):
         STATE["asked"] = None
         return say(SAFETY_REPLY)  # someone's safety comes before any saving
-    if (saving or STATE["asked"]) and consent.sensitive(prompt):
+    pending_question = STATE["missed"] if re.match(r"the answer is\b", prompt, re.I) else None
+    if STATE["asked"] and STATE["asked"][0] == "lesson":
+        pending_question = STATE["asked"][1]
+    if (saving or STATE["asked"]) and (consent.sensitive(prompt) or
+                                      bool(pending_question and consent.sensitive(pending_question))):
         STATE["held"] = {"prompt": prompt, "asked": STATE["asked"], "missed": STATE["missed"]}
         STATE["asked"] = None
         return say(consent.ASK)
@@ -538,11 +553,14 @@ def _respond(application, agent_id, prompt, session_id):
     extra = _memory_talk(application, agent_id, _plain(prompt))
     STATE["previous"] = prompt.strip()[:200]
     if extra:
-        STATE["asked"] = None
+        STATE["asked"] = STATE["missed"] = None
         return {"text": extra, "session_id": session_id}
     reply = notes.handle(application, agent_id, prompt)
     if reply:
-        STATE["asked"] = None
+        taught = re.fullmatch(r"teach:\s*([^=]+?)\s*=\s*(.+)", prompt.strip(), re.I | re.S)
+        if taught and memory.matching_lessons(application, agent_id, taught[1]):
+            _forget_missed(application, agent_id, taught[1])
+        STATE["asked"] = STATE["missed"] = None
         return {"text": reply, "session_id": session_id}
     return chat(application, agent_id, prompt, session_id=session_id)
 
@@ -659,7 +677,7 @@ def chat(application, agent_id, prompt, session_id=None):
     if mood:
         return say(_set_mood(application, agent_id, mood.group(1)))
     if q in ("what dont you know", "what do you not know", "what did you miss"):
-        missed = _missed(application)
+        missed = _missed(application, agent_id)
         return say("I couldn't answer these:\n" + "\n".join(f"- {m}" for m in missed[-10:])
                    + "\nTeach me with: Teach: question = answer" if missed else "Nothing so far.")
     STATE["missed"] = None
@@ -685,7 +703,7 @@ def chat(application, agent_id, prompt, session_id=None):
             reply = packs.describe(*found[0])
     if not reply:
         if len(text) <= 200 and notes._clean(text):
-            _missed(application, text)
+            _missed(application, agent_id, text)
             STATE["missed"] = text
         reply = f"{UNKNOWN} If you know, reply:\nThe answer is ..."
     return {**result, "text": reply}

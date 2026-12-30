@@ -19,6 +19,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from . import voice_identity as identity
+from .speech_text import normalize_measurements, plain_speech
 
 SAMPLE_RATE = 22050
 MAX_TEXT = 400
@@ -32,6 +33,9 @@ COMPRESSED_SHA256 = "f25ffc994713d828c255e2aa156795c63a992b99de28e4e8d289db89c33
 TEXT_SIZE = 3618488
 TEXT_SHA256 = "81917843c7f44ce2b094ac63873c2c7a4cf802040792c455ba3ca406891c3d22"
 DEMO = "Hello! I'm Mochi. This is my own voice. What shall we learn today?"
+PAUSE_SECONDS = {" ": .018, ",": .15, ";": .20, ":": .18, ".": .24,
+                 "!": .24, "?": .24, "?!": .28, "...": .43}
+PHRASE_ENDS = frozenset(PAUSE_SECONDS) - {" "}
 
 # Approximate adult vocal-tract resonances (Hz), manually chosen for a warm,
 # deliberately synthetic voice. Two targets give diphthongs their movement.
@@ -135,11 +139,11 @@ def number_words(raw):
 
 def normalize(text):
     # Strip formatting/URLs, not the actual reply. These are speech-only edits.
+    text = normalize_measurements(plain_speech(text))
     text = unicodedata.normalize("NFKD", text.replace("’", "'").replace("‘", "'"))
     text = "".join(c for c in text if not unicodedata.combining(c))
-    text = re.sub(r"https?://\S+", " link ", text, flags=re.I)
     text = re.sub(r"[*#`_]", "", text)
-    text = text.translate(str.maketrans({"–": ", ", "—": ", ", "…": ". ", "°": " degrees ",
+    text = text.translate(str.maketrans({"–": ", ", "—": ", ", "…": "...", "°": " degrees ",
                                          "%": " percent ", "&": " and ", "+": " plus ", "=": " equals "}))
     text = re.sub(r"(?<!\w)-(?=\d)", " minus ", text)
     text = re.sub(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?",
@@ -206,17 +210,18 @@ def pronounce(word):
 def phonetic_text(text):
     """List (phone, stress) pairs plus pauses and sentence intonation markers."""
     result = []
-    for token in re.findall(r"[A-Za-z]+(?:'[A-Za-z]+)?|[.!?,;:\n]", normalize(text)):
-        if token in ".!?":
+    for token in re.findall(r"[A-Za-z]+(?:'[A-Za-z]+)?|\.{3,}|[!?]+|[.,;:\n]", normalize(text)):
+        if token[0] in ".!?,;:\n":
+            if token.startswith("."):
+                marker = "..." if len(token) >= 3 else "."
+            elif token[0] in "!?":
+                marker = "?!" if "?" in token and "!" in token else token[0]
+            else:
+                marker = "," if token == "\n" else token
             if result and result[-1][0] == " ":
                 result.pop()
-            if result and result[-1][0] not in ".!?":
-                result.append((token, 0))
-        elif token in ",;:\n":
-            if result and result[-1][0] == " ":
-                result.pop()
-            if result and result[-1][0] not in ",.!?":
-                result.append((",", 0))
+            if result and result[-1][0] not in PHRASE_ENDS:
+                result.append((marker, 0))
         else:
             for phone in pronounce(token):
                 result.append((phone.rstrip("012"), int(phone[-1]) if phone[-1].isdigit() else 0))
@@ -314,8 +319,19 @@ class Voice:
         # Continuous oscillator; update formant coefficients once per 4 ms frame.
         fade = max(1, min(n // 4, int(SAMPLE_RATE * .009)))
         vocal_gain = 0.0
+        # Hoist segment-invariant operations out of the 22 kHz sample loop.
+        # The exact oscillator/filter arithmetic and RNG sequence are unchanged.
+        denominator = max(1, n - 1)
+        profile = self.profile
+        append = out.append
+        breath_sample = self.breath_rng.uniform
+        sin = math.sin
+        pi = math.pi
+        voiced_steps = tuple(resonator.step for resonator in self.voiced)
+        noisy_steps = tuple(resonator.step for resonator in self.noisy)
+        presence_steps = tuple(resonator.step for resonator in self.presence)
         for i in range(n):
-            frac = i / max(1, n - 1)
+            frac = i / denominator
             if start is not None and i % 88 == 0:
                 target = _mix(start, end, max(0., (frac - .22) / .78))
                 if i < 440:
@@ -334,7 +350,7 @@ class Voice:
             if start is not None:
                 requested_pitch = self.pitch * (pitch_start + (pitch_end - pitch_start) * frac)
                 if inflection:
-                    requested_pitch *= 1 + inflection * math.sin(math.pi * frac) - .15 * inflection * frac
+                    requested_pitch *= 1 + inflection * sin(pi * frac) - .15 * inflection * frac
                 if self.smoothed_pitch is None:
                     self.smoothed_pitch = requested_pitch
                 else:
@@ -342,7 +358,7 @@ class Voice:
                 frequency = self.smoothed_pitch
                 # Restrained irregular pulses only at the onset of genuinely
                 # low-register phrases. No continuous sung vibrato.
-                fry = self.profile.glottal_fry if frequency < 165 and self.phrase_samples + i < .11 * SAMPLE_RATE else 0.
+                fry = profile.glottal_fry if frequency < 165 and self.phrase_samples + i < .11 * SAMPLE_RATE else 0.
                 if fry:
                     frequency *= 1 - .10 * fry * (1 if self.glottal_cycle % 2 else -.5)
                 # Optional tiny inter-cycle perturbations, not a global pitch
@@ -352,14 +368,14 @@ class Voice:
                 if phase >= 1:
                     self.glottal_cycle += 1
                     phase -= 1
-                    if self.profile.jitter_percent:
-                        self.period_scale = 1 + self.texture_rng.uniform(-1.5, 1.5) * self.profile.jitter_percent / 100
-                    if self.profile.shimmer_percent:
-                        self.cycle_amplitude = 1 + self.texture_rng.uniform(-1.5, 1.5) * self.profile.shimmer_percent / 100
+                    if profile.jitter_percent:
+                        self.period_scale = 1 + self.texture_rng.uniform(-1.5, 1.5) * profile.jitter_percent / 100
+                    if profile.shimmer_percent:
+                        self.cycle_amplitude = 1 + self.texture_rng.uniform(-1.5, 1.5) * profile.shimmer_percent / 100
                 self.phase = phase
                 # A short glottal pulse excites a harmonic spectrum; resonators
                 # shape this into vowels rather than playing pitched sine tones.
-                pulse = math.sin(math.pi * phase / self.pulse_width) if phase < self.pulse_width else 0.0
+                pulse = sin(pi * phase / self.pulse_width) if phase < self.pulse_width else 0.0
                 source = (pulse - self.pulse_mean) * self.pulse_gain
                 if self.excitation is not None:
                     # Interpolate an aggregate, pitch-normalized glottal pulse.
@@ -372,29 +388,33 @@ class Voice:
                     # Vocal weight still modifies excitation and low-mid EQ.
                     blend = min(.25, abs(self.profile.vocal_weight - .7) * .6)
                     source = template * (1 - blend) + source * blend
-                if self.profile.shimmer_percent:
+                if profile.shimmer_percent:
                     source *= self.cycle_amplitude
                 if fry and self.glottal_cycle % 2:
                     source *= 1 - .12 * fry
                 # Separate aspiration source: changing breathiness never changes
                 # the random sequence used for unvoiced consonants.
-                source += self.breath_rng.uniform(-1., 1.) * .55 * self.profile.breathiness
-                v = self.voiced
-                value = volume * vocal_gain * v[3].step(v[2].step(v[1].step(v[0].step(source))))
+                source += breath_sample(-1., 1.) * .55 * profile.breathiness
+                value = volume * vocal_gain * voiced_steps[3](voiced_steps[2](voiced_steps[1](voiced_steps[0](source))))
                 if self.presence:
                     # A differentiated glottal source emphasizes higher
                     # harmonics without changing F0 or copying a recorded voice.
                     edge = source - self.previous_source
                     self.previous_source = source
-                    p = self.presence
-                    value += volume * self.profile.upper_formant_presence * (
-                        .78 * p[0].step(edge) + .60 * p[1].step(edge) + .25 * p[2].step(edge))
+                    value += volume * profile.upper_formant_presence * (
+                        .78 * presence_steps[0](edge) + .60 * presence_steps[1](edge) + .25 * presence_steps[2](edge))
             if noise:
                 source = self.rng.uniform(-1.0, 1.0)
-                r = self.noisy
-                value += power * (r[0].step(source) * .35 + r[1].step(source) * .7 + r[2].step(source) * .65)
-            envelope = min(1.0, i / fade, (n - 1 - i) / fade)
-            out.append(value * envelope)
+                value += power * (noisy_steps[0](source) * .35 + noisy_steps[1](source) * .7 + noisy_steps[2](source) * .65)
+            # Fade intervals never overlap: fade <= n/4 (except the final
+            # one/two-sample bound, where at least one end is exactly zero).
+            if i < fade:
+                envelope = i / fade
+            elif n - 1 - i < fade:
+                envelope = (n - 1 - i) / fade
+            else:
+                envelope = 1.0
+            append(value * envelope)
         # Mild per-segment level compensation: preserve relative emphasis and
         # keep closed vowels and consonant edges audible in the darker profile.
         segment = out[-n:]
@@ -412,8 +432,8 @@ class Voice:
     def phone(self, p, stress, next_phone, contour, end_contour):
         previous = self.prevphone
         self.prevphone = p
-        if p in {" ", ",", ".", "!", "?"}:
-            duration = {" ": .018, ",": .15, ".": .24, "!": .24, "?": .24}[p]
+        if p in PAUSE_SECONDS:
+            duration = PAUSE_SECONDS[p]
             if p != " ":
                 duration *= .9 + .28 * self.profile.emotional_intensity
             self.emit(duration, None, None)
@@ -476,14 +496,14 @@ def synthesize(text, *, pitch=DEFAULT_PITCH, rate=DEFAULT_RATE, profile=None, ex
         raise ValueError("Pitch must be 100–360 Hz and speed 0.75–1.30.")
     settings = identity.validated_profile(profile)
     sequence = phonetic_text(text)
-    if not sequence or not any(p not in " ,.!?" for p, _ in sequence):
+    if not sequence or not any(p not in PAUSE_SECONDS for p, _ in sequence):
         raise ValueError("No speakable English text was found.")
     voice = Voice(float(pitch), float(rate), settings, excitation)
     # Split phrases at punctuation so questions rise and statements resolve.
     start = 0
     while start < len(sequence):
         end = start
-        while end < len(sequence) and sequence[end][0] not in ",.!?":
+        while end < len(sequence) and sequence[end][0] not in PHRASE_ENDS:
             end += 1
         terminal = sequence[end][0] if end < len(sequence) else "."
         count = max(1, end - start)
@@ -492,10 +512,16 @@ def synthesize(text, *, pitch=DEFAULT_PITCH, rate=DEFAULT_RATE, profile=None, ex
             progress = (i - start) / count
             next_phone = sequence[i + 1][0] if i + 1 < len(sequence) else ""
             base = (1.03 + .025 * voice.lilt) - (.10 + .05 * voice.lilt) * progress
-            if terminal == "?":
+            if terminal in {"?", "?!"}:
                 base += (.22 + .11 * voice.lilt) * max(0., (progress - .60) / .40)
+                if terminal == "?!":
+                    base += .045 + .03 * voice.lilt
             elif terminal == "!":
                 base += .08 + .06 * voice.lilt
+            elif terminal == "...":
+                # A thoughtful trailing phrase resolves more gently before
+                # the natural longer pause; no change to the voice identity.
+                base += .04 * progress
             emphasis = (.075 if stress == 1 else .025 if stress == 2 else 0.) * (.7 + .85 * settings.emotional_intensity)
             expression = .35 + 1.2 * settings.pitch_expression
             contour = 1 + (base - 1 + emphasis) * expression

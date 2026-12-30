@@ -97,3 +97,59 @@ eight familiar controls were actually in the candidate's training corpus;
 the guarded adapter correctly answered those six using references and abstained
 on the other two. The candidate failed to improve raw generation, so neither
 its weights nor its training-only corpus replaces the shipped artifacts.
+
+## Native latent-path training experiment (2026-12-29)
+
+Inspired by [Native Reasoning Models (ICLR 2026)](https://arxiv.org/abs/2602.11549)
+and [Fetzer's discussion of evaluated solution paths](https://www.trfetzer.com/reasoning-models-solution-paths-and-the-strange-new-value-of-ideas/),
+we added a local-only controlled experiment in the existing transformer package.
+It learns from explicit question/answer pairs, not human-written reasoning
+traces. Each question has four possible learned, nonprinting latent byte codes.
+The model learns a distribution over codes and an answer distribution conditioned
+on each code. Exact marginalization supplies an answer likelihood objective;
+a small aggregate usage regularizer discourages choosing only one path.
+This is an intentionally small, in-house **NRT-inspired** experiment, not a
+reimplementation of the paper's sampling-based policy-gradient method. The codes
+are opaque; code usage is not evidence of distinct logical solution procedures.
+
+```sh
+python -m mochi_model.model.latent_training --dataset arithmetic --steps 800 --output new-arithmetic
+python -m mochi_model.model.latent_training --dataset logic --steps 1200 --output new-logic
+python -m mochi_model.model.latent_training --dataset logic-diverse --steps 1600 --output new-diverse
+```
+
+The existing native transformer architecture is reused with a 64-byte context,
+48-dimensional embeddings, four heads and two layers. Both variants start with
+identical initialization and minibatch sampling for a given cohort; direct
+training predicts the answer without a latent code. The latent variant performs
+more forward passes, so equal steps are not equal compute. Unordered operand
+groups are held out across permutations and expression families. Wording
+transfer uses the same held-out facts under a new surface format, not an
+additional independent test population. The diverse curriculum adds alternate
+wordings only to training groups. This is a synthetic single-byte answer task,
+not a natural-language chat model or a private final benchmark.
+
+| Cohort | Direct held-out | Latent held-out | Direct wording transfer | Latent wording transfer |
+| --- | ---: | ---: | ---: | ---: |
+| [Arithmetic, seed 42](evaluation/native-latent-arithmetic-seed42.json) | 20/104 | 19/104 | 12/104 | 10/104 |
+| [Relational logic, seed 42](evaluation/native-latent-logic-seed42.json) | 272/288 | 274/288 | 161/288 | 111/288 |
+| [Relational logic, seed 43](evaluation/native-latent-logic-seed43.json) | 220/240 | 214/240 | 126/240 | 132/240 |
+| [Diverse wording, seed 42](evaluation/native-latent-logic-diverse-seed42.json) | 262/288 | 262/288 | 189/288 | 136/288 |
+
+The experimental checkpoints are about 339 KiB each. All four latent codes
+were used; the measured effective path count on held-out prompts was 3.69–3.98
+out of four. Lower answer loss did not reliably yield better answers. The
+latent variant costs more CPU and did not show repeatable accuracy/transfer
+gains; no experimental model is promoted. The diverse wording curriculum
+improved direct wording transfer in this run, but it used more training steps
+and cannot be attributed solely to the additional wording. Next training
+should favor diverse, independently checked examples and a larger untouched
+transfer set, with an actual equal-compute comparison. Keep the shipped native
+weights and deterministic proof gate intact. The learned-code diagnostic
+oracle (any path gives the correct answer) is not deployable Pass@1.
+
+For MOCHI's low-power target, the experiment is developer-only, uses CPU
+PyTorch already present in the development environment, and adds no dependency
+or inference cost to normal chat. Very small or locked-down photo frames and
+e-readers have not been verified to run this application. No runtime redesign
+is implied by this experiment.
