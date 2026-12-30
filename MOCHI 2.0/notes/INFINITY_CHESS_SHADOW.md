@@ -1,6 +1,20 @@
 # Infinity Chess: bounded reason-maintenance shadow
 
-**Status:** first controlled offline experiment, not enabled in chat, not a new model or engine. No new dependencies, weights, network calls, owner-memory writes, or permissions. Reliability and correct revision outcomes are the acceptance criteria; compute bounds are constraints, not scores.
+**Current status:** the bounded reason-maintenance kernel is now connected to selected ordinary chat, user-teaching review, skill checks, task review and local analogy recall. The original shadow and benchmark sections below are historical results, not descriptions of the current activation status. The full unrestricted knowledge graph and free-form native model are not activated by these changes. Reliability and correct revision outcomes are the acceptance criteria; compute bounds are constraints, not scores.
+
+Current integration checkpoints:
+
+| Prior design connection | Live bounded path |
+| --- | --- |
+| Intent/context → offline reasoning | Exact recognized source and hypothetical questions; unsupported language abstains |
+| Reviewed ledger → support check → chat | Version-bound references, conflicts before answer, fresh `Why?` recheck |
+| Owner teaching ↔ memory and learning checks | Separate owner records and reviewed-source comparison; no automatic truth promotion |
+| Skill reuse ↔ reviewed knowledge | Owner-selected references checked on proposal, approval, context, draft and save |
+| Task verification → memory and chat | Exact named-task review/recall; explicit hash-bound memory reference |
+| Compiled memory and local knowledge → analogy → new task | Exact directed relations, explicit role mapping and revalidated comparison step in a draft |
+| Sensitivity/activation vs. reliability | Bounded relevance selection and rejection gates; no automatic reward for repeated outputs |
+
+These are connections between existing components, not evidence of broad language understanding, arbitrary analogy, or learned neural weights. Broader semantic ingestion, independent held-out generalization, native creative generation, edge-hardware profiling, and actual optional API benchmarking remain separate work.
 
 ## First slice
 
@@ -266,3 +280,9 @@ An owner can ask `Was the task Review blue marker verified?`, `Did you verify th
 `Skill with references: orchard inspection: claim-ID, claim-ID: read marker; record result` creates a pending owner proposal with exact current observation, content digest, review, proposal and revision bindings (up to four explicit claim IDs). `review` displays the selected reviewed statements and their provenance; approval rechecks the bindings and the current related conflicting claims. Existing unlinked skills remain manually approved guidance. Repeated reported successes do not raise skill reliability on their own.
 
 The existing planner, skill context and handoff check the same gate before using a bound version. Stale, retired, superseded, conflicting or oversized evidence withholds the original steps; a generic planning scaffold may be offered instead. A saved draft is revalidated against the same approved skill version before the user confirms it; an old draft cannot silently carry invalidated source-dependent steps into a newly saved plan. A current reference proves source provenance and suitability for reference only; it is not independent evidence of skill competence, permission, factual truth, or actual action. Owner lessons and source records remain unchanged. No external service or new execution engine is introduced.
+
+### Recall analogies from local records and review them in a subsequent task
+
+`Recall analogy: roof -> cabin; lid -> jar; roof` (or `Compare the relationship between the roof and the cabin with the relationship between the lid and the jar. What corresponds to the roof?`) demands two directed pairs. The shared role-transfer parser admits only its finite exact predicates. A matching relationship must be present in an active, local owner note or a currently reviewed claim; the compiler groups equivalent note wordings but does not invent a relationship. Identical source content is deduplicated. Missing, reversed, conflicting, multi-predicate and mismatched-predicate relationships cannot supply a mapping. The response identifies the source or owner note and labels the analogy as structural, not proof that any other properties transfer.
+
+A same-session `Why?` rechecks the two relationships against current records. A subsequent `Help me plan a cover using that analogy` rechecks the demand, then adds a review step about the analogous role and its differences to a local plan scaffold. Saving is explicit, and the analogy proof and any linked skill dependency are revalidated first. Changing a source or note while the draft is pending prevents the old draft from being saved. This is a small feedback path from memory and checked new information to a reviewable task, not autonomous generalization, new training, or permission to run a task.

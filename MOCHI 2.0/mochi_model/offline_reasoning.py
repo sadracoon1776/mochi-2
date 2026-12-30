@@ -923,11 +923,15 @@ def _context_requirement(parts):
     return _context_verdict("context_requirement",parts,assumptions,checks,conflicts,"meets","not-meets")
 
 
+_RELATION_VERBS = {"opens":"open", "unlocks":"unlock", "fits":"fit", "covers":"cover",
+                   "reaches":"reach", "protects":"protect", "contains":"contain", "supports":"support"}
+
+
 def _context_transfer(parts):
     # A role-mapping exercise, not creative analogy generation. Require
     # explicit same predicate and exactly two relationships.
     if len(parts)!=3:return None
-    verbs="opens|unlocks|fits|covers|reaches|protects|contains|supports"
+    verbs="|".join(_RELATION_VERBS)
     pattern=re.compile(r"("+_OBJECT+r") ("+verbs+r") ("+_OBJECT+r")",re.I)
     a,b=(pattern.fullmatch(p) for p in parts[:2])
     q=re.fullmatch(r"in the second relationship, what corresponds to ("+_OBJECT+r")\?",parts[-1],re.I)
@@ -1122,3 +1126,131 @@ def reviewed_lesson_check(application, owner, question, answer):
     else:
         comparison = "Your teaching differs, but the reviewed relationship does not establish a contradiction."
     return "Reviewed-reference check: " + comparison + "\n" + response["text"]
+
+
+# Reuse the existing structural role-transfer operation over selected local
+# records, instead of guessing a new association from words or embeddings.
+# The query names both directed object pairs; the actual predicate must be
+# present in active owner notes or currently reviewed claims for each pair.
+
+
+def analogy_demand(text):
+    if not isinstance(text, str) or len(text) > 400:
+        return None
+    q = " ".join(text.strip().split()).rstrip("?")
+    patterns = (
+        rf"recall analogy:\s*({_OBJECT})\s*->\s*({_OBJECT})\s*;\s*({_OBJECT})\s*->\s*({_OBJECT})\s*;\s*({_OBJECT})",
+        rf"compare (?:the relationship between )?({_OBJECT}) and ({_OBJECT}) with (?:the relationship between )?({_OBJECT}) and ({_OBJECT})[.;,] what corresponds to ({_OBJECT})",
+    )
+    for pattern in patterns:
+        match = re.fullmatch(pattern, q, re.I)
+        if match and all(_plain_object_ref(x) for x in match.groups()):
+            a,b,c,d,asked = (_object_key(x) for x in match.groups())
+            if a != b and c != d and (a,b) != (c,d) and asked in (a,b):
+                return ((a,b),(c,d)), asked
+    return None
+
+
+def _analogy_record(statement):
+    """Exact affirmative or negative clauses, preserving directed roles."""
+    if not isinstance(statement,str) or len(statement)>400:
+        return None
+    text = consolidation.statement_normalized(statement)
+    positive = re.fullmatch(rf"({_OBJECT}) ({'|'.join(_RELATION_VERBS)}) ({_OBJECT})", text, re.I)
+    negative = re.fullmatch(rf"({_OBJECT}) (?:does not|doesn't) ({'|'.join(_RELATION_VERBS.values())}) ({_OBJECT})", text, re.I)
+    found = positive or negative
+    if not found or not all(_plain_object_ref(found[i]) for i in (1,3)):
+        return None
+    verb = found[2].lower() if positive else next(v for v,b in _RELATION_VERBS.items() if b == found[2].lower())
+    return (_object_key(found[1]),_object_key(found[3])), verb, bool(positive)
+
+
+def recalled_analogy(application, owner, question):
+    """Use compiled owner notes and current reviewed sources without learning a fact."""
+    demand = analogy_demand(question)
+    explicit = isinstance(question,str) and question.strip().lower().startswith("recall analogy:")
+    if not demand and not explicit:
+        return None
+    def refuse(code, message):
+        return {"text":message, "decision":{"code":code,"reason":message,"action":"withhold_conclusion"},
+                "reasoning":{"source":"reviewed_analogy","operation":"recall_relation_transfer","status":code,"evidence":[],"explanation":message}}
+    import os
+    if os.environ.get("MOCHI_REVIEWED_REASONING", "on").lower() != "on":
+        return refuse("reference_check_failed", "The reviewed local analogy pathway is disabled.")
+    if owner != "mochi-local" or application.runtime.consent_ledger is not None:
+        return refuse("reference_check_failed", "Analogy recall requires authorized local owner access.")
+    if not demand:
+        return refuse("information_gap","Use Recall analogy: first object -> second object; third object -> fourth object; object to compare. Each directed relation needs a recorded predicate.")
+    pairs, asked = demand
+    runtime = application.runtime
+    confidence = application.knowledge_confidence
+    try:
+        runtime._require_operator_session(None,"knowledge.review",legacy_authorized=True)
+        runtime._assert_audit_healthy()
+        before = confidence.archive_fingerprint()
+        def owned_notes():
+            return [r for r in retrieval.owned(runtime.memory,owner) if r.get("trust")=="local" and r.get("category")=="note"]
+        notes = owned_notes()
+        claims = confidence.reconciliation.list_claims()
+        if len(notes)>1000 or len(claims)>1000:
+            return refuse("evidence_budget","The analogy archive exceeds the bounded check. Use more specific local evidence.")
+        matches = {pair: [] for pair in pairs}
+        used = set()
+        def add(row, signature, origin_key):
+            pair,verb,positive=signature
+            key=(pair,verb,positive,origin_key)
+            if key not in used:
+                used.add(key)
+                matches[pair].append((verb,positive,row))
+        # Compiled concept grouping is retrieval/dedup only. Every matching
+        # variant must independently contain the exact directional relation.
+        for concept in consolidation.compile_owned(runtime.memory, owner, notes):
+            for row in concept.records:
+                sig = _analogy_record(row.get("content"))
+                if sig and sig[0] in matches:
+                    add({"statement":row["content"],"kind":"owner note","memory_id":row["memory_id"],
+                         "concept_id":concept.concept_id},sig,"memory:"+concept.concept_id)
+        selected=tuple(c["claim_id"] for c in claims if (sig:=_analogy_record(c["statement"])) and sig[0] in matches)
+        if len(selected)>32:
+            return refuse("evidence_budget","Too many competing source records for a bounded analogy check.")
+        if selected:
+            scope="analogy:"+hashlib.sha256(repr(demand).encode()).hexdigest()
+            view=confidence.reviewed_focus(scope,selected,operator_authorized=True)
+            for row in view.lineage:
+                sig=_analogy_record(row.statement)
+                if sig and sig[0] in matches:
+                    add({"statement":row.statement,"kind":"reviewed source","claim_id":row.claim_id,"source_url":row.source_url,
+                         "source_revision":row.source_revision,"review_id":row.review_id,"observation_id":row.observation_id,
+                         "content_hash":row.content_hash},sig,"content:"+row.content_hash)
+        if confidence.archive_fingerprint()!=before or notes!=owned_notes():
+            return refuse("reference_check_failed","Local records changed during the analogy check. Ask again; I won't reuse an earlier conclusion.")
+        if sum(map(len,matches.values()))>32:
+            return refuse("evidence_budget","Too many matching records for the bounded analogy check.")
+        verbs=[]; evidence=[]; statements=[]
+        for pair in pairs:
+            rows=matches[pair]
+            pos={v for v,p,_ in rows if p}; neg={v for v,p,_ in rows if not p}
+            if pos & neg or len(pos)>1:
+                return refuse("conflicting_evidence","The saved directional relationship is disputed or has more than one predicate. I won't choose a role mapping by repetition.")
+            if len(pos)!=1:
+                return refuse("information_gap","One requested directional relationship has no current supporting record. Teach or review that relationship before I compare them.")
+            verb=next(iter(pos));verbs.append(verb)
+            sources=[row for v,positive,row in rows if positive and v==verb]
+            evidence.extend(sources)
+            statements.append(consolidation.statement_normalized(sources[0]["statement"]))
+        if verbs[0]!=verbs[1]:
+            return refuse("insufficient_evidence","The two current records have different predicates. They do not establish the requested structural analogy.")
+        # The original bounded role-transfer solver performs the mapping.
+        result=_context_transfer((statements[0],statements[1],f"In the second relationship, what corresponds to the {asked}?"))
+        if result is None or result.status!="supported":
+            return refuse("insufficient_evidence","The exact role mapping is not uniquely supported.")
+        lines=[f"The corresponding role is **{result.answer}**. Both recorded relationships use '{verbs[0]}'."]
+        for row in evidence[:4]:
+            label=f"owner note {row['memory_id']}" if row["kind"]=="owner note" else f"reviewed source {row['source_url']}; revision {row['source_revision']}"
+            lines.append(f"- {row['statement']} [{label}]")
+        lines.append("This is a structural analogy based on local records, not proof that other properties transfer. Nothing was saved or executed.")
+        reply="\n".join(lines)
+        return {"text":reply,"reasoning":{"source":"reviewed_analogy","operation":"recall_relation_transfer","status":"supported","evidence":evidence,"explanation":reply,
+                "role":result.answer,"predicate":verbs[0]}}
+    except (KeyError,ValueError,TypeError,AttributeError,OSError,PermissionError):
+        return refuse("reference_check_failed","I couldn't safely check the current local analogy records. I won't guess.")

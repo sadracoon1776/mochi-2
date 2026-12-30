@@ -511,10 +511,36 @@ def respond(application, agent_id, prompt, session_id=None):
             and _plain(prompt) in {"why", "why is that", "show your work", "what did you base that on", "explain that"}):
         STATE["private"] = True
         STATE["asked"] = STATE["missed"] = None
-        result = offline_reasoning.reviewed_answer(application, agent_id, prior_reference["question"])
+        result = (offline_reasoning.reviewed_answer(application, agent_id, prior_reference["question"])
+                  or offline_reasoning.recalled_analogy(application, agent_id, prior_reference["question"]))
         if result is None:
             result = {"text": "That reviewed reference pathway is no longer available. I won't reuse its earlier answer."}
         return {**result, "session_id": session_id}
+    # Explicit next-task transfer is a comparison, never a new factual claim
+    # or an automatic permission. Re-evaluate the exact demand before drafting.
+    analogy_plan = re.fullmatch(r"(.+?) using (?:that|the previous) analogy[.?! ]*", prompt.strip(), re.I)
+    if analogy_plan and (wanted := DRAFT.fullmatch(analogy_plan[1])):
+        STATE["private"] = True
+        STATE["asked"] = STATE["missed"] = None
+        STATE["draft"] = None
+        if (not prior_reference or prior_reference["application"] != id(application)
+                or time.monotonic() >= prior_reference["expires"]
+                or not offline_reasoning.analogy_demand(prior_reference["question"])):
+            return {"text":"I need a current recalled analogy in this conversation before drafting from it.","session_id":session_id}
+        checked = offline_reasoning.recalled_analogy(application, agent_id, prior_reference["question"])
+        if not checked or checked["reasoning"]["status"] != "supported":
+            return {"text":"The analogy no longer has a supported role mapping. Nothing was drafted. " + (checked["text"] if checked else ""),"session_id":session_id}
+        proof = checked["reasoning"]
+        goal = " ".join(wanted[1].split())[:200]
+        offline = offline_reasoning.draft_plan(application, agent_id, goal)
+        if offline is None:
+            return {"text":"Local planning is unavailable for this owner.","session_id":session_id}
+        steps,rationale,bound = offline
+        steps = [f"Check whether the analogous role '{proof['role']}' and predicate '{proof['predicate']}' fit this task; list relevant differences."] + steps
+        rationale += " Analogy used as a review prompt, not proof of suitability or authority."
+        STATE["draft"] = (goal, steps, rationale, bound, {"question":prior_reference["question"],"proof":proof})
+        listing = "\n".join(f"{n}. {step}" for n,step in enumerate(steps,1))
+        return {"text":f"Offline draft for {goal}:\n{checked['text']}\n{listing}\nSay 'save plan' to keep this reviewable draft. Nothing has run.","session_id":session_id}
     # Purely ephemeral, single-use same-session proof follow-up. No inferred
     # premise, memory write, model call or cross-session reuse is allowed.
     if (prior_proof and prior_proof["application"] == id(application)
@@ -744,7 +770,8 @@ def chat(application, agent_id, prompt, session_id=None):
         STATE["asked"] = STATE["missed"] = None
         STATE["private"] = True
         return say(task_memory_panel.handle(application, agent_id, text))
-    if (reviewed := offline_reasoning.reviewed_answer(application, agent_id, text)) is not None:
+    if (reviewed := (offline_reasoning.reviewed_answer(application, agent_id, text)
+                     or offline_reasoning.recalled_analogy(application, agent_id, text))) is not None:
         STATE["asked"] = STATE["missed"] = None
         STATE["private"] = True
         STATE["prior_reviewed_demand"] = {"application": id(application), "expires": time.monotonic() + 180,
@@ -831,6 +858,10 @@ def chat(application, agent_id, prompt, session_id=None):
                             if i["id"] == draft[3]["id"]), None)
             if current != draft[3] or not skills.support_status(application, agent_id, current)[0]:
                 return say("The skill or its reviewed references changed since the draft. Nothing saved; ask for a new plan.")
+        if len(draft)>4:
+            current = offline_reasoning.recalled_analogy(application, agent_id, draft[4]["question"])
+            if current is None or current["reasoning"] != draft[4]["proof"]:
+                return say("The recorded analogy changed since the draft. Nothing saved; ask for a new comparison.")
         application.create_plan(agent_id, draft[0], draft[1], rationale=draft[2] + " Approved by the user.")
         return say(f"Saved. First step: {draft[1][0]}")
     taught = re.fullmatch(r"the answer is:?\s+(.+)", text, re.I | re.S)

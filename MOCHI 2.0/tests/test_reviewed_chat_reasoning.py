@@ -305,3 +305,67 @@ class ReviewedChatTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             self.app.decide_review_item("mochi-local","registry/"+item["id"],"approve",reason="test",operator_authorized=True)
         self.assertEqual(self.adapter.calls,0)
+
+    def test_recall_analogy_uses_compiled_owner_note_and_reviewed_source(self):
+        self.ask("Remember that the roof covers the cabin.")
+        self.ask("Remember that THE ROOF covers the cabin.")
+        claim = self.admit("The lid covers the jar.", "https://fixture.example/lid")
+        memory = self.app.runtime.memory.records_for_agent("mochi-local")
+        before = self.app.knowledge_confidence.archive_fingerprint()
+        for prompt in ("Recall analogy: the roof -> the cabin; the lid -> the jar; the roof",
+                       "Compare the relationship between the roof and the cabin with the relationship between the lid and the jar. What corresponds to the roof?"):
+            reply = self.ask(prompt)
+            reasoning = reply["reasoning"]
+            self.assertEqual(reasoning["status"],"supported")
+            self.assertEqual(reasoning["role"],"lid")
+            self.assertEqual(reasoning["predicate"],"covers")
+            self.assertEqual(len(reasoning["evidence"]),2)
+            self.assertIn("owner note",reply["text"])
+            self.assertIn(claim["claim_id"], [r.get("claim_id") for r in reasoning["evidence"]])
+            self.assertIn("not proof",reply["text"])
+        self.assertEqual(memory,self.app.runtime.memory.records_for_agent("mochi-local"))
+        self.assertEqual(before,self.app.knowledge_confidence.archive_fingerprint())
+        self.assertEqual(self.adapter.calls,0)
+
+    def test_analogy_conflicts_different_predicate_and_direction_abstain(self):
+        self.ask("Remember that the roof covers the cabin.")
+        self.admit("The lid protects the jar.", "https://fixture.example/lid")
+        q = "Recall analogy: roof -> cabin; lid -> jar; roof"
+        self.assertEqual(self.ask(q)["decision"]["code"],"insufficient_evidence")
+        self.assertEqual(self.ask("Recall analogy: cabin -> roof; lid -> jar; roof")["decision"]["code"],"information_gap")
+        self.admit("The lid covers the jar.", "https://fixture.example/other")
+        self.assertEqual(self.ask(q)["decision"]["code"],"conflicting_evidence")
+        self.ask("Remember that the roof does not cover the cabin.")
+        self.assertEqual(self.ask(q)["decision"]["code"],"conflicting_evidence")
+        self.assertEqual(self.adapter.calls,0)
+
+    def test_analogy_new_information_invalidates_why_and_plan_before_save(self):
+        self.ask("Remember that the roof covers the cabin.")
+        url="https://fixture.example/lid"
+        self.admit("The lid covers the jar.",url)
+        q="Recall analogy: roof -> cabin; lid -> jar; roof"
+        self.assertEqual(self.ask(q)["reasoning"]["role"],"lid")
+        self.assertIn("need a current recalled analogy",self.ask("Help me plan a cover using that analogy", "unrelated-session")["text"])
+        self.assertIn("analogous role 'lid'",self.ask("Help me plan a cover using that analogy")["text"])
+        self.app.knowledge_ledger.ingest(source_url=url,content="new unreviewed reference")
+        self.assertIn("Nothing saved",self.ask("save plan")["text"])
+        self.assertEqual(self.app.list_plans("mochi-local"),[])
+        self.admit("The lid covers the jar.",url,content="new reviewed reference")
+        self.assertEqual(self.ask(q)["reasoning"]["role"],"lid")
+        self.app.knowledge_ledger.ingest(source_url=url,content="third version not reviewed")
+        self.assertEqual(self.ask("Why?")["decision"]["code"],"information_gap")
+        self.admit("The lid covers the jar.",url,content="third reviewed reference")
+        self.ask(q)
+        self.assertIn("analogous role 'lid'",self.ask("Help me plan a cover using that analogy")["text"])
+        self.assertIn("Saved",self.ask("save plan")["text"])
+        self.assertEqual(len(self.app.list_plans("mochi-local")),1)
+        self.assertEqual(self.adapter.calls,0)
+
+    def test_analogy_excludes_guest_notes_and_requires_owner_scope(self):
+        q="Recall analogy: roof -> cabin; lid -> jar; roof"
+        self.app.runtime.memory.remember("The roof covers the cabin.",agent_id="visitor",category="note")
+        self.admit("The lid covers the jar.","https://fixture.example/lid")
+        self.assertEqual(self.ask(q)["decision"]["code"],"information_gap")
+        self.assertEqual(offline_reasoning.recalled_analogy(self.app,"visitor",q)["decision"]["code"],"reference_check_failed")
+        with patch.object(self.app.runtime,"consent_ledger",object()):
+            self.assertEqual(offline_reasoning.recalled_analogy(self.app,"mochi-local",q)["decision"]["code"],"reference_check_failed")
