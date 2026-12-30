@@ -973,7 +973,7 @@ def reviewed_demand(text):
                     rf"is (?:the )?({_STATE_SUBJECT}) (open) or closed"):
         match = re.fullmatch(pattern, q)
         if match and _state_subject(match[1]):
-            return ("open-closed", match[1]), (match[2] if match.lastindex == 2 else None), explicit
+            return ("open-closed", match[1]), (match[2] if match.lastindex == 2 and not q.endswith(" or closed") else None), explicit
     return None
 
 
@@ -1085,6 +1085,51 @@ def reviewed_answer(application, owner, question):
         return {"text": explanation, "reasoning": {"source": "reviewed_reference", "operation": relation,
                 "status": "supported", "evidence": lineage(supported), "explanation": explanation,
                 "distinct_content_digests": len({r.content_hash for r in supported}),
-                "graph_steps": snapshot.evaluations, "support_paths": len(unique)}}
+                "graph_steps": snapshot.evaluations, "support_paths": len(unique),
+                "relation_values": sorted(v for v in by_value if snapshot.status(key(v)) == "supported")}}
     except (ValueError, KeyError, TypeError, OSError, PermissionError):
         return withheld("reference_check_failed", "I couldn't safely complete the current reviewed reference check. I won't guess or reuse a stale answer.")
+
+
+def reviewed_lesson_check(application, owner, question, answer):
+    """Compare explicit owner teaching with the separate reviewed-reference graph.
+
+    A user lesson is not an evidence root. This function only returns a review
+    notice; it cannot revise a source, erase a teaching, or confirm a fact.
+    """
+    demand = reviewed_demand(question)
+    if not demand:
+        return ""
+    response = reviewed_answer(application, owner, question)
+    if response is None:
+        return ""
+    (relation, subject), requested, _ = demand
+    proof = response["reasoning"]
+    if proof["status"] != "supported":
+        return ("Reviewed-reference check: " + response["text"] +
+                " Your teaching remains separate; review the source before treating it as a fact.")
+    values = set(proof["relation_values"])
+    candidate = None
+    normalized = consolidation.statement_normalized(answer)
+    sig = _reviewed_relation(answer)
+    if sig and sig[:2] == (relation, subject):
+        candidate = sig[2]
+    elif relation == "capital-of" and consolidation._plain_object(normalized) and not consolidation._qualified(normalized):
+        # A short bare answer can name a capital, but cautious wording or an
+        # arbitrary sentence is not an assertion of a city.
+        if len(normalized.split()) <= 5 and not re.search(r"\b(?:unknown|unsure|know|think|believe|maybe|could|probably|perhaps|guess|yes|no|none|is|was|are|will|would)\b", normalized):
+            candidate = normalized
+    elif relation == "open-closed":
+        if normalized in {"open", "closed", "not open", "not closed"}:
+            candidate = normalized
+        elif requested in {"open", "closed"} and normalized in {"yes", "no"}:
+            candidate = requested if normalized == "yes" else "not " + requested
+    if candidate is None:
+        comparison = "I couldn't compare the exact meaning of your teaching with the reviewed records."
+    elif candidate in values:
+        comparison = "Your teaching matches a current reviewed relation, but the match is not independent proof."
+    elif relation == "capital-of" or any({candidate, v} in ({"open", "closed"}, {"open", "not open"}, {"closed", "not closed"}) for v in values):
+        comparison = "Your teaching conflicts with a current reviewed reference. I won't choose a winner or change either record."
+    else:
+        comparison = "Your teaching differs, but the reviewed relationship does not establish a contradiction."
+    return "Reviewed-reference check: " + comparison + "\n" + response["text"]

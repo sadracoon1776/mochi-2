@@ -281,6 +281,9 @@ def lesson_review_notice(application, agent_id, question, answer):
     if related:
         lines.append("Related saved owner notes (review needed): " + "; ".join(
             repr(r[:180]) for r in related[-3:]) + ". Check their meaning before treating them as equivalent.")
+    from . import offline_reasoning
+    if reviewed := offline_reasoning.reviewed_lesson_check(application, agent_id, question, answer):
+        lines.append(reviewed)
     if not lines:
         return ""
     return "\nLocal teaching review: " + " ".join(lines) + (
@@ -376,6 +379,9 @@ def check_lesson(application, agent_id, question, proposed):
             lines.append("[Local Academy reference:" + attribution)
     else:
         lines.append("- No exact Academy reference for this question.")
+    from . import offline_reasoning
+    if reviewed := offline_reasoning.reviewed_lesson_check(application, agent_id, question, proposed):
+        lines.append(reviewed)
     lines.append("Matching wording is not independent proof; differing wording is not automatically a contradiction. Neither memory nor weights were changed.")
     return "\n".join(lines)
 
