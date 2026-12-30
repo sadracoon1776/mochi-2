@@ -930,3 +930,17 @@ passive-voice role analogies, nested named objects and explicit same-session
 containment follow-ups, then reruns the existing evidence/logic checks.
 Scores are not truth or permission; user feedback can reprioritize routes
 but cannot bypass a check. See the Infinity Chess notes for examples.
+
+### Shared internal response review
+
+The native fallback and explicitly selected local Ollama route share the
+same local meaning/progression and evidence challenge. The native route
+can inspect bounded reviewed claim rows even when no optional model is
+selected; strict consent restrictions remain unchanged. The reviewer
+uses the turn's already-composed context, never new retrieval or tools.
+An optional model may reconsider a challenged reply once; the revised
+reply is challenged again before reaching history. A native response
+that fails a check abstains rather than repeating an identical inference.
+No rejected draft is promoted to memory. Matching a reviewed claim or
+passing this narrow checker is not proof of factual correctness. This
+is an internal review role, not a second independently trained LLM.

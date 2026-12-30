@@ -12,6 +12,7 @@ import re
 import urllib.error
 import urllib.request
 from pathlib import Path
+from typing import NamedTuple
 
 from mochi import consolidation, retrieval
 from . import collective, documents, intentions, knowledge, packs, preferences, selfhood
@@ -249,6 +250,27 @@ def _data(text, limit=300):
     return re.sub(r"(?i)</?mochi_lesson_proposal>?|current user message:", "", text)
 
 
+_FACT_HEADER = "Facts with their sources. Name the source when you use one"
+
+
+def reviewed_claim_rows(application):
+    """Bounded reviewed claims shared by the two response paths.
+
+    These are evidence candidates, not authority or permission. The native
+    provider does not need the larger optional model's entire teaching prompt.
+    """
+    return [
+        f"{f['statement']} [{f['support']}; {', '.join(f['sources'])}]"
+        for f in knowledge.facts(application)[-10:]
+        if f['confidence_status'] != 'never_verified'
+    ]
+
+
+def reviewed_claim_context(application):
+    rows = reviewed_claim_rows(application)
+    return [_FACT_HEADER + ":"] + [f"- {_data(row)}" for row in rows] if rows else []
+
+
 def teachings(application, agent_id, message, *, session_id=None):
     """What this agent has been taught, as context lines for one turn."""
     # Owner memories are already supplied by MochiApplication._memory_context
@@ -260,9 +282,7 @@ def teachings(application, agent_id, message, *, session_id=None):
         ("Visitor lessons the user accepted", [
             f"{q}: {a} (learned from {collective._name(application, i['source'])})"
             for i, q, a in collective._lessons(application, "accepted")[-20:]]),
-        ("Facts with their sources. Name the source when you use one", [
-            f"{f['statement']} [{f['support']}; {', '.join(f['sources'])}]"
-            for f in knowledge.facts(application)[-10:] if f['confidence_status'] != 'never_verified']),
+        (_FACT_HEADER, reviewed_claim_rows(application)),
         ("How you were taught to answer", [f"Q: {q} A: {a}" for q, a in _examples(message)]),
     ]
     found = documents.follow(application, agent_id, message, session_id=session_id)
@@ -398,6 +418,13 @@ def _trim_closer(text, message=""):
     return text
 
 
+class DraftReview(NamedTuple):
+    """Local reviewer decision: a challenge, never a truth certification."""
+
+    progression: tuple[str, ...]
+    evidence: tuple[str, ...]
+
+
 def _review_draft(question, draft, context, history):
     """Separate the meaning/progression judgment from evidence scrutiny.
 
@@ -419,7 +446,13 @@ def _review_draft(question, draft, context, history):
         if len(retrieval.words(previous)) >= 3 and consolidation.progress_judgment(previous, visible) == "repeat":
             progression = ("The draft repeats the previous answer. Add substantively new detail or say there is no more.",)
     evidence = knowledge.scrutinize_response(evidence_question, visible, context)
-    return progression, evidence
+    return DraftReview(progression, evidence)
+
+
+def _review_refusal(review):
+    if review.evidence:
+        return "I can't justify a reliable conclusion from the available reviewed sources. The evidence may be incomplete or conflicting."
+    return "I don't have a meaningfully new explanation to add yet."
 
 
 class BrainAdapter:
@@ -437,21 +470,24 @@ class BrainAdapter:
         history, self.history = self.history, []
         name = _choose(self.choice)[0]
         reply = None
+        # Freeze the same context at the host boundary regardless of generator.
+        # Neither reviewer can fetch new data, execute tasks or write lessons.
+        context, marker, said = message.partition("\n\nCURRENT USER MESSAGE:\n")
+        question = said if marker else message
+        snapshot = context if marker else ""
+        frozen_history = tuple(dict(item) for item in history)
+        native_prompt = system_prompt
         if name:
             # The user's words stand alone, so "that" means the last turn, not the notes
-            context, marker, said = message.partition("\n\nCURRENT USER MESSAGE:\n")
             if marker:
                 system_prompt = f"{system_prompt}\n\nCONTEXT FOR THIS TURN:\n{context}"
             # Last, so it isn't lost among everything above
             system_prompt = f"{system_prompt}\n\n{STYLE}"
-            question = said if marker else message
-            reply = ask(name, system_prompt, question, history)
+            reply = ask(name, system_prompt, question, frozen_history)
             if reply:
                 # Independent judgments, one bounded reconsideration with the
                 # same explicitly selected local model. The immutable strings
                 # and tuple snapshot prevent a new retrieval during revision.
-                frozen_history = tuple(dict(item) for item in history)
-                snapshot = context if marker else ""
                 progression, evidence = _review_draft(question, reply, snapshot, frozen_history)
                 if progression or evidence:
                     revision_prompt = system_prompt + "\n\nRECONSIDER THIS TURN ONCE:\n" + "\n".join(
@@ -468,13 +504,10 @@ class BrainAdapter:
                         remaining = _review_draft(question, revised, snapshot, frozen_history)
                         if not any(remaining):
                             reply = revised
-                        elif remaining[1]:
-                            reply = "I can't justify a reliable conclusion from the available reviewed sources. The evidence may be incomplete or conflicting."
                         else:
-                            reply = "I don't have a meaningfully new explanation to add yet."
+                            reply = _review_refusal(remaining)
                     else:
-                        reply = ("I can't justify a reliable conclusion from the available reviewed sources."
-                                 if evidence else "I don't have a meaningfully new explanation to add yet.")
+                        reply = _review_refusal(DraftReview(progression, evidence))
         if reply:
             _, marker, user = message.partition("\n\nCURRENT USER MESSAGE:\n")
             said = user if marker else message
@@ -491,7 +524,16 @@ class BrainAdapter:
                     reply = _trim_closer(reply[:note.start()] + reply[note.end():], said) + note.group(0)
                 else:
                     reply = _trim_closer(reply, said)
-        return reply or self.fallback.generate(system_prompt=system_prompt, message=message)
+        if reply:
+            return reply
+        # The deterministic/native fallback gets the same independent
+        # challenge. No reason to run the same deterministic path twice.
+        # Do not forward the optional model's expanded system prompt.
+        draft = self.fallback.generate(system_prompt=native_prompt, message=message)
+        if isinstance(draft, str) and draft.strip():
+            review = _review_draft(question, draft, snapshot, frozen_history)
+            return _review_refusal(review) if any(review) else draft
+        return draft
 
 # Writing is a replaceable expression capability, never a task dispatcher.
 # The native composer is deliberately bounded (fiction and text shortening).

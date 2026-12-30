@@ -67,8 +67,10 @@ def build_application() -> MochiApplication:
             "HOST LOCAL CLOCK (computer clock, not external calendar): " + local_clock.clock_for(application).status()["local"]]
         if agent_id == AGENT_ID else [])
     application.context_sources.append(
-        lambda agent_id, message: brain.teachings(application, agent_id, message)
-        if application.runtime.consent_ledger is None and brain.model(application, agent_id) else [])
+        lambda agent_id, message: (
+            brain.teachings(application, agent_id, message)
+            if brain.model(application, agent_id) else brain.reviewed_claim_context(application)
+        ) if application.runtime.consent_ledger is None and agent_id == AGENT_ID else [])
     application.model_info = {"provider": "local", "model": "MOCHI-local-experimental"}
     identity = {
         "name": "Mochi", "role": "local-first assistant",

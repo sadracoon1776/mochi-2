@@ -211,3 +211,50 @@ class ReasoningProgressTests(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertNotIn("Rejected draft", (self.data / "sessions.json").read_text())
         self.assertNotIn("Lyon", result)
+
+
+    def test_native_reviewer_prevents_outdated_corpus_conflict_without_retry(self):
+        self.curate("https://one.example/capital", "The capital of France is Paris.")
+        self.app.context_sources.append(lambda a, m: brain.reviewed_claim_context(self.app))
+        calls = []
+        def native(**kwargs):
+            calls.append(kwargs)
+            return "The capital of France is Lyon."
+        with patch.object(self.adapter.fallback, "generate", native), patch.object(brain, "_call") as external, patch.dict("os.environ", {"MOCHI_REVIEWED_REASONING":"off"}):
+            result = self.ask("According to my records, what is the capital of France?")
+        self.assertIn("can't justify", result)
+        self.assertNotIn("Lyon", result)
+        self.assertEqual(len(calls), 1)
+        external.assert_not_called()
+        self.assertIn("https://one.example/capital", calls[0]["message"])
+        self.assertNotIn("Lyon", (self.data / "sessions.json").read_text())
+
+    def test_native_reviewer_does_not_turn_repetition_into_evidence(self):
+        previous = "The rain falls when droplets grow heavy."
+        self.adapter.history = [{"role":"user","content":"Why does rain fall?"}, {"role":"assistant","content":previous}]
+        with patch.object(self.adapter.fallback, "generate", return_value=previous) as native, patch.object(brain, "_call") as external:
+            answer = self.adapter.generate(system_prompt="Mochi", message="Tell me more")
+        self.assertIn("meaningfully new", answer)
+        native.assert_called_once()
+        external.assert_not_called()
+        self.assertEqual(self.adapter.history, [])
+        # A second independent session isn't suppressed by the first review.
+        with patch.object(self.adapter.fallback, "generate", return_value=previous):
+            self.assertEqual(self.adapter.generate(system_prompt="Mochi", message="Why does rain fall?"), previous)
+
+    def test_failed_optional_model_cannot_bypass_native_review(self):
+        context = "Facts with their sources. Name the source when you use one:\n- The capital of France is Paris. [one source; https://one.example/capital]"
+        task = context + "\n\nCURRENT USER MESSAGE:\nWhat is the capital of France?"
+        with patch.object(brain, "_choose", return_value=("local-fixture", "")), patch.object(brain, "ask", return_value=None) as optional, patch.object(self.adapter.fallback, "generate", return_value="The capital of France is Lyon.") as native:
+            result = self.adapter.generate(system_prompt="Mochi", message=task)
+        self.assertIn("can't justify", result)
+        optional.assert_called_once()
+        native.assert_called_once_with(system_prompt="Mochi", message=task)
+
+    def test_native_matching_answer_keeps_useful_output(self):
+        context = "Facts with their sources. Name the source when you use one:\n- The capital of France is Paris. [one source; https://one.example/capital]"
+        task = context + "\n\nCURRENT USER MESSAGE:\nWhat is the capital of France?"
+        expected = "The capital of France is Paris."
+        with patch.object(self.adapter.fallback, "generate", return_value=expected) as native:
+            self.assertEqual(self.adapter.generate(system_prompt="Mochi", message=task), expected)
+        native.assert_called_once()
