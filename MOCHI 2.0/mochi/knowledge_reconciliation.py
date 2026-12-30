@@ -54,13 +54,16 @@ def reviewed_relation(statement):
     match = re.fullmatch(rf"(?:the )?({STATE_SUBJECT}) is ({STATE_VALUE})", statement_normalized(statement))
     if match and state_subject(match[1]):
         return "open-closed", match[1], match[2]
+    report = re.fullmatch(r"report ([a-f0-9]{12}) (?:is|was) (fictional|a real incident)", statement_normalized(statement))
+    if report and not _qualified(statement):
+        return "report-kind", report[1], "fictional" if report[2] == "fictional" else "real"
     return None
 
 
 def incompatible_values(relation, a, b):
     if a == b:
         return False
-    return relation == "capital-of" or (relation == "open-closed" and {a,b} in (
+    return relation in {"capital-of", "report-kind"} or (relation == "open-closed" and {a,b} in (
         {"open", "closed"}, {"open", "not open"}, {"closed", "not closed"}))
 
 

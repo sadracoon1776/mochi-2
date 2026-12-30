@@ -86,22 +86,31 @@ STATE = {}   # the current one; the server handles one message at a time
 
 def _use(agent_id, session_id):
     global STATE
-    if len(STATES) >= 200:
-        STATES.pop(next(iter(STATES)))
-    STATE = STATES.setdefault((agent_id, session_id), {
-        "game": None, "answer": None, "tries": 0, "last": None,
-        "asked": None, "missed": None, "previous": None, "draft": None})
+    key = (agent_id, session_id)
+    if key in STATES:
+        STATE = STATES.pop(key)
+    else:
+        if len(STATES) >= 200:
+            STATES.pop(next(iter(STATES)))
+        STATE = {"game": None, "answer": None, "tries": 0, "last": None,
+                 "asked": None, "missed": None, "previous": None, "draft": None}
+    STATES[key] = STATE
 
 
-def cancel_recipe_source(agent_id, session_id):
+def cancel_recipe_source(agent_id, session_id, application=None):
     """A command handled by the primary panel ends the current source question."""
     if isinstance(session_id, str) and len(session_id) <= 128:
+        if application is not None:
+            application.close_public_exchange(agent_id, session_id)
         state = STATES.get((agent_id, session_id))
         if state is not None:
             state.pop("recipe_source", None)
             state.pop("prior_proof", None)
             state.pop("prior_reviewed_demand", None)
             state.pop("prior_writing", None)
+            state["asked"] = state["missed"] = None
+            for key in ("held", "memory_conflict", "recall_progress", "last_public_turn"):
+                state.pop(key, None)
 
 
 # Things MOCHI is curious about you: (question, start of the note it saves)
@@ -386,18 +395,28 @@ def _ask(application, agent_id):
     return "I've run out of questions for now. Ask me one instead."
 
 
+def _declines_teaching(text):
+    return _plain(text) in {"skip", "no", "stop", "never mind", "nevermind", "pass",
+                            "i dont know", "dont know", "i do not know", "no idea",
+                            "i have no idea", "not sure", "i am not sure", "im not sure",
+                            "i cant remember", "i cannot remember", "unknown"}
+
+
 def _take_answer(application, agent_id, text, q):
     """Use this message as the answer to MOCHI's question, unless it is something else."""
     asked, STATE["asked"] = STATE["asked"], None
     if not asked:
         return None
-    if q in ("skip", "no", "stop", "never mind", "nevermind", "pass"):
-        return "Okay, skipped."
+    if _declines_teaching(text):
+        return "Okay, skipped. Nothing was learned."
     if text.endswith("?") or len(text) > 500 or any(re.fullmatch(p, q) for p, _ in CHAT):
         return None
     kind, about = asked
     answer = text.rstrip(".! ")
     if kind == "lesson":
+        answer = re.sub(r"^the answer is:?\s+", "", answer, flags=re.I)
+        if _declines_teaching(answer) or not answer.strip():
+            return "Okay, skipped. Nothing was learned."
         review = _learn(application, agent_id, about, answer)
         return f"Thank you, I learned that. (To undo: forget lesson: {about.rstrip('?. ')})" + review
     answer = re.sub(rf"^({re.escape(about)}|it'?s|it is|call me|i am|i'm) ", "", answer, flags=re.I)
@@ -468,7 +487,7 @@ def _reflect(application, agent_id):
     return "\n".join(lines)
 
 
-def _memory_talk(application, agent_id, q):
+def _memory_talk(application, agent_id, q, session_id=None):
     """Looser ways of asking about or removing notes."""
     store = application.runtime.memory
     saved = store.recall_agent(agent_id, limit=1000, category="note")  # newest first
@@ -483,13 +502,40 @@ def _memory_talk(application, agent_id, q):
         items = [m.group(1) for m in (re.match(r"(?:i need )?to buy (.+)", i["content"], re.I)
                                       for i in reversed(saved)) if m]
         return "To buy: " + ", ".join(items) if items else "Nothing on your list."
-    if q in ("what did i just say", "what did i say"):
-        return f'You said: "{STATE["previous"]}"' if STATE.get("previous") else "You haven't said anything yet."
+    if q in ("what did i just say", "what did i say", "what did i just ask",
+             "what did you just say", "what did you say", "repeat your last reply"):
+        turn = STATE.get("last_public_turn")
+        restored = False
+        if turn is None:
+            saved = application.last_public_exchange(agent_id, session_id)
+            if saved is None or any(consent.sensitive(part) for part in saved):
+                return "I don't have an immediately preceding public turn available to repeat."
+            turn = (saved[0][:2000], saved[1][:2000], len(saved[0]) > 2000, len(saved[1]) > 2000)
+            restored = True
+        mine = q in ("what did you just say", "what did you say", "repeat your last reply")
+        value, truncated = (turn[1], turn[3]) if mine else (turn[0], turn[2])
+        label = ("My last recorded reply: " if mine else "Your last recorded message: ") if restored else ("I said: " if mine else "You said: ")
+        return label + value + (" [excerpt]" if truncated else "")
     return None
 
 
 def respond(application, agent_id, prompt, session_id=None):
-    """One chat turn: memory commands first, then everything else."""
+    """One chat turn, with a bounded same-session public exchange for recall."""
+    result = _respond_turn(application, agent_id, prompt, session_id=session_id)
+    state = STATES.get((agent_id, result.get("session_id")))
+    if state is not None:
+        if (state.get("private") or not isinstance(prompt, str) or consent.sensitive(prompt)
+                or not isinstance(result.get("text"), str) or consent.sensitive(result["text"])):
+            state.pop("last_public_turn", None)
+            application.close_public_exchange(agent_id, result.get("session_id"))
+        else:
+            state["last_public_turn"] = (prompt.strip()[:2000], result["text"][:2000],
+                                         len(prompt.strip()) > 2000, len(result["text"]) > 2000)
+    return result
+
+
+def _respond_turn(application, agent_id, prompt, session_id=None):
+    """Memory commands first, then everything else."""
     if not isinstance(prompt, str):
         return application.chat(agent_id, prompt, session_id=session_id)
     # Validate and bind the session before a command can teach, remember,
@@ -501,6 +547,18 @@ def respond(application, agent_id, prompt, session_id=None):
         return {"session_id": session_id, "agent_id": agent_id, "status": "completed",
                 "text": "I forgot this conversation. Your notes and lessons are still saved."}
     _use(agent_id, session_id)
+    # An evicted/recreated session or distinct in-process application must
+    # never adopt another runtime's uncommitted draft or teaching latch.
+    epoch = application.session_epoch(agent_id, session_id)
+    if "session_epoch" in STATE and STATE["session_epoch"] != epoch:
+        STATES.pop((agent_id, session_id), None)
+        _use(agent_id, session_id)
+    STATE["session_epoch"] = epoch
+    # The implicit answer offer is single-use and applies only to the
+    # immediately preceding unanswered question. Durable missed questions
+    # remain in the separate owner review queue, not in this active latch.
+    if not re.match(r"^the answer is\b", prompt.strip(), re.I):
+        STATE["missed"] = None
     prior_proof = STATE.pop("prior_proof", None)
     prior_reference = STATE.pop("prior_reviewed_demand", None)
     prior_writing = STATE.pop("prior_writing", None)
@@ -546,6 +604,14 @@ def respond(application, agent_id, prompt, session_id=None):
     # retains one short same-session draft, never a durable memory.
     writing = brain.writing_demand(prompt)
     edit = brain.writing_followup(prompt)
+    if (agent_id == "mochi-local" and prior_writing and prior_writing["application"] == id(application)
+            and time.monotonic() < prior_writing["expires"]
+            and _plain(prompt) in {"tell me more", "go on", "can you continue", "continue"}):
+        STATE["private"] = True
+        STATE["asked"] = STATE["missed"] = None
+        STATE["prior_writing"] = prior_writing
+        return {"text": "Do you want another version, a shorter draft, or the opposite? I can revise this draft, but I can't reliably continue an arbitrary story yet.",
+                "session_id": session_id}
     if agent_id=="mochi-local" and (writing or edit):
         STATE["private"] = True
         STATE["asked"] = STATE["missed"] = None
@@ -725,6 +791,15 @@ def respond(application, agent_id, prompt, session_id=None):
     deferred = deferred_recall.observe(application,agent_id,prompt,result)
     if deferred:
         result={**result,"text":result.get("text","")+deferred}
+    # Separate low-cost keyword gate: advisory metadata, never a substitute
+    # for a proof or an automatic change to a parked report.
+    if not STATE["private"] and (candidates:=deferred_recall.report_candidates(application,agent_id,prompt)):
+        result={**result,"deferred_report_candidates":candidates}
+        if result.get("decision",{}).get("code")=="information_gap":
+            ids=", ".join(row["id"]+" ("+row["label"]+")" for row in candidates)
+            extra=(f" Showing {len(candidates)} of {candidates[0]['total_matches']} candidates; narrow the topic."
+                   if candidates[0]["additional_matches"] else "")
+            result={**result,"text":result.get("text","")+"\nPotential parked report match: "+ids+"."+extra+" Which report do you mean? Use Recheck report ID; no conclusion was changed."}
     if notice:
         result = {**result, "text": f"{result.get('text', '')}\n{notice}"}
     return result
@@ -746,7 +821,7 @@ def _confirm(application, agent_id, prompt, session_id):
         STATE["private"] = True
         if not conflict or (token and token[1].lower() != conflict["code"]):
             STATE.pop("memory_conflict", None)  # fail closed on stale controls
-            return {"text": "That memory question is no longer current. Nothing changed.", "session_id": session_id}
+            return {"text": "That memory question is no longer current or has expired. Nothing changed.", "session_id": session_id}
         STATE.pop("memory_conflict", None)
         STATE["asked"] = STATE["missed"] = None
         choice = token[2].lower() if token else plain_choice
@@ -854,7 +929,7 @@ def _respond(application, agent_id, prompt, session_id):
         elif memory.likes_query(prompt) or memory.preference_topic(prompt):
             context = notes._from_notes(application.runtime.memory, agent_id, prompt)
         return memory_conflicts.response(proposal, session_id, context=context)
-    extra = _memory_talk(application, agent_id, _plain(prompt))
+    extra = _memory_talk(application, agent_id, _plain(prompt), session_id)
     STATE["previous"] = prompt.strip()[:200]
     if extra:
         STATE["asked"] = STATE["missed"] = None
@@ -1013,11 +1088,26 @@ def chat(application, agent_id, prompt, session_id=None):
     taught = re.fullmatch(r"the answer is:?\s+(.+)", text, re.I | re.S)
     if taught and STATE["missed"]:
         question, STATE["missed"], STATE["asked"] = STATE["missed"], None, None
-        review = _learn(application, agent_id, question, taught.group(1).rstrip(".! "))
+        answer = taught.group(1).rstrip(".! ")
+        if _declines_teaching(answer) or not answer.strip():
+            return say("Okay, skipped. Nothing was learned.")
+        review = _learn(application, agent_id, question, answer)
         return say(f'Got it. I saved your teaching for "{question}".' + review)
+    if taught and not STATE["asked"]:
+        return say("No current unanswered question. Use Teach: question = answer to identify what you mean. Nothing saved.")
     reply = _take_answer(application, agent_id, text, q)
     if reply:
         return say(reply)
+    # A peer, speech loopback or pasted reply can return the program's own
+    # uncertainty boilerplate. It is not a new question or a teaching. Give
+    # orchestrators an explicit stop signal, rather than recycling it.
+    if (text == UNKNOWN or text.startswith(UNKNOWN + " If you know, reply:") or
+            text.startswith(UNKNOWN + " Could you tell me what you'd like me to respond to?")):
+        STATE["private"] = True
+        STATE["asked"] = STATE["missed"] = None
+        return {**say("We don't have enough information to continue that exchange. Let's pause until there's a new question or useful evidence."),
+                "decision": {"code": "conversation_pause", "reason": "Received an unresolved-response phrase, not a new fact or task.",
+                             "action": "pause_until_new_input"}}
     if q in ("what model are you", "what brain are you using", "brain"):
         name = brain.model(application, agent_id)
         return say(f"I'm using {name} through Ollama on this computer." if name
@@ -1080,10 +1170,13 @@ def chat(application, agent_id, prompt, session_id=None):
         elif found := packs.search(application, text, limit=1, agent_id=agent_id, session_id=session_id):
             reply = packs.describe(*found[0])
     if not reply:
-        if len(text) <= 200 and notes._clean(text):
+        question = (text.rstrip().endswith("?") or
+                    bool(re.match(r"(?i)^(?:what|who|where|when|why|how|which|define|explain|calculate|is|are|does|do|can|could)\b", text)))
+        if question and len(text) <= 200 and notes._clean(text):
             _missed(application, agent_id, text)
             STATE["missed"] = text
-        reply = f"{UNKNOWN} If you know, reply:\nThe answer is ..."
+        reply = (f"{UNKNOWN} If you know, reply:\nThe answer is ..." if question
+                 else f"{UNKNOWN} Could you tell me what you'd like me to respond to?")
         from .model.pathway_routing import intent_hint
         hint=intent_hint(text)
         # Only the unknown exit can use a learned intent to ask for clarity.

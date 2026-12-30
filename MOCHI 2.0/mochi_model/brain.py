@@ -435,7 +435,8 @@ class BrainAdapter:
                         reply = ("I can't justify a reliable conclusion from the available reviewed sources."
                                  if evidence else "I don't have a meaningfully new explanation to add yet.")
         if reply:
-            said = message.rpartition("CURRENT USER MESSAGE:\n")[2]
+            _, marker, user = message.partition("\n\nCURRENT USER MESSAGE:\n")
+            said = user if marker else message
             from mochi.personality import explicit_self_report
             if explicit_self_report(said):
                 # Emotional reflection is not reusable training material.

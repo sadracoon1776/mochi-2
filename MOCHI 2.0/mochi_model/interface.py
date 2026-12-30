@@ -195,7 +195,7 @@ class InterfaceHandler(Base):
                 session_id, _ = self.application._session(server.AGENT_ID, session_id)
             lab = rehab_panel.handle_result(self.application, prompt)
             if lab is not None:
-                talk.cancel_recipe_source(server.AGENT_ID, session_id)
+                talk.cancel_recipe_source(server.AGENT_ID, session_id, self.application)
                 return self._send_json(200, {"text": lab.text, "lab_actions": lab.actions})
             reply = backup.handle(self.application, prompt)
             if reply is None:
@@ -203,7 +203,7 @@ class InterfaceHandler(Base):
             if reply is None:
                 reply = panel.handle(self.application, server.AGENT_ID, prompt)
             if reply is not None:
-                talk.cancel_recipe_source(server.AGENT_ID, session_id)
+                talk.cancel_recipe_source(server.AGENT_ID, session_id, self.application)
         except (ValueError, KeyError, PermissionError) as error:
             return self._send_json(400, {"error": str(error)})
         except Exception:  # includes a copy that failed, such as a full disk

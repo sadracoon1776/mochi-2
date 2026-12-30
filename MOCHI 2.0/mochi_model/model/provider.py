@@ -18,7 +18,9 @@ class ModelProviderError(RuntimeError):
     """The local model could not load or generate a valid response."""
 
 def _clean(text):
-    return re.sub(r"[^\w\s']", "", text.casefold()).strip()
+    # Ignore sentence-ending punctuation, not operators, word boundaries or
+    # internal punctuation that could distinguish different meanings.
+    return " ".join(text.casefold().replace("’", "'").strip().rstrip("?! .").split())
 
 class LocalModelAdapter:
     def __init__(self, checkpoint_path: Path, *, device=None):
@@ -95,11 +97,23 @@ class LocalModelAdapter:
             raise ValueError(f"system_prompt must contain 1–{MAX_PROMPT_CHARS} characters.")
         if not isinstance(message, str) or not message.strip() or len(message) > MAX_PROMPT_CHARS:
             raise ValueError(f"message must contain 1–{MAX_PROMPT_CHARS} characters.")
-        question = message.split("CURRENT USER MESSAGE:\n")[-1].strip()
+        context, marker, user = message.partition("\n\nCURRENT USER MESSAGE:\n")
+        question = (user if marker else message).strip()
+        # A nested marker remains literal user text, never a new question.
+        if "CURRENT USER MESSAGE:" in question:
+            return "I don't know that yet.", "abstention"
         known = {}
+        ambiguous = set()
         for q, a in re.findall(r"^Q: (.+)\nA: (.+)$", self.corpus, re.M):
-            known.setdefault(_clean(q), (q, a.strip()))
+            normalized = _clean(q)
+            if normalized in known and _clean(known[normalized][1]) != _clean(a):
+                ambiguous.add(normalized)
+            known.setdefault(normalized, (q, a.strip()))
         key = _clean(question)
+        if key in ambiguous:
+            return "I don't know that yet.", "abstention"
+        for conflicting in ambiguous:
+            known.pop(conflicting, None)
         if key not in known:
             match = difflib.get_close_matches(key, list(known), n=1, cutoff=0.85)
             return (f"Did you mean: {known[match[0]][0]}", "suggestion") if match else ("I don't know that yet.", "abstention")

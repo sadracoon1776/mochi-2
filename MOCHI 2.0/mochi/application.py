@@ -79,6 +79,9 @@ class MochiApplication:
         self.secure_agent_directory = None
         self._session_path = data_dir / "sessions.json"
         self._sessions: dict[str, dict[str, Any]] = self._load_sessions()
+        # Process-local incarnation IDs never reach disk. Reusing a session
+        # name after eviction/restart cannot revive its old transient state.
+        self._session_epochs = {key: uuid4().hex for key in self._sessions}
         # Reference follow-ups are temporary conversation state, not durable
         # user memory or globally shared agent facts. Never save them.
         self._session_references: dict[tuple[str, str], dict[str, Any]] = {}
@@ -327,6 +330,9 @@ class MochiApplication:
             sessions[key] = {
                 "agent_id": agent_id.strip(),
                 "messages": safe_messages,
+                # Legacy or malformed records cannot assert that their last
+                # saved turn was still the most recent visible public turn.
+                "recallable_tail": item.get("recallable_tail") is True,
             }
         return sessions
 
@@ -340,6 +346,7 @@ class MochiApplication:
         """Delete one of this agent's conversations, including the saved copy."""
         key, _ = self._session(agent_id, session_id)
         del self._sessions[key]
+        self._session_epochs.pop(key, None)
         self._session_references.pop((agent_id, key), None)
         self._save_sessions()
 
@@ -368,6 +375,24 @@ class MochiApplication:
             for kind in kinds:
                 context.pop(kind, None)
 
+    def last_public_exchange(self, agent_id: str, session_id: str):
+        """Read only the explicitly marked, owner-scoped persisted public tail."""
+        record = self._sessions.get(session_id)
+        if (record is None or record["agent_id"] != agent_id
+                or record.get("recallable_tail") is not True):
+            return None
+        tail = record["messages"][-2:]
+        if len(tail) != 2 or [item["role"] for item in tail] != ["user", "assistant"]:
+            return None
+        return tail[0]["content"], tail[1]["content"]
+
+    def close_public_exchange(self, agent_id: str, session_id: str) -> None:
+        """Private turns or panel actions supersede public recall, without saving their content."""
+        record = self._sessions.get(session_id)
+        if record is not None and record["agent_id"] == agent_id and record.get("recallable_tail") is True:
+            record["recallable_tail"] = False
+            self._save_sessions()
+
     def record_turn(self, agent_id: str, session_id: str, message: str, reply: str,
                     replace: bool = False) -> None:
         """Remember a turn answered outside the model, in this agent's session only."""
@@ -379,6 +404,7 @@ class MochiApplication:
             history.extend([{"role": "user", "content": message},
                             {"role": "assistant", "content": reply}])
         session["messages"] = history[-MAX_HISTORY_MESSAGES:]
+        session["recallable_tail"] = True
         self._save_sessions()
 
     def connect_agent(
@@ -917,14 +943,25 @@ class MochiApplication:
         current = self._sessions.get(key)
         if current is not None and current["agent_id"] != agent_id:
             raise PermissionError("A conversation session belongs to a different agent.")
-        if current is None:
+        if current is not None:
+            # A conversation actively being used should outlive idle ones.
+            self._sessions[key] = self._sessions.pop(key)
+        else:
             if len(self._sessions) >= MAX_SESSIONS:
                 oldest = next(iter(self._sessions))
                 previous = self._sessions.pop(oldest)
+                self._session_epochs.pop(oldest, None)
                 self._session_references.pop((previous["agent_id"], oldest), None)
             current = {"agent_id": agent_id, "messages": []}
             self._sessions[key] = current
+            self._session_epochs[key] = uuid4().hex
         return key, current
+
+    def session_epoch(self, agent_id: str, session_id: str) -> str | None:
+        record = self._sessions.get(session_id)
+        if record is None or record["agent_id"] != agent_id:
+            return None
+        return self._session_epochs.get(session_id)
 
     def _memory_context(self, runtime: MochiRuntime, agent_id: str, message: str) -> list[str]:
         """Use the shared offline retrieval pipeline for each conversational turn."""
@@ -1047,6 +1084,10 @@ class MochiApplication:
         if len(bounded_context) > context_budget:
             bounded_context = bounded_context[-context_budget:] if context_budget else ""
         bounded_context = "\n".join(part for part in (taught, bounded_context) if part)
+        # Literal marker strings in recalled data must never become another
+        # host message boundary. The original user prompt remains untouched.
+        bounded_context = bounded_context.replace("CURRENT USER MESSAGE:", "CURRENT USER MESSAGE (quoted data):")
+        bounded_context = bounded_context[:max(0, 19_900 - len(prompt))]
         task = (
             f"{bounded_context}\n\nCURRENT USER MESSAGE:\n{prompt}"
             if bounded_context else prompt
@@ -1060,6 +1101,7 @@ class MochiApplication:
             {"role": "assistant", "content": result["response"]},
         ])
         session["messages"] = session["messages"][-MAX_HISTORY_MESSAGES:]
+        session["recallable_tail"] = True
         self._save_sessions()
         return {
             "session_id": key,

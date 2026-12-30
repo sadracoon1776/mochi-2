@@ -60,6 +60,7 @@ def _tools(command, clock=None):
         try: return clock.day(relative[1]).strftime("%A, %B %d, %Y.")
         except ValueError: return "Please give a valid calendar date."
     sum_text = re.sub(r"^(what is|whats|calculate)\s+", "", command)
+    sum_text = sum_text.translate(str.maketrans({"×":"*", "÷":"/", "−":"-"}))
     if percentage := percentage_proof(sum_text):
         return percentage[0]
     for words, sign in (("plus", "+"), ("minus", "-"), ("times", "*"),
@@ -395,7 +396,7 @@ def _from_notes(store, agent_id, question):
         names += [row[1] for fact in facts if (row := memory.family_residence(fact)) and row[0] == role_name and row[1] not in names]
         if names:
             return "You told me your " + role_name + (" is named " if len(names) == 1 else " names include ") + " and ".join(names[:8]) + "."
-    pet_names = re.fullmatch(rf"(?:what are my ({memory._PET_KIND})s(?:' names| names| called)|what my ({memory._PET_KIND})s are called)", personal_q)
+    pet_names = re.fullmatch(rf"(?:what are my ({memory._PET_KIND})s(?:' names| names| called)|what my ({memory._PET_KIND})s are called|what are the names of my ({memory._PET_KIND})s|what did i name my ({memory._PET_KIND})s)", personal_q)
     if not pet_names:
         pet_names = re.fullmatch(rf"(?:what did i name my ({memory._PET_KIND})|what is my ({memory._PET_KIND})'s name|what is my ({memory._PET_KIND}) called)", q)
     pet_count = re.fullmatch(rf"how many ({memory._PET_KIND})s (?:do i have|have i got|i have)", personal_q)
