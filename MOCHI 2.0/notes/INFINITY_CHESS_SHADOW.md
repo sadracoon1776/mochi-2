@@ -312,3 +312,41 @@ exhaustions. This is synthetic graph correctness, not 10,000 natural-language
 conversations. The regular suite includes a smaller 500-graph replay with a
 separate seed. All examples are disposable and no model or owner memory is
 modified.
+
+## Everyday wording and owner feedback
+
+The live reference demand recognizes additional complete polite question forms,
+state/status questions and selected misspellings of grammar words. It never
+rewrites an entity name to another entity; one-edit candidates prompt for
+clarification, including multiple near matches. A supported exact prior
+reference enables a bounded, same-session state follow-up and refresh of the
+current source, not a cached answer or a live observation. Ambiguous pronouns
+without a referent ask for an exact name. Recent-reference context is transient
+and expires; a new session never inherits it.
+
+After a supported local deterministic proof, the owner can say
+`Reasoning feedback: useful` or `Reasoning feedback: wrong` once. The owner
+can inspect aggregate counts with `Reasoning feedback status`. Only bounded
+route-name counts are written to local runtime data, not prompts, answers,
+weights or evidence. Positive net feedback may adjust existing parser order;
+every parser is still evaluated and disagreements still withhold an answer.
+Repeated positive feedback is not independent proof. Invalid feedback storage
+falls back to existing ordering; strict-consent/guest routes cannot use it.
+
+Owner teaching review now identifies existing approved skills directly
+dependent on disputed exact reviewed relationships. Their reference checks
+also compare active exact owner lessons, so conflicting teaching pauses use,
+approval and stale draft saving without rewriting reviewed knowledge or
+unrelated skill versions. Corrected or removed teachings can restore use only
+if the original approved evidence is still current and unconflicted.
+The teaching itself is never promoted into the source graph.
+
+An additional 27-turn disposable contrast probe compares baseline and candidate
+through the actual panel/chat HTTP handlers with a deliberately abstaining
+model adapter. It covers equivalent wording, differing subjects, polarity,
+time and relation changes, typo ambiguity, corrected source and session
+boundaries. The baseline supported 5 of 15 answerable cases, the candidate
+supported all 15; both withheld conclusions on 12 guard cases. No wrong
+supported answers occurred. These are narrow reference-route results, not a
+general conversation or native-generation benchmark. Reproduce with
+`python tools/wording_contrast_probe.py --output /tmp/wording-probe.json`.

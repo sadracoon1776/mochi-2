@@ -84,6 +84,89 @@ class ReviewedChatTests(unittest.TestCase):
         self.assertEqual(self.app.runtime.memory.records_for_agent("mochi-local"), memory)
         self.assertEqual(self.adapter.calls, 0)
 
+    def test_contrastive_everyday_wording_and_subject_clarification(self):
+        cedar=self.admit("The Cedar gate is open.","https://fixture.example/cedar")
+        maple=self.admit("The Maple gate is closed.","https://fixture.example/maple")
+        before=self.app.knowledge_confidence.archive_fingerprint()
+        saved=self.app.runtime.memory.records_for_agent("mochi-local")
+        for question,claim in (
+                ("What's the Cedar gate's status?",cedar),
+                ("Could you tell me whether the Maple gate is closed?",maple),
+                ("Is the Maple gate clsoed?",maple),
+                ("Is the Cedar gate not open?",cedar),
+                ("What is the status of the Maple gate?",maple)):
+            with self.subTest(question=question):
+                result=self.ask(question)
+                self.assertEqual(result["reasoning"]["status"],"supported")
+                self.assertEqual(result["reasoning"]["evidence"][0]["claim_id"],claim["claim_id"])
+        typo=self.ask("Is the Cdear gate open?")
+        self.assertEqual(typo["decision"]["code"],"clarify_subject")
+        self.assertEqual(typo["reasoning"]["evidence"],[])
+        self.assertIn("cedar gate",typo["text"])
+        for q in ("Is the Cedar gate unlocked?", "Is the Cedar gate open yesterday?",
+                  "Is the Cedar or Maple gate open?", "Is the Birch gate open?"):
+            if "Birch" not in q:
+                self.assertIsNone(offline_reasoning.reviewed_demand(q))
+            result=self.ask(q)
+            self.assertNotEqual(result.get("reasoning",{}).get("status"),"supported")
+        self.assertEqual(self.app.knowledge_confidence.archive_fingerprint(),before)
+        self.assertEqual(self.app.runtime.memory.records_for_agent("mochi-local"),saved)
+
+    def test_followup_rechecks_source_and_never_crosses_session(self):
+        url="https://fixture.example/cedar"
+        self.admit("The Cedar gate is open.",url)
+        maple=self.admit("The Maple gate is closed.","https://fixture.example/maple")
+        self.ask("What's the Cedar gate's status?")
+        result=self.ask("And the Maple gate?")
+        self.assertEqual(result["reasoning"]["evidence"][0]["claim_id"],maple["claim_id"])
+        self.ask("Is the Cedar gate open?")
+        self.app.knowledge_ledger.ingest(source_url=url,content="Changed unreviewed report")
+        self.assertEqual(self.ask("What about now?")["decision"]["code"],"information_gap")
+        new=self.admit("The Cedar gate is closed.",url)
+        self.ask("Is the Cedar gate open?")
+        other=self.ask("Is it closed?","new-session-ref")
+        self.assertEqual(other["decision"]["code"],"clarify_context")
+        self.assertNotEqual(other.get("reasoning",{}).get("source"),"reviewed_reference")
+        result=self.ask("Is it closed?")
+        self.assertEqual(result["reasoning"]["evidence"][0]["claim_id"],new["claim_id"])
+        newer=self.admit("The Cedar gate is open.",url,"A new independently reviewed revision.")
+        refreshed=self.ask("What about now?")
+        self.assertEqual(refreshed["reasoning"]["evidence"][0]["claim_id"],newer["claim_id"])
+        self.assertIn("Cedar gate is open",refreshed["text"])
+        self.ask("Is the Cedar or Maple gate open?")
+        self.assertNotEqual(self.ask("Is it closed?").get("reasoning",{}).get("source"),"reviewed_reference")
+
+    def test_explicit_path_feedback_survives_restart_without_changing_proof(self):
+        from mochi_model.model import pathway_routing
+        prompt="Mira is taller than Jo. Jo is taller than Sol. Who is shortest?"
+        initial=self.ask(prompt)
+        self.assertEqual(initial["reasoning"]["status"],"supported")
+        self.assertIn("No eligible", self.ask("Reasoning feedback: useful","other-session")["text"])
+        self.assertIn("Feedback saved",self.ask("Reasoning feedback: useful")["text"])
+        self.assertIn("No eligible",self.ask("Reasoning feedback: useful")["text"])
+        self.assertEqual(pathway_routing.preferred_routes(self.app,"mochi-local"),("_ordering",))
+        rows=json.loads((self.root/"pathway_feedback.json").read_text())
+        self.assertEqual(rows,{"schema":1,"routes":{"transitive_order":{"useful":1,"wrong":0}}})
+        self.start_app()
+        self.assertIn("1 useful", self.ask("Reasoning feedback status")["text"])
+        result=self.ask(prompt)
+        self.assertEqual(result["text"],initial["text"])
+        self.assertIn("Feedback saved",self.ask("Reasoning feedback: wrong")["text"])
+        self.assertEqual(pathway_routing.preferred_routes(self.app,"mochi-local"),())
+        self.assertIsNotNone(offline_reasoning.solve(prompt,("_ordering",)))
+        with patch.object(self.app.runtime,"consent_ledger",object()):
+            self.assertEqual(pathway_routing.preferred_routes(self.app,"mochi-local"),())
+        self.assertEqual(pathway_routing.preferred_routes(self.app,"visitor"),())
+        relation="The roof covers the cabin. The lid covers the jar. In the second relationship, what corresponds to the roof?"
+        proof=self.ask(relation)
+        self.assertEqual(proof["reasoning"]["operation"],"relation_transfer")
+        self.assertIn("Feedback saved", self.ask("Reasoning feedback: useful")["text"])
+        self.assertEqual(pathway_routing.preferred_routes(self.app,"mochi-local"),("_context_transfer",))
+        self.assertEqual(self.ask(relation)["text"],proof["text"])
+        (self.root/"pathway_feedback.json").write_text("{invalid")
+        self.assertEqual(pathway_routing.preferred_routes(self.app,"mochi-local"),())
+        self.assertEqual(self.ask(prompt)["text"],initial["text"])
+
     def test_correction_invalidates_answer_and_followup_across_restart(self):
         url = "https://fixture.example/report"
         self.admit("The attic window is open.", url)
@@ -286,6 +369,31 @@ class ReviewedChatTests(unittest.TestCase):
         self.start_app()
         self.assertIn("withheld reuse",self.ask("Help me plan orchard inspection")["text"])
         self.assertEqual(self.adapter.calls,0)
+
+    def test_owner_teaching_rechecks_only_dependent_skills(self):
+        from mochi import skills
+        gate=self.admit("The orchard valve is open.","https://fixture.example/a")
+        unrelated=self.admit("The garage door is closed.","https://fixture.example/b")
+        a=self.propose_bound_skill([gate],"orchard inspection")
+        self.assertIn("Approved",self.ask("approve review "+a["id"])["text"])
+        b=self.propose_bound_skill([unrelated],"garage inspection")
+        self.assertIn("Approved",self.ask("approve review "+b["id"])["text"])
+        before=self.app.knowledge_confidence.archive_fingerprint()
+        self.assertIn("Reusing approved local skill",self.ask("Help me plan orchard inspection")["text"])
+        teaching=self.ask("Teach: Is the orchard valve open? = No")["text"]
+        self.assertIn("Dependent approved skills need rechecking: orchard inspection",teaching)
+        self.assertNotIn("garage inspection",teaching)
+        self.assertIn("Nothing saved",self.ask("save plan")["text"])
+        blocked=self.ask("Help me plan orchard inspection")["text"]
+        self.assertIn("conflicts with a current owner teaching",blocked)
+        self.assertNotIn("read marker",blocked)
+        self.assertIn("Reusing approved local skill",self.ask("Help me plan garage inspection")["text"])
+        self.assertEqual(self.app.knowledge_confidence.archive_fingerprint(),before)
+        self.start_app()
+        self.assertIn("withheld reuse",self.ask("Help me plan orchard inspection")["text"])
+        self.assertIn("updated",self.ask("Teach: Is the orchard valve open? = Yes")["text"])
+        self.assertIn("Reusing approved local skill",self.ask("Help me plan orchard inspection")["text"])
+        self.assertEqual(self.app.knowledge_confidence.archive_fingerprint(),before)
 
     def test_skill_conflicting_reference_and_no_duplicate_credit(self):
         from mochi import skills

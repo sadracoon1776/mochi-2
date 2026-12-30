@@ -108,8 +108,9 @@ The default speech engine is the approved local Piper Amy Medium profile
 run `MOCHI.bat --setup-piper` once; this installs only the pinned Piper
 assets/dependencies. Then use `MOCHI.bat --offline`. The default never
 silently downloads models or switches to a different engine. A prepared
-offline installation needs the compatible Piper packages and three verified
-files in `MOCHI 2.0/data/voice/openvoice/` (the ONNX model, JSON configuration
+offline installation needs the compatible Piper packages installed separately
+(the base wheelhouse command does not install optional Piper merely because a
+wheel is present) and three verified files in `MOCHI 2.0/data/voice/openvoice/` (the ONNX model, JSON configuration
 and PIPER_MODEL_CARD). An existing installation retains those files; the
 source/update ZIP does not replace them. Offline speech recognition assets
 must also be prepared separately. Linux and Windows wheels are not

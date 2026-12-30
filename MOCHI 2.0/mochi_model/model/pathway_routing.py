@@ -1,4 +1,4 @@
-"""Tiny, in-house sparse MLP route selector; Python only, no runtime training.
+"""Tiny, in-house sparse MLP route selector; Python only, no runtime weight training.
 
 It only proposes which existing deterministic parser to try first. A parser
 must still understand the complete question and independently verify its result.
@@ -208,6 +208,96 @@ def suggest(question):
     _,prob=forward(model,features(question))
     index=max(range(len(prob)),key=prob.__getitem__)
     return LABELS[index] if LABELS[index]!="unknown" and prob[index]>=.55 else None
+
+
+# Owner feedback changes relevance/ordering only. It never supplies a truth
+# value, weights, evidence, permission, or an independent verification.
+# Only route names and capped counts are stored; no prompt or answer text.
+FEEDBACK_OPERATIONS = {
+    "transitive_order": "_ordering", "containment": "_containment",
+    "count": "_counting", "sequence": "_sequence", "state_transition": "_state",
+    "deduction": "_deduce", "literal_recall": "_literal", "ownership": "_ownership",
+    "constraints": "_constraints", "propositional_logic": "_propositional",
+    "requirement_match": "_requirement_match", "quantity_change": "_quantity_change",
+    "functional_match": "_functional_match", "weekday_offset": "_weekday_offset",
+    "context_state": "_context_state", "context_membership": "_context_membership",
+    "context_requirement": "_context_requirement", "relation_transfer": "_context_transfer",
+}
+from threading import RLock
+_FEEDBACK_LOCK = RLock()
+
+
+def _feedback_path(application):
+    return Path(application.runtime.registry_path).with_name("pathway_feedback.json")
+
+
+def _feedback_allowed(application, owner):
+    return owner=="mochi-local" and application.runtime.consent_ledger is None
+
+
+def _feedback_state(application):
+    from mochi.core import read_json
+    path = _feedback_path(application)
+    if path.exists() and path.stat().st_size > 16000:
+        raise ValueError("Path feedback exceeds its bounded size.")
+    data = read_json(path, {"schema":1, "routes":{}})
+    if (not isinstance(data,dict) or set(data)!={"schema","routes"} or data["schema"]!=1
+        or not isinstance(data["routes"],dict) or not set(data["routes"])<=set(FEEDBACK_OPERATIONS)):
+        raise ValueError("Invalid local path feedback.")
+    for row in data["routes"].values():
+        if (not isinstance(row,dict) or set(row)!={"useful","wrong"} or
+                any(type(v) is not int or not 0<=v<=1000 for v in row.values())):
+            raise ValueError("Invalid local path feedback counter.")
+    return data
+
+
+def preferred_routes(application, owner):
+    if not _feedback_allowed(application,owner):
+        return ()
+    try:
+        with _FEEDBACK_LOCK:
+            rows = _feedback_state(application)["routes"]
+        # Explicitly positive feedback can make a route more salient. A
+        # negative label can reduce positive salience, but never suppress evaluation.
+        ordered=sorted(rows, key=lambda name: (-(rows[name]["useful"]-rows[name]["wrong"]),name))
+        return tuple(FEEDBACK_OPERATIONS[name] for name in ordered
+                     if rows[name]["useful"] > rows[name]["wrong"])
+    except (ValueError,KeyError,TypeError,OSError):
+        return ()
+
+
+def record_feedback(application, owner, operation, outcome):
+    if not _feedback_allowed(application,owner) or operation not in FEEDBACK_OPERATIONS or outcome not in {"useful","wrong"}:
+        return False
+    from mochi.core import atomic_json_write
+    try:
+        application.runtime._require_operator_session(None,"knowledge.review",legacy_authorized=True)
+        application.runtime._assert_audit_healthy()
+        with _FEEDBACK_LOCK:
+            data = _feedback_state(application)
+            row = data["routes"].setdefault(operation,{"useful":0,"wrong":0})
+            if max(row.values())>=1000:
+                for key in row:
+                    row[key]//=2
+            row[outcome]+=1
+            atomic_json_write(_feedback_path(application),data)
+        return True
+    except (ValueError,KeyError,TypeError,OSError,PermissionError):
+        return False
+
+
+def feedback_status(application, owner):
+    if not _feedback_allowed(application,owner):
+        return "Path feedback requires authorized local owner access."
+    try:
+        with _FEEDBACK_LOCK:
+            routes=_feedback_state(application)["routes"]
+        if not routes:
+            return "No local reasoning feedback yet. After a supported local proof, say Reasoning feedback: useful or Reasoning feedback: wrong."
+        lines=[f"- {name}: {r['useful']} useful, {r['wrong']} wrong (owner feedback)" for name,r in sorted(routes.items())]
+        return "Local path relevance feedback:\n"+"\n".join(lines)+"\nThese counts affect route order only; all candidate checks still run. They are not factual verification."
+    except (ValueError,KeyError,TypeError,OSError):
+        return "I couldn't safely read local path feedback. Default routing remains available."
 
 
 # Conditional reinforcement is deliberately separate from runtime inference.

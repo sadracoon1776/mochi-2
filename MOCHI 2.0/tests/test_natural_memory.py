@@ -56,6 +56,16 @@ class NaturalMemoryTests(unittest.TestCase):
             talk.respond(self.app, self.owner, "Remember A new note.", session_id="other-session-id")
         self.assertEqual(self.app.runtime.memory.records_for_agent(self.owner), before)
 
+    def test_casual_questions_use_exact_taught_and_personal_frames(self):
+        self.say("Teach: What does glimmerseed mean? = A fictional seed.")
+        self.assertEqual(self.say("Could you tell me what does the word glimmerseed mean?"),"A fictional seed.")
+        self.say("My sister Mira lives in Halifax.")
+        self.assertIn("Halifax",self.say("What city does my sister live in?"))
+        self.assertIn("Halifax",self.say("Could you remind me where my sister lives?"))
+        self.say("I have two cats, Miso and Bean.")
+        self.assertIn("2 cats",self.say("How many cats have I got?"))
+        self.assertNotEqual(self.say("What does glimmerseed not mean?"),"A fictional seed.")
+
     def test_natural_wordings_compile_without_remember_prefix(self):
         self.assertIn("remember that", self.say("I like dark coffee."))
         self.assertIn("already have", self.say("I LIKE DARK COFFEE."))

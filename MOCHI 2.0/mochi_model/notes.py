@@ -358,14 +358,15 @@ def _from_notes(store, agent_id, question):
              for item in reversed([r for r in retrieval.owned(store, agent_id)
                                    if r.get("category") == "note" and r.get("trust") == "local"])]
     q = _plain(question)
-    role = re.fullmatch(rf"(?:which city is my ({memory._FAMILY_ROLE}) in|where does my ({memory._FAMILY_ROLE}) live)", q)
-    named = re.fullmatch(r"where does ([a-z'-]{1,30}) live", q)
+    personal_q = re.sub(r"^(?:(?:can|could|would) you (?:tell me|remind me)|please tell me|do you remember) ", "", q)
+    role = re.fullmatch(rf"(?:(?:which|what) city is my ({memory._FAMILY_ROLE}) in|where does my ({memory._FAMILY_ROLE}) live|(?:which|what) city does my ({memory._FAMILY_ROLE}) live in|where my ({memory._FAMILY_ROLE}) lives)", personal_q)
+    named = re.fullmatch(r"(?:where does ([a-z'-]{1,30}) live|(?:which|what) city does ([a-z'-]{1,30}) live in)", personal_q)
     if role or named:
         selected = []
         for fact in facts:
             if resident := memory.family_residence(fact):
                 r, name, city = resident
-                if (role and r == (role[1] or role[2])) or (named and name.casefold() == named[1]):
+                if (role and r == next(v for v in role.groups() if v)) or (named and name.casefold() == next(v for v in named.groups() if v)):
                     if resident not in selected:
                         selected.append(resident)
         if selected:
@@ -382,10 +383,10 @@ def _from_notes(store, agent_id, question):
         names += [row[1] for fact in facts if (row := memory.family_residence(fact)) and row[0] == role_name and row[1] not in names]
         if names:
             return "You told me your " + role_name + (" is named " if len(names) == 1 else " names include ") + " and ".join(names[:8]) + "."
-    pet_names = re.fullmatch(rf"what are my ({memory._PET_KIND})s(?:' names| names| called)", q)
+    pet_names = re.fullmatch(rf"(?:what are my ({memory._PET_KIND})s(?:' names| names| called)|what my ({memory._PET_KIND})s are called)", personal_q)
     if not pet_names:
         pet_names = re.fullmatch(rf"(?:what did i name my ({memory._PET_KIND})|what is my ({memory._PET_KIND})'s name|what is my ({memory._PET_KIND}) called)", q)
-    pet_count = re.fullmatch(rf"how many ({memory._PET_KIND})s do i have", q)
+    pet_count = re.fullmatch(rf"how many ({memory._PET_KIND})s (?:do i have|have i got|i have)", personal_q)
     if pet_names or pet_count:
         kind = next(v for v in (pet_names or pet_count).groups() if v)
         groups = [row for fact in facts if (row := memory.pet_group(fact)) and row[0] == kind]
@@ -527,6 +528,7 @@ def handle(application, agent_id, prompt):
     if command == "help":
         return ("Remember that ...\nWhat do you remember?\nForget that\nForget note 1\nCorrect note 1: ...\nWhat did we talk about?\nSuggestions\nApprove suggestion 1\nReject suggestion 1\nApproved suggestions\nFrom now on, ...\nPreferences\nForget preference 1\nIdentity\nChange personality: ...\nIdentity history\nAuto approve on\nUndo lesson\nForget our conversation\n"
                 "Teach: question = answer\nCheck lesson: question = proposed answer\nWhat did I teach you?\nForget lesson: question\n"
+                "Reasoning feedback: useful / wrong (after a local proof)\nReasoning feedback status\n"
                 "Show my routines\nRecall on yesterday\nRecall last 7 days\nRecall between 2026-01-01 and 2026-01-31: topic\n"
                 "Plan: title = step; step\nShow plans\nDone 1\nNext step\nBlocked 2: reason\n"
                 "Dependencies in plan: 2 <- 1; 3 <- 1,2\nReady steps\nStart step 1\nDone 1: evidence\nRetry step 1: review\nRevise step 1: title\n"

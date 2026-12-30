@@ -661,7 +661,7 @@ def _weekday_offset(text):
                       [text.split(".")[0]])
 
 
-def _solve_existing(question):
+def _solve_existing(question, preferred_routes=()):
     """Select only a fully understood, finite question grammar.
 
     Unknown/freeform prompts fall through to existing reference/model paths.
@@ -680,7 +680,11 @@ def _solve_existing(question):
     from .model.pathway_routing import suggest
     preferred = suggest(text)
     first = next((path for path in paths if path.__name__ == "_"+str(preferred)), None)
-    ordered = (first, *(path for path in paths if path is not first)) if first else paths
+    # Feedback may adjust the order of *existing* checks, not the checks
+    # themselves or the conclusion. Unknown names are ignored.
+    priority = {name:i for i,name in enumerate(preferred_routes)}
+    ordered = tuple(sorted(paths, key=lambda path: (priority.get(path.__name__,len(priority)),
+                                                  path is not first, paths.index(path))))
     recognized = []
     for path in ordered:
         result = path(text)
@@ -775,10 +779,10 @@ def _meaning_frames(text):
     return tuple(frames)
 
 
-def solve(question):
+def solve(question, preferred_routes=()):
     """Activate existing direct paths first; interpret only a wholly matched
     fallback proposal. All accepted answers must re-pass a validated solver."""
-    direct=_solve_existing(question)
+    direct=_solve_existing(question, preferred_routes)
     if direct is not None:
         return direct
     if not isinstance(question,str) or not 1<=len(question)<=2000:
@@ -790,10 +794,10 @@ def solve(question):
     frames=_meaning_frames(text)
     candidates=[]
     for frame in frames:
-        result=_solve_existing(frame.canonical)
+        result=_solve_existing(frame.canonical, preferred_routes)
         if result is not None:
             candidates.append(Deduction(result.operation,result.status,result.answer,frame.original))
-    contextual = _contextual_paths(text)
+    contextual = _contextual_paths(text, preferred_routes)
     candidates.extend(contextual)
     if not candidates:
         return None
@@ -943,12 +947,14 @@ def _context_transfer(parts):
     return _supported("relation_transfer",_object_name(b[roles[0]]),parts)
 
 
-def _contextual_paths(text):
+def _contextual_paths(text, preferred_routes=()):
     parts=tuple(p.strip() for p in re.split(r"[.;]+",text.strip(" .;")) if p.strip())
     if not 2<=len(parts)<=16 or not parts[-1].endswith("?"):
         return []
-    return [r for fn in (_context_state,_context_membership,_context_requirement,_context_transfer)
-            if (r:=fn(parts)) is not None]
+    paths = (_context_state,_context_membership,_context_requirement,_context_transfer)
+    priority = {name:i for i,name in enumerate(preferred_routes)}
+    ordered=sorted(paths,key=lambda fn:priority.get(fn.__name__,len(priority)))
+    return [r for fn in ordered if (r:=fn(parts)) is not None]
 
 # A thin live Infinity Chess path. Deterministic demand signatures activate
 # only matching reviewed references; a graph proof follows the read-only
@@ -967,17 +973,71 @@ def reviewed_demand(text):
     explicit = bool(prefix)
     if prefix:
         q = q[prefix.end():]
+    # Polite wrappers are not temporal or uncertainty qualifiers on the fact.
     signature = consolidation.question_signature(q)
-    if signature[0] == "capital-of" and not consolidation._qualified(q):
+    bare = re.sub(r"^(?:(?:could|can|would) you tell me|please tell me|do you know) ", "", q)
+    if signature[0] == "capital-of" and not consolidation._qualified(bare):
         return signature, None, explicit
+    # Grammar-word spelling and question inversion are bounded to complete
+    # state frames. Never correct a subject or remove a negation/time qualifier.
+    wrapped = bare != q
+    q = bare
+    inverted = re.fullmatch(rf"(?:whether|if) (?:the )?({_STATE_SUBJECT}) is ({_STATE_VALUE})", q)
+    if inverted and (wrapped or q.startswith("whether ")):
+        q = f"is {inverted[1]} {inverted[2]}"
     for pattern in (rf"is (?:the )?({_STATE_SUBJECT}) ({_STATE_VALUE})",
                     rf"what state is (?:the )?({_STATE_SUBJECT}) in",
                     rf"what is the state of (?:the )?({_STATE_SUBJECT})",
-                    rf"is (?:the )?({_STATE_SUBJECT}) (open) or closed"):
+                    rf"is (?:the )?({_STATE_SUBJECT}) (open) or closed",
+                    rf"what(?: is|'s) (?:the )?({_STATE_SUBJECT})'s (?:state|status)",
+                    rf"what(?: is|'s) the (?:state|status) of (?:the )?({_STATE_SUBJECT})",
+                    rf"is (?:the )?({_STATE_SUBJECT}) (clsoed)",
+                    rf"is (?:the )?({_STATE_SUBJECT}) (opne)"):
         match = re.fullmatch(pattern, q)
         if match and _state_subject(match[1]):
-            return ("open-closed", match[1]), (match[2] if match.lastindex == 2 and not q.endswith(" or closed") else None), explicit
+            requested = match[2] if match.lastindex == 2 and not q.endswith(" or closed") else None
+            requested = {"clsoed":"closed","opne":"open"}.get(requested,requested)
+            return ("open-closed", match[1]), requested, explicit
     return None
+
+
+def reviewed_followup(previous, question):
+    """Expand only an explicit, same-frame follow-up. Always read current sources."""
+    demand = reviewed_demand(previous)
+    if not demand or not isinstance(question,str) or len(question)>240:
+        return None
+    (relation, subject), _, _ = demand
+    q = consolidation.normalized(question)
+    prefix = "According to my reviewed sources, "
+    if q in {"what about now", "has that changed", "can you recheck that", "check again"}:
+        return prefix + (f"what is the state of the {subject}?" if relation=="open-closed" else
+                         f"what is the capital of {subject}?")
+    if relation == "open-closed":
+        if match := re.fullmatch(rf"is it ({_STATE_VALUE})", q):
+            return prefix + f"is the {subject} {match[1]}?"
+        if match := re.fullmatch(rf"(?:what about|and) (?:the )?({_STATE_SUBJECT})", q):
+            if _state_subject(match[1]):
+                return prefix + f"what is the state of the {match[1]}?"
+    elif relation == "capital-of":
+        # Named new geography questions must explicitly repeat the relation;
+        # "what about X" could refer to a different attribute.
+        if q in {"and its capital", "what's its capital", "what is its capital"}:
+            return prefix + f"what is the capital of {subject}?"
+    return None
+
+
+def _near_subject(a,b):
+    """One edit or adjacent transposition; suggestion only, never a match."""
+    if min(len(a),len(b)) < 5 or a==b or abs(len(a)-len(b))>1:
+        return False
+    if len(a)==len(b):
+        indexes=[i for i,(x,y) in enumerate(zip(a,b)) if x!=y]
+        return len(indexes)==1 or (len(indexes)==2 and indexes[1]==indexes[0]+1 and
+            a[indexes[0]]==b[indexes[1]] and a[indexes[1]]==b[indexes[0]])
+    short,long=sorted((a,b),key=len)
+    i=next((i for i,(x,y) in enumerate(zip(short,long)) if x!=y),len(short))
+    return short==long[:i]+long[i+1:]
+
 
 
 def reviewed_answer(application, owner, question):
@@ -1008,8 +1068,12 @@ def reviewed_answer(application, owner, question):
         application.runtime._assert_audit_healthy()
         fingerprint = confidence.archive_fingerprint()
         selected = []
+        near = set()
         for claim in confidence.reconciliation.list_claims():
             sig = _reviewed_relation(claim["statement"])
+            if (sig and sig[0]==relation and claim.get("lifecycle_status")=="active"
+                    and _near_subject(subject,sig[1]) and len(near)<5):
+                near.add(sig[1])
             if sig and sig[:2] == (relation, subject):
                 selected.append((claim["claim_id"], sig[2]))
                 if len(selected) > 32:
@@ -1017,6 +1081,9 @@ def reviewed_answer(application, owner, question):
         if not selected:
             if confidence.archive_fingerprint() != fingerprint:
                 raise ValueError("Reference state changed during selection")
+            if near:
+                return withheld("clarify_subject", "I have no reviewed reference for that exact name. Did you mean "
+                                + " or ".join(sorted(near)) + "? Ask again with the intended name; I won't select a similar subject.")
             return (withheld("information_gap", "I don't have a reviewed reference for that exact relationship. You can teach me or review a local source.") if explicit else None)
         scope = "chat-reference:" + hashlib.sha256(repr((relation, subject)).encode()).hexdigest()
         view = confidence.reviewed_focus(scope, tuple(cid for cid, _ in selected), operator_authorized=True)
@@ -1084,24 +1151,12 @@ def reviewed_answer(application, owner, question):
         return withheld("reference_check_failed", "I couldn't safely complete the current reviewed reference check. I won't guess or reuse a stale answer.")
 
 
-def reviewed_lesson_check(application, owner, question, answer):
-    """Compare explicit owner teaching with the separate reviewed-reference graph.
-
-    A user lesson is not an evidence root. This function only returns a review
-    notice; it cannot revise a source, erase a teaching, or confirm a fact.
-    """
+def reviewed_lesson_value(question, answer):
+    """Return an exact typed owner teaching, never an evidence root."""
     demand = reviewed_demand(question)
-    if not demand:
-        return ""
-    response = reviewed_answer(application, owner, question)
-    if response is None:
-        return ""
+    if demand is None:
+        return None
     (relation, subject), requested, _ = demand
-    proof = response["reasoning"]
-    if proof["status"] != "supported":
-        return ("Reviewed-reference check: " + response["text"] +
-                " Your teaching remains separate; review the source before treating it as a fact.")
-    values = set(proof["relation_values"])
     candidate = None
     normalized = consolidation.statement_normalized(answer)
     sig = _reviewed_relation(answer)
@@ -1117,15 +1172,43 @@ def reviewed_lesson_check(application, owner, question, answer):
             candidate = normalized
         elif requested in {"open", "closed"} and normalized in {"yes", "no"}:
             candidate = requested if normalized == "yes" else "not " + requested
+    return (relation, subject, candidate) if candidate is not None else None
+
+
+def reviewed_lesson_check(application, owner, question, answer):
+    """Compare explicit owner teaching with the separate reviewed-reference graph.
+
+    A user lesson is not an evidence root. This function only returns a review
+    notice; it cannot revise a source, erase a teaching, or confirm a fact.
+    """
+    demand = reviewed_demand(question)
+    if not demand:
+        return ""
+    response = reviewed_answer(application, owner, question)
+    if response is None:
+        return ""
+    (relation, subject), _, _ = demand
+    proof = response["reasoning"]
+    def impact():
+        return skills.teaching_impact(application, owner, tuple(row["claim_id"] for row in proof.get("evidence", ()) if "claim_id" in row))
+    if proof["status"] != "supported":
+        return ("Reviewed-reference check: " + response["text"] +
+                " Your teaching remains separate; review the source before treating it as a fact." +
+                (impact() if proof["status"]=="conflicting_evidence" else ""))
+    values = set(proof["relation_values"])
+    typed = reviewed_lesson_value(question,answer)
+    candidate=typed[2] if typed else None
+    conflict=False
     if candidate is None:
         comparison = "I couldn't compare the exact meaning of your teaching with the reviewed records."
     elif candidate in values:
         comparison = "Your teaching matches a current reviewed relation, but the match is not independent proof."
     elif any(incompatible_values(relation, candidate, v) for v in values):
         comparison = "Your teaching conflicts with a current reviewed reference. I won't choose a winner or change either record."
+        conflict=True
     else:
         comparison = "Your teaching differs, but the reviewed relationship does not establish a contradiction."
-    return "Reviewed-reference check: " + comparison + "\n" + response["text"]
+    return "Reviewed-reference check: " + comparison + "\n" + response["text"] + (impact() if conflict else "")
 
 
 # Reuse the existing structural role-transfer operation over selected local

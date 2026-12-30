@@ -219,34 +219,40 @@ you say `save plan`. Then `done 1`, `blocked 2: reason`, `next step`, `drop plan
 
 ### Talking out loud
 
-Type `set up voice` once. It installs the Vosk speech recognizer and downloads an English
-model of about 40 MB from alphacephei.com. After that, press **Talk**, speak, and press
-**Stop**. Your speech is turned into text on your own computer.
+**Speaking (default Piper voice).** MOCHI Refined Clear Voice uses Piper Amy
+Medium at 0.95× speed, without voice conversion. Close MOCHI and run
+`MOCHI.bat --setup-piper` once while online (Linux: run
+`python mochi_model/bootstrap.py --setup-piper` from the application directory).
+This installs its pinned local assets (about 60 MiB of model files, plus
+dependencies). Restart with `MOCHI.bat --offline` or disconnect after setup and
+press **Voice preview**. **Read aloud** speaks replies automatically. Speech
+never downloads models or substitutes another voice automatically. An upgraded
+installation preserves an explicitly selected engine; choose **Restore approved
+clear voice** to return to Piper without resetting unrelated settings.
 
-MOCHI generates her own synthetic voice offline with no setup, Windows voice,
-downloaded voice model or speech API. Press **Voice preview** to hear it, or
-**Read aloud** to speak replies automatically. The illustrated interface uses
-the actual local WAV playback clock and amplitude envelope for open/closed
-mouth shapes, including pauses and stop; it does not claim phoneme-perfect
-visemes. Live motion can still be turned off. **Voice settings** adjusts
-pitch, formant depth, resonance, breathiness, vocal weight, expression,
-articulation speed, glottal fry, brightness, upper-formant presence, syllable lilt, cycle jitter and cycle shimmer. **Reset voice identity**
-restores the warm synthetic alto starting profile (175 Hz); **Stop speaking**
-cancels playback. **Load voice profile** and **Save voice profile** exchange
-local JSON tuning presets, optionally including one bounded aggregate
-reference pulse without imported speech phrases or recordings. Old settings-only
-profiles still load. Use the original oscillator or reset at any time.
-See [the voice design](MOCHI%202.0/notes/FORMANT_VOICE.md).
+**Listening (microphone input).** Separately, type `set up voice` while online
+to install the Vosk speech recognizer and its English model (about 40 MB from
+alphacephei.com). Press **Talk**, speak, and press **Stop**. Your speech is
+turned into text on your own computer. This command does not install Piper.
 
-The default voice is **MOCHI Refined Clear Voice** (Piper, Amy Medium),
-at 0.95× speed without voice conversion. Close MOCHI and run
-`MOCHI.bat --setup-piper` once while online to install its pinned local assets
-(about 60 MiB of model files, plus dependencies). After setup, disconnect or use
-`MOCHI.bat --offline`. Speech never downloads models or substitutes another voice
-automatically. Existing explicitly selected engine preferences are retained.
-Choose **Original synthesizer** for the zero-setup oscillator, or optionally
-run `MOCHI.bat --setup-openvoice` to install the additional OpenVoice V2 converter
-(about 186 MiB of model files total, plus dependencies).
+The illustrated interface uses the actual local WAV playback clock and
+amplitude envelope for open/closed mouth shapes, including pauses and stop;
+it does not claim phoneme-perfect visemes. Live motion can still be turned
+off. **Stop speaking** cancels playback.
+
+**Optional original synthesizer.** Choose **Original synthesizer** for the
+zero-download handmade oscillator. Its **Voice settings** adjust pitch,
+formant depth, resonance, breathiness, vocal weight, expression, articulation
+speed, glottal fry, brightness, upper-formant presence, syllable lilt, cycle
+jitter and cycle shimmer. **Reset voice identity** restores the warm synthetic
+alto starting profile (175 Hz). **Load voice profile** and **Save voice
+profile** exchange local JSON tuning presets, optionally including one bounded
+aggregate reference pulse without imported speech phrases or recordings. Old
+settings-only profiles still load. See [the voice design](MOCHI%202.0/notes/FORMANT_VOICE.md).
+
+**Optional OpenVoice conversion.** Run `MOCHI.bat --setup-openvoice` to install
+the additional OpenVoice V2 converter (about 186 MiB of model files total,
+plus dependencies).
 Reference strength and conversion noise control the converted voice; start lower
 if vowels sound rough. The references and weights stay on your computer during speech.
 See [offline neural voice setup and pronunciation training](MOCHI%202.0/notes/OPENVOICE.md).

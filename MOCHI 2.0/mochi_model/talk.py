@@ -504,6 +504,21 @@ def respond(application, agent_id, prompt, session_id=None):
         STATE["game"] = STATE["asked"] = STATE["missed"] = None
         STATE["private"] = True
         return {"text": reply, "session_id": session_id, "decision": why}
+    # Explicit owner feedback applies only once to a recent supported
+    # deterministic proof in this exact conversation. No guessed answers,
+    # provider messages or user facts enter the route counters.
+    feedback = re.fullmatch(r"reasoning feedback:\s*(useful|wrong)[.! ]*", prompt.strip(), re.I)
+    if feedback or _plain(prompt) == "reasoning feedback status":
+        from .model import pathway_routing
+        STATE["private"] = True
+        STATE["asked"] = STATE["missed"] = None
+        if not feedback:
+            return {"text": pathway_routing.feedback_status(application,agent_id), "session_id": session_id}
+        if (not prior_proof or prior_proof["application"]!=id(application) or
+                time.monotonic()>=prior_proof["expires"] or
+                not pathway_routing.record_feedback(application,agent_id,prior_proof["reasoning"]["operation"],feedback[1].lower())):
+            return {"text":"No eligible recent local proof or feedback access. No route feedback saved.","session_id":session_id}
+        return {"text":"Feedback saved for this local reasoning route. It may change route order, not evidence or truth; all competing checks still run.","session_id":session_id}
     # A reviewed proof can change after a source revision. Keep only the
     # question, never a cached answer, and repeat the current support check.
     if (prior_reference and prior_reference["application"] == id(application)
@@ -516,6 +531,29 @@ def respond(application, agent_id, prompt, session_id=None):
         if result is None:
             result = {"text": "That reviewed reference pathway is no longer available. I won't reuse its earlier answer."}
         return {**result, "session_id": session_id}
+    # A follow-up can activate another demand only from the current session's
+    # unambiguous typed reference. Re-read the source, never reuse the answer.
+    if (prior_reference and prior_reference["application"] == id(application)
+            and time.monotonic() < prior_reference["expires"]
+            and prior_reference.get("supported")
+            and (expanded := offline_reasoning.reviewed_followup(prior_reference["question"], prompt))):
+        STATE["private"] = True
+        STATE["asked"] = STATE["missed"] = None
+        result = offline_reasoning.reviewed_answer(application, agent_id, expanded)
+        if result is None:
+            return {"text": "I can't safely resolve that follow-up from current reviewed references.", "session_id": session_id}
+        if result["reasoning"]["status"] == "supported":
+            STATE["prior_reviewed_demand"] = {"application": id(application), "expires": time.monotonic()+180,
+                                              "question": expanded, "supported": True}
+        return {**result, "session_id": session_id}
+    # Without one current local referent, a bare pronoun is not an exact
+    # demand. Do not retrieve another object's state merely by word overlap.
+    if agent_id=="mochi-local" and re.fullmatch(r"is it (?:open|closed|not open|not closed)", _plain(prompt)):
+        STATE["private"] = True
+        STATE["asked"] = STATE["missed"] = None
+        return {"text":"Which door, gate, window or valve do you mean? I need its exact name before checking its state.",
+                "session_id":session_id,
+                "decision":{"code":"clarify_context","reason":"No current unambiguous reviewed referent.","action":"request_evidence"}}
     # Explicit next-task transfer is a comparison, never a new factual claim
     # or an automatic permission. Re-evaluate the exact demand before drafting.
     analogy_plan = re.fullmatch(r"(.+?) using (?:that|the previous) analogy[.?! ]*", prompt.strip(), re.I)
@@ -775,13 +813,15 @@ def chat(application, agent_id, prompt, session_id=None):
         STATE["asked"] = STATE["missed"] = None
         STATE["private"] = True
         STATE["prior_reviewed_demand"] = {"application": id(application), "expires": time.monotonic() + 180,
-                                          "question": text}
+                                          "question": text, "supported": reviewed["reasoning"]["status"] == "supported"}
         return {**reviewed, "session_id": session_id}
     # In-house deterministic composition is independent of provider selection.
     # It uses only explicit premises in this turn; never silently promotes data.
     detail_request = re.fullmatch(r"reason in detail:\s*(.+)", text, re.I | re.S)
     reasoning_question = detail_request[1] if detail_request else text
-    if agent_id == "mochi-local" and (deduction := offline_reasoning.solve(reasoning_question)) is not None:
+    from .model import pathway_routing
+    if agent_id == "mochi-local" and (deduction := offline_reasoning.solve(
+            reasoning_question, pathway_routing.preferred_routes(application,agent_id))) is not None:
         STATE["asked"] = STATE["missed"] = None
         STATE["private"] = True
         detail = deduction.detail()

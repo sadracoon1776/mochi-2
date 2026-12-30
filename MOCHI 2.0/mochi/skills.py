@@ -141,6 +141,44 @@ def rollback(store: Any, owner: str, name: str, *, application=None) -> dict | N
 
 
 
+def teaching_impact(application, owner, claim_ids):
+    """Report the existing approved skill dependencies of disputed references."""
+    if owner!="mochi-local" or application.runtime.consent_ledger is not None or not claim_ids:
+        return ""
+    try:
+        wanted=set(claim_ids)
+        items=Registry(application.runtime.memory).items(owner,"skill","approved")
+        names=[str(i["data"]["name"])[:80] for i in items
+               if any(b["claim_id"] in wanted for b in i["data"].get("reference_bindings",()))]
+        if names:
+            return "\nDependent approved skills need rechecking: " + "; ".join(dict.fromkeys(names[:5])) + ". Reuse is withheld while an exact saved teaching conflicts."
+    except (ValueError,TypeError,KeyError,OSError):
+        return "\nI couldn't safely inspect dependent skills; review the affected references before reuse."
+    return ""
+
+
+def _check_owner_teachings(application, owner, rows):
+    # A user teaching is not authoritative proof. It is a reason to pause
+    # reuse of affected exact references, not to rewrite the knowledge ledger.
+    from mochi_model import memory, offline_reasoning
+    from .knowledge_reconciliation import reviewed_relation, incompatible_values
+    wanted={}
+    for row in rows:
+        sig=reviewed_relation(row.statement)
+        if sig:
+            wanted.setdefault(sig[:2],set()).add(sig[2])
+    if not wanted:
+        return
+    lessons=memory.lessons(application,owner)
+    if len(lessons)>1000:
+        raise ValueError("Owner teaching review exceeds the bounded skill check.")
+    for _,question,answer in lessons:
+        typed=offline_reasoning.reviewed_lesson_value(question,answer)
+        if typed and typed[:2] in wanted and any(
+                incompatible_values(typed[0],typed[2],v) for v in wanted[typed[:2]]):
+            raise ValueError("A required skill reference conflicts with a current owner teaching; review the teaching or source before reuse.")
+
+
 def reference_bindings(application, owner, claim_ids):
     """Bind exact, current reviewed claims to an owner-authored skill version.
 
@@ -184,6 +222,9 @@ def reference_bindings(application, owner, claim_ids):
         if any(_possible_conflict(lineage[cid].statement, other.statement)
                for oid, other in lineage.items() if oid != cid):
             raise ValueError("A required skill reference has conflicting current evidence; review it before reuse.")
+    _check_owner_teachings(application,owner,[lineage[i] for i in claim_ids])
+    if confidence.archive_fingerprint()!=before:
+        raise ValueError("Reviewed references changed during teaching cross-check.")
     return [{"claim_id": i, "observation_id": lineage[i].observation_id,
              "source_revision": lineage[i].source_revision, "content_hash": lineage[i].content_hash,
              "review_id": lineage[i].review_id, "proposal_id": lineage[i].proposal_id}

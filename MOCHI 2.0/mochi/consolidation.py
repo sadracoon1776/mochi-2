@@ -73,23 +73,33 @@ def note_signature(text):
 
 
 def question_signature(text):
-    s = normalized(text)
-    for pattern in (r"define:? (.+)", r"what does (.+) mean", r"what is the definition of (.+)"):
+    original = normalized(text)
+    # Strip only an explicit polite question wrapper, not arbitrary words
+    # or subject spelling. Unknown forms still retain the exact original.
+    s = re.sub(r"^(?:(?:could|can|would) you tell me|please tell me|do you know) ", "", original)
+    for pattern in (r"define:? (.+)", r"what does the word (.+) mean", r"what does (.+) mean",
+                    r"what is the definition of (.+)",
+                    r"what(?: is|'s) the defintion of (.+)"):
         if (found := re.fullmatch(pattern, s)) and _plain_object(found[1]):
             return ("definition", found[1])
     s = s.replace("colour", "color")
-    for pattern in (r"what color is (.+)", r"what is the color of (.+)"):
+    for pattern in (r"what color is (.+)", r"what is the color of (.+)",
+                    r"what's the color of (.+)", r"what color (.+) is"):
         if (found := re.fullmatch(pattern, s)) and _plain_object(found[1]):
             return ("color-of", found[1])
     for pattern in (r"what is the capital of (.+)", r"which city is the capital of (.+)",
-                    r"what is (.+)'s capital", r"what's the capital of (.+)"):
+                    r"what is (.+)'s capital", r"what's the capital of (.+)",
+                    r"what's (.+)'s capital", r"which city serves as the capital of (.+)",
+                    r"what city is the capital of (.+)", r"what the capital of (.+) is",
+                    r"what(?: is|'s) the captial of (.+)"):
         if (found := re.fullmatch(pattern, s)) and _plain_object(found[1]):
             return ("capital-of", found[1])
     # These are durable storage questions, not requests for a live location.
     # "Usually"/"normally" qualify the question; the saved answer is always
     # returned with its original assertion and any qualifiers intact.
     for pattern in (r"where do i (?:(?:usually|normally) )?(?:keep|store) ((?:my|the) .+)",
-                    r"where (?:is|are) ((?:my|the) .+?) (?:(?:usually|normally) )?(?:kept|stored)"):
+                    r"where (?:is|are) ((?:my|the) .+?) (?:(?:usually|normally) )?(?:kept|stored)",
+                    r"where i (?:(?:usually|normally) )?(?:keep|store) ((?:my|the) .+)"):
         if (found := re.fullmatch(pattern, s)) and _plain_object(found[1]) and not re.search(
             r"\b(?:currently|now|today|yesterday|tomorrow|always|sometimes|usually|normally|recently)\b",
             found[1],
