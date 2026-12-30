@@ -12,6 +12,8 @@ import re
 import urllib.error
 import urllib.request
 from pathlib import Path
+from contextvars import ContextVar
+from contextlib import contextmanager
 from typing import NamedTuple
 
 from mochi import consolidation, retrieval
@@ -271,7 +273,77 @@ def reviewed_claim_context(application):
     return [_FACT_HEADER + ":"] + [f"- {_data(row)}" for row in rows] if rows else []
 
 
-def teachings(application, agent_id, message, *, session_id=None):
+def evidence_question(question, history):
+    if consolidation.asks_for_progress(question):
+        return next((item["content"] for item in reversed(history)
+                     if item.get("role") == "user"
+                     and not consolidation.asks_for_progress(item["content"])), question)
+    return question
+
+
+def select_review_context(application, question, history, budget):
+    """Rank relevant claims before bounding; preserve their exact sources.
+
+    Render entire statements, never a partial claim. Long URLs are omitted
+    from the outward prompt with an explicit label, not truncated into
+    misleading citations. The reviewer receives only these selected rows.
+    """
+    cap = min(3000, budget)
+    header = _FACT_HEADER + ":"
+    if cap <= len(header):
+        return "", ()
+    query = retrieval.words(evidence_question(question, history))
+    if not query:
+        return "", ()
+    ranked = []
+    for f in knowledge.facts(application):
+        if f["confidence_status"] == "never_verified":
+            continue
+        terms = retrieval.words(f["statement"])
+        overlap = terms & query
+        if len(overlap) < min(2, len(query)):
+            continue
+        ranked.append((len(overlap), len(overlap) / max(1, len(terms)), f["number"], f))
+    ranked.sort(key=lambda item: item[:3], reverse=True)
+    by_id = {f["claim_id"]: f for _, _, _, f in ranked}
+    # Select related conflicting claims together before spending the cap
+    # on weaker matches. A relevance score is not a truth score.
+    candidates, seen = [], set()
+    for _, _, _, f in ranked:
+        for claim in (f, *(by_id[k] for k in f.get("conflicts_with", ()) if k in by_id)):
+            if claim["claim_id"] not in seen:
+                seen.add(claim["claim_id"])
+                candidates.append(claim)
+    lines = [header]
+    rows = []
+    used = len(header)
+    for f in candidates:
+        statement = " ".join(f["statement"].split())
+        safe_statement = _data(statement, len(statement))
+        # Do not supply a partially sanitized statement as the basis of a check.
+        if not safe_statement or safe_statement != statement:
+            continue
+        sources = tuple(f["sources"])
+        visible = [url for url in sources if len(url) <= 240 and _data(url,len(url)) == url]
+        source_text = ", ".join(visible[:3])
+        if len(visible) != len(sources) or len(visible) > 3:
+            source_text += ("; " if source_text else "") + "additional source URLs retained locally; do not invent them"
+        line = f"- {statement} [{f['support']}; {source_text or 'source recorded locally'}]"
+        if used + len(line) + 1 > cap:
+            # Preserve the statement if the source list alone consumes the
+            # budget; the actual source identifiers remain in the snapshot.
+            line = f"- {statement} [{f['support']}; source URLs retained locally; do not invent them]"
+        if used + len(line) + 1 > cap:
+            continue
+        lines.append(line)
+        rows.append(knowledge.ReviewClaim(statement, f["support"], sources))
+        used += len(line) + 1
+        if len(rows) == 10:
+            break
+    return ("\n".join(lines), tuple(rows)) if rows else ("", ())
+
+
+def teachings(application, agent_id, message, *, session_id=None, include_reviewed_claims=True):
     """What this agent has been taught, as context lines for one turn."""
     # Owner memories are already supplied by MochiApplication._memory_context
     # through the shared ranked retriever. Do not append a second newest-first copy.
@@ -282,7 +354,7 @@ def teachings(application, agent_id, message, *, session_id=None):
         ("Visitor lessons the user accepted", [
             f"{q}: {a} (learned from {collective._name(application, i['source'])})"
             for i, q, a in collective._lessons(application, "accepted")[-20:]]),
-        (_FACT_HEADER, reviewed_claim_rows(application)),
+        (_FACT_HEADER, reviewed_claim_rows(application) if include_reviewed_claims else []),
         ("How you were taught to answer", [f"Q: {q} A: {a}" for q, a in _examples(message)]),
     ]
     found = documents.follow(application, agent_id, message, session_id=session_id)
@@ -425,7 +497,7 @@ class DraftReview(NamedTuple):
     evidence: tuple[str, ...]
 
 
-def _review_draft(question, draft, context, history):
+def _review_draft(question, draft, context, history, *, claims=None):
     """Separate the meaning/progression judgment from evidence scrutiny.
 
     Both use the already supplied turn context, not fresh memory access.
@@ -434,18 +506,15 @@ def _review_draft(question, draft, context, history):
     visible = re.sub(r"<mochi_lesson_proposal>.*?</mochi_lesson_proposal>", "", draft, flags=re.S)
     visible = _trim_closer(visible, question)
     progression = ()
-    evidence_question = question
+    review_question = evidence_question(question, history)
     if consolidation.asks_for_progress(question):
-        evidence_question = next((item["content"] for item in reversed(history)
-                                  if item.get("role") == "user"
-                                  and not consolidation.asks_for_progress(item["content"])), question)
         previous = next((item["content"] for item in reversed(history)
                          if item.get("role") == "assistant"), "")
         # Skip generic short chatter. This is narrow repeat recognition, not
         # a claim to understand arbitrary paraphrases.
         if len(retrieval.words(previous)) >= 3 and consolidation.progress_judgment(previous, visible) == "repeat":
             progression = ("The draft repeats the previous answer. Add substantively new detail or say there is no more.",)
-    evidence = knowledge.scrutinize_response(evidence_question, visible, context)
+    evidence = knowledge.scrutinize_response(review_question, visible, context, claims=claims)
     return DraftReview(progression, evidence)
 
 
@@ -465,6 +534,17 @@ class BrainAdapter:
         self.pending_cloud = None
         self.pending_reference = None
         self._api_key = None  # process memory only; never returned or serialized
+        self._review_claims = ContextVar("mochi_turn_review_claims", default=None)
+
+    @contextmanager
+    def reviewing(self, claims):
+        # Only the host binds this turn-local structured snapshot. Reset
+        # after dispatch even if the provider raises.
+        token = self._review_claims.set(tuple(claims))
+        try:
+            yield
+        finally:
+            self._review_claims.reset(token)
 
     def generate(self, *, system_prompt, message):
         history, self.history = self.history, []
@@ -477,6 +557,7 @@ class BrainAdapter:
         snapshot = context if marker else ""
         frozen_history = tuple(dict(item) for item in history)
         native_prompt = system_prompt
+        claims = self._review_claims.get()
         if name:
             # The user's words stand alone, so "that" means the last turn, not the notes
             if marker:
@@ -488,7 +569,7 @@ class BrainAdapter:
                 # Independent judgments, one bounded reconsideration with the
                 # same explicitly selected local model. The immutable strings
                 # and tuple snapshot prevent a new retrieval during revision.
-                progression, evidence = _review_draft(question, reply, snapshot, frozen_history)
+                progression, evidence = _review_draft(question, reply, snapshot, frozen_history, claims=claims)
                 if progression or evidence:
                     revision_prompt = system_prompt + "\n\nRECONSIDER THIS TURN ONCE:\n" + "\n".join(
                         ["Meaning/progression concerns: " + " ".join(progression)] if progression else []
@@ -501,7 +582,7 @@ class BrainAdapter:
                          "or repeat the earlier response. Keep the answer at most about 200 words.")
                     revised = ask(name, revision_prompt, question, frozen_history, review=True)
                     if revised:
-                        remaining = _review_draft(question, revised, snapshot, frozen_history)
+                        remaining = _review_draft(question, revised, snapshot, frozen_history, claims=claims)
                         if not any(remaining):
                             reply = revised
                         else:
@@ -531,7 +612,7 @@ class BrainAdapter:
         # Do not forward the optional model's expanded system prompt.
         draft = self.fallback.generate(system_prompt=native_prompt, message=message)
         if isinstance(draft, str) and draft.strip():
-            review = _review_draft(question, draft, snapshot, frozen_history)
+            review = _review_draft(question, draft, snapshot, frozen_history, claims=claims)
             return _review_refusal(review) if any(review) else draft
         return draft
 

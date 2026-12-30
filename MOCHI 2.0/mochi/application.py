@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import re
 from contextvars import ContextVar
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -90,6 +91,8 @@ class MochiApplication:
         self._adapters: dict[str, Any] = {}
         # Callables (agent_id, message) -> list of reference lines for that agent's turn
         self.context_sources: list[Any] = []
+        # Optional owner-scoped (agent, prompt, history, budget) -> (text, claims).
+        self.review_context_source = None
         self.collective_workflows = CollectiveWorkflowCoordinator(
             data_dir / "collective_workflows.json",
             workspace_factory=self._collective_workspace,
@@ -1123,11 +1126,24 @@ class MochiApplication:
         context_budget = max(0, min(MAX_CONTEXT_CHARS, 19_900 - len(prompt)))
         # Teachings have their own share, so a long conversation can't push them out
         context_token = self._context_session.set((owner, key))
+        review_text, review_claims = "", ()
+        review_enabled = self.review_context_source is not None and callable(getattr(adapter, "reviewing", None))
+        teaching_budget = min(MAX_TEACHING_CHARS, context_budget)
         try:
+            if review_enabled and self.runtime.consent_ledger is None:
+                review_text, review_claims = self.review_context_source(owner, prompt, history, teaching_budget)
+                if len(review_text) > teaching_budget:
+                    raise ValueError("Review context exceeded its turn budget.")
             taught = "\n".join(line for source in self.context_sources for line in source(owner, prompt))
         finally:
             self._context_session.reset(context_token)
-        taught = taught[:min(MAX_TEACHING_CHARS, context_budget)]
+        # Complete selected evidence comes first and isn't clipped; the
+        # remaining teaching context fits within the original shared cap.
+        if review_text:
+            remaining_budget = max(0, teaching_budget - len(review_text) - 1)
+            taught = "\n".join(part for part in (review_text, taught[:remaining_budget]) if part)
+        else:
+            taught = taught[:teaching_budget]
         context_budget = max(0, context_budget - len(taught) - 1)
         if len(bounded_context) > context_budget:
             bounded_context = bounded_context[-context_budget:] if context_budget else ""
@@ -1140,10 +1156,11 @@ class MochiApplication:
             f"{bounded_context}\n\nCURRENT USER MESSAGE:\n{prompt}"
             if bounded_context else prompt
         )
-        result = self.runtime.dispatch(
-            owner, task, memory_scopes=memory_scopes,
-            expression_context=expression_context,
-        )
+        with adapter.reviewing(review_claims) if review_enabled else nullcontext():
+            result = self.runtime.dispatch(
+                owner, task, memory_scopes=memory_scopes,
+                expression_context=expression_context,
+            )
         session["messages"].extend([
             {"role": "user", "content": prompt},
             {"role": "assistant", "content": result["response"]},

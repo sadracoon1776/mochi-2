@@ -944,3 +944,14 @@ that fails a check abstains rather than repeating an identical inference.
 No rejected draft is promoted to memory. Matching a reviewed claim or
 passing this narrow checker is not proof of factual correctness. This
 is an internal review role, not a second independently trained LLM.
+
+In production chat, the host ranks reviewed claims by current question
+relevance (including same-session progress follow-ups) before selecting at
+most ten within the existing teaching-context budget. Complete statements
+are sent as reference data. Very long source URLs need not occupy the
+response prompt: their original identifiers remain in a turn-scoped,
+immutable reviewer snapshot. Neither unrelated recent claims, clipping a
+URL, nor a provider's own answer can create evidence. The reviewer does
+not fetch new material; consent-restricted hosts receive no such snapshot.
+Selection is bounded lexical relevance rather than exhaustive semantic
+verification or a truth guarantee.

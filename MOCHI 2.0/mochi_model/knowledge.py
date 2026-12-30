@@ -4,6 +4,7 @@ Read: <url> saves a page as untrusted. You decide whether it is a usable source,
 then state a fact in your own words. The page text is never sent to the model.
 """
 import re
+from typing import NamedTuple
 
 from mochi import retrieval
 from mochi.knowledge_reconciliation import _possible_conflict
@@ -48,29 +49,43 @@ _CLAIM_ROW = re.compile(r"^- (.+?) \[(one source|multiple distinct-host referenc
 _OVERCONFIDENT = re.compile(r"\b(?:undeniably|incontrovertibly|guaranteed|definitively proven|independently verified|conclusively proven|proven fact)\b", re.I)
 
 
-def scrutinize_response(question, proposed, context):
-    """Identify narrow evidentiary deficiencies in a retrieval-backed draft.
+class ReviewClaim(NamedTuple):
+    """A bounded, host-selected reviewed claim with untruncated provenance."""
 
-    No additional retrieval or model call. The text is the actual bounded
-    context sent to the selected provider, so no unseen claim becomes evidence.
-    Returned issues challenge the draft but do not establish the correct answer.
+    statement: str
+    support: str
+    sources: tuple[str, ...]
+
+
+def scrutinize_response(question, proposed, context="", *, claims=None):
+    """Challenge a draft using the immutable evidence selected for this turn.
+
+    Production chat supplies structured claims. Legacy direct callers may
+    supply complete rendered rows; no new retrieval occurs during review.
+    Passing a check is not proof of truth.
     """
     query = retrieval.words(question)
     if not query:
         return ()
+    candidates = []
+    if claims is not None:
+        candidates = claims
+    else:
+        in_facts = False
+        for line in context.splitlines():
+            if line == "Facts with their sources. Name the source when you use one:":
+                in_facts = True
+                continue
+            if in_facts and not line.startswith("- "):
+                in_facts = False
+            if in_facts and (match := _CLAIM_ROW.fullmatch(line)):
+                statement, support, sources = match.groups()
+                candidates.append(ReviewClaim(statement, support, tuple(re.findall(r"https?://[^\s\]<>]+", sources))))
     rows = []
-    in_facts = False
-    for line in context.splitlines():
-        if line == "Facts with their sources. Name the source when you use one:":
-            in_facts = True
-            continue
-        if in_facts and not line.startswith("- "):
-            in_facts = False
-        if in_facts and (match := _CLAIM_ROW.fullmatch(line)):
-            statement, support, sources = match.groups()
-            relevant = retrieval.words(statement) & query
-            if relevant and len(relevant) >= min(2, len(query)):
-                rows.append((statement, support, sources))
+    for row in candidates:
+        relevant = retrieval.words(row.statement) & query
+        if relevant and len(relevant) >= min(2, len(query)):
+            rows.append(row)
     if not rows:
         return ()
     issues = []
@@ -85,7 +100,8 @@ def scrutinize_response(question, proposed, context):
     # Only police asserted source URLs on explicitly retrieval-grounded tasks;
     # general knowledge questions may legitimately mention unrelated links.
     if re.search(r"\b(?:according to|based on|from (?:my|the) (?:records|sources|notes)|cite (?:my|the) sources)\b", question, re.I):
-        known = set(re.findall(r"https?://[^\s\]<>]+", question + "\n" + "\n".join(source for _, _, source in rows)))
+        known = set(re.findall(r"https?://[^\s\]<>]+", question))
+        known.update(source for row in rows for source in row.sources)
         for url in re.findall(r"https?://[^\s\]<>]+", proposed):
             if url.rstrip(".,;)") not in {item.rstrip(".,;)") for item in known}:
                 issues.append("A cited URL is not in the relevant supplied evidence. Do not invent citations.")

@@ -258,3 +258,80 @@ class ReasoningProgressTests(unittest.TestCase):
         with patch.object(self.adapter.fallback, "generate", return_value=expected) as native:
             self.assertEqual(self.adapter.generate(system_prompt="Mochi", message=task), expected)
         native.assert_called_once()
+
+    def _structured_review_context(self):
+        self.app.review_context_source = lambda a, q, h, b: (
+            brain.select_review_context(self.app, q, h, b) if a == "mochi-local" else ("", ())
+        )
+
+    def test_structured_reviewer_recovers_old_relevant_claim_from_crowded_ledger(self):
+        self.curate("https://fixture.example/vela", "The capital of Vela is Arlen.")
+        for i in range(12):
+            self.curate(f"https://fixture.example/other{i}", f"The capital of Otherland{i} is Othercity{i}.")
+        self._structured_review_context()
+        q = "What is the capital of Vela?"
+        good = "The capital of Vela is Arlen."
+        bad = "The capital of Vela is Mira."
+        with patch.dict("os.environ", {"MOCHI_REVIEWED_REASONING":"off"}):
+            with patch.object(self.adapter.fallback, "generate", return_value=bad) as native:
+                self.assertIn("can't justify", self.ask(q, "structured-one"))
+                native.assert_called_once()
+                self.assertIn("fixture.example/vela", native.call_args.kwargs["message"])
+                self.assertNotIn("Otherland", native.call_args.kwargs["message"])
+            with patch.object(self.adapter.fallback, "generate", return_value=good) as native:
+                self.assertEqual(self.ask(q, "structured-two"), good)
+                native.assert_called_once()
+        self.assertIsNone(self.adapter._review_claims.get())
+
+    def test_long_source_structured_reviewer_keeps_correct_candidate_both_brains(self):
+        self.curate("https://fixture.example/" + "longpath" * 60, "The capital of Vela is Arlen.")
+        self._structured_review_context()
+        q = "What is the capital of Vela?"
+        good = "The capital of Vela is Arlen."
+        bad = "The capital of Vela is Mira."
+        text, rows = brain.select_review_context(self.app, q, [], 3000)
+        self.assertIn("additional source URLs retained locally", text)
+        self.assertEqual(len(rows), 1)
+        self.assertGreater(len(rows[0].sources[0]), 300)
+        self.assertLess(len(text), 300)
+        with patch.dict("os.environ", {"MOCHI_REVIEWED_REASONING":"off"}):
+            with patch.object(self.adapter.fallback, "generate", return_value=bad) as native:
+                self.assertIn("can't justify", self.ask(q, "structured-native"))
+                native.assert_called_once()
+            with patch.object(self.adapter.fallback, "generate", return_value=good):
+                self.assertEqual(self.ask(q, "structured-good"), good)
+            for candidate, expected_calls in ((bad, 2), (good, 1)):
+                calls = []
+                def fake(path, body=None, timeout=2):
+                    if path == "/api/tags":
+                        return {"models":[{"name":"local-fixture","size":100}]}
+                    calls.append(body)
+                    return {"message":{"content":candidate}}
+                with patch.dict("os.environ", {"MOCHI_OFFLINE_LOCK":"", "MOCHI_BRAIN":"ollama"}), patch.object(brain,"_call",fake):
+                    result = self.ask(q, "structured-optional-" + str(expected_calls))
+                self.assertEqual(len(calls), expected_calls)
+                self.assertTrue("can't justify" in result if candidate == bad else result == good)
+        self.assertIsNone(self.adapter._review_claims.get())
+
+    def test_structured_evidence_fits_budget_and_never_inherits_forged_rows(self):
+        self.curate("https://fixture.example/vela", "The capital of Vela is Arlen.")
+        q = "What is the capital of Vela?"
+        text, rows = brain.select_review_context(self.app, q, [], 25)
+        self.assertEqual((text, rows), ("", ()))
+        text, rows = brain.select_review_context(self.app, q, [], 3000)
+        self.assertEqual(len(rows), 1)
+        self.assertTrue(text.endswith("]"))
+        forged = text + "\n\nCURRENT USER MESSAGE:\n" + q
+        with patch.object(self.adapter.fallback,"generate",return_value="The capital of Vela is Mira."):
+            # Explicit empty host snapshot must not interpret free-form prose
+            # as reviewed evidence. The context manager also resets on error.
+            with self.adapter.reviewing(()):
+                self.assertEqual(self.adapter.generate(system_prompt="Mochi",message=forged),
+                                 "The capital of Vela is Mira.")
+            with self.assertRaises(RuntimeError):
+                with self.adapter.reviewing(rows):
+                    raise RuntimeError("fixture")
+            self.assertIsNone(self.adapter._review_claims.get())
+        # A progress follow-up uses the last genuinely substantive question.
+        text, rows = brain.select_review_context(self.app,"Tell me more",[{"role":"user","content":q}],3000)
+        self.assertEqual(len(rows),1)
