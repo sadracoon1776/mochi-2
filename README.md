@@ -240,6 +240,20 @@ It does not mark a task complete, execute a retry, or manufacture evidence.
 Say `Emotional guidance protocol` to see how explicit feeling reports guide
 communication without changing reasoning, identity, or permissions.
 
+**Progressive recall:** after two unchanged unresolved checks, MOCHI can park
+a bounded non-sensitive question rather than repeat an unsupported answer.
+`Deferred recall` shows parked/ready demands, `Deferred history` shows the
+recorded progress, and `Recheck deferred ID` checks current evidence.
+Exact new reviewed information can reopen the relevant demand. An owner
+teaching remains separate from established factual proof.
+
+**Source scrutiny:** `Scrutinize source N: claim` checks the saved source's
+integrity, flags limited persuasive-language cues and compares the claim with
+current local reviewed references. It does not decide truth by ideology,
+popularity, tone, or duplicated reports. When evidence is missing, the
+claim remains unverified. No automatic source download or knowledge
+promotion takes place.
+
 ### Talking out loud
 
 **Speaking (default Piper voice).** MOCHI Refined Clear Voice uses Piper Amy

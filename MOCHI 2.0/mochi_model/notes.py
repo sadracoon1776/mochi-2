@@ -303,7 +303,9 @@ def _plans(application, agent_id, text, command):
         return f"I couldn't update or schedule that plan: {error}" + (recovery(key) if done and "key" in locals() else "")
 
 
-def _web(application, text, command):
+def _web(application, text, command, agent_id="mochi-local"):
+    if (agent_id!="mochi-local" or application.runtime.consent_ledger is not None) and re.match(r"^(?:read|find):",text,re.I):
+        return "Source access requires authorized local owner access."
     read = re.fullmatch(r"read:\s*(\S+)", text, re.I)
     if read:
         import os
@@ -330,7 +332,7 @@ def _web(application, text, command):
                     start = max(0, line.casefold().find(word) - 60)
                     hits.append(f"- {line[start:start + 160].strip()}\n  (from {source})")
         return "\n".join(hits[:5]) if hits else "I found nothing saved about that."
-    return knowledge.handle(application, text)
+    return knowledge.handle(application, text, owner=agent_id)
 
 
 def _plain(text):
@@ -532,7 +534,7 @@ def handle(application, agent_id, prompt):
     reply = _plans(application, agent_id, text, command)
     if reply:
         return reply
-    reply = _web(application, text, command)
+    reply = _web(application, text, command, agent_id)
     if reply:
         return reply
     if command == "help":
@@ -541,6 +543,8 @@ def handle(application, agent_id, prompt):
                 "Reasoning feedback: useful / wrong (after a local proof)\nReasoning feedback status\n"
                 "Interpret: request (advisory intent only)\nWrite a story about ...\nMake it shorter / Write the opposite\n"
                 "Draft an email to NAME: your supplied text\nTask alternatives PLAN:STEP\nEmotional guidance protocol\n"
+                "Deferred recall / Deferred history\nRecheck deferred ID / Discard deferred ID\n"
+                "Scrutinize source N: claim (read-only evidence and framing check)\n"
                 "Show my routines\nRecall on yesterday\nRecall last 7 days\nRecall between 2026-01-01 and 2026-01-31: topic\n"
                 "Plan: title = step; step\nShow plans\nDone 1\nNext step\nBlocked 2: reason\n"
                 "Dependencies in plan: 2 <- 1; 3 <- 1,2\nReady steps\nStart step 1\nDone 1: evidence\nRetry step 1: review\nRevise step 1: title\n"

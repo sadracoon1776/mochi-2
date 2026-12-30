@@ -511,6 +511,13 @@ def respond(application, agent_id, prompt, session_id=None):
         STATE["game"] = STATE["asked"] = STATE["missed"] = None
         STATE["private"] = True
         return {"text": reply, "session_id": session_id, "decision": why}
+    from . import deferred_recall
+    if (parked:=deferred_recall.handle(application,agent_id,prompt)) is not None:
+        STATE["private"]=True
+        STATE["asked"]=STATE["missed"]=None
+        for key in ("held","memory_conflict","recipe_source","recall_progress"):
+            STATE.pop(key,None)
+        return {"text":parked,"session_id":session_id}
     if agent_id=="mochi-local" and (interpret:=re.fullmatch(r"interpret:\s*(.+)",prompt.strip(),re.I|re.S)):
         from .model.pathway_routing import intent_hint
         STATE["private"]=True
@@ -589,7 +596,8 @@ def respond(application, agent_id, prompt, session_id=None):
         if result["reasoning"]["status"] == "supported":
             STATE["prior_reviewed_demand"] = {"application": id(application), "expires": time.monotonic()+180,
                                               "question": expanded, "supported": True}
-        return {**result, "session_id": session_id}
+        deferred=deferred_recall.observe(application,agent_id,expanded,result)
+        return {**result, "text":result["text"]+deferred, "session_id": session_id}
     # Without one current local referent, a bare pronoun is not an exact
     # demand. Do not retrieve another object's state merely by word overlap.
     if agent_id=="mochi-local" and re.fullmatch(r"is it (?:open|closed|not open|not closed)", _plain(prompt)):
@@ -673,6 +681,9 @@ def respond(application, agent_id, prompt, session_id=None):
     outside = bool(refs.get("documents") or refs.get("packs"))
     notice = (None if STATE.pop("affect_guidance_used",False)
               else intentions.auto_approve(application, agent_id, waiting, outside))
+    deferred = deferred_recall.observe(application,agent_id,prompt,result)
+    if deferred:
+        result={**result,"text":result.get("text","")+deferred}
     if notice:
         result = {**result, "text": f"{result.get('text', '')}\n{notice}"}
     return result

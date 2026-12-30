@@ -121,6 +121,105 @@ def _status(application, page):
                 if i["observation_id"] == page["observation_id"])
 
 
+# These are transparent wording cues, not a partisan blacklist,
+# source-reputation model, or proof that a statement is false.
+_FRAMING_CUES={
+    "absolute certainty or sweeping generalization":r"\b(?:everyone knows|nobody can deny|undeniable|irrefutable|always|never|all people|no one)\b",
+    "pressure to share or accept immediately":r"\b(?:share (?:this )?before|act now|wake up|do not question|don't question|must believe)\b",
+    "vague attribution without named evidence":r"\b(?:experts say|sources say|people are saying|reports claim|they say)\b",
+    "emotionally loaded or dehumanizing language":r"\b(?:traitors?|vermin|enemy within|disgusting|evil monsters?|brainwashed)\b",
+}
+
+
+def framing_cues(content):
+    """Bounded lexical flags. Neutral wording does not establish reliability."""
+    if not isinstance(content,str):
+        return []
+    sample=content[:50000]
+    return [label for label,pattern in _FRAMING_CUES.items() if re.search(pattern,sample,re.I)]
+
+
+def scrutinize_source(application, number, claim=None):
+    """Check integrity and compare one claim to current local references.
+
+    This is a read-only review aid, never an automatic source rating, fact
+    promotion, web search, or license to treat a publication as authoritative.
+    """
+    from hashlib import sha256
+    from urllib.parse import urlsplit
+    from mochi import consolidation
+    from mochi.knowledge_reconciliation import reviewed_relation,incompatible_values
+    from . import offline_reasoning
+    runtime=application.runtime
+    if runtime.consent_ledger is not None:
+        return "Source scrutiny requires authorized local owner access."
+    try:
+        runtime._require_operator_session(None,"knowledge.review",legacy_authorized=True)
+        runtime._assert_audit_healthy()
+        before=application.knowledge_confidence.archive_fingerprint()
+        page=_page(application,number)
+        content=page.get("content")
+        if not isinstance(content,str) or sha256(content.encode()).hexdigest()!=page.get("content_hash"):
+            return "Source integrity failed; do not use the changed bytes as evidence."
+        lines=[f"Source {number}: {page['source_url']} (revision {page.get('revision')})",
+               "Framing cues: "+("; ".join(framing_cues(content)) or "none of the limited lexical patterns detected")+".",
+               "These cues invite scrutiny; their presence is not proof of falsehood and their absence is not proof of truth."]
+        if len(content)>50000:
+            lines.append("Only the first 50,000 characters received the bounded wording scan.")
+        if claim is not None:
+            claim=" ".join(claim.split())
+            if not 0<len(claim)<=400:
+                return "Provide one specific claim of up to 400 characters for scrutiny."
+            sig=reviewed_relation(claim)
+            def distinct(row):
+                url=row.get("source_url","")
+                return (row.get("content_hash") not in {None,page["content_hash"]}
+                        and bool(urlsplit(url).hostname)
+                        and urlsplit(url).hostname!=urlsplit(page["source_url"]).hostname)
+            verdict="No independently verified local conclusion for that claim."
+            if sig:
+                relation,subject,value=sig
+                question=("According to my reviewed sources, what is the capital of "+subject+"?" if relation=="capital-of"
+                          else "According to my reviewed sources, what is the state of the "+subject+"?")
+                response=offline_reasoning.reviewed_answer(application,"mochi-local",question)
+                if response:
+                    proof=response["reasoning"]
+                    if proof["status"]=="conflicting_evidence":
+                        verdict="Current reviewed references disagree; withhold a factual conclusion."
+                    elif proof["status"]=="supported":
+                        values=proof.get("relation_values",[])
+                        if any(incompatible_values(relation,value,v) for v in values):
+                            verdict="The claim conflicts with a current reviewed relation. Review both sources; do not choose by repetition."
+                        elif value in values:
+                            verdict=("A matching reviewed relation from distinct host/content is available; independence and truth are not established."
+                                     if any(distinct(row) for row in proof.get("evidence",()))
+                                     else "The relation matches, but no distinct host/content support is established. Copies do not corroborate it.")
+            else:
+                # Exact content only; approximate word overlap is not proof.
+                normalized=consolidation.statement_normalized(claim)
+                current=[r for r in application.assess_all_knowledge_confidence()
+                         if consolidation.statement_normalized(r["statement"])==normalized]
+                if any(r["confidence_status"]=="conflicting_sources" for r in current):
+                    verdict="Current local claim records are disputed; independent review is required."
+                elif any(r["confidence_status"] in {"single_source","multiple_independent_sources"}
+                         and any(distinct(source) for source in r["sources"]) for r in current):
+                    verdict="Matching reviewed wording exists from distinct host/content; this is reference support, not proof of truth."
+            exact_wording=consolidation.statement_normalized(claim) in consolidation.statement_normalized(content)
+            lines.extend(("Claim checked: "+claim,
+                          "Exact wording appears in the source, not proof." if exact_wording else
+                          "The claim is not an exact quotation of these source bytes; check any paraphrase.",
+                          verdict,
+                          "Truth status: unverified as fact. No source or claim was promoted. "
+                          "Supply a reliable independent source or local evidence if further verification is needed."))
+        else:
+            lines.append("To compare an individual claim: Scrutinize source N: your claim. No truth status was assigned.")
+        if application.knowledge_confidence.archive_fingerprint()!=before:
+            return "Source records changed during the check. Ask again; no conclusion was issued."
+        return "\n".join(lines)
+    except (ValueError,KeyError,TypeError,AttributeError,OSError,PermissionError):
+        return "I couldn't safely scrutinize that source. No truth status or source change was recorded."
+
+
 def _add(application, number, statement):
     page = _page(application, number)
     if _status(application, page) != "accept_for_reference":
@@ -136,19 +235,37 @@ def _add(application, number, statement):
                 and checks.get(claim["claim_id"], {}).get("confidence_status") in
                 {"single_source", "multiple_independent_sources", "conflicting_sources"}):
             return "I already have that fact from this reviewed revision."
+    check=scrutinize_source(application,number,statement if len(statement)<=400 else None)
+    if not check.startswith(f"Source {number}:"):
+        return "Fact not recorded: "+check
+    comparison=""
+    for line in check.splitlines():
+        if line.startswith("Claim checked:"):
+            continue
+        if line.startswith(("Current reviewed","The claim conflicts","A matching reviewed","The relation matches",
+                            "Current local","Matching reviewed","No independently verified")):
+            comparison="\nBefore admission: "+line
+            break
     proposal = application.create_learning_proposal(
         page["observation_id"], statement, rationale=REASON, operator_authorized=True)
     application.decide_learning_proposal(
         proposal["proposal_id"], "approve_for_manual_use", reason=REASON, operator_authorized=True)
     application.admit_learning_proposal(proposal["proposal_id"], operator_authorized=True)
-    return "Fact saved with its source. Type 'facts' to see it."
+    from . import deferred_recall
+    return "Fact saved with its source as a curated reference, not established truth. Type 'facts' to see it." + comparison + deferred_recall.source_update(application,"mochi-local",statement)
 
 
-def handle(application, prompt):
+def handle(application, prompt, owner="mochi-local"):
     """Return a reply if this is a knowledge command, otherwise None."""
     text = prompt.strip()
     command = text.lower().rstrip(".?! ")
+    if (owner!="mochi-local" or application.runtime.consent_ledger is not None) and re.match(
+            r"^(?:show sources|(?:show|trust|reject|scrutinize|assess) source|fact from|facts(?:$| about)|retire fact)\b",
+            command):
+        return "Source review requires authorized local owner access."
     try:
+        if scrutiny:=re.fullmatch(r"(?:scrutinize|assess) source (\d{1,4})(?:\s*:\s*(.+))?",text,re.I|re.S):
+            return scrutinize_source(application,int(scrutiny[1]),scrutiny[2])
         if command == "show sources":
             pages = application.knowledge_ledger.list_observations()
             names = {"pending_review": "not checked", "accept_for_reference": "trusted as a source",
@@ -167,7 +284,9 @@ def handle(application, prompt):
                 reason=REASON, operator_authorized=True)
             if action == "reject":
                 return "Rejected. I won't use it for facts."
-            return f"Trusted as a source. Now type: fact from {number} = what it says"
+            cues=framing_cues(page.get("content"))
+            warning=("\nPotential framing cues: "+"; ".join(cues)+". Examine the claim, not just its tone." if cues else "")
+            return f"Trusted as a reference only, not verified fact. Now type: fact from {number} = what it says" + warning
         found = re.fullmatch(r"fact from (\d{1,4})\s*=\s*(.+)", text, re.I | re.S)
         if found:
             return _add(application, int(found.group(1)), " ".join(found.group(2).split()))

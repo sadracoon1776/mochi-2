@@ -1,0 +1,116 @@
+"""Progressive gap tracking and source scrutiny through the primary HTTP path."""
+import json
+import re
+import unittest
+from unittest.mock import patch
+
+import test_reviewed_chat_reasoning as fixture
+from mochi_model import deferred_recall, knowledge
+
+
+class DeferredRecallTests(unittest.TestCase):
+    def setUp(self):
+        self.h=fixture.ReviewedChatTests("test_actual_chat_rephrasing_and_no_memory_write")
+        self.h.setUp()
+        self.addCleanup(self.h.doCleanups)
+        self.owner="mochi-local"
+
+    def records(self):
+        return deferred_recall._records(self.h.app,self.owner)["records"]
+
+    def test_gap_parks_only_after_repeated_matching_demand_and_reopens_exact_source(self):
+        question="According to my sources, what is the capital of Fjordland?"
+        memory=self.h.app.runtime.memory.records_for_agent(self.owner)
+        first=self.h.ask(question)
+        self.assertEqual(first["decision"]["code"],"information_gap")
+        self.assertEqual(self.records()[0]["state"],"observed")
+        self.assertNotIn("parked",first["text"])
+        second=self.h.ask("According to my reviewed sources, what's Fjordland's capital?")
+        self.assertIn("parked",second["text"])
+        row=self.records()[0]
+        self.assertEqual((row["state"],row["attempts"]),("parked",2))
+        ident=row["id"]
+        self.h.start_app()
+        self.assertIn(ident,self.h.ask("Deferred recall")["text"])
+        self.h.app.knowledge_ledger.ingest(source_url="https://fixture.example/unrelated",content="A different report.")
+        self.h.ask("Trust source 1")
+        saved=self.h.ask("Fact from 1 = The capital of Southreach is Seaton.")
+        self.assertNotIn(ident,saved["text"])
+        self.assertEqual(self.records()[0]["state"],"parked")
+        self.h.app.knowledge_ledger.ingest(source_url="https://fixture.example/relevant",content="Fjordland's capital is Harbor City.")
+        self.h.ask("Trust source 2")
+        updated=self.h.ask("Fact from 2 = Harbor City is the capital of Fjordland.")
+        self.assertIn("Deferred recall revalidated",updated["text"])
+        self.assertIn(ident,updated["text"])
+        self.assertEqual(self.records()[0]["state"],"resolved_reference")
+        self.assertIn("resolved_reference",self.h.ask("Deferred history")["text"])
+        self.assertEqual(self.h.ask(question)["reasoning"]["status"],"supported")
+        self.assertEqual(self.h.app.runtime.memory.records_for_agent(self.owner),memory)
+
+    def test_exact_owner_teaching_is_not_truth_and_record_is_bounded(self):
+        q="What is the fictional meaning of glimmerseed?"
+        for _ in range(5):
+            self.h.ask(q)
+        row=self.records()[0]
+        self.assertEqual(row["attempts"],3)
+        self.assertEqual(row["state"],"parked")
+        ident=row["id"]
+        self.assertIn(ident,self.h.ask("Teach: What is the fictional meaning of glimmerseed? = A small fictional seed.")["text"])
+        self.assertEqual(self.records()[0]["state"],"ready")
+        result=self.h.ask("Recheck deferred "+ident)["text"]
+        self.assertIn("not independently verified",result)
+        self.assertIn("A small fictional seed",result)
+        self.assertEqual(self.records()[0]["state"],"addressed_teaching")
+        self.assertIn("discarded",self.h.ask("Discard deferred "+ident)["text"])
+        self.assertEqual(self.records(),[])
+
+    def test_scope_sensitive_and_corrupt_archive(self):
+        app=self.h.app
+        result={"text":"I don't know that yet.","decision":{"code":"information_gap"}}
+        self.assertEqual(deferred_recall.observe(app,"visitor","What is the answer?",result),"")
+        self.assertEqual(deferred_recall.observe(app,self.owner,"What is my bank password?",result),"")
+        with patch.object(app.runtime,"consent_ledger",object()):
+            self.assertEqual(deferred_recall.observe(app,self.owner,"What is the answer?",result),"")
+            self.assertIn("authorized",deferred_recall.handle(app,self.owner,"Deferred recall"))
+        path=deferred_recall._path(app,self.owner)
+        path.parent.mkdir(exist_ok=True)
+        path.write_text("{invalid")
+        self.assertIn("could not be safely checked",self.h.ask("Deferred recall")["text"])
+        deferred_recall.observe(app,self.owner,"What is the answer?",result)
+        self.assertEqual(path.read_text(),"{invalid")
+
+    def test_source_framing_is_not_truth_and_current_reviewed_conflict_is_visible(self):
+        app=self.h.app
+        page=app.knowledge_ledger.ingest(source_url="https://fixture.example/loaded",
+          content="Everyone knows Fjordland's capital is Oldport. Share before they delete this! Experts say so.")["observation"]
+        self.h.admit("The capital of Fjordland is Harbor City.","https://independent.example/report","A separate report states Harbor City.")
+        before=app.knowledge_confidence.archive_fingerprint()
+        reply=self.h.ask("Scrutinize source 1: The capital of Fjordland is Oldport.")["text"]
+        self.assertIn("absolute certainty",reply)
+        self.assertIn("pressure to share",reply)
+        self.assertIn("conflicts with a current reviewed relation",reply)
+        self.assertIn("unverified as fact",reply)
+        self.assertIn("not proof of falsehood",reply)
+        self.assertEqual(app.knowledge_confidence.archive_fingerprint(),before)
+        matching=self.h.ask("Scrutinize source 1: Harbor City is the capital of Fjordland.")["text"]
+        self.assertIn("distinct host/content",matching)
+        self.assertIn("not established",matching)
+        unknown=self.h.ask("Scrutinize source 1: Everyone will move to the coast. ")["text"]
+        self.assertIn("No independently verified",unknown)
+        self.assertEqual(app.knowledge_confidence.archive_fingerprint(),before)
+        self.assertIn("authorized",knowledge.handle(app,"Scrutinize source 1: claim",owner="visitor"))
+        trusted=self.h.ask("Trust source 1")["text"]
+        self.assertIn("Potential framing cues",trusted)
+        admitted=self.h.ask("Fact from 1 = The capital of Fjordland is Oldport.")["text"]
+        self.assertIn("not established truth",admitted)
+        self.assertIn("conflicts with a current reviewed relation",admitted)
+        disputed=self.h.ask("What is the capital of Fjordland?")
+        self.assertEqual(disputed["decision"]["code"],"conflicting_evidence")
+        corrupted=json.loads(app.knowledge_ledger.path.read_text())
+        corrupted["observations"][0]["content"]="corrupted source text"
+        app.knowledge_ledger.path.write_text(json.dumps(corrupted))
+        self.assertIn("integrity failed",self.h.ask("Scrutinize source 1: claim")["text"])
+
+
+if __name__=="__main__":
+    unittest.main()

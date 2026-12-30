@@ -392,3 +392,31 @@ guidance and explicit emotional reflections cannot submit lesson proposals.
 Neither emotional state nor a learned intent
 hint can establish knowledge, change identity, bypass verification or
 grant permission.
+
+## Deferred recall and source scrutiny
+
+Repeated bounded checks of the same exact unresolved demand, with the same
+gap/evidence signature, park the question after two attempts; repeated attempts
+are capped at three. This is observed lack of progress, not proof of a literal
+infinite loop. The owner-scoped journal retains a compact status history,
+question, attempt count and evidence-signature digest, never a model
+scratchpad, copied source content or an inferred answer. Sensitive questions,
+commands, guest access and strict-consent paths do not enter this store.
+A later exact owner teaching marks the demand ready for recheck without making
+it a verified fact. A newly admitted source for the same typed relationship
+triggers up to three current read-only proof checks; unrelated additions cannot
+reactivate a parked demand. Corruption fails closed. Use
+`Deferred recall`, `Deferred history`, `Recheck deferred ID` or
+`Discard deferred ID`.
+
+Source scrutiny flags bounded language patterns such as sweeping certainty,
+pressure to share, vague attribution and emotionally loaded wording. These
+are potential framing cues, not proof of propaganda, falsity, honesty or
+partisan credibility. `Scrutinize source N: claim` checks the stored bytes
+and compares exact supported relations or exact reviewed wording against
+current local records. A copy with the same content is not independent
+corroboration, and distinct hosts/content do not establish factual truth.
+Unsupported claims remain unverified; disputed claims are retained as
+references for review, not promoted as truth. Source admission remains an
+explicit owner operation and shows the pre-admission comparison. No automatic
+web access, source trust score, factual learning or identity change follows.

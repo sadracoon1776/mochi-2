@@ -319,9 +319,11 @@ def save_lesson(application, agent_id, question, answer):
         source="chat_correction" if old else "chat_command",
     )
     retrieval.supersede_many(application.runtime.memory, old, new)
+    from . import deferred_recall
     return {"status": "updated" if old else "learned",
             "previous": list(dict.fromkeys(r["content"].partition(" = ")[2] for r in old)),
-            "review": lesson_review_notice(application, agent_id, question, answer)}
+            "review": lesson_review_notice(application, agent_id, question, answer)
+                      + deferred_recall.teaching_update(application,agent_id,question)}
 
 
 def lesson_answer(application, agent_id, question):
