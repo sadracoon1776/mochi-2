@@ -391,7 +391,7 @@ class RehabilitationWorkspace:
     def stage(
         self, source: Path, *, case_id: str, operator_authorized: bool
     ) -> dict[str, Any]:
-        if not operator_authorized:
+        if operator_authorized is not True:
             raise PermissionError("Explicit operator authorization is required to stage source.")
         source = source.expanduser()
         if _linklike(source):
@@ -519,7 +519,7 @@ class RehabilitationWorkspace:
         self, workspace_id: str, relative_path: str, new_text: str, *,
         description: str, operator_authorized: bool,
     ) -> dict[str, Any]:
-        if not operator_authorized:
+        if operator_authorized is not True:
             raise PermissionError("Explicit operator authorization is required for candidate edits.")
         if not description.strip() or not isinstance(new_text, str) or len(new_text) > 2_000_000:
             raise ValueError("A repair description and candidate text up to 2 MB are required.")
@@ -559,7 +559,7 @@ class RehabilitationWorkspace:
     def approve_repair(
         self, workspace_id: str, repair_id: str, *, operator_authorized: bool, approval_reason: str,
     ) -> dict[str, Any]:
-        if not operator_authorized:
+        if operator_authorized is not True:
             raise PermissionError("Explicit operator authorization is required to approve a repair.")
         if not approval_reason.strip():
             raise ValueError("Approval reason is required.")
@@ -597,7 +597,7 @@ class RehabilitationWorkspace:
         self, workspace_id: str, *, operator_authorized: bool,
         timeout_seconds: int = 120, image: str = "python:3.12.8-slim",
     ) -> dict[str, Any]:
-        if not operator_authorized:
+        if operator_authorized is not True:
             raise PermissionError("Explicit operator authorization is required to execute candidate tests.")
         if not 1 <= timeout_seconds <= 600:
             raise ValueError("Test timeout must be between 1 and 600 seconds.")
@@ -630,7 +630,9 @@ class RehabilitationWorkspace:
                 image_id = candidate_image_id
         except (OSError, subprocess.TimeoutExpired):
             image_id = None
-        image_reference = image_id or image
+        if image_id is None:
+            raise ValueError("A pinned local Docker image could not be verified; no candidate was started.")
+        image_reference = image_id
         cid_file = folder / "container.cid"
         if cid_file.exists():
             cid_file.unlink()
@@ -701,6 +703,7 @@ class RehabilitationWorkspace:
         report = {
             "created_at": _now(), "runner": "docker_disposable_container",
             "image": image, "image_id": image_id, "image_pull_policy": "never", "network": "disabled",
+            "test_runner_sha256": hashlib.sha256(TEST_RUNNER.encode("utf-8")).hexdigest(),
             "candidate_tree_sha256": _tree_digest(manifest["files"]),
             "approved_repair_ids": [item["repair_id"] for item in manifest["repairs"] if item["status"] == "approved"], "candidate_mount": "read_only",
             "container_root": "read_only", "capabilities": "dropped_all",

@@ -44,6 +44,18 @@ class NaturalMemoryTests(unittest.TestCase):
     def active(self):
         return [r["content"] for r in memory.notes(self.app, self.owner)]
 
+    def test_invalid_session_cannot_teach_or_save_before_validation(self):
+        before = self.app.runtime.memory.records_for_agent(self.owner)
+        for prompt in ("Teach: Define lanternseed = A tiny lamp.",
+                       "Remember The test lantern is blue."):
+            with self.subTest(prompt=prompt), self.assertRaises(ValueError):
+                talk.respond(self.app, self.owner, prompt, session_id="short")
+        self.assertEqual(self.app.runtime.memory.records_for_agent(self.owner), before)
+        self.app._session("other-agent", "other-session-id")
+        with self.assertRaises(PermissionError):
+            talk.respond(self.app, self.owner, "Remember A new note.", session_id="other-session-id")
+        self.assertEqual(self.app.runtime.memory.records_for_agent(self.owner), before)
+
     def test_natural_wordings_compile_without_remember_prefix(self):
         self.assertIn("remember that", self.say("I like dark coffee."))
         self.assertIn("already have", self.say("I LIKE DARK COFFEE."))

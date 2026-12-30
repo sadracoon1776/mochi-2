@@ -5,7 +5,9 @@ It does not assign truth, infer publisher reputation, or change stored knowledge
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from itertools import product
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -193,3 +195,182 @@ class KnowledgeConfidence:
             ),
             "effect": "assessment_only_no_knowledge_or_memory_change",
         }
+
+
+# Infinity Chess shadow experiment. These records are an explicit, scoped,
+# read-only input from a trusted reviewer, never inferred from user text.
+# A memory link, similarity match or repeated model output is not evidence.
+@dataclass(frozen=True)
+class ReviewedPremise:
+    scope: str
+    claim: str
+    origin: str
+    revision: str
+    reviewed: bool
+
+
+@dataclass(frozen=True)
+class Justification:
+    scope: str
+    conclusion: str
+    requires: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class ReasonSnapshot:
+    scope: str
+    support: dict[str, tuple[tuple[tuple[str, str, str], ...], ...]]
+    conflicts: tuple[str, ...]
+    pending: tuple[str, ...]
+    complete: bool
+    evaluations: int
+    evaluated: tuple[str, ...] | None = None
+
+    def status(self, claim: str) -> str:
+        if not self.complete:
+            return "budget_exhausted"
+        if self.evaluated is not None and claim not in self.evaluated:
+            return "not_evaluated"
+        if claim in self.conflicts:
+            return "conflict"
+        if claim in self.support:
+            return "supported"
+        if claim in self.pending:
+            return "provisional"
+        return "unknown"
+
+
+def reason_snapshot(scope: str, premises: tuple[ReviewedPremise, ...],
+                    current_revisions: dict[str, str],
+                    justifications: tuple[Justification, ...],
+                    incompatible: tuple[tuple[str, str], ...] = (), *,
+                    focus: tuple[str, ...] | None = None) -> ReasonSnapshot:
+    """Experimental bounded reason maintenance over explicit reviewed inputs.
+
+    Each justification is an AND, multiple justifications for a claim are OR.
+    Support is a minimal set of original (origin, revision, claim) triples;
+    circulation cannot create new originating evidence. A caller must supply
+    authenticated, scoped revision selections and approved justifications.
+    This routine neither resolves semantic conflicts nor writes any records.
+    A focus restricts activation to the question, its ancestors and competing
+    claims, without treating dormant records as invalid. An out-of-budget
+    snapshot must not be used as partial knowledge.
+    """
+    def key(value):
+        return isinstance(value, str) and 0 < len(value) <= 128 and bool(value.strip())
+
+    if (not key(scope) or not isinstance(premises, tuple)
+            or not isinstance(justifications, tuple) or not isinstance(incompatible, tuple)
+            or not isinstance(current_revisions, dict)):
+        raise ValueError("A bounded scoped snapshot is required.")
+    if (len(premises) > 128 or len(justifications) > 64
+            or len(incompatible) > 32 or len(current_revisions) > 128):
+        return ReasonSnapshot(scope, {}, (), (), False, 0)
+    if focus is not None and (not isinstance(focus, tuple) or not 1 <= len(focus) <= 32
+                              or not all(key(c) for c in focus)):
+        raise ValueError("Focus needs a small set of explicit claim identifiers.")
+    if any(not key(k) or not key(v) for k, v in current_revisions.items()):
+        raise ValueError("Revision selections need explicit identifiers.")
+    for row in premises:
+        if (not isinstance(row, ReviewedPremise) or row.scope != scope
+                or not all(key(v) for v in (row.claim, row.origin, row.revision))
+                or type(row.reviewed) is not bool):
+            raise ValueError("Premises must be reviewed records from this scope.")
+    for rule in justifications:
+        if (not isinstance(rule, Justification) or rule.scope != scope
+                or not key(rule.conclusion) or not isinstance(rule.requires, tuple)
+                or not 1 <= len(rule.requires) <= 8
+                or not all(key(x) for x in rule.requires)):
+            raise ValueError("Justifications need explicit nonempty scoped premises.")
+    for pair in incompatible:
+        if (not isinstance(pair, tuple) or len(pair) != 2
+                or not all(key(x) for x in pair) or pair[0] == pair[1]):
+            raise ValueError("Conflicts must be explicit pairs of distinct claims.")
+
+    # Deduplicate copied source facts/rules. Revisions are selected externally;
+    # merely receiving a newer document does not change reviewed knowledge.
+    selected = [p for p in premises if current_revisions.get(p.origin) == p.revision]
+    pending = tuple(sorted({p.claim for p in selected if not p.reviewed}))
+    roots = {(p.claim, (p.origin, p.revision, p.claim)) for p in selected if p.reviewed}
+    rules = sorted({(r.conclusion, tuple(sorted(set(r.requires)))) for r in justifications})
+    exclusions = sorted({tuple(sorted(pair)) for pair in incompatible})
+    evaluated = None
+    if focus is not None:
+        # Activation is relevance only, not a change in a source's validity.
+        # Walk back through every alternative's prerequisites, and through
+        # explicit potential conflicts, until no new relevant claims remain.
+        dependencies = {}
+        for claim, required in rules:
+            dependencies.setdefault(claim, set()).update(required)
+        for a, b in exclusions:
+            dependencies.setdefault(a, set()).add(b)
+            dependencies.setdefault(b, set()).add(a)
+        needed = set(focus)
+        queue = list(focus)
+        while queue:
+            for other in sorted(dependencies.get(queue.pop(), ())):
+                if other not in needed:
+                    needed.add(other)
+                    queue.append(other)
+        evaluated = tuple(sorted(needed))
+        roots = {(claim, token) for claim, token in roots if claim in needed}
+        rules = [(claim, req) for claim, req in rules if claim in needed]
+        exclusions = [pair for pair in exclusions if all(c in needed for c in pair)]
+        pending = tuple(c for c in pending if c in needed)
+    work = 0
+
+    class BudgetExceeded(Exception):
+        pass
+
+    def step():
+        nonlocal work
+        work += 1
+        if work > 4096:
+            raise BudgetExceeded
+
+    def closure(blocked):
+        support = {}
+
+        def add(claim, basis):
+            if claim in blocked:
+                return False
+            alternatives = support.setdefault(claim, set())
+            # Discard a path that only adds redundant ancestors; cycles with
+            # no roots never enter the closure. Keep alternative valid bases.
+            if any(old <= basis for old in alternatives):
+                return False
+            alternatives.difference_update(old for old in tuple(alternatives) if basis < old)
+            alternatives.add(basis)
+            if len(alternatives) > 16:
+                raise BudgetExceeded
+            return True
+
+        for claim, root in sorted(roots):
+            step()
+            add(claim, frozenset((root,)))
+        changed = True
+        while changed:
+            changed = False
+            for conclusion, required in rules:
+                step()
+                if conclusion in blocked or any(p not in support for p in required):
+                    continue
+                buckets = [tuple(sorted(support[p], key=lambda b: tuple(sorted(b))))
+                           for p in required]
+                for combination in product(*buckets):
+                    step()
+                    changed |= add(conclusion, frozenset().union(*combination))
+        return support
+
+    try:
+        initial = closure(set())
+        # A contradiction is a review request, not permission to pick a winner.
+        # Conservatively remove both disputed premises and dependent paths.
+        # Disjoint, independently supported claims survive.
+        blocked = {c for pair in exclusions if all(v in initial for v in pair) for c in pair}
+        support = closure(blocked) if blocked else initial
+    except BudgetExceeded:
+        return ReasonSnapshot(scope, {}, (), pending, False, work, evaluated)
+    stable = {claim: tuple(sorted(tuple(sorted(basis)) for basis in alternatives))
+              for claim, alternatives in sorted(support.items())}
+    return ReasonSnapshot(scope, stable, tuple(sorted(blocked)), pending, True, work, evaluated)

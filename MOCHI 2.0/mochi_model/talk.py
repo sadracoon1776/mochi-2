@@ -437,7 +437,9 @@ def respond(application, agent_id, prompt, session_id=None):
     """One chat turn: memory commands first, then everything else."""
     if not isinstance(prompt, str):
         return application.chat(agent_id, prompt, session_id=session_id)
-    session_id = session_id or f"session-{uuid4().hex}"
+    # Validate and bind the session before a command can teach, remember,
+    # confirm or otherwise change state. Recording the reply is too late.
+    session_id, _ = application._session(agent_id, session_id)
     if _plain(prompt) == "forget our conversation":
         application.forget_session(agent_id, session_id)
         documents.LAST.pop(agent_id, None)

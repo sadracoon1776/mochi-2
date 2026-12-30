@@ -156,6 +156,24 @@ class CompositionalTests(unittest.TestCase):
         self.assertNotEqual(candidate["w2"], base["w2"])
         self.assertEqual(router.conditional_evaluate(candidate, fixtures)["count"], len(fixtures))
 
+    def test_balanced_boundary_trial_disjoint_and_read_only(self):
+        from mochi_model.model import pathway_routing as router
+        import copy
+        train = router.unknown_boundary_cases()
+        held = router.unknown_boundary_cases(holdout=True)
+        self.assertEqual(len(train), 30)
+        self.assertEqual(len(held), 30)
+        self.assertFalse({r[1] for r in train} & {r[1] for r in held})
+        self.assertTrue(all(offline_reasoning.solve(r[1]) is None for r in train + held))
+        base = router.load()
+        original = copy.deepcopy(base)
+        result = router.reinforce(base, steps=20, seed=99, rounds=3, balanced_boundary=True)
+        self.assertEqual(base, original)
+        self.assertEqual(result["w1"], base["w1"])
+        self.assertEqual(router.conditional_evaluate(result, held)["count"], 30)
+        with self.assertRaises(ValueError):
+            router.reinforce(base, steps=1, rounds=101)
+
     def test_homebrew_neural_routing_is_advisory_and_separately_scored(self):
         from mochi_model.model import pathway_routing as router
         model=router.load()

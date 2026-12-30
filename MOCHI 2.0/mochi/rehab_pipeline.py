@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .rehabilitation import RehabilitationManager, canonical, digest, matching_stability
+from .rehabilitation import RehabilitationManager, canonical, digest, matching_stability, restricted_report_binding
 from .core import AgentAdapter, LessonLedger
 from .rehab_workspace import RehabilitationWorkspace, _hash_file, _tree_digest, _safe_relative, _event
 
@@ -163,7 +163,7 @@ class RehabilitationPipeline:
 
     def build_strategy_report(self, *, operator_authorized: bool, workspace_id: str | None = None) -> dict[str, Any]:
         """Summarize repair history; pending and rejected lessons never train recommendations."""
-        if not operator_authorized:
+        if operator_authorized is not True:
             raise PermissionError("Operator authorization is required to review rehabilitation strategies.")
         cases = self.manager.list_cases()
         accepted = self.lessons.list(status="accepted")
@@ -181,7 +181,7 @@ class RehabilitationPipeline:
     def review_identity(self, workspace_id: str, current_identity: dict[str, Any], *,
                         operator_authorized: bool) -> dict[str, Any]:
         """Record identity drift against the case-opening baseline for human review."""
-        if not operator_authorized:
+        if operator_authorized is not True:
             raise PermissionError("Operator authorization is required to record identity review.")
         manifest, _ = self.workspace._load(workspace_id)
         comparison = self.manager.compare_identity_snapshot(
@@ -194,7 +194,7 @@ class RehabilitationPipeline:
 
     def build_nudge_plan(self, workspace_id: str, *, operator_authorized: bool) -> dict[str, Any]:
         """Create gentle, incremental code guidance without editing candidate files."""
-        if not operator_authorized:
+        if operator_authorized is not True:
             raise PermissionError("Operator authorization is required to create a code nudge plan.")
         manifest, _ = self.workspace._load(workspace_id)
         if not manifest.get("inspections"):
@@ -218,7 +218,7 @@ class RehabilitationPipeline:
         return {"plan": plan, "case_artifact": artifact}
 
     def build_repair_plan(self, workspace_id: str, *, operator_authorized: bool) -> dict[str, Any]:
-        if not operator_authorized:
+        if operator_authorized is not True:
             raise PermissionError("Operator authorization is required to build a repair plan.")
         manifest, _ = self.workspace._load(workspace_id)
         if not manifest.get("inspections"):
@@ -255,7 +255,7 @@ class RehabilitationPipeline:
     
     def compare_capabilities(self, workspace_id: str, *, before: list[str], after: list[str],
                              verified_after: list[str], operator_authorized: bool) -> dict[str, Any]:
-        if not operator_authorized:
+        if operator_authorized is not True:
             raise PermissionError("Operator authorization is required to record capability comparisons.")
         for label, values in (("before", before), ("after", after), ("verified_after", verified_after)):
             if not isinstance(values, list) or not all(isinstance(v, str) and v.strip() for v in values):
@@ -278,9 +278,9 @@ class RehabilitationPipeline:
     
     def validate_stability(self, workspace_id: str, *, operator_authorized: bool,
                            rounds: int = 3, timeout_seconds: int = 120) -> dict[str, Any]:
-        if not operator_authorized:
+        if operator_authorized is not True:
             raise PermissionError("Operator authorization is required for stability testing.")
-        if not 2 <= rounds <= 10:
+        if type(rounds) is not int or not 2 <= rounds <= 10:
             raise ValueError("Stability testing requires 2–10 rounds.")
         start_manifest, _ = self.workspace._load(workspace_id)
         expected_hash = _tree_digest(start_manifest["files"])
@@ -295,19 +295,21 @@ class RehabilitationPipeline:
                             "duration_seconds": report.get("duration_seconds"),
                             "error": report.get("error")})
             distinct = len({item["evidence_sha256"] for item in results}) == len(results)
-            configs.add((report.get("runner"),report.get("image_id"),report.get("network"),report.get("candidate_mount")))
-            if not report.get("passed") or report.get("candidate_tree_sha256") != expected_hash or not distinct or len(configs) != 1:
+            binding = restricted_report_binding(result["case_artifact"]["payload"])
+            configs.add(binding)
+            if binding is None or report.get("candidate_tree_sha256") != expected_hash or not distinct or len(configs) != 1:
                 case_id = start_manifest["case_id"]
                 if self._case(case_id)["state"] == "validation":
                     self.manager.transition(case_id,"rehabilitation",operator_authorized=True,
-                                            evidence="Stability invalidated: candidate drift or duplicate validation evidence.")
+                                            evidence="Stability invalidated: runner binding, candidate drift, failure, configuration mismatch or duplicate evidence.")
                 break
             if index < rounds:
                 self.manager.transition(manifest_case_id := self.workspace._load(workspace_id)[0]["case_id"],
                                          "rehabilitation", operator_authorized=True,
                                          evidence=f"Stability round {index} passed; returning to rehabilitation state for the next independent run.")
         stable = (len(results) == rounds and all(item["passed"] and item["candidate_tree_sha256"] == expected_hash
-                  for item in results) and len({item["evidence_sha256"] for item in results}) == rounds and len(configs) == 1)
+                  for item in results) and len({item["evidence_sha256"] for item in results}) == rounds
+                  and len(configs) == 1 and None not in configs)
         manifest, _ = self.workspace._load(workspace_id)
         summary = {"workspace_id": workspace_id, "required_rounds": rounds,
                    "completed_rounds": len(results), "stable": stable, "runs": results,
@@ -331,7 +333,7 @@ class RehabilitationPipeline:
         return {"workspace": manifest, "case_artifact": artifact}
 
     def inspect(self, workspace_id: str, *, operator_authorized: bool) -> dict[str, Any]:
-        if not operator_authorized:
+        if operator_authorized is not True:
             raise PermissionError("Operator authorization is required to attach inspection evidence.")
         manifest, _ = self.workspace._load(workspace_id)
         report = self.workspace.inspect(workspace_id)
@@ -354,7 +356,7 @@ class RehabilitationPipeline:
         case = self._case(manifest["case_id"])
         if case["state"] != "rehabilitation":
             raise ValueError("Repair proposals are only permitted while the case is in rehabilitation.")
-        if not operator_authorized:
+        if operator_authorized is not True:
             raise PermissionError("Operator authorization is required to propose a repair.")
         relative = _safe_relative(relative_path)
         record = next((item for item in manifest["files"] if item["path"] == relative.as_posix()), None)
@@ -392,7 +394,7 @@ class RehabilitationPipeline:
         adapter: AgentAdapter, generator_id: str, operator_authorized: bool,
     ) -> dict[str, Any]:
         """Ask an explicitly supplied adapter for a candidate; never execute its output."""
-        if not operator_authorized:
+        if operator_authorized is not True:
             raise PermissionError("Operator authorization is required to request a candidate patch.")
         if not isinstance(generator_id, str) or not generator_id.strip():
             raise ValueError("A generator identifier is required for provenance.")
@@ -467,7 +469,7 @@ class RehabilitationPipeline:
         case = self._case(case_id)
         if case["state"] != "rehabilitation":
             raise ValueError("Case must be in rehabilitation before entering validation.")
-        if not operator_authorized:
+        if operator_authorized is not True:
             raise PermissionError("Explicit operator authorization is required before validation.")
         if not 1 <= timeout_seconds <= 600:
             raise ValueError("Test timeout must be between 1 and 600 seconds.")
@@ -482,8 +484,13 @@ class RehabilitationPipeline:
                 workspace_id, operator_authorized=operator_authorized,
                 timeout_seconds=timeout_seconds,
             )
-        except (ValueError, PermissionError, OSError):
-            # A failed preflight is not a test result and must not strand the case.
+        except (ValueError, PermissionError, OSError) as exc:
+            # A failed preflight is not a test result and must not strand the
+            # case or leave earlier attempts eligible for a stability summary.
+            self._attach(case_id, "validation_preflight_failure", {
+                "workspace_id": workspace_id, "error_type": type(exc).__name__,
+                "candidate_tree_sha256": _tree_digest(manifest["files"]),
+            })
             self.manager.transition(case_id, "rehabilitation", operator_authorized=True,
                                     evidence="Restricted validation preflight failed; no passing result recorded.")
             raise
@@ -523,7 +530,7 @@ class RehabilitationPipeline:
     def reintegrate(
         self, workspace_id: str, *, operator_authorized: bool, evidence: str,
     ) -> dict[str, Any]:
-        if not operator_authorized:
+        if operator_authorized is not True:
             raise PermissionError("Explicit operator authorization is required for reintegration.")
         if not evidence.strip():
             raise ValueError("A human-readable reintegration rationale is required.")
@@ -635,9 +642,16 @@ def self_test() -> None:
             attempts["count"] += 1
             data, folder = pipeline.workspace._load(workspace_id)
             passed = attempts["count"] != 1
+            from .rehab_workspace import TEST_RUNNER
+            # Mock the real report schema for the disposable self-test only.
             report = {
-                "created_at": f"synthetic-test-{attempts['count']}", "runner": "synthetic_test_double",
-                "image": "none", "network": "disabled",
+                "created_at": f"synthetic-test-{attempts['count']}", "runner": "docker_disposable_container",
+                "image": "python:3.12.8-slim", "image_id": "sha256:" + "a"*64,
+                "image_pull_policy": "never", "network": "disabled",
+                "candidate_mount": "read_only", "container_root": "read_only",
+                "capabilities": "dropped_all", "no_new_privileges": True,
+                "pids_limit": 64, "memory_limit": "512m", "cpu_limit": 1,
+                "timeout_seconds": timeout_seconds, "test_runner_sha256": digest(TEST_RUNNER),
                 "candidate_tree_sha256": _tree_digest(data["files"]),
                 "approved_repair_ids": [item["repair_id"] for item in data["repairs"] if item["status"] == "approved"],
                 "passed": passed, "returncode": 0 if passed else 1,

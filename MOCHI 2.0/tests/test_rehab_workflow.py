@@ -7,7 +7,8 @@ from unittest.mock import patch
 from mochi.core import LessonLedger
 from mochi.rehab_pipeline import RehabilitationPipeline
 from mochi.rehab_workspace import RehabilitationWorkspace, _event, _tree_digest
-from mochi.rehabilitation import RehabilitationManager, matching_stability
+from mochi.rehabilitation import RehabilitationManager, matching_stability, restricted_report_binding, canonical, digest
+from mochi.rehab_workspace import TEST_RUNNER
 
 
 class IterativeRehabTests(unittest.TestCase):
@@ -63,32 +64,165 @@ class IterativeRehabTests(unittest.TestCase):
                 self.pipeline.validate(self.wid, operator_authorized=True)
         self.assertEqual(self.pipeline.manager.list_cases()[0]["state"], "rehabilitation")
 
+    def _report(self, number, *, passed=True, candidate="c"*64, **changes):
+        report = {
+            "workspace_id": self.wid, "candidate_tree_sha256": candidate,
+            "runner": "docker_disposable_container", "image": "python:3.12.8-slim",
+            "image_id": "sha256:" + "a"*64, "image_pull_policy": "never",
+            "network": "disabled", "candidate_mount": "read_only", "container_root": "read_only",
+            "capabilities": "dropped_all", "no_new_privileges": True, "pids_limit": 64,
+            "memory_limit": "512m", "cpu_limit": 1, "timeout_seconds": 30,
+            "test_runner_sha256": digest(TEST_RUNNER), "approved_repair_ids": [],
+            "passed": passed, "returncode": 0 if passed else 1,
+            "error": None if passed else "synthetic_failure", "output_sha256": digest(f"mock output {number}"),
+        }
+        report.update(changes)
+        return {**report, "evidence_sha256": digest(canonical(report))}
+
+    def _assessment(self, reports):
+        return {"workspace_id": self.wid, "candidate_tree_sha256": "c"*64,
+                "stable": True, "required_rounds": len(reports), "completed_rounds": len(reports),
+                "runs": [{"round": i, "candidate_tree_sha256": "c"*64, "passed": True,
+                          "evidence_sha256": report["evidence_sha256"]}
+                         for i, report in enumerate(reports, 1)]}
+
+    @staticmethod
+    def _artifact(report, kind="restricted_test_evidence"):
+        return {"artifact_type": kind, "payload": report}
+
     def test_stability_binding_rejects_mixed_duplicate_or_missing_evidence(self):
         from copy import deepcopy
-        hash1,hash2,candidate="a"*64,"b"*64,"c"*64
-        report=lambda h: {"artifact_type":"restricted_test_evidence","payload":{
-            "workspace_id":self.wid,"candidate_tree_sha256":candidate,
-            "passed":True,"evidence_sha256":h}}
-        summary={"workspace_id":self.wid,"candidate_tree_sha256":candidate,"stable":True,
-                 "required_rounds":2,"completed_rounds":2,"runs":[
-                     {"round":1,"candidate_tree_sha256":candidate,"passed":True,"evidence_sha256":hash1},
-                     {"round":2,"candidate_tree_sha256":candidate,"passed":True,"evidence_sha256":hash2}]}
-        case={"artifacts":[report(hash1),report(hash2),{"artifact_type":"stability_assessment","payload":summary}]}
-        self.assertIsNotNone(matching_stability(case,self.wid,candidate,hash2))
-        self.assertIsNone(matching_stability(case,self.wid,candidate,hash1))
-        self.assertIsNone(matching_stability(case,"lab-aaaaaaaaaaaa",candidate,hash2))
-        for change in ("duplicate","mixed","missing","config"):
-            bad=deepcopy(case)
-            if change=="duplicate":
-                bad["artifacts"][-1]["payload"]["runs"][1]["evidence_sha256"]=hash1
-            elif change=="mixed":
-                bad["artifacts"][-1]["payload"]["runs"][0]["candidate_tree_sha256"]="d"*64
-            elif change=="missing":
+        first, second = self._report(1), self._report(2)
+        hash1, hash2, candidate = first["evidence_sha256"], second["evidence_sha256"], "c"*64
+        summary = self._assessment([first, second])
+        case = {"artifacts": [self._artifact(first), self._artifact(second),
+                              self._artifact(summary, "stability_assessment")]}
+        self.assertIsNotNone(matching_stability(case, self.wid, candidate, hash2))
+        self.assertIsNone(matching_stability(case, self.wid, candidate, hash1))
+        self.assertIsNone(matching_stability(case, "lab-aaaaaaaaaaaa", candidate, hash2))
+        for change in ("duplicate", "mixed", "missing", "config", "digest", "forged_runner"):
+            bad = deepcopy(case)
+            if change == "duplicate":
+                bad["artifacts"][-1]["payload"]["runs"][1]["evidence_sha256"] = hash1
+            elif change == "mixed":
+                bad["artifacts"][-1]["payload"]["runs"][0]["candidate_tree_sha256"] = "d"*64
+            elif change == "missing":
                 bad["artifacts"].pop(0)
+            elif change == "digest":
+                bad["artifacts"][0]["payload"]["output_sha256"] = "f"*64
             else:
-                bad["artifacts"][0]["payload"]["image_id"]="different"
+                changed = self._report(1, **({"runner": "synthetic"} if change == "forged_runner"
+                                  else {"image_id": "sha256:" + "e"*64}))
+                bad["artifacts"][0]["payload"] = changed
+                bad["artifacts"][-1]["payload"]["runs"][0]["evidence_sha256"] = changed["evidence_sha256"]
             with self.subTest(change=change):
-                self.assertIsNone(matching_stability(bad,self.wid,candidate,hash2))
+                self.assertIsNone(matching_stability(bad, self.wid, candidate, hash2))
+
+    def test_restricted_report_requires_exact_configuration_and_current_digest(self):
+        self.assertIsNotNone(restricted_report_binding(self._report(1)))
+        for change in (
+            {"runner": "arbitrary"}, {"image_id": None}, {"network": "enabled"},
+            {"container_root": "writable"}, {"no_new_privileges": 1},
+            {"test_runner_sha256": "f"*64}, {"returncode": False}, {"passed": "yes"},
+            {"timeout_seconds": 0}, {"approved_repair_ids": ["invalid"]},
+            {"output_sha256": "not a hash"},
+        ):
+            with self.subTest(change=change):
+                self.assertIsNone(restricted_report_binding(self._report(1, **change)))
+
+    def test_stability_cannot_cherry_pick_around_a_failure_or_new_repair(self):
+        first, second = self._report(1), self._report(3)
+        final_hash = second["evidence_sha256"]
+        boundary_cases = [
+            self._artifact(self._report(2, passed=False)),
+            self._artifact({"workspace_id": self.wid}, "repair_proposed"),
+            self._artifact({"workspace_id": self.wid}, "validation_preflight_failure"),
+            self._artifact({"workspace_id": self.wid, "stable": False}, "stability_assessment"),
+        ]
+        for inserted in boundary_cases:
+            case = {"artifacts": [self._artifact(first), inserted, self._artifact(second),
+                                 self._artifact(self._assessment([first, second]), "stability_assessment")]}
+            with self.subTest(kind=inserted["artifact_type"]):
+                self.assertIsNone(matching_stability(case, self.wid, "c"*64, final_hash))
+        valid = {"artifacts": [self._artifact(first), self._artifact(second),
+                              self._artifact(self._assessment([first, second]), "stability_assessment")]}
+        valid["artifacts"].append(self._artifact(self._report(4, passed=False)))
+        self.assertIsNone(matching_stability(valid, self.wid, "c"*64, final_hash))
+
+    def test_lower_ledger_rejects_skipped_failed_outcome_and_requires_new_attempts(self):
+        manager = self.pipeline.manager
+        first, failed, second = self._report(1), self._report(2, passed=False), self._report(3)
+        for report in (first, failed, second):
+            manager.transition(self.cid, "validation", operator_authorized=True, evidence="Mocked test fixture.")
+            # Deliberately omit the failed artifact: the independent ledger
+            # outcome order must still reject selecting only earlier passes.
+            if report["passed"]:
+                manager.record_artifact(self.cid, "restricted_test_evidence", report, operator_authorized=True)
+            manager.record_validation(self.cid, isolated_workspace_attested=True, tests_passed=report["passed"],
+                evidence="Synthetic fixture outcome.", evidence_sha256=report["evidence_sha256"],
+                candidate_sha256="c"*64, workspace_id=self.wid, isolation_basis="test fixture", operator_authorized=True)
+            if report is not second:
+                manager.transition(self.cid, "rehabilitation", operator_authorized=True, evidence="Next mock round.")
+        manager.record_artifact(self.cid, "stability_assessment", self._assessment([first, second]), operator_authorized=True)
+        with self.assertRaisesRegex(PermissionError, "consecutive"):
+            manager.transition(self.cid, "reintegrated", operator_authorized=True, evidence="Cherry-picked passes.")
+        for number in (4, 5):
+            manager.transition(self.cid, "rehabilitation", operator_authorized=True, evidence="Fresh mock round.")
+            manager.transition(self.cid, "validation", operator_authorized=True, evidence="Start mock round.")
+            report = self._report(number)
+            if number == 4:
+                fresh_first = report
+            manager.record_artifact(self.cid, "restricted_test_evidence", report, operator_authorized=True)
+            manager.record_validation(self.cid, isolated_workspace_attested=True, tests_passed=True,
+                evidence="Fresh fixture outcome.", evidence_sha256=report["evidence_sha256"],
+                candidate_sha256="c"*64, workspace_id=self.wid, isolation_basis="test fixture", operator_authorized=True)
+        manager.record_artifact(self.cid, "stability_assessment", self._assessment([fresh_first, report]), operator_authorized=True)
+        restored = manager.transition(self.cid, "reintegrated", operator_authorized=True, evidence="Consecutive reviewed fixture.")
+        self.assertEqual(restored["state"], "reintegrated")
+
+    def test_artifact_payload_and_sequence_are_bound_to_audit(self):
+        import json
+        manager = self.pipeline.manager
+        manager.record_artifact(self.cid, "note", {"value": "original"}, operator_authorized=True)
+        pristine = manager.path.read_text(encoding="utf-8")
+        for change in ("recompute_payload_hash", "reorder", "delete"):
+            data = json.loads(pristine)
+            artifacts = data["cases"][0]["artifacts"]
+            if change == "recompute_payload_hash":
+                artifacts[-1]["payload"]["value"] = "changed"
+                artifacts[-1]["payload_sha256"] = digest(canonical(artifacts[-1]["payload"]))
+            elif change == "reorder":
+                artifacts.reverse()
+            else:
+                artifacts.pop()
+            manager.path.write_text(json.dumps(data), encoding="utf-8")
+            self.assertFalse(manager.verify_audit()["valid"])
+            with self.assertRaises(ValueError):
+                manager.record_artifact(self.cid, "note", {"value": "new"}, operator_authorized=True)
+            manager.path.write_text(pristine, encoding="utf-8")
+        self.assertTrue(manager.verify_audit()["valid"])
+
+    def test_unpinned_image_does_not_execute_and_case_recovers(self):
+        from subprocess import CompletedProcess
+        with patch("mochi.rehab_workspace.subprocess.run",
+                   return_value=CompletedProcess([], 1, stdout="", stderr="image missing")) as call:
+            with self.assertRaisesRegex(ValueError, "pinned local Docker image"):
+                self.pipeline.validate(self.wid, operator_authorized=True)
+            self.assertEqual(call.call_count, 1)
+            self.assertEqual(call.call_args.args[0][:3], ["docker", "image", "inspect"])
+        case = self.pipeline.manager.list_cases()[0]
+        self.assertEqual(case["state"], "rehabilitation")
+        self.assertEqual(case["artifacts"][-1]["artifact_type"], "validation_preflight_failure")
+
+    def test_string_authorization_or_pass_status_is_not_approval(self):
+        manager = self.pipeline.manager
+        with self.assertRaises(PermissionError):
+            manager.transition(self.cid, "validation", operator_authorized="yes", evidence="not authorized")
+        manager.transition(self.cid, "validation", operator_authorized=True, evidence="Mocked test")
+        with self.assertRaises(TypeError):
+            manager.record_validation(self.cid, isolated_workspace_attested=True, tests_passed="false",
+                evidence="Invalid result", evidence_sha256="a"*64, candidate_sha256="c"*64,
+                workspace_id=self.wid, isolation_basis="mock", operator_authorized=True)
 
     def test_direct_ledger_reintegration_requires_current_stability(self):
         manager=self.pipeline.manager

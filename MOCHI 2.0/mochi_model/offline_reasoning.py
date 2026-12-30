@@ -184,6 +184,9 @@ class Deduction:
         methods = {
             "transitive_order": "I represented each comparison as a directed relation, followed its transitive links, and checked for cycles. A unique extreme must be connected by the ordering to every other relevant item.",
             "containment": "I followed the explicit container relationships outward, checking that each successive container can be placed in a unique nested order. A cycle or incomparable containers cannot justify a single route.",
+            "quantity_change": "I started with the stated quantity, applied the explicit additions and removals in order, and kept units consistent. I did not infer missing changes.",
+            "functional_match": "I matched the stated object-to-function relationships against the requested target and checked for contradictory or multiple matching descriptions.",
+            "weekday_offset": "I applied the explicit number of days to the named weekday, using the repeating seven-day calendar. No real-world event was scheduled.",
             "count": "I selected only quantities with the requested unit and added those numbers. Different unit names are not added together.",
             "sequence": "I preserved the supplied order and used the requested one-based position. A position outside the list has no supported item.",
             "state_transition": "I began with the supplied hypothetical state and applied each permitted transition in order. This is a simulation of the stated example, not an action on a real device.",
@@ -228,6 +231,22 @@ def _unknown(op, premises, *, conflict=False):
 
 
 _ENTITY = r"[A-Za-z][A-Za-z0-9_-]{0,39}"
+# Explicit article-prefixed noun phrases or the existing short entity IDs.
+# No noun similarity, pronoun inference, or freeform prose extraction.
+_OBJECT = r"(?:(?:the|a|an) " + _ENTITY + r"(?: " + _ENTITY + r"){0,2}|" + _ENTITY + r")"
+
+def _object_name(value):
+    return re.sub(r"^(?:the|a|an) ", "", value, flags=re.I)
+
+def _object_key(value):
+    return _object_name(value).casefold()
+
+
+def _plain_object_ref(value):
+    return not re.search(r"\b(?:and|or|not|never|unless|if|but|without|maybe|possibly|will|can)\b",
+                         _object_key(value))
+
+
 _COMPARATIVES = {
     "taller": ("height", True), "shorter": ("height", False),
     "older": ("age", True), "younger": ("age", False),
@@ -255,16 +274,18 @@ def _reachable(edges, start):
 
 
 def _ordering(text):
-    question = re.search(r"\b(?:who|which) is (?:the )?(" + "|".join(_EXTREMES) + r")\s*\??$", text, re.I)
-    pair_question = re.search(r"\bis (" + _ENTITY + r") (" + "|".join(_COMPARATIVES) + r") than (" + _ENTITY + r")\s*\?+$", text, re.I)
+    question = re.search(r"\b(?:who|which(?: object| item| person| animal| option)?) is (?:the )?(" + "|".join(_EXTREMES) + r")\s*\??$", text, re.I)
+    pair_question = re.search(r"\bis (" + _OBJECT + r") (" + "|".join(_COMPARATIVES) + r") than (" + _OBJECT + r")\s*\?+$", text, re.I)
     if not (question or pair_question):
         return None
     dimension, direction = (_EXTREMES[question[1].lower()] if question else _COMPARATIVES[pair_question[2].lower()])
-    pattern = re.compile(r"(" + _ENTITY + r") is (" + "|".join(_COMPARATIVES) + r") than (" + _ENTITY + r")", re.I)
+    pattern = re.compile(r"(" + _OBJECT + r") is (" + "|".join(_COMPARATIVES) + r") than (" + _OBJECT + r")", re.I)
     prefix = text[:(question or pair_question).start()].strip(" .;!?")
     sentences = [x.strip() for x in re.split(r"[.;]+|,\s*(?:and\s+)?", prefix) if x.strip()]
     facts = [pattern.fullmatch(x) for x in sentences]
-    if not facts or not all(facts):
+    if not facts or not all(facts) or any(not _plain_object_ref(f[1]) or not _plain_object_ref(f[3]) for f in facts):
+        return None
+    if pair_question and not all(_plain_object_ref(x) for x in (pair_question[1],pair_question[3])):
         return None
     edges, names, evidence = {}, {}, []
     for fact in facts:
@@ -272,8 +293,8 @@ def _ordering(text):
         dim, greater = _COMPARATIVES[relation.lower()]
         if dim != dimension:
             continue
-        a, b = left.casefold(), right.casefold()
-        names.setdefault(a, left); names.setdefault(b, right)
+        a, b = _object_key(left), _object_key(right)
+        names.setdefault(a, _object_name(left)); names.setdefault(b, _object_name(right))
         high, low = (a,b) if greater else (b,a)
         edges.setdefault(high,set()).add(low)
         edges.setdefault(low,set())
@@ -283,7 +304,7 @@ def _ordering(text):
     if any(name in reach for name, reach in closure.items()):
         return _unknown(op,evidence,conflict=True)
     if pair_question:
-        a,b=pair_question[1].casefold(),pair_question[3].casefold()
+        a,b=_object_key(pair_question[1]),_object_key(pair_question[3])
         high,low=(a,b) if direction else (b,a)
         if low in closure.get(high,()):return _supported(op,"Yes.",evidence)
         if high in closure.get(low,()):return _supported(op,"No.",evidence)
@@ -514,6 +535,120 @@ def _requirement_match(text):
                       evidence)
 
 
+_SMALL_NUMBERS = dict(zip(
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(),
+    range(20)))
+_TENS = dict(zip("twenty thirty forty fifty sixty seventy eighty ninety".split(), range(20, 100, 10)))
+_NUMBER = (r"(?:[0-9]{1,6}|(?:" + "|".join(_TENS) + r")(?:[- ](?:" +
+           "|".join(list(_SMALL_NUMBERS)[1:10]) + r"))?|" + "|".join(_SMALL_NUMBERS) + r")")
+
+
+def _number(value):
+    if value.isdigit():
+        return int(value)
+    parts = re.split(r"[- ]", value.casefold())
+    if parts[0] in _TENS:
+        return _TENS[parts[0]] + (_SMALL_NUMBERS[parts[1]] if len(parts) == 2 else 0)
+    return _SMALL_NUMBERS[parts[0]]
+
+
+def _quantity_change(text):
+    """A single explicitly described collection and bounded sequential changes."""
+    parts = [part.strip() for part in re.split(r"[.;]+", text.strip(" .;")) if part.strip()]
+    if len(parts) != 3:
+        return None
+    start = re.fullmatch(r"(" + _OBJECT + r") (?:has|contains) (" + _NUMBER +
+                         r") (" + _ENTITY + r")", parts[0], re.I)
+    question = re.fullmatch(r"how many (?:(?:" + _ENTITY + r") (?:remain|are left|are there now)|"
+                            r"does (?:he|she|they) have now|are left|remain)\s*\?+", parts[2], re.I)
+    if not start or not question or not _plain_object_ref(start[1]):
+        return None
+    unit = start[3].casefold()
+    explicit = re.fullmatch(r"how many (" + _ENTITY + r") (?:remain|are left|are there now)\s*\?+", parts[2], re.I)
+    if explicit and explicit[1].casefold() != unit:
+        return _unknown("quantity_change", parts)
+    actions = re.split(r"\s+and\s+|,\s*(?:then\s+)?", parts[1], flags=re.I)
+    if not 1 <= len(actions) <= 6:
+        return None
+    current = _number(start[2].casefold())
+    actor = None
+    for i, action in enumerate(actions):
+        match = re.fullmatch(
+            r"(?:(I|he|she|they) )?(add(?:s)?|find(?:s)?|receive(?:s)?|remove(?:s)?|use(?:s)?|lose(?:s)?) (" +
+            _NUMBER + r")(?: (" + _ENTITY + r"))?", action, re.I)
+        if not match or (i == 0 and not match[1]):
+            return None
+        if match[1]:
+            this_actor = match[1].casefold()
+            if actor and this_actor != actor:
+                return None
+            actor = this_actor
+        op, number, stated_unit = match[2].casefold(), _number(match[3].casefold()), match[4]
+        positive = op.startswith(("add", "find", "receive"))
+        if stated_unit and stated_unit.casefold() != unit and not (positive and stated_unit.casefold() == "more"):
+            return _unknown("quantity_change", parts)
+        current += number if positive else -number
+        if current < 0:
+            return _unknown("quantity_change", parts, conflict=True)
+    asked_actor = re.fullmatch(r"how many does (he|she|they) have now\s*\?+", parts[2], re.I)
+    if asked_actor and asked_actor[1].casefold() != actor:
+        return None
+    if actor == "i" and not start[1].casefold().startswith(("a ", "an ", "the ")):
+        return None
+    return _supported("quantity_change", current, parts)
+
+
+def _functional_match(text):
+    """Match explicit, uniform object relations; unsupported clauses abstain."""
+    verbs = {"opens":"open", "unlocks":"unlock", "fits":"fit", "covers":"cover", "reaches":"reach"}
+    q = re.search(r"\bwhich (" + _ENTITY + r") should i use (?:to (" +
+                  "|".join(verbs.values()) + r")|for) (" + _OBJECT + r")\s*\?+$", text, re.I)
+    if not q:
+        return None
+    parts = [p.strip() for p in re.split(r"[.;]+", text[:q.start()].strip(" .;")) if p.strip()]
+    facts = [re.fullmatch(r"(" + _OBJECT + r") (" + "|".join(verbs) + r") (" + _OBJECT +
+                          r")(?: but not (" + _OBJECT + r"))?", p, re.I) for p in parts]
+    if not facts or not all(facts) or not _plain_object_ref(q[3]):
+        return None
+    if any(not _plain_object_ref(ref) for f in facts for ref in (f[1], f[3], f[4]) if ref):
+        return None
+    kinds = {verbs[f[2].casefold()] for f in facts}
+    if len(kinds) != 1 or (q[2] and q[2].casefold() not in kinds):
+        return None
+    target = _object_key(q[3]); kind = q[1].casefold()
+    yes, no, names = set(), set(), {}
+    for f in facts:
+        obj = _object_key(f[1])
+        if obj.split()[-1] != kind:
+            continue
+        names[obj] = _object_name(f[1])
+        if _object_key(f[3]) == target:
+            yes.add(obj)
+        if f[4] and _object_key(f[4]) == target:
+            no.add(obj)
+    if yes & no:
+        return _unknown("functional_match", parts, conflict=True)
+    if len(yes) != 1:
+        return _unknown("functional_match", parts)
+    return _supported("functional_match", names[next(iter(yes))], parts)
+
+
+_WEEKDAYS = "monday tuesday wednesday thursday friday saturday sunday".split()
+
+
+def _weekday_offset(text):
+    m = re.fullmatch(r"(?:a|the) " + _ENTITY + r" is due (" + _NUMBER +
+                     r") days? (after|before) (" + "|".join(_WEEKDAYS) +
+                     r")\.\s*which day is it due\s*\?+", text, re.I)
+    if not m:
+        return None
+    offset = _number(m[1].casefold())
+    if m[2].casefold() == "before":
+        offset = -offset
+    return _supported("weekday_offset", _WEEKDAYS[(_WEEKDAYS.index(m[3].casefold()) + offset) % 7].capitalize(),
+                      [text.split(".")[0]])
+
+
 def solve(question):
     """Select only a fully understood, finite question grammar.
 
@@ -526,7 +661,8 @@ def solve(question):
     text=" ".join(question.strip().split())
     if len(re.split(r"[.;]+",text)) > 34:
         return None  # bounded premise count, even on short inputs
-    paths = (_ordering,_containment,_counting,_sequence,_state,_deduce,_literal,_ownership,_constraints,_propositional,_requirement_match)
+    paths = (_ordering,_containment,_counting,_sequence,_state,_deduce,_literal,_ownership,_constraints,_propositional,_requirement_match,
+             _quantity_change,_functional_match,_weekday_offset)
     # Neural routing is advisory only. Every existing parser remains available,
     # and no score can turn an unsupported conclusion into evidence.
     from .model.pathway_routing import suggest

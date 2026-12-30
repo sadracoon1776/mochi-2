@@ -247,6 +247,45 @@ def conditional_cases(seed=42, rounds=12):
     return list(dict.fromkeys(cases))
 
 
+def unknown_boundary_cases(*, holdout=False):
+    """Hand-authored, disjoint negative boundary examples for a shadow trial.
+
+    These are deliberately not complete deterministic grammar problems.
+    A preflight reference check rejects any accidentally solvable fixture.
+    """
+    families = (
+        ("Can you tell where my missing {item} is right now?",
+         "I haven't seen the {item}; where should I look first?",
+         "How many {item}s are in the cupboard if I have not counted them?",
+         "Who is taller, my friend or my neighbor?",
+         "What is the third item on a list I haven't sent?",
+         "I haven't checked whether my switch is on. What state is it in?",
+         "What color is this creature if I do not know its kind?",
+         "Who owns the {item} I found outside?",
+         "Which of my two projects has the right colors?",
+         "Can you tell whether a rumor I haven't verified is true?")
+        if not holdout else
+        ("Where did I leave the {item} yesterday? I cannot remember.",
+         "Is my lost {item} inside the kitchen drawer or elsewhere?",
+         "Can you know the quantity of {item}s in an unopened package?",
+         "Which of my cousins is older? I don't know their ages.",
+         "What will be the second entry on tomorrow's list?",
+         "Without looking, can you say whether the lamp is on?",
+         "What shade is an animal you have never observed?",
+         "Who does this unlabelled {item} belong to?",
+         "Assign the right color to each worker; no preferences were provided.",
+         "Is a claim I haven't told you true or false?")
+    )
+    objects = ("compass", "notebook", "lantern", "ruler", "spool", "kettle") if not holdout else (
+        "sketchbook", "whistle", "telescope", "badge", "brush", "spatula")
+    rows = list(dict.fromkeys(("unknown", template.format(item=item), "unknown", "")
+                              for template in families for item in objects))
+    from .. import offline_reasoning
+    if any(offline_reasoning.solve(row[1]) is not None for row in rows):
+        raise ValueError("An unknown boundary fixture was recognized by the solver.")
+    return rows
+
+
 def conditional_reward(case, action):
     """Reward requires exact status and answer under a known fixture."""
     from .. import offline_reasoning
@@ -278,20 +317,32 @@ def conditional_evaluate(model, cases):
             "mean_reward": round(reward_sum / len(cases), 6)}
 
 
-def reinforce(model, *, steps=1200, seed=42):
+def reinforce(model, *, steps=1200, seed=42, rounds=12, balanced_boundary=False):
     """Small contextual bandit policy-gradient trial; freeze feature weights."""
     if type(steps) is not int or not 1 <= steps <= 10000:
         raise ValueError("Reinforcement steps must be 1–10000.")
+    if type(rounds) is not int or not 1 <= rounds <= 100:
+        raise ValueError("Reinforcement rounds must be 1–100.")
     candidate = copy.deepcopy(model)
     rng = random.Random(seed)
-    rows = conditional_cases(seed)
+    rows = conditional_cases(seed, rounds=rounds)
+    if balanced_boundary:
+        rows += unknown_boundary_cases()
     # The expected label must actually solve each synthetic fixture. If a
     # fixture fails, stop rather than training on an inconsistent reward.
     if any(conditional_reward(case, case[0]) != 1 for case in rows):
         raise ValueError("Conditional reward fixture failed its reference check.")
+    # Do not let a thousand numerical/name variants with identical feature
+    # vectors count as a thousand independent lessons. An optional trial
+    # samples labels and distinct feature patterns within each label evenly.
+    groups = {}
+    if balanced_boundary:
+        for row in rows:
+            groups.setdefault(row[0], {}).setdefault(tuple(sorted(features(row[1]))), row)
+        groups = [list(by_signature.values()) for _, by_signature in sorted(groups.items())]
     baseline = 0.0
     for _ in range(steps):
-        row = rng.choice(rows)
+        row = rng.choice(rng.choice(groups)) if balanced_boundary else rng.choice(rows)
         hidden, probabilities = forward(candidate, features(row[1]))
         # Bounded exploration allows another route to earn credit even if
         # the original supervised selector strongly favors a close phrase.
@@ -320,20 +371,38 @@ if __name__=="__main__":
     method.add_argument("--train",action="store_true")
     method.add_argument("--reinforce",action="store_true",help="Train an isolated candidate with conditional rewards.")
     parser.add_argument("--steps",type=int,default=1200)
+    parser.add_argument("--rounds",type=int,default=12,help="Number of synthetic training fixture sets.")
+    parser.add_argument("--holdout-rounds",type=int,default=12,help="Number of fresh held-out fixture sets.")
+    parser.add_argument("--balanced-boundary",action="store_true",help="Shadow trial: feature-deduplicated balanced routing and distinct unknown examples.")
     parser.add_argument("--output",type=Path,required=True)
     args=parser.parse_args()
     if args.reinforce:
         base = load()
         if base is None:
             raise SystemExit("No valid base route weights.")
-        model = reinforce(base, steps=args.steps)
+        if not 1 <= args.holdout_rounds <= 100:
+            raise SystemExit("Holdout rounds must be 1–100.")
+        model = reinforce(base, steps=args.steps, rounds=args.rounds, balanced_boundary=args.balanced_boundary)
         # New variable values for the same grammars; this is a developmental
         # evaluation, not independent natural language generalization.
-        train_prompts = {r[1] for r in conditional_cases(42)}
-        held = [r for r in conditional_cases(71) if r[1] not in train_prompts]
+        train_prompts = {r[1] for r in conditional_cases(42, rounds=args.rounds)}
+        held = [r for r in conditional_cases(71, rounds=args.holdout_rounds) if r[1] not in train_prompts]
+        if any(conditional_reward(case, case[0]) != 1 for case in held):
+            raise SystemExit("Holdout fixture reference check failed.")
         result = {"base": conditional_evaluate(base, held), "candidate": conditional_evaluate(model, held),
                   "base_wording": evaluate(base)["correct"], "candidate_wording": evaluate(model)["correct"],
-                  "promoted": False, "steps": args.steps}
+                  "promoted": False, "steps": args.steps,
+                  "unique_training_prompts": len(train_prompts),
+                  "holdout_wording_count": sum(map(len, HOLDOUT.values()))}
+        if args.balanced_boundary:
+            boundary_train = unknown_boundary_cases()
+            boundary_held = unknown_boundary_cases(holdout=True)
+            result["boundary_training_prompts"] = len(boundary_train)
+            result["boundary_holdout"] = {"base": conditional_evaluate(base, boundary_held),
+                                          "candidate": conditional_evaluate(model, boundary_held)}
+            training_rows = conditional_cases(42, rounds=args.rounds) + boundary_train
+            result["distinct_label_feature_patterns"] = len({
+                (row[0], tuple(sorted(features(row[1])))) for row in training_rows})
         print(json.dumps(result, indent=2))
         with args.output.open("x", encoding="utf-8") as stream:
             json.dump({"schema":1, "labels":list(LABELS), "weights":model,

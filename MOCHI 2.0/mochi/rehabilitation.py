@@ -56,54 +56,105 @@ def digest(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
+def restricted_report_binding(report: dict[str, Any]) -> tuple | None:
+    """Verify an evidence payload is a passing, pinned restricted-run report.
+
+    This validates structure, configuration and digest, not the truth of
+    candidate test output or the authenticity of an external operator.
+    """
+    from .rehab_workspace import TEST_RUNNER
+    if not isinstance(report, dict):
+        return None
+    expected = {
+        "runner": "docker_disposable_container", "image": "python:3.12.8-slim",
+        "image_pull_policy": "never", "network": "disabled", "candidate_mount": "read_only",
+        "container_root": "read_only", "capabilities": "dropped_all", "no_new_privileges": True,
+        "pids_limit": 64, "memory_limit": "512m", "cpu_limit": 1,
+        "test_runner_sha256": digest(TEST_RUNNER),
+    }
+    for key, value in expected.items():
+        if type(report.get(key)) is not type(value) or report[key] != value:
+            return None
+    sha = lambda value: isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value) is not None
+    image_id = report.get("image_id")
+    timeout = report.get("timeout_seconds")
+    approvals = report.get("approved_repair_ids")
+    workspace_id = report.get("workspace_id")
+    if (report.get("passed") is not True or type(report.get("returncode")) is not int
+            or report["returncode"] != 0 or report.get("error") is not None
+            or not isinstance(image_id, str) or not re.fullmatch(r"sha256:[a-f0-9]{64}", image_id)
+            or type(timeout) is not int or not 1 <= timeout <= 600
+            or not isinstance(workspace_id, str) or not re.fullmatch(r"lab-[a-f0-9]{12}", workspace_id)
+            or not isinstance(approvals, list)
+            or not all(isinstance(item, str) and re.fullmatch(r"edit-[a-f0-9]{12}", item) for item in approvals)
+            or len(set(approvals)) != len(approvals)
+            or not all(sha(report.get(key)) for key in ("candidate_tree_sha256", "output_sha256", "evidence_sha256"))
+            or "output" in report):
+        return None
+    body = {key: value for key, value in report.items() if key != "evidence_sha256"}
+    try:
+        if digest(canonical(body)) != report["evidence_sha256"]:
+            return None
+    except (TypeError, ValueError):
+        return None
+    # Fixed expected settings are checked above. Compare remaining
+    # configuration fields (including approvals and timeout) across runs.
+    return image_id, timeout, tuple(sorted(approvals)), report["test_runner_sha256"]
+
+
 def matching_stability(case: dict[str, Any], workspace_id: str, candidate_sha256: str,
                        evidence_sha256: str) -> dict[str, Any] | None:
-    """Require distinct recorded passing runs of one exact candidate and workspace.
+    """Require the latest contiguous passing reports of one unchanged candidate.
 
-    The final run must be the current validation; old or mixed-candidate reviews
-    cannot authorize a new reintegration.
+    A failure, new repair/approval, previous stability assessment, or newer
+    test result prevents cherry-picking older successful evidence.
     """
     artifacts = case.get("artifacts", [])
+    if not isinstance(artifacts, list) or not all(isinstance(item, dict) for item in artifacts):
+        return None
     latest_index = next((i for i in range(len(artifacts)-1, -1, -1)
                          if artifacts[i].get("artifact_type") == "stability_assessment"), None)
     if latest_index is None:
         return None
     summary = artifacts[latest_index].get("payload", {})
+    if not isinstance(summary, dict):
+        return None
     runs = summary.get("runs")
     required = summary.get("required_rounds")
     if (summary.get("stable") is not True or summary.get("workspace_id") != workspace_id
             or summary.get("candidate_tree_sha256") != candidate_sha256
             or type(required) is not int or not 2 <= required <= 10
             or not isinstance(runs, list) or len(runs) != required
-            or summary.get("completed_rounds") != required):
-        return None
-    if not all(isinstance(run, dict) for run in runs):
+            or summary.get("completed_rounds") != required
+            or not all(isinstance(run, dict) for run in runs)):
         return None
     hashes = [run.get("evidence_sha256") for run in runs]
-    if (not all(isinstance(value,str) and re.fullmatch(r"[a-f0-9]{64}",value) for value in hashes)
+    if (not all(isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value) for value in hashes)
             or len(set(hashes)) != required or hashes[-1] != evidence_sha256):
         return None
-    reports = {}
-    for artifact in artifacts[:latest_index]:
-        if artifact.get("artifact_type") == "restricted_test_evidence":
-            report = artifact.get("payload", {})
-            if (report.get("workspace_id") == workspace_id
-                    and report.get("candidate_tree_sha256") == candidate_sha256
-                    and report.get("passed") is True):
-                reports[report.get("evidence_sha256")] = report
-    if not all(run.get("round") == i and run.get("passed") is True
-               and run.get("candidate_tree_sha256") == candidate_sha256 and value in reports
-               for i,(run,value) in enumerate(zip(runs,hashes),1)):
+    boundary_types = {"workspace_staged", "repair_proposed", "repair_approved",
+                      "candidate_generation_provenance", "validation_preflight_failure",
+                      "stability_assessment", "reintegrated"}
+    if any(item.get("artifact_type") in boundary_types | {"restricted_test_evidence"}
+           for item in artifacts[latest_index+1:]):
         return None
-    configs = {(reports[value].get("runner"), reports[value].get("image_id"),
-                reports[value].get("network"), reports[value].get("candidate_mount"))
-               for value in hashes}
-    if len(configs) != 1:
+    boundary = max((i for i, item in enumerate(artifacts[:latest_index])
+                    if item.get("artifact_type") in boundary_types), default=-1)
+    recent = [item.get("payload") for item in artifacts[boundary+1:latest_index]
+              if item.get("artifact_type") == "restricted_test_evidence"][-required:]
+    if len(recent) != required:
         return None
-    runner, image_id, network, mount = next(iter(configs))
-    if runner == "docker_disposable_container" and (
-            not isinstance(image_id,str) or not re.fullmatch(r"sha256:[a-f0-9]{64}",image_id)
-            or network != "disabled" or mount != "read_only"):
+    configs = []
+    for i, (run, value, report) in enumerate(zip(runs, hashes, recent), 1):
+        binding = restricted_report_binding(report)
+        if (binding is None or report.get("workspace_id") != workspace_id
+                or report.get("candidate_tree_sha256") != candidate_sha256
+                or report.get("evidence_sha256") != value
+                or run.get("round") != i or run.get("passed") is not True
+                or run.get("candidate_tree_sha256") != candidate_sha256):
+            return None
+        configs.append(binding)
+    if len(set(configs)) != 1:
         return None
     return summary
 
@@ -124,11 +175,42 @@ class RehabilitationManager:
         atomic_json_write(self.path, data)
 
     def _assert_artifacts_healthy(self, data: dict[str, Any]) -> None:
+        recorded = {}
+        order = {}
+        for event in data["events"]:
+            if event.get("kind") != "artifact_recorded":
+                continue
+            details = event.get("details", {})
+            if (not isinstance(details, dict) or not isinstance(event.get("case_id"), str)
+                    or not isinstance(details.get("artifact_id"), str)):
+                raise ValueError("Malformed case artifact audit event; ledger writes are blocked.")
+            key = (event.get("case_id"), details.get("artifact_id"))
+            if key in recorded:
+                raise ValueError("Duplicate case artifact audit event; ledger writes are blocked.")
+            recorded[key] = details
+            order.setdefault(key[0], []).append(key[1])
+        seen = set()
         for case in data["cases"]:
-            for artifact in case.get("artifacts", []):
+            if not isinstance(case, dict) or not isinstance(case.get("case_id"), str):
+                raise ValueError("Malformed rehabilitation case; ledger writes are blocked.")
+            artifacts = case.get("artifacts", [])
+            if not isinstance(artifacts, list) or not all(isinstance(item, dict) and isinstance(
+                item.get("artifact_id"), str) for item in artifacts):
+                raise ValueError("Malformed case artifact list; ledger writes are blocked.")
+            if [item.get("artifact_id") for item in artifacts] != order.get(case.get("case_id"), []):
+                raise ValueError("Case artifact sequence differs from its audit history.")
+            for artifact in artifacts:
+                key = (case.get("case_id"), artifact.get("artifact_id"))
                 payload_hash = digest(canonical(artifact.get("payload", {})))
-                if payload_hash != artifact.get("payload_sha256"):
-                    raise ValueError("Case artifact integrity failed; ledger writes are blocked.")
+                expected = {"artifact_id": artifact.get("artifact_id"),
+                            "artifact_type": artifact.get("artifact_type"),
+                            "payload_sha256": payload_hash}
+                if (key in seen or payload_hash != artifact.get("payload_sha256")
+                        or recorded.get(key) != expected):
+                    raise ValueError("Case artifact integrity or audit binding failed; ledger writes are blocked.")
+                seen.add(key)
+        if seen != set(recorded):
+            raise ValueError("A recorded case artifact is missing; ledger writes are blocked.")
 
     def _assert_identity_snapshots_healthy(self, data: dict[str, Any]) -> None:
         """Verify identity baselines while retaining compatibility with legacy cases."""
@@ -304,7 +386,7 @@ class RehabilitationManager:
     def transition(self, case_id: str, target: str, *, operator_authorized: bool, evidence: str, isolation_attested: bool = False) -> dict[str, Any]:
         if target not in STATES:
             raise ValueError("Unknown rehabilitation state.")
-        if not operator_authorized:
+        if operator_authorized is not True:
             raise PermissionError("Operator authorization is required for state transitions.")
         if not isinstance(evidence, str) or not evidence.strip():
             raise ValueError("Evidence/reason is required for every transition.")
@@ -313,7 +395,7 @@ class RehabilitationManager:
         current = case["state"]
         if target not in TRANSITIONS[current]:
             raise ValueError(f"Invalid rehabilitation transition: {current} -> {target}")
-        if target == "quarantined" and not isolation_attested:
+        if target == "quarantined" and isolation_attested is not True:
             raise PermissionError("Quarantine requires explicit operator attestation that isolation was performed in authorized infrastructure.")
         validation = case.get("validation") or {}
         if target == "reintegrated" and not (
@@ -330,14 +412,24 @@ class RehabilitationManager:
             recorded = max((i for i,event in enumerate(events) if event.get("kind") == "validation_recorded"), default=-1)
             stability = matching_stability(case, validation["workspace_id"],
                                            validation["candidate_sha256"], validation["evidence_sha256"])
-            reviewed = {event.get("details", {}).get("evidence_sha256") for event in events
-                        if event.get("kind") == "validation_recorded"
-                        and event.get("details", {}).get("passed") is True
-                        and event.get("details", {}).get("workspace_id") == validation["workspace_id"]
-                        and event.get("details", {}).get("candidate_sha256") == validation["candidate_sha256"]}
-            if (recorded <= entered or stability is None
-                    or not all(run["evidence_sha256"] in reviewed for run in stability["runs"])):
+            if recorded <= entered or stability is None:
                 raise PermissionError("Reintegration requires current, independently repeated passing evidence for this exact workspace and candidate.")
+            # Check the last N actual ledger outcomes in order; one cannot
+            # skip a failure, reorder rounds, or reuse a previous run.
+            runs = stability["runs"]
+            ordered = [(i, event.get("details", {})) for i, event in enumerate(events)
+                       if event.get("kind") == "validation_recorded"][-len(runs):]
+            latest = [details for _, details in ordered]
+            if ordered and any(event.get("kind") == "repair_proposed" for event in events[ordered[0][0]+1:]):
+                raise PermissionError("A new repair proposal invalidated earlier validation evidence.")
+            if (len(latest) != len(runs) or any(
+                details.get("passed") is not True or
+                details.get("workspace_id") != validation["workspace_id"] or
+                details.get("candidate_sha256") != validation["candidate_sha256"] or
+                details.get("evidence_sha256") != run["evidence_sha256"]
+                for details, run in zip(latest, runs)
+            )):
+                raise PermissionError("Reintegration requires consecutive passing validation outcomes in the current evidence order.")
         case["state"] = target
         case["history"].append({"state": target, "at": now(), "evidence": evidence.strip()})
         self._event(data, case_id, "state_transition", {"from": current, "to": target, "evidence": evidence.strip()})
@@ -369,7 +461,7 @@ class RehabilitationManager:
         return json.loads(json.dumps(repair))
 
     def record_artifact(self, case_id: str, artifact_type: str, payload: dict[str, Any], *, operator_authorized: bool) -> dict[str, Any]:
-        if not operator_authorized:
+        if operator_authorized is not True:
             raise PermissionError("Operator authorization is required to attach case evidence.")
         if not isinstance(artifact_type, str) or not artifact_type.strip() or not isinstance(payload, dict):
             raise ValueError("Artifact type and structured payload are required.")
@@ -383,19 +475,21 @@ class RehabilitationManager:
             "payload": json.loads(serialized), "payload_sha256": digest(serialized),
             "recorded_at": now(), "trust": "recorded_evidence_not_self_authenticating",
         }
-        case.setdefault("artifacts", []).append(artifact)
         self._event(data, case_id, "artifact_recorded", {
             "artifact_id": artifact["artifact_id"], "artifact_type": artifact["artifact_type"],
             "payload_sha256": artifact["payload_sha256"],
         })
+        case.setdefault("artifacts", []).append(artifact)
         self._save(data)
         return json.loads(json.dumps(artifact))
 
     def record_validation(self, case_id: str, *, isolated_workspace_attested: bool, tests_passed: bool, evidence: str, evidence_sha256: str, candidate_sha256: str, workspace_id: str, isolation_basis: str, operator_authorized: bool) -> dict[str, Any]:
-        if not operator_authorized:
+        if operator_authorized is not True:
             raise PermissionError("Operator authorization is required to record validation.")
-        if not isolated_workspace_attested:
+        if isolated_workspace_attested is not True:
             raise PermissionError("Validation requires an operator-attested isolated workspace.")
+        if type(tests_passed) is not bool:
+            raise TypeError("Validation result must be a boolean.")
         if not isinstance(evidence, str) or not evidence.strip():
             raise ValueError("Validation evidence is required.")
         if not isinstance(isolation_basis, str) or not isolation_basis.strip():
@@ -447,24 +541,38 @@ def self_test() -> None:
         manager.transition(cid, "rehabilitation", operator_authorized=True, evidence="Operator opened isolated rehabilitation workspace.")
         repair = manager.propose_repair(cid, "Remove the unsafe behavior while preserving identity.", original_sha256="a" * 64)
         assert repair["status"] == "proposed"
-        manager.transition(cid, "validation", operator_authorized=True, evidence="Candidate reviewed; isolated test run is ready.")
-        manager.record_validation(cid, isolated_workspace_attested=True, tests_passed=True, evidence="Synthetic regression suite passed.", evidence_sha256=digest("synthetic-evidence"), candidate_sha256="b" * 64, workspace_id="lab-aaaaaaaaaaaa", isolation_basis="synthetic self-test; no code executed", operator_authorized=True)
-        try:
-            manager.transition(cid, "reintegrated", operator_authorized=True, evidence="Single report is insufficient.")
-        except PermissionError:
-            pass
-        else:
-            raise AssertionError("Single validation bypassed stability.")
-        first, second = digest("synthetic-evidence"), digest("synthetic-evidence-2")
-        for value in (first,second):
-            manager.record_artifact(cid,"restricted_test_evidence",{"workspace_id":"lab-aaaaaaaaaaaa",
-                "candidate_tree_sha256":"b"*64,"evidence_sha256":value,"passed":True},operator_authorized=True)
-        manager.transition(cid,"rehabilitation",operator_authorized=True,evidence="Repeat synthetic validation.")
-        manager.transition(cid,"validation",operator_authorized=True,evidence="Current synthetic validation round.")
-        manager.record_validation(cid, isolated_workspace_attested=True, tests_passed=True,
-            evidence="Second synthetic regression suite passed.",evidence_sha256=second,
-            candidate_sha256="b"*64,workspace_id="lab-aaaaaaaaaaaa",
-            isolation_basis="synthetic self-test; no code executed",operator_authorized=True)
+        # Mock the restricted-report structure only in this disposable self-test.
+        # Real production reintegration requires recorded pinned Docker evidence.
+        from .rehab_workspace import TEST_RUNNER
+        hashes = []
+        for number in (1, 2):
+            if number > 1:
+                manager.transition(cid, "rehabilitation", operator_authorized=True, evidence="Repeat self-test fixture.")
+            manager.transition(cid, "validation", operator_authorized=True, evidence="Self-test fixture entering validation.")
+            report = {"workspace_id": "lab-aaaaaaaaaaaa", "candidate_tree_sha256": "b"*64,
+                      "runner": "docker_disposable_container", "image": "python:3.12.8-slim",
+                      "image_id": "sha256:" + "c"*64, "image_pull_policy": "never",
+                      "network": "disabled", "candidate_mount": "read_only", "container_root": "read_only",
+                      "capabilities": "dropped_all", "no_new_privileges": True, "pids_limit": 64,
+                      "memory_limit": "512m", "cpu_limit": 1, "test_runner_sha256": digest(TEST_RUNNER),
+                      "timeout_seconds": 30, "approved_repair_ids": [], "passed": True,
+                      "returncode": 0, "error": None, "output_sha256": digest(f"self-test output {number}")}
+            value = digest(canonical(report))
+            hashes.append(value)
+            manager.record_artifact(cid, "restricted_test_evidence", {**report, "evidence_sha256": value},
+                                    operator_authorized=True)
+            manager.record_validation(cid, isolated_workspace_attested=True, tests_passed=True,
+                                      evidence="Mocked self-test outcome, no candidate execution.", evidence_sha256=value,
+                                      candidate_sha256="b"*64, workspace_id="lab-aaaaaaaaaaaa",
+                                      isolation_basis="test fixture", operator_authorized=True)
+            if number == 1:
+                try:
+                    manager.transition(cid, "reintegrated", operator_authorized=True, evidence="Single report is insufficient.")
+                except PermissionError:
+                    pass
+                else:
+                    raise AssertionError("Single validation bypassed stability.")
+        first, second = hashes
         manager.record_artifact(cid,"stability_assessment",{"workspace_id":"lab-aaaaaaaaaaaa",
             "candidate_tree_sha256":"b"*64,"stable":True,"required_rounds":2,"completed_rounds":2,
             "runs":[{"round":i,"passed":True,"candidate_tree_sha256":"b"*64,"evidence_sha256":value}
