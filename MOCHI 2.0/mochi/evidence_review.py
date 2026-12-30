@@ -133,6 +133,13 @@ class EvidenceReviewQueue:
         )
         if observation is None:
             raise KeyError(f"Unknown observation: {observation_id}")
+        # Rejection remains available, but never accept changed bytes as
+        # reference material based on their old stored digest.
+        if decision == "accept_for_reference" and (
+                not isinstance(observation.get("content"), str)
+                or _digest(observation["content"]) != observation.get("content_hash")
+                or observation.get("trust") != "untrusted"):
+            raise ValueError("Observation integrity check failed; re-ingest before accepting it.")
 
         data = self._load()
         if any(item.get("observation_id") == observation_id for item in data["reviews"]):

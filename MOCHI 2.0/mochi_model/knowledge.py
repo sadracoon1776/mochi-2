@@ -11,7 +11,7 @@ from mochi.knowledge_reconciliation import _possible_conflict
 REASON = "Decided by the user in chat."
 WORDS = {
     "single_source": "one source",
-    "multiple_independent_sources": "more than one independent source",
+    "multiple_independent_sources": "multiple distinct-host references",
     "conflicting_sources": "sources may disagree",
     "outdated": "source is old",
     "never_verified": "no longer verified",
@@ -44,7 +44,7 @@ def facts(application):
 # Only structured, displayed reviewed-claim rows are read for these checks.
 # Review approval does not establish truth, and ordinary contextual records
 # are not treated as verified independent sources.
-_CLAIM_ROW = re.compile(r"^- (.+?) \[(one source|more than one independent source|sources may disagree|source is old|no longer verified); ([^\]\n]+)\]$")
+_CLAIM_ROW = re.compile(r"^- (.+?) \[(one source|multiple distinct-host references|sources may disagree|source is old|no longer verified); ([^\]\n]+)\]$")
 _OVERCONFIDENT = re.compile(r"\b(?:undeniably|incontrovertibly|guaranteed|definitively proven|independently verified|conclusively proven|proven fact)\b", re.I)
 
 
@@ -81,7 +81,7 @@ def scrutinize_response(question, proposed, context):
                                     proposed[max(0, match.start() - 30):match.start()], re.I)
                     for match in _OVERCONFIDENT.finditer(proposed[:8000]))
     if certainty:
-        issues.append("Source review and hostname diversity do not by themselves prove the draft's conclusion. Qualify the certainty.")
+        issues.append("Source review and distinct hostnames or content do not by themselves prove the draft's conclusion. Qualify the certainty.")
     # Only police asserted source URLs on explicitly retrieval-grounded tasks;
     # general knowledge questions may legitimately mention unrelated links.
     if re.search(r"\b(?:according to|based on|from (?:my|the) (?:records|sources|notes)|cite (?:my|the) sources)\b", question, re.I):
@@ -125,9 +125,17 @@ def _add(application, number, statement):
     page = _page(application, number)
     if _status(application, page) != "accept_for_reference":
         return f"Check the page first, then type 'trust source {number}'."
-    if any(f["statement"].casefold() == statement.casefold() and page["source_url"] in f["sources"]
-           for f in facts(application)):
-        return "I already have that fact from that source."
+    # A URL alone is not a revision. An old claim from a replaced page
+    # must not prevent the owner admitting the same statement from its
+    # newly reviewed revision (or after its review was renewed).
+    checks = {row["claim_id"]: row for row in application.assess_all_knowledge_confidence()}
+    for claim in application.list_curated_knowledge():
+        if (claim["lifecycle_status"] == "active"
+                and claim["observation_id"] == page["observation_id"]
+                and claim["statement"].casefold() == statement.casefold()
+                and checks.get(claim["claim_id"], {}).get("confidence_status") in
+                {"single_source", "multiple_independent_sources", "conflicting_sources"}):
+            return "I already have that fact from this reviewed revision."
     proposal = application.create_learning_proposal(
         page["observation_id"], statement, rationale=REASON, operator_authorized=True)
     application.decide_learning_proposal(

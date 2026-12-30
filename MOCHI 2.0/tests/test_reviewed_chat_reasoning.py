@@ -98,6 +98,21 @@ class ReviewedChatTests(unittest.TestCase):
         self.assertNotIn("window is open", result["text"])
         self.assertEqual(self.adapter.calls, 0)
 
+    def test_chat_can_readmit_same_statement_after_source_revision(self):
+        url = "https://fixture.example/renewed"
+        statement = "The orchard valve is open."
+        first = self.admit(statement, url)
+        self.assertIn("already have that fact", self.ask("fact from 1 = " + statement)["text"])
+        self.app.knowledge_ledger.ingest(source_url=url, content="New report confirms the valve state.")
+        self.assertEqual(self.ask("Is the orchard valve open?")["decision"]["code"], "information_gap")
+        self.assertIn("Trusted", self.ask("trust source 2")["text"])
+        self.assertIn("Fact saved", self.ask("fact from 2 = " + statement)["text"])
+        result = self.ask("Is the orchard valve open?")
+        self.assertEqual(result["reasoning"]["status"], "supported")
+        self.assertEqual(result["reasoning"]["evidence"][0]["source_revision"], 2)
+        self.assertNotEqual(result["reasoning"]["evidence"][0]["claim_id"], first["claim_id"])
+        self.assertIn("already have that fact", self.ask("fact from 2 = " + statement)["text"])
+
     def test_conflict_and_unrelated_survivor(self):
         self.admit("The side gate is open.", "https://fixture.example/a")
         self.admit("The side gate is closed.", "https://fixture.example/b")

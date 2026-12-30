@@ -49,6 +49,18 @@ class EvidenceReviewQueueTests(unittest.TestCase):
         self.assertEqual(original["trust"], "untrusted")
         self.assertEqual(original["status"], "pending_review")
 
+    def test_corrupt_observation_cannot_be_accepted_but_can_be_rejected(self):
+        data = json.loads(self.ledger.path.read_text())
+        data["observations"][0]["content"] = "Corrupted content with old digest."
+        self.ledger.path.write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError, "integrity"):
+            self.queue.review(self.observation["observation_id"], "accept_for_reference",
+                              reason="Accept.", operator_authorized=True)
+        self.assertEqual(self.queue.list_queue()[0]["status"], "pending_review")
+        result = self.queue.review(self.observation["observation_id"], "reject",
+                                   reason="Corrupted.", operator_authorized=True)
+        self.assertEqual(result["decision"], "reject")
+
     def test_duplicate_review_is_blocked(self):
         args = (
             self.observation["observation_id"], "reject"

@@ -60,49 +60,87 @@ class KnowledgeConfidence:
         self.max_age_days = max_age_days
         self.clock = clock or (lambda: datetime.now(timezone.utc))
 
-    def _evidence(self, claim: dict[str, Any]) -> dict[str, Any]:
-        if claim.get("lifecycle_status") in {"retired", "superseded"}:
-            return {"valid": False, "reason": "claim_not_active"}
+    def _reference_state(self):
+        """Read one bounded collection of review dependencies for all paths."""
+        observations = self.ledger.list_observations()
+        by_observation = {row["observation_id"]: row for row in observations}
+        if len(by_observation) != len(observations):
+            raise ValueError("Observation IDs are ambiguous; no roots projected.")
+        latest = {row["source_url"]: row for row in observations}
+        accepted = {row["observation_id"]: row for row in self.reviews.list_queue(status="accept_for_reference")}
+        approved = {row["proposal_id"]: row for row in self.reconciliation.proposals.list_proposals(status="approved_for_manual_use")}
+        clock = self.clock()
+        if clock.tzinfo is None:
+            raise ValueError("Reference checks require a timezone-aware clock.")
+        return by_observation, latest, accepted, approved, clock
+
+    def _evidence(self, claim, state):
+        """Validate exactly the same provenance for retrieval and proof roots."""
+        by_observation, latest, accepted, approved, clock = state
         observation_id = claim.get("observation_id")
-        observation = next(
-            (item for item in self.ledger.list_observations()
-             if item.get("observation_id") == observation_id),
-            None,
-        )
-        if observation is None:
-            return {"valid": False, "reason": "source_observation_missing"}
-        if observation.get("content_hash") != claim.get("content_hash"):
-            return {"valid": False, "reason": "source_content_changed"}
-        observations = self.ledger.list_observations(source_url=claim.get("source_url"))
-        if not observations or observations[-1].get("observation_id") != observation_id:
-            return {"valid": False, "reason": "source_revision_superseded"}
-        review = next(
-            (item for item in self.reviews.list_queue(status="accept_for_reference")
-             if item.get("observation_id") == observation_id
-             and item.get("content_hash") == claim.get("content_hash")),
-            None,
-        )
-        if review is None:
-            return {"valid": False, "reason": "no_current_accepted_review"}
+        evidence = by_observation.get(observation_id, {})
+        url = claim.get("source_url")
+        content_hash = claim.get("content_hash")
+        review = accepted.get(observation_id, {})
+        proposal = approved.get(claim.get("proposal_id"), {})
+        fetched = _parse_time(evidence.get("fetched_at"))
+        reason = None
+        if claim.get("lifecycle_status") != "active":
+            reason = "claim_not_active"
+        elif not evidence:
+            reason = "source_observation_missing"
+        elif not isinstance(url, str) or not _source_origin(url) or evidence.get("source_url") != url:
+            reason = "source_url_mismatch"
+        elif latest.get(url, {}).get("observation_id") != observation_id:
+            reason = "source_revision_superseded"
+        elif (not isinstance(evidence.get("content"), str) or evidence.get("content_hash") != content_hash
+              or hashlib.sha256(evidence["content"].encode("utf-8")).hexdigest() != content_hash):
+            reason = "source_content_hash_invalid"
+        elif evidence.get("trust") != "untrusted" or type(evidence.get("revision")) is not int or evidence["revision"] < 1:
+            reason = "source_metadata_invalid"
+        elif (not review or review.get("review_id") != claim.get("review_id")
+              or review.get("source_url") != url or review.get("content_hash") != content_hash):
+            reason = "no_current_accepted_review"
+        elif (not proposal or proposal.get("proposed_knowledge") != claim.get("statement")
+              or any(proposal.get(k) != claim.get(k) for k in ("source_url", "content_hash", "observation_id", "review_id"))
+              or claim.get("admitted_by") != "authorized_operator"):
+            reason = "proposal_or_admission_mismatch"
+        elif fetched is None or fetched > clock:
+            reason = "source_outdated"
+        if reason:
+            return {"valid": False, "reason": reason}
         return {
-            "valid": True,
-            "source_url": observation.get("source_url"),
-            "source_origin": _source_origin(observation.get("source_url")),
-            "fetched_at": observation.get("fetched_at"),
-            "review_id": review.get("review_id"),
-            "reviewed_at": review.get("reviewed_at"),
+            "valid": True, "outdated": clock - fetched > timedelta(days=self.max_age_days),
+            "source_url": url, "source_origin": _source_origin(url), "fetched_at": evidence["fetched_at"],
+            "review_id": review["review_id"], "reviewed_at": review.get("reviewed_at"),
+            "source_revision": evidence["revision"], "content_hash": content_hash,
         }
 
-    def assess(self, claim_id: str) -> dict[str, Any]:
+    def _assessment_state(self):
+        before = self.archive_fingerprint()
         claims = self.reconciliation.list_claims()
+        if len({row["claim_id"] for row in claims}) != len(claims):
+            raise ValueError("Ambiguous curated claim IDs.")
+        state = self._reference_state()
+        evidence = {claim["claim_id"]: self._evidence(claim, state) for claim in claims}
+        return before, claims, evidence, state[-1]
+
+    def assess(self, claim_id: str) -> dict[str, Any]:
+        before, claims, evidence, clock = self._assessment_state()
         claim = next((item for item in claims if item.get("claim_id") == claim_id), None)
         if claim is None:
             raise KeyError(f"Unknown curated claim: {claim_id}")
-        return self._assess_claim(claim, claims)
+        result = self._assess_claim(claim, claims, evidence, clock)
+        if self.archive_fingerprint() != before:
+            raise ValueError("Reference state changed during assessment; retry.")
+        return result
 
     def assess_all(self) -> list[dict[str, Any]]:
-        claims = self.reconciliation.list_claims()
-        return [self._assess_claim(claim, claims) for claim in claims]
+        before, claims, evidence, clock = self._assessment_state()
+        results = [self._assess_claim(claim, claims, evidence, clock) for claim in claims]
+        if self.archive_fingerprint() != before:
+            raise ValueError("Reference state changed during assessment; retry.")
+        return results
 
     def archive_fingerprint(self):
         """Bounded byte identity for demand selection and projection together."""
@@ -135,19 +173,12 @@ class KnowledgeConfidence:
                 or not all(isinstance(x, str) and 0 < len(x) <= 128 for x in claim_ids)
                 or len(set(claim_ids)) != len(claim_ids)):
             raise ValueError("Select 1–32 distinct explicit curated claim IDs in a bounded scope.")
-        proposals = self.reconciliation.proposals
         before = self.archive_fingerprint()
-        claims = {row["claim_id"]: row for row in self.reconciliation.list_claims()}
-        observations = self.ledger.list_observations()
-        by_observation = {row["observation_id"]: row for row in observations}
-        if len(by_observation) != len(observations):
-            raise ValueError("Observation IDs are ambiguous; no roots projected.")
-        latest = {row["source_url"]: row for row in observations}
-        accepted = {row["observation_id"]: row for row in self.reviews.list_queue(status="accept_for_reference")}
-        approved = {row["proposal_id"]: row for row in proposals.list_proposals(status="approved_for_manual_use")}
-        clock = self.clock()
-        if clock.tzinfo is None:
-            raise ValueError("Reviewed focus requires a timezone-aware clock.")
+        all_claims = self.reconciliation.list_claims()
+        claims = {row["claim_id"]: row for row in all_claims}
+        if len(claims) != len(all_claims):
+            raise ValueError("Ambiguous curated claim IDs.")
+        state = self._reference_state()
         lineage = []
         withheld = []
         premises = set()
@@ -163,40 +194,13 @@ class KnowledgeConfidence:
             # Exact statement equivalence only; case and spelling remain distinct.
             claim_key = "reference:" + hashlib.sha256(statement.encode("utf-8")).hexdigest()
             wanted.append(claim_key)
-            observation_id = claim.get("observation_id")
-            observation = by_observation.get(observation_id)
-            evidence = observation or {}
-            url = claim.get("source_url")
-            content_hash = claim.get("content_hash")
-            review = accepted.get(observation_id, {})
-            proposal = approved.get(claim.get("proposal_id"), {})
-            fetched = _parse_time(evidence.get("fetched_at"))
-            reason = None
-            if claim.get("lifecycle_status") != "active":
-                reason = "claim_not_active"
-            elif not observation:
-                reason = "source_observation_missing"
-            elif not isinstance(url, str) or not _source_origin(url) or evidence.get("source_url") != url:
-                reason = "source_url_mismatch"
-            elif latest.get(url, {}).get("observation_id") != observation_id:
-                reason = "source_revision_superseded"
-            elif (not isinstance(evidence.get("content"), str) or evidence.get("content_hash") != content_hash
-                  or hashlib.sha256(evidence["content"].encode("utf-8")).hexdigest() != content_hash):
-                reason = "source_content_hash_invalid"
-            elif evidence.get("trust") != "untrusted" or type(evidence.get("revision")) is not int or evidence["revision"] < 1:
-                reason = "source_metadata_invalid"
-            elif (not review or review.get("review_id") != claim.get("review_id")
-                  or review.get("source_url") != url or review.get("content_hash") != content_hash):
-                reason = "no_current_accepted_review"
-            elif (not proposal or proposal.get("proposed_knowledge") != statement
-                  or any(proposal.get(k) != claim.get(k) for k in ("source_url", "content_hash", "observation_id", "review_id"))
-                  or claim.get("admitted_by") != "authorized_operator"):
-                reason = "proposal_or_admission_mismatch"
-            elif fetched is None or fetched > clock or clock - fetched > timedelta(days=self.max_age_days):
-                reason = "source_outdated"
-            if reason:
-                withheld.append((claim_id, reason))
+            evidence = self._evidence(claim, state)
+            if not evidence["valid"] or evidence["outdated"]:
+                withheld.append((claim_id, evidence.get("reason", "source_outdated")))
                 continue
+            observation_id = claim["observation_id"]
+            url = evidence["source_url"]
+            content_hash = evidence["content_hash"]
             # Identical content copies collapse to one root, even if stored
             # under different URLs. The separate lineage retains every record.
             # This deliberately makes no inference of independent corroboration.
@@ -205,7 +209,7 @@ class KnowledgeConfidence:
             premise = ReviewedPremise(scope, claim_key, origin, content_hash, True)
             premises.add(premise)
             lineage.append(ReferenceLineage(claim_id, claim_key, statement, url,
-                observation_id, evidence["revision"], content_hash,
+                observation_id, evidence["source_revision"], content_hash,
                 claim["review_id"], claim["proposal_id"]))
         if self.archive_fingerprint() != before:
             raise ValueError("Reviewed source state changed during projection; retry without using these results.")
@@ -213,10 +217,9 @@ class KnowledgeConfidence:
             tuple(sorted(revisions.items())), tuple(lineage), tuple(withheld), tuple(dict.fromkeys(wanted)))
 
     def _assess_claim(
-        self, claim: dict[str, Any], claims: list[dict[str, Any]],
+        self, claim: dict[str, Any], claims: list[dict[str, Any]], evidence_by_id, now,
     ) -> dict[str, Any]:
-        now = self.clock()
-        evidence = self._evidence(claim)
+        evidence = evidence_by_id[claim["claim_id"]]
         if not evidence["valid"]:
             return {
                 "claim_id": claim["claim_id"],
@@ -231,7 +234,7 @@ class KnowledgeConfidence:
                 "effect": "assessment_only_no_knowledge_or_memory_change",
             }
 
-        # A claim may acquire additional independent support when separately
+        # A claim may acquire additional reference coverage when separately
         # admitted claims have the exact same normalized statement.
         def normalize(value: str) -> str:
             return " ".join(value.casefold().split()).strip(" .!?")
@@ -244,22 +247,30 @@ class KnowledgeConfidence:
         for item in related:
             if item.get("observation_id") in seen_observations:
                 continue
-            seen_observations.add(item.get("observation_id"))
-            detail = self._evidence(item)
-            if detail["valid"]:
+            detail = evidence_by_id[item["claim_id"]]
+            if detail["valid"] and ((not evidence["outdated"] and not detail["outdated"])
+                                    or item["claim_id"] == claim["claim_id"]):
+                seen_observations.add(item.get("observation_id"))
                 sources.append({
                     "source_url": detail["source_url"],
                     "origin": detail["source_origin"],
                     "observation_id": item.get("observation_id"),
                     "fetched_at": detail["fetched_at"],
                     "review_id": detail["review_id"],
+                    "content_hash": detail["content_hash"],
                 })
-        origins = {item["origin"] for item in sources if item.get("origin")}
+        # Count only distinct host/content pairs, never several copies of the
+        # same bytes. This conservative count is not verified independence.
+        origins, digests = set(), set()
+        for item in sorted(sources, key=lambda row: (row["origin"], row["content_hash"])):
+            if item["origin"] not in origins and item["content_hash"] not in digests:
+                origins.add(item["origin"])
+                digests.add(item["content_hash"])
         fetched_dates = [_parse_time(item.get("fetched_at")) for item in sources]
         valid_dates = [item for item in fetched_dates if item is not None]
         newest = max(valid_dates) if valid_dates else None
         age_days = max(0, int((now - newest).total_seconds() // 86400)) if newest else None
-        outdated = age_days is None or now - newest > timedelta(days=self.max_age_days)
+        outdated = evidence["outdated"] or age_days is None or now - newest > timedelta(days=self.max_age_days)
 
         conflicts = []
         for other in claims:
@@ -267,12 +278,12 @@ class KnowledgeConfidence:
                 continue
             # Stale or otherwise invalid evidence must not be presented as an
             # active conflicting source.
-            if not self._evidence(other)["valid"]:
+            if evidence["outdated"] or not evidence_by_id[other["claim_id"]]["valid"] or evidence_by_id[other["claim_id"]]["outdated"]:
                 continue
             if _possible_conflict(claim["statement"], other["statement"]):
                 conflicts.append(other["claim_id"])
 
-        if conflicts:
+        if conflicts and not outdated:
             status = "conflicting_sources"
             reason = "A separately curated claim may contradict this statement; the heuristic requires human review."
         elif outdated:
@@ -280,10 +291,10 @@ class KnowledgeConfidence:
             reason = f"Newest usable source is older than {self.max_age_days} days or has no valid fetch date."
         elif len(origins) >= 2:
             status = "multiple_independent_sources"
-            reason = "Exact matching claims have current accepted evidence from multiple distinct hostnames."
+            reason = "Exact matching claims have current accepted evidence from distinct hostnames and distinct content digests."
         else:
             status = "single_source"
-            reason = "One distinct hostname currently supports this curated statement."
+            reason = "At least one current reference supports this statement; copies do not increase distinct support."
 
         return {
             "claim_id": claim["claim_id"],
@@ -300,7 +311,7 @@ class KnowledgeConfidence:
             "reason": reason,
             "reliability_note": (
                 "Source review confirms suitability as reference material, not factual truth. "
-                "Hostname diversity is a limited independence signal, not a publisher reputation score."
+                "Distinct hostnames and content digests are limited signals, not proof of independent corroboration."
             ),
             "effect": "assessment_only_no_knowledge_or_memory_change",
         }

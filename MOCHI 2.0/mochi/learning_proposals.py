@@ -103,6 +103,10 @@ class LearningProposalStore:
         )
         if observation is None:
             raise KeyError(f"Unknown observation: {observation_id}")
+        if (not isinstance(observation.get("content"), str)
+                or _hash(observation["content"]) != observation.get("content_hash")
+                or observation.get("trust") != "untrusted"):
+            raise ValueError("Observation integrity check failed; re-ingest and review before learning.")
         # A source URL may have newer observations after this one was reviewed.
         # Never create or approve a proposal against a superseded revision.
         latest = [

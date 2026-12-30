@@ -50,6 +50,30 @@ class LearningProposalStoreTests(unittest.TestCase):
                 rationale="Could be useful.", operator_authorized=True,
             )
 
+    def test_changed_content_blocks_creation_approval_and_admission(self):
+        from mochi.knowledge_reconciliation import KnowledgeReconciliation
+        self._accept_evidence()
+        original = self.ledger.path.read_bytes()
+        proposal = self.store.create(self.observation["observation_id"], "Candidate fact.",
+                                     rationale="Reviewed.", operator_authorized=True)
+        data = json.loads(original)
+        data["observations"][0]["content"] = "Corrupted content with old digest."
+        self.ledger.path.write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError, "integrity"):
+            self.store.create(self.observation["observation_id"], "Different fact.",
+                              rationale="Reviewed.", operator_authorized=True)
+        with self.assertRaisesRegex(ValueError, "integrity"):
+            self.store.decide(proposal["proposal_id"], "approve_for_manual_use",
+                              reason="Approved.", operator_authorized=True)
+        self.ledger.path.write_bytes(original)
+        self.store.decide(proposal["proposal_id"], "approve_for_manual_use",
+                          reason="Approved.", operator_authorized=True)
+        self.ledger.path.write_text(json.dumps(data))
+        curated = KnowledgeReconciliation(self.store, Path(self.temp.name) / "curated.json")
+        with self.assertRaisesRegex(ValueError, "integrity"):
+            curated.admit_approved_proposal(proposal["proposal_id"], operator_authorized=True)
+        self.assertEqual(curated.list_claims(), [])
+
     def test_creation_requires_operator_authorization(self):
         self._accept_evidence()
         with self.assertRaises(PermissionError):

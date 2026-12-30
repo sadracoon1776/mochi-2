@@ -123,7 +123,7 @@ class BrainIntegrationTests(unittest.TestCase):
         self.assertNotIn("SECRET PAGE TEXT", self.seen())
         self.turn("trust source 2")
         self.turn("fact from 2 = Bees dance.")
-        self.assertIn("more than one independent source", self.turn("facts about bees"))
+        self.assertIn("multiple distinct-host references", self.turn("facts about bees"))
         self.app = self.start()
         self.assertIn("two.example", self.turn("facts"))
 

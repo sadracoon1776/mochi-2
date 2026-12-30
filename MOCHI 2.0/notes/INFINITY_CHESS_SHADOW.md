@@ -286,3 +286,29 @@ The existing planner, skill context and handoff check the same gate before using
 `Recall analogy: roof -> cabin; lid -> jar; roof` (or `Compare the relationship between the roof and the cabin with the relationship between the lid and the jar. What corresponds to the roof?`) demands two directed pairs. The shared role-transfer parser admits only its finite exact predicates. A matching relationship must be present in an active, local owner note or a currently reviewed claim; the compiler groups equivalent note wordings but does not invent a relationship. Identical source content is deduplicated. Missing, reversed, conflicting, multi-predicate and mismatched-predicate relationships cannot supply a mapping. The response identifies the source or owner note and labels the analogy as structural, not proof that any other properties transfer.
 
 A same-session `Why?` rechecks the two relationships against current records. A subsequent `Help me plan a cover using that analogy` rechecks the demand, then adds a review step about the analogous role and its differences to a local plan scaffold. Saving is explicit, and the analogy proof and any linked skill dependency are revalidated first. Changing a source or note while the draft is pending prevents the old draft from being saved. This is a small feedback path from memory and checked new information to a reviewable task, not autonomous generalization, new training, or permission to run a task.
+
+## Cross-path integrity hardening
+
+The ordinary confidence/evidence retrieval path now uses the same current
+provenance validation as the bounded Infinity Chess projection. Source bytes,
+current revision, review, approved proposal, admitted claim, lifecycle and age
+are checked against one snapshot of the local ledgers. A changed archive
+invalidates the assessment. Exact content copies across different hostnames
+do not count as multiple distinct references, and expired conflicts cannot
+block a current supported path. Host/content diversity is only a limited
+reference-coverage signal, not verified independence or truth. Historical
+claims remain available with historical labels, rather than being silently
+promoted. A newly reviewed revision can be admitted even when its statement
+matches an older inactive source revision; repeating the same current
+admission remains redundant. Corrupted source content cannot be accepted,
+approved or admitted, while rejection remains available.
+
+An independent finite oracle enumerates subsets of reviewed root evidence and
+checks graph closure without reusing the production support-basis implementation.
+A seeded 10,000-graph stress run (seed 382719) passed 20,000 full snapshots and
+20,000 focused snapshots across original and revised evidence, including
+reordered inputs, duplicate roots and conflict isolation; zero budget
+exhaustions. This is synthetic graph correctness, not 10,000 natural-language
+conversations. The regular suite includes a smaller 500-graph replay with a
+separate seed. All examples are disposable and no model or owner memory is
+modified.

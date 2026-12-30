@@ -27,10 +27,10 @@ class KnowledgeConfidenceTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def _admit(self, statement, url, *, fetched_at=None):
+    def _admit(self, statement, url, *, fetched_at=None, content=None):
         observation = self.ledger.ingest(
             source_url=url,
-            content="A reviewed reference containing supporting material.",
+            content=content or "A reviewed reference containing supporting material.",
             fetched_at=fetched_at or self.now.isoformat(),
         )["observation"]
         self.reviews.review(
@@ -62,13 +62,39 @@ class KnowledgeConfidenceTests(unittest.TestCase):
         self.assertEqual(result["source_count"], 1)
         self.assertIn("not factual truth", result["reliability_note"])
 
-    def test_matching_claims_from_distinct_hosts_count_as_independent(self):
+    def test_matching_claims_from_distinct_hosts_and_content_count_as_distinct(self):
         statement = "Mochi stores private continuity in a local encrypted vault."
         first = self._admit(statement, "https://one.example.org/reference")
-        self._admit(statement, "https://two.example.net/reference")
+        self._admit(statement, "https://two.example.net/reference", content="A different reference reporting this statement.")
         result = self.assessor.assess(first["claim_id"])
         self.assertEqual(result["confidence_status"], "multiple_independent_sources")
         self.assertEqual(result["independent_source_count"], 2)
+
+    def test_exact_copies_on_distinct_hosts_do_not_count_twice(self):
+        first = self._admit("The garden valve is open.", "https://one.example.org/a")
+        self._admit("The garden valve is open.", "https://two.example.net/b")
+        result = self.assessor.assess(first["claim_id"])
+        self.assertEqual(result["confidence_status"], "single_source")
+        self.assertEqual(result["source_count"], 2)
+        self.assertEqual(result["independent_source_count"], 1)
+
+    def test_old_conflict_is_historical_not_current(self):
+        old = self._admit("The garden valve is closed.", "https://one.example.org/a",
+                          fetched_at=(self.now - timedelta(days=500)).isoformat())
+        fresh = self._admit("The garden valve is open.", "https://two.example.net/b")
+        result = self.assessor.assess(fresh["claim_id"])
+        self.assertEqual(result["confidence_status"], "single_source")
+        self.assertEqual(result["conflicts_with"], [])
+        historical = self.assessor.assess(old["claim_id"])
+        self.assertEqual(historical["confidence_status"], "outdated")
+        self.assertEqual(historical["conflicts_with"], [])
+
+    def test_assessment_refuses_changed_archive(self):
+        from unittest.mock import patch
+        claim = self._admit("The garden valve is open.", "https://one.example.org/a")
+        with patch.object(self.assessor, "archive_fingerprint", side_effect=[("before",), ("after",)]):
+            with self.assertRaisesRegex(ValueError, "changed"):
+                self.assessor.assess(claim["claim_id"])
 
     def test_conflicting_claims_are_flagged_not_resolved(self):
         first = self._admit(
@@ -153,6 +179,9 @@ class KnowledgeConfidenceTests(unittest.TestCase):
         view = self.assessor.reviewed_focus("garden", (a["claim_id"],), operator_authorized=True)
         self.assertEqual(view.premises, ())
         self.assertEqual(dict(view.withheld)[a["claim_id"]], "source_content_hash_invalid")
+        assessment = self.assessor.assess(a["claim_id"])
+        self.assertEqual(assessment["confidence_status"], "never_verified")
+        self.assertEqual(assessment["reason"], "source_content_hash_invalid")
         with self.assertRaises(KeyError):
             self.assessor.reviewed_focus("garden", ("claim-absent",), operator_authorized=True)
 
