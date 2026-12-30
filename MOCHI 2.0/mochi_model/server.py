@@ -1,6 +1,6 @@
 """Loopback-only backend API serving the primary Mochi-2 Interface.html chat UI."""
 from __future__ import annotations
-import json, os, re, sys, time, webbrowser
+import json, os, re, socket, sys, time, webbrowser
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -16,8 +16,12 @@ from mochi.emotions import EmotionStore
 from .model.provider import LocalModelAdapter
 from . import brain, datacheck, documents, formant, local_clock, packs, talk, voice
 from . import consent, voice_identity, neural_voice
+from .runtime_guard import installation_lease, RuntimeBusyError, INCOMPLETE_UPDATE_NAME
 
 HOST, DEFAULT_PORT, MAX_BODY_BYTES = "127.0.0.1", 8000, 24_000
+HEADER_IDLE_SECONDS = 5.0
+BODY_READ_SECONDS = 8.0
+MAX_JSON_DEPTH = 32
 MAX_AUDIO_BYTES = 2_500_000  # a little over a minute of speech
 REJECT_DRAIN_SECONDS = .5  # fixed total budget, not per-read; never wait for a slow upload
 AGENT_ID = "mochi-local"
@@ -69,11 +73,103 @@ def build_application() -> MochiApplication:
         print("Who MOCHI is was changed outside MOCHI. She is using the approved version. Type 'identity'.")
     return application
 
+class RequestBodyError(ValueError):
+    def __init__(self, status, code):
+        super().__init__(code)
+        self.status = status
+        self.code = code
+
+
+def _unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate_json_key")
+        result[key] = value
+    return result
+
+
+def _reject_constant(value):
+    raise ValueError("nonfinite_json_number")
+
+
 class MochiHandler(BaseHTTPRequestHandler):
     application: MochiApplication | None = None
     extension_id: str = ""
+    def setup(self):
+        super().setup()
+        # The runtime deliberately serializes dispatch to protect its stores.
+        # An idle socket must not hold that execution lane indefinitely.
+        self.connection.settimeout(HEADER_IDLE_SECONDS)
+
+    def _read_body(self, limit, *, size_error="request_too_large_or_empty"):
+        lengths = self.headers.get_all("Content-Length", [])
+        if self.headers.get_all("Transfer-Encoding") or len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,8}", lengths[0]):
+            raise RequestBodyError(400, "invalid_content_length")
+        size = int(lengths[0])
+        if size < 1 or size > limit:
+            raise RequestBodyError(413, size_error)
+        previous_timeout = self.connection.gettimeout()
+        deadline = time.monotonic() + BODY_READ_SECONDS
+        data = bytearray()
+        try:
+            while len(data) < size:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise RequestBodyError(408, "request_body_timeout")
+                self.connection.settimeout(remaining)
+                chunk = self.rfile.read1(min(65536, size - len(data)))
+                if not chunk:
+                    raise RequestBodyError(400, "incomplete_request_body")
+                data.extend(chunk)
+        except TimeoutError:
+            raise RequestBodyError(408, "request_body_timeout") from None
+        except OSError:
+            raise RequestBodyError(400, "incomplete_request_body") from None
+        finally:
+            self.connection.settimeout(previous_timeout)
+        return bytes(data)
+
+    def _read_json(self, limit=MAX_BODY_BYTES, *, size_error="request_too_large_or_empty"):
+        raw = self._read_body(limit, size_error=size_error)
+        try:
+            body = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object,
+                              parse_constant=_reject_constant)
+            # A bounded object structure prevents downstream recursive walkers
+            # from being handed an arbitrarily deep input.
+            pending = [(body, 0)]
+            while pending:
+                value, depth = pending.pop()
+                if depth > MAX_JSON_DEPTH:
+                    raise ValueError("json_too_deep")
+                if isinstance(value, dict):
+                    pending.extend((child, depth + 1) for child in value.values())
+                elif isinstance(value, list):
+                    pending.extend((child, depth + 1) for child in value)
+            # Refuse lone surrogates and overflowed floats before any store or
+            # model sees them. Python's JSON decoder otherwise accepts both.
+            json.dumps(body, ensure_ascii=False, allow_nan=False).encode("utf-8")
+        except (ValueError, UnicodeError, RecursionError, OverflowError):
+            raise RequestBodyError(400, "invalid_json") from None
+        if not isinstance(body, dict):
+            raise RequestBodyError(400, "json_object_required")
+        return body
+
+    def _body_error(self, exc):
+        # Only drain if we failed before reading a bounded body. Never attempt
+        # to read again after a timeout or partially consumed upload.
+        if exc.status == 413 or exc.code == "invalid_content_length":
+            return self._reject_unread(exc.status, {"error": exc.code})
+        return self._send_json(exc.status, {"error": exc.code}, close=True)
+
+    def _has_content_type(self, expected):
+        fields = self.headers.get_all("Content-Type", [])
+        return (len(fields) == 1 and fields[0].split(";", 1)[0].strip().lower() == expected)
+
     def _origin(self):
-        origin = self.headers.get("Origin", "")
+        origins = self.headers.get_all("Origin", [])
+        if len(origins) > 1: return ""
+        origin = origins[0] if origins else ""
         if not origin: return None
         # The built-in chat page is served by this server, so its own address is allowed.
         if origin == f"http://{self.headers.get('Host', '')}": return None
@@ -132,7 +228,7 @@ class MochiHandler(BaseHTTPRequestHandler):
 
     def _request_allowed(self):
         host = self.headers.get("Host", "")
-        if host not in {f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}"}:
+        if len(self.headers.get_all("Host", [])) != 1 or host not in {f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}"}:
             self._reject_unread(403, {"error": "invalid_host"}); return False
         if self._origin() == "":
             self._reject_unread(403, {"error": "origin_not_allowed"}); return False
@@ -171,24 +267,23 @@ class MochiHandler(BaseHTTPRequestHandler):
         if path == "/health":
             return self._send_json(200, {"status": "ready", "agent": AGENT_ID,
                 "model": self.application.model_info["model"], "provider": self.application.model_info["provider"], "protocol": "MOCHI/1.0", "offline_locked": brain._locked()})
-        if path == "/status": return self._send_json(200, self.application.status())
-        if path == "/plans": return self._send_json(200, {"plans": self.application.list_plans(AGENT_ID)})
-        if path == "/objectives": return self._send_json(200, {"proposals": self.application.list_objective_proposals(AGENT_ID)})
-        if path == "/actions": return self._send_json(200, {"proposals": self.application.list_action_proposals(AGENT_ID)})
+        try:
+            if path == "/status": return self._send_json(200, self.application.status())
+            if path == "/plans": return self._send_json(200, {"plans": self.application.list_plans(AGENT_ID)})
+            if path == "/objectives": return self._send_json(200, {"proposals": self.application.list_objective_proposals(AGENT_ID)})
+            if path == "/actions": return self._send_json(200, {"proposals": self.application.list_action_proposals(AGENT_ID)})
+        except Exception:
+            return self._send_json(503, {"error": "application_request_failed"})
         return self._send_json(404, {"error": "not_found"})
     def do_POST(self):
         if not self._request_allowed(): return
         path = urlsplit(self.path).path
         if path in {"/listen", "/document"}: return self._receive_file(path)
         if path not in {"/chat", "/memory", "/plans", "/objectives", "/actions", "/speak"}: return self._reject_unread(404, {"error": "not_found"})
-        if self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/json":
+        if not self._has_content_type("application/json"):
             return self._reject_unread(415, {"error": "content_type_must_be_application_json"})
-        try: size = int(self.headers.get("Content-Length", "0"))
-        except ValueError: return self._send_json(400, {"error": "invalid_content_length"})
-        if size < 1 or size > MAX_BODY_BYTES: return self._reject_unread(413, {"error": "request_too_large_or_empty"})
-        try: body = json.loads(self.rfile.read(size).decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError): return self._send_json(400, {"error": "invalid_json"})
-        if not isinstance(body, dict): return self._send_json(400, {"error": "json_object_required"})
+        try: body = self._read_json()
+        except RequestBodyError as exc: return self._body_error(exc)
         try:
             if path == "/speak":
                 # No external extension (even an authorized chat extension) may
@@ -251,13 +346,13 @@ class MochiHandler(BaseHTTPRequestHandler):
     def _receive_file(self, path):
         """A voice recording or a document, sent as raw bytes by the chat page."""
         expected = "audio/wav" if path == "/listen" else "application/octet-stream"
-        if self.headers.get("Content-Type", "").strip().lower() != expected:
+        if self._origin():
+            return self._reject_unread(403, {"error": "origin_not_allowed"})
+        if not self._has_content_type(expected):
             return self._reject_unread(415, {"error": "content_type_must_be_" + expected})
         limit = MAX_AUDIO_BYTES if path == "/listen" else documents.MAX_FILE_BYTES
-        try: size = int(self.headers.get("Content-Length", "0"))
-        except ValueError: return self._send_json(400, {"error": "invalid_content_length"})
-        if size < 1 or size > limit: return self._reject_unread(413, {"error": "That is too large or empty."})
-        raw = self.rfile.read(size)
+        try: raw = self._read_body(limit, size_error="That is too large or empty.")
+        except RequestBodyError as exc: return self._body_error(exc)
         try:
             if path == "/listen":
                 data = Path(self.application.runtime.registry_path).parent / "voice"
@@ -270,26 +365,62 @@ class MochiHandler(BaseHTTPRequestHandler):
         except Exception: return self._send_json(503, {"error": "application_request_failed"})
     def log_message(self, fmt, *args): return
 
+class LocalHTTPServer(HTTPServer):
+    # Windows SO_REUSEADDR can let a second process bind an occupied port.
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self):
+        if os.name == "nt":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 def main():
-    bad = datacheck.damaged(DATA_DIR)
-    if bad:
-        print(datacheck.message(bad))
+    try:
+        port = int(os.environ.get("MOCHI_LOCAL_PORT", str(DEFAULT_PORT)))
+        if not 1 <= port <= 65535:
+            raise ValueError
+    except ValueError:
+        print("MOCHI_LOCAL_PORT must be a number between 1 and 65535.")
         return 2
-    application = build_application()
-    MochiHandler.application = application
-    MochiHandler.extension_id = os.environ.get("MOCHI_EXTENSION_ID", "").strip()
-    port = int(os.environ.get("MOCHI_LOCAL_PORT", str(DEFAULT_PORT)))
-    if not 1 <= port <= 65535: raise ValueError("MOCHI_LOCAL_PORT must be between 1 and 65535.")
-    server = HTTPServer((HOST, port), MochiHandler)
-    print(f"MOCHI listening at http://{HOST}:{port}")
-    print(f"Model: {application.model_info['model']} ({application.model_info['provider']})")
-    print(brain.status(application, AGENT_ID))
-    if not os.environ.get("MOCHI_NO_BROWSER"): webbrowser.open(f"http://{HOST}:{port}")
-    try: server.serve_forever()
-    except KeyboardInterrupt: print("\nStopping MOCHI.")
-    finally:
-        server.server_close()
-        application.runtime.disconnect_agent(AGENT_ID)
+    try:
+        with installation_lease(REPO_ROOT):
+            marker = REPO_ROOT / INCOMPLETE_UPDATE_NAME
+            if marker.exists() or marker.is_symlink():
+                print("A previous MOCHI update is incomplete. Review its backup and marker before starting.")
+                return 2
+            bad = datacheck.damaged(DATA_DIR)
+            if bad:
+                print(datacheck.message(bad))
+                return 2
+            # Bind before constructing the runtime; on a port conflict no
+            # identity, memory, or registry initialization should take place.
+            try:
+                web = LocalHTTPServer((HOST, port), MochiHandler)
+            except OSError:
+                print(f"Cannot open MOCHI on port {port}. Close the other service or choose a different port.")
+                return 2
+            application = None
+            try:
+                application = build_application()
+                MochiHandler.application = application
+                MochiHandler.extension_id = os.environ.get("MOCHI_EXTENSION_ID", "").strip()
+                print(f"MOCHI listening at http://{HOST}:{port}")
+                print(f"Model: {application.model_info['model']} ({application.model_info['provider']})")
+                print(brain.status(application, AGENT_ID))
+                if not os.environ.get("MOCHI_NO_BROWSER"):
+                    webbrowser.open(f"http://{HOST}:{port}")
+                web.serve_forever()
+            except KeyboardInterrupt:
+                print("\nStopping MOCHI.")
+            finally:
+                web.server_close()
+                if application is not None:
+                    application.runtime.disconnect_agent(AGENT_ID)
+                MochiHandler.application = None
+    except RuntimeBusyError as error:
+        print(error)
+        return 2
     return 0
 if __name__ == "__main__":
     raise SystemExit(main())

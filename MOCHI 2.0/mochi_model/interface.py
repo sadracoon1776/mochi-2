@@ -1,7 +1,6 @@
 """Serve the primary Mochi-2 Interface.html UI and connect it to MOCHI’s local backend."""
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -109,12 +108,7 @@ class InterfaceHandler(Base):
 
     def _configure_connectors(self):
         try:
-            size = int(self.headers.get("Content-Length", "0"))
-            if not 0 < size <= 2048:
-                return self._reject_unread(413, {"error": "connector_request_too_large_or_empty"})
-            body = json.loads(self.rfile.read(size).decode("utf-8"))
-            if not isinstance(body, dict):
-                raise ValueError("Expected a connector settings object.")
+            body = self._read_json(2048, size_error="connector_request_too_large_or_empty")
             action = body.get("action")
             if action == "enable_api_key" and set(body) <= {"action", "key"}:
                 return self._send_json(200, brain.configure_api_key(self.application, server.AGENT_ID, True, body.get("key")))
@@ -130,6 +124,8 @@ class InterfaceHandler(Base):
             else:
                 raise ValueError("Unknown connector settings operation.")
             return self._send_json(200, brain.connector_status(self.application, server.AGENT_ID))
+        except server.RequestBodyError as error:
+            return self._body_error(error)
         except PermissionError:
             return self._send_json(403, {"error": "Connector is disabled or offline lock is active."})
         except (ValueError, KeyError, TypeError, UnicodeDecodeError):
@@ -146,7 +142,7 @@ class InterfaceHandler(Base):
             return
         if self._origin():  # an extension may chat, but only this page records decisions
             return self._reject_unread(403, {"error": "origin_not_allowed"})
-        if self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/json":
+        if not self._has_content_type("application/json"):
             return self._reject_unread(415, {"error": "content_type_must_be_application_json"})
         if path in ("/connectors", "/temperament", "/clock"):
             # Credential configuration is available only to the served primary
@@ -155,45 +151,42 @@ class InterfaceHandler(Base):
                 return self._reject_unread(403, {"error": "same_origin_settings_required"})
             if path == "/clock":
                 try:
-                    size = int(self.headers.get("Content-Length","0"))
-                    if not 0<size<=512:
-                        return self._reject_unread(413,{"error":"invalid_clock_request"})
-                    body=json.loads(self.rfile.read(size).decode("utf-8"))
+                    body = self._read_json(512, size_error="invalid_clock_request")
                     if not isinstance(body,dict) or set(body)!={"zone"}:
                         raise ValueError("Expected a time zone.")
                     return self._send_json(200,local_clock.clock_for(self.application).configure(body["zone"]))
+                except server.RequestBodyError as error:
+                    return self._body_error(error)
                 except (ValueError,TypeError,UnicodeDecodeError) as error:
                     return self._send_json(400,{"error":str(error)})
                 except OSError:
                     return self._send_json(503,{"error":"Could not save local time zone."})
             if path == "/temperament":
                 try:
-                    size = int(self.headers.get("Content-Length", "0"))
-                    if not 0 < size <= 4096:
-                        return self._reject_unread(413, {"error": "invalid_profile_size"})
-                    body = json.loads(self.rfile.read(size).decode("utf-8"))
+                    body = self._read_json(4096, size_error="invalid_profile_size")
                     return self._send_json(200, self.application.temperament.save(body))
+                except server.RequestBodyError as error:
+                    return self._body_error(error)
                 except (ValueError, TypeError, UnicodeDecodeError):
                     return self._send_json(400, {"error": "Every profile setting must be an integer from 0 to 100."})
                 except OSError:
                     return self._send_json(503, {"error": "Could not save local temperament."})
             return self._configure_connectors()
         try:
-            size = int(self.headers.get("Content-Length", "0"))
-            if not 0 < size <= server.MAX_BODY_BYTES:
-                return self._reject_unread(413, {"error": "request_too_large_or_empty"})
-            body = json.loads(self.rfile.read(size).decode("utf-8"))
+            body = self._read_json()
             allowed = {"zone"} if path == "/pat" else {"prompt", "session_id"}
             if not isinstance(body, dict) or not set(body).issubset(allowed):
                 raise ValueError
             prompt = body["zone" if path == "/pat" else "prompt"]
             if not isinstance(prompt, str) or len(prompt) > 8000:
                 raise ValueError
+        except server.RequestBodyError as error:
+            return self._body_error(error)
         except (ValueError, KeyError, TypeError):
             return self._send_json(400, {"error": "expected_prompt"})
-        if path == "/pat":
-            return self._send_json(200, {"noted": pats.record(self.application, server.AGENT_ID, prompt)})
         try:
+            if path == "/pat":
+                return self._send_json(200, {"noted": pats.record(self.application, server.AGENT_ID, prompt)})
             # The primary HTML calls /panel before /chat. Validate a provided
             # conversation identity before any panel command can mutate state.
             # A null first-turn session preserves the existing panel semantics.

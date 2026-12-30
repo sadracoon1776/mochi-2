@@ -18,7 +18,7 @@ def damaged(folder):
                 bad.append(path)
     for path in sorted(Path(folder).glob("*.sqlite3")):
         try:
-            connection = sqlite3.connect(path)
+            connection = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1.0)
             try:
                 result = connection.execute("PRAGMA quick_check").fetchone()[0]
             finally:

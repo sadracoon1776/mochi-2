@@ -12,3 +12,7 @@ backups/
 *.private.pem
 mochi-update.zip
 mochi-update.zip.sig
+
+# OS-released local runtime/update lease
+.mochi-runtime.lock
+.mochi-update-incomplete

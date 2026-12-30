@@ -168,3 +168,21 @@ named `mochi-update.zip` and signed with the existing owner-operated
 never the release trust anchor. The public release still requires the
 owner's established signing key and independently verified client trust
 root. Never send a private signing key or passphrase to an assistant.
+
+## Backend and interrupted update recovery
+
+Current backend and updater releases take the same OS-managed installation
+lease. Close MOCHI before running UPDATE.bat; two backends or an update and
+backend cannot share a single installation. Separate installation folders
+can run on different ports with separate private data. Old releases without
+the lease do not offer this protection.
+
+An interrupted update or incomplete rollback leaves
+`MOCHI 2.0/.mochi-update-incomplete` containing the backup directory and
+planned files. Both the new backend and updater refuse to continue while
+this marker exists. Keep the marker and backups, restore the affected
+program files from the identified backup or a known-good verified package,
+and verify that the installation is consistent before removing the marker.
+Never remove or overwrite your data, checkpoint or trusted public key as
+part of recovery. A failed explicit local archive install now exits nonzero;
+an unavailable optional online check still leaves the installed build usable.

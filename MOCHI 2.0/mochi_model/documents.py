@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import zipfile
 from pathlib import Path
 from xml.etree import ElementTree
@@ -72,7 +73,21 @@ def add(application, name, raw):
     if not text:
         raise ValueError("I found no text in that file. Scanned pictures of pages don't work.")
     folder(application).mkdir(parents=True, exist_ok=True)
-    (folder(application) / f"{name}.txt").write_text(text[:MAX_TEXT], encoding="utf-8")
+    destination = folder(application) / f"{name}.txt"
+    # A failed overwrite must leave the last complete document intact. The
+    # temporary file is not indexed and lives on the same filesystem.
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=destination.parent,
+                                         suffix=".tmp", delete=False) as handle:
+            temporary = Path(handle.name)
+            handle.write(text[:MAX_TEXT])
+            handle.flush()
+            os.fsync(handle.fileno())
+        temporary.replace(destination)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
     application.clear_session_references("documents")
     note = " Only the first part fit." if len(text) > MAX_TEXT else ""
     return f"I added {name}.{note} Ask me about it, or type 'documents' to see its number. For explicit reasoning, use Analyze document NUMBER: question."

@@ -206,6 +206,31 @@ class UpdaterTests(unittest.TestCase):
             self.assertEqual(second.read_bytes(), b"old server")
 
 
+    def test_failed_rollback_restores_other_files_and_blocks_relaunch(self):
+        from mochi_model.runtime_guard import INCOMPLETE_UPDATE_NAME
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            first, second, third = (root / name for name in ("run.py", "update.py", "bootstrap.py"))
+            for target in (first, second, third):
+                target.write_bytes(b"old")
+            real = update._atomic_write
+            def unreliable(target, content):
+                if target == third and content == b"new":
+                    raise OSError("installation failed")
+                if target == second and content == b"old":
+                    raise OSError("restore failed")
+                return real(target, content)
+            with patch.object(update, "HERE", root), patch.object(update, "_atomic_write", side_effect=unreliable):
+                with self.assertRaisesRegex(OSError, "Rollback incomplete"):
+                    update.install_files({name.name: b"new" for name in (first, second, third)})
+                self.assertEqual(first.read_bytes(), b"old")
+                self.assertEqual(third.read_bytes(), b"old")
+                self.assertEqual(second.read_bytes(), b"new")
+                self.assertTrue((root / INCOMPLETE_UPDATE_NAME).is_file())
+                with patch.object(update, "_download") as download:
+                    self.assertEqual(update.main(["--yes"]), 2)
+                    download.assert_not_called()
+
     def test_archive_limits_checked_before_decompression(self):
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
@@ -299,7 +324,12 @@ class SignedUpdateTests(unittest.TestCase):
         local.write_bytes(self.data + b"tampered")
         Path(str(local) + ".sig").write_bytes(self.signature)
         with patch.object(update, "_download", side_effect=AssertionError("network accessed")):
-            self.assertEqual(update.main(["--archive", str(local), "--yes"]), 0)
+            self.assertEqual(update.main(["--archive", str(local), "--yes"]), 2)
+        self.assertEqual(self.target.read_bytes(), b"old")
+
+    def test_missing_local_archive_is_not_reported_as_success(self):
+        with patch.object(update, "_download", side_effect=AssertionError("network accessed")):
+            self.assertEqual(update.main(["--archive", str(self.root / "missing.zip"), "--yes"]), 2)
         self.assertEqual(self.target.read_bytes(), b"old")
 
     def test_tampered_archive_and_wrong_key_are_rejected_before_zip_processing(self):

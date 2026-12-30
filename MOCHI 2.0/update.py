@@ -278,25 +278,41 @@ def install_files(changed: dict[str, bytes]) -> Path | None:
             raise ValueError(f"Refusing a duplicate or non-regular update destination: {name}")
         seen.add(key)
         targets[name] = target
+    from mochi_model.runtime_guard import INCOMPLETE_UPDATE_NAME
+    marker = HERE / INCOMPLETE_UPDATE_NAME
+    if marker.exists() or marker.is_symlink():
+        raise ValueError("A previous update is incomplete. Review its backup and marker before retrying.")
+    # Persist intent before changing any program file. On process termination
+    # the marker survives and the new launcher refuses a potentially mixed build.
+    _atomic_write(marker, ("Backup: " + str(backup) + "\nFiles:\n" +
+                           "\n".join(targets) + "\n").encode("utf-8"))
     originals: dict[Path, bytes | None] = {}
     try:
         for name, new in changed.items():
             target = targets[name]
             old = target.read_bytes() if target.is_file() else None
-            originals[target] = old
             if old is not None:
                 _atomic_write(backup / name, old)
+            originals[target] = old
             _atomic_write(target, new)
-    except Exception:
-        for target, old in originals.items():
-            if old is None:
-                try:
-                    target.unlink()
-                except FileNotFoundError:
-                    pass
-            else:
-                _atomic_write(target, old)
+    except Exception as install_error:
+        failed = []
+        # A second disk/access failure during recovery must not prevent
+        # restoration of the remaining files in this transaction.
+        for target, old in reversed(list(originals.items())):
+            try:
+                if old is None:
+                    target.unlink(missing_ok=True)
+                else:
+                    _atomic_write(target, old)
+            except OSError:
+                failed.append(str(target))
+        if failed:
+            raise OSError("Rollback incomplete; do not launch. Restore failed files from "
+                          f"{backup}: " + ", ".join(failed)) from install_error
+        marker.unlink()
         raise
+    marker.unlink()
     return backup if any(value is not None for value in originals.values()) else None
 
 
@@ -309,6 +325,23 @@ def main(argv: list[str] | None = None) -> int:
     if args.signature and not args.archive:
         parser.error("--signature requires --archive")
 
+    from mochi_model.runtime_guard import installation_lease, RuntimeBusyError, INCOMPLETE_UPDATE_NAME
+    try:
+        with installation_lease(HERE):
+            marker = HERE / INCOMPLETE_UPDATE_NAME
+            if marker.exists() or marker.is_symlink():
+                print("A previous MOCHI update is incomplete; review its backup and marker before retrying.")
+                return 2
+            return _run_update(args)
+    except RuntimeBusyError as error:
+        print(error)
+        return 2
+    except OSError as error:
+        print(f"Cannot acquire the MOCHI installation lease: {error}")
+        return 2
+
+
+def _run_update(args) -> int:
     print("Checking local signed MOCHI release..." if args.archive else "Checking GitHub for signed MOCHI releases...")
     try:
         public_key = _trusted_public_key()
@@ -321,11 +354,11 @@ def main(argv: list[str] | None = None) -> int:
         print("Release signature verified.")
         changed = newer_files(data)
     except (OSError, urllib.error.URLError, zipfile.BadZipFile) as error:
-        print(f"Update check unavailable; continuing with the installed version: {error}")
-        return 0
+        print(f"Update check unavailable; installed version unchanged: {error}")
+        return 2 if args.archive else 0
     except ValueError as error:
         print(f"Update rejected; no local files were changed: {error}")
-        return 0
+        return 2 if args.archive else 0
 
     if not changed:
         print("MOCHI is already up to date.")
