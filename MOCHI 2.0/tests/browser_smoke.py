@@ -374,6 +374,11 @@ def main():
                     # Real UI failure: no blind repeat in another session, no
                     # false success, and a later explicit retry saves once.
                     from mochi import core
+                    from mochi_model import consent
+                    note_prompt = "Remember I keep my golden button in the box."
+                    # "diagnostic" matches the health-sensitive consent rule.
+                    # A storage-failure fixture must reach the actual write.
+                    assert not consent.sensitive(note_prompt)
                     memory_path = app.runtime.memory.path
                     actual_write = core.atomic_json_write
                     attempts = []
@@ -384,14 +389,14 @@ def main():
                             raise OSError("synthetic storage unavailable")
                         return actual_write(path, value)
                     with patch("mochi.core.atomic_json_write",side_effect=fail_memory_write):
-                        say("Remember my diagnostic fixture is on the shelf.",
+                        say(note_prompt,
                             "I couldn't save that note, so I won't remember it.")
                     assert len(attempts) == 1
                     assert page.evaluate("localStorage.getItem('mochi-session')") == before_session
-                    assert not any("diagnostic fixture" in r["content"]
+                    assert not any("golden button" in r["content"]
                                    for r in app.runtime.memory.records_for_agent("mochi-local"))
-                    say("Remember my diagnostic fixture is on the shelf.","remember")
-                    assert sum("diagnostic fixture" in r["content"] for r in app.runtime.memory.records_for_agent("mochi-local")) == 1
+                    say(note_prompt,"remember")
+                    assert sum("golden button" in r["content"] for r in app.runtime.memory.records_for_agent("mochi-local")) == 1
                     page.get_by_role("button", name="Dictionary", exact=True).click()
                     reply("147,306 words/phrases")
                     say("Define: bank", "financial institution")
