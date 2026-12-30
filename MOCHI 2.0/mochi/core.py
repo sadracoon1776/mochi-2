@@ -172,7 +172,7 @@ class MachineProtocol:
     MESSAGE_TYPES = {
         "HELLO", "STATUS", "TASK_REQUEST", "TASK_ACCEPTED",
         "TASK_UPDATE", "TASK_RESULT", "KNOWLEDGE_PROPOSAL",
-        "CONSENT_REQUEST", "CONSENT_RESPONSE", "ERROR",
+        "CONSENT_REQUEST", "CONSENT_RESPONSE", "ERROR", "PEER_DIALOGUE",
     }
 
     @classmethod
@@ -192,7 +192,7 @@ class MachineProtocol:
             raise ValueError("Sender and recipient are required.")
         if payload is not None and not isinstance(payload, dict):
             raise TypeError("Payload must be a JSON object.")
-        return {
+        message = {
             "protocol": PROTOCOL_VERSION,
             "message_id": f"msg-{uuid4().hex}",
             "correlation_id": correlation_id,
@@ -203,6 +203,27 @@ class MachineProtocol:
             "trust": "untrusted",
             "payload": payload or {},
         }
+        if kind == "PEER_DIALOGUE":
+            cls._validate_dialogue(message)
+        return message
+
+    @staticmethod
+    def _validate_dialogue(message: dict[str, Any]) -> None:
+        """A peer utterance is data, never an owner chat turn or a lesson."""
+        payload = message["payload"]
+        if (message["sender"] == message["recipient"]
+                or not all(re.fullmatch(r"[A-Za-z0-9_-]{1,128}", message[field])
+                           for field in ("sender", "recipient"))):
+            raise ValueError("Peer dialogue requires distinct canonical agent identities.")
+        if (set(payload) != {"dialogue_id", "turn", "modality", "text"}
+                or not isinstance(payload["dialogue_id"], str)
+                or not re.fullmatch(r"[a-f0-9]{32}", payload["dialogue_id"])
+                or type(payload["turn"]) is not int or not 1 <= payload["turn"] <= 10000
+                or payload["modality"] not in ("text", "speech_transcript")
+                or not isinstance(payload["text"], str)
+                or not 0 < len(payload["text"].strip()) <= 2000
+                or len(payload["text"]) > 2000):
+            raise ValueError("Peer dialogue requires bounded conversation ID, turn, modality and text; no owner or learning fields.")
 
     @classmethod
     def validate(cls, message: dict[str, Any]) -> dict[str, Any]:
@@ -224,6 +245,8 @@ class MachineProtocol:
                 raise ValueError(f"{field} must be a non-empty string.")
         if not isinstance(message["payload"], dict):
             raise TypeError("Message payload must be a JSON object.")
+        if message["message_type"] == "PEER_DIALOGUE":
+            cls._validate_dialogue(message)
         normalized = dict(message)
         normalized["trust"] = "untrusted"
         return normalized

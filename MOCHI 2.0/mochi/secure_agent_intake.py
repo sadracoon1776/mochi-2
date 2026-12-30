@@ -102,6 +102,20 @@ class SecureAgentMessageInbox:
             records = self._load()
             if len(records) >= MAX_INBOX_ITEMS:
                 raise ValueError("Agent message inbox is full; operator review or maintenance is required.")
+            if record["message_type"] == "PEER_DIALOGUE":
+                # Sequence is scoped to authenticated direction and dialogue,
+                # not to the owner chat session. A fresh signed message ID
+                # cannot revive an older or duplicate peer utterance.
+                payload = record["payload"]
+                peer_turns = [
+                    other["payload"]["turn"] for other in records
+                    if other.get("message_type") == "PEER_DIALOGUE"
+                    and other.get("sender") == sender
+                    and other.get("recipient") == self.recipient_id
+                    and other.get("payload", {}).get("dialogue_id") == payload["dialogue_id"]
+                ]
+                if peer_turns and payload["turn"] <= max(peer_turns):
+                    raise PermissionError("Peer dialogue turn is duplicate or out of order; no chat or memory changed.")
             records.append(record)
             atomic_json_write(self.path, records)
 
