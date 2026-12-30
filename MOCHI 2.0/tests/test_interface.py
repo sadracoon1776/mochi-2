@@ -228,6 +228,10 @@ class InterfaceTests(unittest.TestCase):
         candidate_review = self.command(f"Lab candidate {wid}")
         self.assertIn("REMOVED agent.py: process_control",candidate_review)
         self.assertIn("No current collective profile",self.command(f"Lab profile {wid}"))
+        self.assertIn("No disposal receipts",self.command("Lab receipts"))
+        with self.assertRaises(urllib.error.HTTPError):
+            self.command(f"Lab dispose {wid} {expected}: HANDOFF CONFIRMED")
+        self.assertTrue((source / "agent.py").is_file())
         edit = re.search(r"edit-[a-f0-9]{12}", result).group()
         diff_reply = self.post("/panel", {"prompt": f"Lab diff {wid} {edit}"})
         diff = diff_reply["text"]

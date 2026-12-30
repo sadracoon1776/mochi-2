@@ -29,6 +29,8 @@ HELP = """Agent Rehabilitation Lab (local, non-executing)
    Lab candidate LAB-ID — compare candidate and original static risk indicators.
    Lab profile LAB-ID — read a verified repair's collective profile; no live admission.
    Lab exchange LAB-ID path/to/file.py SHA256: reason — queue one reviewed code contribution.
+   Lab dispose LAB-ID SHA256: HANDOFF CONFIRMED — permanently remove the lab copies and full case.
+   Lab receipts — minimal disposal receipts; Lab finish-disposal RECEIPT-ID — finish interrupted cleanup.
    Lab identity LAB-ID — compare recorded identity to preserved baseline.
 4. Lab suggest LAB-ID path/to/file.py — only a parser-confirmed missing header colon; no other automatic fix.
    Or put a manually reviewed replacement file in data/rehab_patches.
@@ -124,6 +126,26 @@ def handle_result(application, text):
         _directory(application, "rehab_patches")
         return LabReply(HELP, _help_actions())
     pipeline = _pipeline(application)
+    if re.match(r"^lab (?:dispose|finish-disposal)(?:\s|$)",command,re.I):
+        if application.runtime.require_operator_sessions or application.runtime.consent_ledger is not None:
+            raise PermissionError("This destructive command is disabled in strict governed mode.")
+    if command.lower() == "lab receipts":
+        receipts = pipeline.manager.disposal_receipts()
+        lines = [f"{r['receipt_id']}: {'cleanup complete' if r['cleanup_complete'] else 'cleanup pending'} | "
+                 f"candidate SHA-256 {r['candidate_tree_sha256']} | {r['created_at']}" for r in receipts[-20:]]
+        return LabReply("Minimal disposal receipts (no source):\n"+"\n".join(lines) if lines else
+                        "No disposal receipts.")
+    if match := re.fullmatch(rf"lab dispose ({ID}) ([a-f0-9]{{64}}):\s*HANDOFF CONFIRMED",command,re.I):
+        result = pipeline.dispose_verified(match[1].lower(),expected_candidate_sha256=match[2].lower(),
+                                           operator_authorized=True,handoff_confirmed=True)
+        return LabReply(f"{result['receipt_id']}: {'cleanup complete' if result['cleanup_complete'] else 'cleanup pending'}. "
+                        "Lab copies and automatic case records removed; minimal receipt only. "
+                        "Original intake, owner exports and backups are not deleted.",
+                        [_action("Show receipts","Lab receipts")])
+    if match := re.fullmatch(r"lab finish-disposal (receipt-[a-f0-9]{12})",command,re.I):
+        result = pipeline.finish_disposal(match[1].lower(),operator_authorized=True)
+        return LabReply(f"{result['receipt_id']}: {'cleanup complete' if result['cleanup_complete'] else 'cleanup pending'}.",
+                        [_action("Show receipts","Lab receipts")])
     if command.lower() == "lab cases":
         lines, actions = [], _help_actions()[1:]
         for number, case in enumerate(pipeline.manager.list_cases(), 1):
@@ -161,7 +183,10 @@ def handle_result(application, text):
                             f"Candidate SHA-256: {profile['candidate_tree_sha256']}\n"
                             f"Identity baseline: {profile['identity_baseline_sha256']}\n"
                             f"Distinct passing rounds: {len(profile['stability_evidence_sha256'])}\n"
-                            "Granted capabilities: none. No live connection or permission change. " + profile["policy"],
+                            "Granted capabilities: none. No live connection or permission change. " + profile["policy"] +
+                            f"\nAfter you have handed the reviewed source back, type Lab dispose {wid} {profile['candidate_tree_sha256']}: HANDOFF CONFIRMED "
+                            "to erase the lab copies and full case. Only minimal hashes and verification receipt remain; pending exchange candidates are withdrawn. "
+                            "This cannot be undone.",
                             [_action("Workspace status", f"Lab status {wid}")])
         if verb == "candidate":
             review = pipeline.inspect_candidate(wid, operator_authorized=True)["review"]

@@ -409,7 +409,7 @@ class IterativeRehabTests(unittest.TestCase):
         self.assertEqual(edit["candidate_sha256"],digest_value)
         self.assertEqual(result["reference_artifact"]["payload"]["authorization"],"none")
         self.assertEqual((folder / "candidate" / "agent.py").read_bytes(),raw)
-        self.assertEqual((folder / "original" / "agent.py").read_bytes(),b"value = 1\n")
+        self.assertEqual((folder / "original" / "agent.py").read_bytes(),(self.root / "source" / "agent.py").read_bytes())
         with patch("mochi.rehab_workspace._bounded_process") as run:
             with self.assertRaises(PermissionError):
                 self.pipeline.validate(self.wid,operator_authorized=True)
@@ -481,6 +481,101 @@ class IterativeRehabTests(unittest.TestCase):
             self.pipeline.request_code_exchange(self.wid,"agent.py",expected_sha256=edit["candidate_sha256"],
                                                 reason="stale profile",operator_authorized=True)
         self.assertEqual((self.root / "source" / "agent.py").read_text(),"value = 1\n")
+
+    def _prepare_disposable_profile(self):
+        raw=b"value = 'private-synthetic-code-marker'\n"
+        edit=self.pipeline.propose_repair(self.wid,"agent.py",raw.decode(),
+                         description="private-synthetic-description",operator_authorized=True)["workspace_repair"]
+        self.pipeline.approve_repair(self.wid,edit["repair_id"],approval_reason="fixture",operator_authorized=True)
+        self.pipeline.manager.observe(self.cid,"private-synthetic-observation",source="fixture")
+        def docker(command, **kwargs):
+            if command[1:3] == ["image","inspect"]:
+                return self._process(("sha256:"+"a"*64).encode())
+            if command[1] == "run":
+                return self._process(b"synthetic test passed")
+            if command[1] == "ps":
+                return self._process()
+            self.fail("unexpected Docker operation")
+        with patch("mochi.rehab_workspace._bounded_process",side_effect=docker):
+            self.assertTrue(self.pipeline.validate_stability(self.wid,operator_authorized=True,rounds=2)["stability"]["stable"])
+        return self.pipeline.reintegrate(self.wid,operator_authorized=True,evidence="fixture handoff review")["collective_profile"]
+
+    def test_disposal_requires_handoff_and_preserves_only_receipt_and_other_case(self):
+        # Stage another lab from this case and an unrelated active case.
+        extra=self.pipeline.stage(self.root/"source",self.cid,operator_authorized=True)["workspace"]["workspace_id"]
+        other=self.pipeline.manager.open_case("other-fixture",source="other")["case_id"]
+        self.pipeline.manager.transition(other,"rehabilitation",operator_authorized=True,evidence="unrelated")
+        other_wid=self.pipeline.stage(self.root/"source",other,operator_authorized=True)["workspace"]["workspace_id"]
+        other_before=self.pipeline._case(other)
+        other_manifest=self.lab._load(other_wid)[0]
+        unrelated=self.pipeline.lessons.record("Unrelated lesson.")
+        profile=self._prepare_disposable_profile()
+        hash_value=profile["candidate_tree_sha256"]
+        self.assertNotIn("private-synthetic-code-marker",self.pipeline.manager.path.read_text())
+        for h,handed,authorized in ((hash_value,False,True),("0"*64,True,True),(hash_value,True,False)):
+            with self.assertRaises(PermissionError):
+                self.pipeline.dispose_verified(self.wid,expected_candidate_sha256=h,
+                                               handoff_confirmed=handed,operator_authorized=authorized)
+        self.assertTrue((self.lab.root/self.wid).exists())
+        receipt=self.pipeline.dispose_verified(self.wid,expected_candidate_sha256=hash_value,
+                                                handoff_confirmed=True,operator_authorized=True)
+        self.assertTrue(receipt["cleanup_complete"])
+        self.assertEqual(set(receipt["workspace_ids"]),{self.wid,extra})
+        self.assertFalse((self.lab.root/self.wid).exists())
+        self.assertFalse((self.lab.root/extra).exists())
+        self.assertEqual((self.root/"source"/"agent.py").read_text(),"value = 1\n")
+        self.assertEqual(self.lab._load(other_wid)[0],other_manifest)
+        self.assertEqual(self.pipeline._case(other),other_before)
+        self.assertEqual(self.pipeline.lessons.list(),[unrelated])
+        serialized=self.pipeline.manager.path.read_text()
+        self.assertNotIn("private-synthetic-observation",serialized)
+        self.assertNotIn("private-synthetic-description",serialized)
+        self.assertNotIn("private-synthetic-code-marker",serialized)
+        self.assertTrue(self.pipeline.manager.verify_audit()["valid"])
+        restarted=RehabilitationPipeline(RehabilitationManager(self.pipeline.manager.path),self.lab,self.pipeline.lessons)
+        self.assertEqual(restarted.manager.disposal_receipts(),[receipt])
+        self.assertEqual(restarted.finish_disposal(receipt["receipt_id"],operator_authorized=True),receipt)
+
+    def test_disposal_interrupted_cleanup_is_non_runnable_and_retryable(self):
+        profile=self._prepare_disposable_profile()
+        with patch("mochi.rehab_pipeline.shutil.rmtree",side_effect=OSError("fixture cleanup failure")):
+            with self.assertRaises(OSError):
+                self.pipeline.dispose_verified(self.wid,expected_candidate_sha256=profile["candidate_tree_sha256"],
+                                                handoff_confirmed=True,operator_authorized=True)
+        receipt=self.pipeline.manager.disposal_receipts()[0]
+        self.assertFalse(receipt["cleanup_complete"])
+        self.assertFalse((self.lab.root/self.wid).exists())
+        self.assertTrue((self.lab.root/".retired"/self.cid/self.wid).exists())
+        self.assertTrue(self.pipeline.manager.verify_audit()["valid"])
+        with patch("mochi.rehab_workspace._bounded_process") as run:
+            with self.assertRaises((ValueError,OSError)):
+                self.pipeline.validate(self.wid,operator_authorized=True)
+            run.assert_not_called()
+        finished=self.pipeline.finish_disposal(receipt["receipt_id"],operator_authorized=True)
+        self.assertTrue(finished["cleanup_complete"])
+        self.assertFalse((self.lab.root/".retired"/self.cid).exists())
+
+    def test_disposal_lock_blocks_before_deletion_and_receipt_tampering_fails_closed(self):
+        import json
+        profile=self._prepare_disposable_profile()
+        _,folder=self.lab._load(self.wid)
+        lock=folder/"validation.lock"
+        lock.write_text("active fixture")
+        with self.assertRaisesRegex(PermissionError,"locked"):
+            self.pipeline.dispose_verified(self.wid,expected_candidate_sha256=profile["candidate_tree_sha256"],
+                                             handoff_confirmed=True,operator_authorized=True)
+        self.assertEqual(lock.read_text(),"active fixture")
+        self.assertTrue((folder/"candidate"/"agent.py").is_file())
+        self.assertEqual(self.pipeline.manager.disposal_receipts(),[])
+        lock.unlink()
+        receipt=self.pipeline.dispose_verified(self.wid,expected_candidate_sha256=profile["candidate_tree_sha256"],
+                                               handoff_confirmed=True,operator_authorized=True)
+        data=json.loads(self.pipeline.manager.path.read_text())
+        data["disposal_receipts"][0]["candidate_tree_sha256"]="0"*64
+        self.pipeline.manager.path.write_text(json.dumps(data))
+        self.assertFalse(self.pipeline.manager.verify_audit()["valid"])
+        with self.assertRaises(ValueError):
+            self.pipeline.finish_disposal(receipt["receipt_id"],operator_authorized=True)
 
     def test_manual_edit_and_approval_cannot_cross_active_runner_lock(self):
         edit = self.pipeline.propose_repair(self.wid,"agent.py","value = 2\n",

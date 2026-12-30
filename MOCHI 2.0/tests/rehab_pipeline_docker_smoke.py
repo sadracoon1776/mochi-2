@@ -86,7 +86,13 @@ def main():
         assert (folder / "candidate" / "agent.py").read_text(encoding="utf-8") == fixed
         assert (folder / "candidate" / "test_operator.py").read_text(encoding="utf-8") == independent_test
         assert manager.list_cases()[0]["identity_snapshot"] == identity
-        print("PASS: real restricted Docker failure → approved repair → repeated validation → explicit reintegration record")
+        receipt = pipeline.dispose_verified(wid,expected_candidate_sha256=profile["candidate_tree_sha256"],
+                                             operator_authorized=True,handoff_confirmed=True)
+        assert receipt["cleanup_complete"] and not folder.exists()
+        assert not manager.list_cases() and manager.verify_audit()["valid"]
+        assert manager.disposal_receipts()==[receipt]
+        assert (source / "agent.py").read_text(encoding="utf-8") == original
+        print("PASS: real restricted Docker failure → approved repair → repeated validation → explicit reintegration record → synthetic handoff and hash-only receipt")
         print("Original source and identity preserved; restored candidate distinct; learned evidence pending review.")
 
 

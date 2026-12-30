@@ -8,6 +8,8 @@ from __future__ import annotations
 import ast
 import difflib
 import re
+import os
+import shutil
 import hashlib
 import json
 from datetime import datetime, timezone
@@ -832,6 +834,125 @@ class RehabilitationPipeline:
             "agent_imported": False, "code_imported": False, "permissions_granted": [],
             "policy": "Candidate reference only. Review license, source, behavior and compatibility separately before any project integration.",
         })
+
+
+    @staticmethod
+    def _ordinary_tree(folder: Path) -> None:
+        """Never follow a link or reparse point during a disposal operation."""
+        if _linklike(folder) or not folder.is_dir():
+            raise ValueError("Unsafe disposal directory.")
+        for root, dirs, files in os.walk(folder, followlinks=False):
+            for name in dirs + files:
+                path = Path(root) / name
+                if _linklike(path) or not (path.is_dir() or path.is_file()):
+                    raise ValueError("Unexpected link or special file in disposal directory.")
+
+    def dispose_verified(self, workspace_id: str, *, expected_candidate_sha256: str,
+                         operator_authorized: bool, handoff_confirmed: bool) -> dict[str, Any]:
+        """Remove lab-created code copies only after explicit verified handoff.
+
+        First isolate all case workspaces under a non-runnable retirement path.
+        Compact the case ledger to a hash-only receipt, then delete those copies.
+        An interrupted operation fails closed; unrelated intake, exports, and
+        identity/memory stores are outside this scope.
+        """
+        if operator_authorized is not True or handoff_confirmed is not True:
+            raise PermissionError("Explicit owner authorization and handoff attestation are required.")
+        if not isinstance(expected_candidate_sha256,str) or not re.fullmatch(r"[a-f0-9]{64}",expected_candidate_sha256):
+            raise ValueError("Exact reviewed candidate SHA-256 is required.")
+        # If compaction already committed, resume only the exact receipt.
+        previous = next((r for r in self.manager.disposal_receipts() if workspace_id in r["workspace_ids"]),None)
+        if previous:
+            if previous["candidate_tree_sha256"] != expected_candidate_sha256:
+                raise PermissionError("Disposal receipt hash does not match.")
+            return self.finish_disposal(previous["receipt_id"],operator_authorized=True)
+        profile = self.collective_profile(workspace_id,operator_authorized=True)
+        if profile is None or profile["candidate_tree_sha256"] != expected_candidate_sha256:
+            raise PermissionError("Only the exact reviewed, repeatedly validated and handed-back candidate may be disposed.")
+        case_id = profile["case_id"]
+        case = self._case(case_id)
+        workspace_ids = sorted({a["payload"]["workspace_id"] for a in case["artifacts"]
+                                if a["artifact_type"] == "workspace_staged"})
+        if workspace_id not in workspace_ids:
+            raise ValueError("Validated workspace is not in the case.")
+        retired = self.workspace.root / ".retired"
+        if _linklike(retired) or (retired.exists() and not retired.is_dir()):
+            raise ValueError("Unsafe retired workspace root.")
+        retired.mkdir(exist_ok=True)
+        destination = retired / case_id
+        if destination.exists() or _linklike(destination):
+            raise PermissionError("A prior disposal is incomplete; review the quarantine before retrying.")
+        destination.mkdir()
+        locked, moved = [], []
+        token = "disposal-" + case_id
+        receipt = None
+        try:
+            for wid in workspace_ids:
+                folder = self.workspace._manifest_path(wid).parent
+                self._ordinary_tree(folder)
+                lock = folder / "validation.lock"
+                try:
+                    with lock.open("x", encoding="ascii") as stream:
+                        stream.write(token)
+                except FileExistsError:
+                    raise PermissionError("A workspace is locked; no disposal performed.") from None
+                locked.append(folder)
+                manifest, _ = self.workspace._load(wid)
+                if manifest["case_id"] != case_id or _validation_retry_blocked(manifest):
+                    raise PermissionError("Workspace identity or prior cleanup is unverified; stop disposal.")
+            # Reconfirm exact reviewed profile under all workspace locks.
+            confirmed = self.collective_profile(workspace_id,operator_authorized=True)
+            if confirmed != profile:
+                raise PermissionError("Collective profile changed before disposal.")
+            for folder in locked:
+                target = destination / folder.name
+                folder.rename(target)
+                moved.append((folder,target))
+            receipt = self.manager._compact_disposed_case(case_id,expected_candidate_sha256=expected_candidate_sha256,
+                                                         operator_authorized=True,handoff_confirmed=True)
+        except Exception:
+            # If compaction committed, do NOT re-expose staged code. A pending
+            # receipt can finish cleanup. Otherwise restore our own moves.
+            if receipt is None and not any(r["case_id"]==case_id for r in self.manager.disposal_receipts()):
+                for folder,target in reversed(moved):
+                    target.rename(folder)
+                for folder in locked:
+                    lock=folder/"validation.lock"
+                    if lock.is_file() and not _linklike(lock) and lock.read_text(encoding="ascii")==token:
+                        lock.unlink()
+                destination.rmdir()
+            raise
+        return self.finish_disposal(receipt["receipt_id"],operator_authorized=True)
+
+    def finish_disposal(self, receipt_id: str, *, operator_authorized: bool) -> dict[str, Any]:
+        if operator_authorized is not True:
+            raise PermissionError("Owner authorization required for disposal cleanup.")
+        receipt = next((r for r in self.manager.disposal_receipts() if r["receipt_id"]==receipt_id),None)
+        if receipt is None:
+            raise KeyError("Unknown disposal receipt.")
+        if receipt["cleanup_complete"]:
+            return receipt
+        retired=self.workspace.root/".retired"
+        destination=retired/receipt["case_id"]
+        if _linklike(retired) or _linklike(destination):
+            raise ValueError("Unsafe retirement path; cleanup stopped.")
+        for wid in receipt["workspace_ids"]:
+            if self.workspace._manifest_path(wid).parent.exists():
+                raise PermissionError("A normal workspace reappeared; manual integrity review required.")
+        if destination.exists():
+            self._ordinary_tree(destination)
+            if {p.name for p in destination.iterdir()}-set(receipt["workspace_ids"]):
+                raise ValueError("Unknown file in retired case directory; cleanup stopped.")
+            for wid in receipt["workspace_ids"]:
+                folder=destination/wid
+                if folder.exists():
+                    self._ordinary_tree(folder)
+                    shutil.rmtree(folder)
+            destination.rmdir()
+        # Remove only auto-generated case lessons, not other owner lessons or
+        # individual visitor records. Old builds included untrusted descriptions.
+        self.lessons.remove_rehabilitation_case(receipt["case_id"],operator_authorized=True)
+        return self.manager.complete_disposal(receipt_id,operator_authorized=True)
 
 
 def self_test() -> None:

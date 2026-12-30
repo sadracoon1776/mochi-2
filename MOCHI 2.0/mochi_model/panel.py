@@ -199,6 +199,8 @@ def handle(application, owner, text):
     result = brain_panel.handle(application, owner, text)
     if result is not None:
         return result
+    if owner != "mochi-local" and re.match(r"^lab (?:dispose|finish-disposal|receipts)\b", text.strip(), re.I):
+        raise PermissionError("Only the local owner may access disposal receipts or erase lab copies.")
     result = rehab_panel.handle(application, text)
     if result is not None:
         return result

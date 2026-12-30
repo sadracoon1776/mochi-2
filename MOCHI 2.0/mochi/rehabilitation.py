@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+from functools import wraps
 import json
 import re
 from datetime import datetime, timezone
@@ -170,6 +171,24 @@ def matching_stability(case: dict[str, Any], workspace_id: str, candidate_sha256
     return summary
 
 
+def _exclusive_ledger_write(method):
+    """Serialize case ledger mutations, especially destructive compaction."""
+    @wraps(method)
+    def guarded(self, *args, **kwargs):
+        self.path.parent.mkdir(parents=True,exist_ok=True)
+        lock = self.path.with_name(self.path.name+".lock")
+        try:
+            with lock.open("x",encoding="ascii") as stream:
+                stream.write("rehabilitation-ledger-write")
+        except FileExistsError:
+            raise PermissionError("Rehabilitation ledger is locked; resolve the prior write before retrying.") from None
+        try:
+            return method(self,*args,**kwargs)
+        finally:
+            lock.unlink()
+    return guarded
+
+
 class RehabilitationManager:
     """Persistent case ledger with provenance, append-only events, and gates."""
 
@@ -258,10 +277,115 @@ class RehabilitationManager:
             if expected != event:
                 raise ValueError("Case validation record differs from its audit history.")
 
+    def _assert_receipts_healthy(self, data: dict[str, Any]) -> None:
+        receipts = data.get("disposal_receipts", [])
+        if not isinstance(receipts, list):
+            raise ValueError("Disposal receipt ledger is invalid.")
+        by_id = {}
+        for receipt in receipts:
+            if (not isinstance(receipt, dict) or set(receipt) != {"receipt_id", "case_id", "workspace_ids",
+                    "original_tree_sha256", "candidate_tree_sha256", "stability_evidence_sha256",
+                    "previous_audit_head", "removed_event_count", "created_at"}
+                    or not re.fullmatch(r"receipt-[a-f0-9]{12}", str(receipt.get("receipt_id", "")))
+                    or not re.fullmatch(r"rehab-[a-f0-9]{12}", str(receipt.get("case_id", "")))
+                    or not isinstance(receipt["workspace_ids"], list) or not receipt["workspace_ids"]
+                    or not all(isinstance(x,str) and re.fullmatch(r"lab-[a-f0-9]{12}", x) for x in receipt["workspace_ids"])
+                    or len(set(receipt["workspace_ids"])) != len(receipt["workspace_ids"])
+                    or not all(isinstance(receipt[k],str) and re.fullmatch(r"[a-f0-9]{64}", receipt[k])
+                               for k in ("original_tree_sha256","candidate_tree_sha256","previous_audit_head"))
+                    or not isinstance(receipt["stability_evidence_sha256"],list)
+                    or not 2 <= len(receipt["stability_evidence_sha256"]) <= 10
+                    or not all(isinstance(x,str) and re.fullmatch(r"[a-f0-9]{64}",x) for x in receipt["stability_evidence_sha256"])
+                    or type(receipt["removed_event_count"]) is not int or receipt["removed_event_count"] < 1
+                    or receipt["receipt_id"] in by_id):
+                raise ValueError("Invalid or duplicate minimal disposal receipt.")
+            by_id[receipt["receipt_id"]] = receipt
+        recorded, completed = set(), set()
+        for event in data["events"]:
+            if event["kind"] not in {"case_disposal_prepared", "case_disposal_completed"}:
+                continue
+            detail = event["details"]
+            identity = detail.get("receipt_id")
+            receipt = by_id.get(identity)
+            if (receipt is None or event["case_id"] != receipt["case_id"]
+                    or detail != {"receipt_id": identity, "receipt_sha256": digest(canonical(receipt))}):
+                raise ValueError("Disposal receipt does not match its audit event.")
+            target = recorded if event["kind"] == "case_disposal_prepared" else completed
+            if identity in target or (target is completed and identity not in recorded):
+                raise ValueError("Disposal receipt event sequence is invalid.")
+            target.add(identity)
+        if set(by_id) != recorded or any(case["case_id"] in {r["case_id"] for r in receipts}
+                                         for case in data["cases"]):
+            raise ValueError("Disposal receipt and active cases are inconsistent.")
+
+    def disposal_receipts(self) -> list[dict[str, Any]]:
+        if not self.verify_audit().get("valid"):
+            raise ValueError("Case audit integrity failed.")
+        data = self._load()
+        complete = {e["details"]["receipt_id"] for e in data["events"] if e["kind"] == "case_disposal_completed"}
+        return [{**r, "cleanup_complete": r["receipt_id"] in complete} for r in data.get("disposal_receipts", [])]
+
+    @_exclusive_ledger_write
+    def _compact_disposed_case(self, case_id: str, *, expected_candidate_sha256: str,
+                              operator_authorized: bool, handoff_confirmed: bool) -> dict[str, Any]:
+        """Replace a handed-back case with a non-executable, hash-only receipt.
+
+        An explicit retention-policy compaction records the former chain head,
+        then re-chains remaining events without altering their payloads.
+        """
+        if operator_authorized is not True or handoff_confirmed is not True:
+            raise PermissionError("Explicit owner authorization and handoff attestation are required.")
+        self.require_repair_open(case_id)
+        data = self._load()
+        case = self._case(data, case_id)
+        profile = next((a["payload"] for a in reversed(case["artifacts"])
+                        if a["artifact_type"] == "collective_admission_profile"), None)
+        if (case["state"] != "reintegrated" or not profile or profile["candidate_tree_sha256"] != expected_candidate_sha256):
+            raise PermissionError("A current reintegrated and reviewed candidate is required before disposal.")
+        workspace_ids = sorted({a["payload"]["workspace_id"] for a in case["artifacts"]
+                                if a["artifact_type"] == "workspace_staged"})
+        if not workspace_ids or profile["workspace_id"] not in workspace_ids:
+            raise ValueError("Case workspaces do not match the reviewed profile.")
+        removed = sum(e["case_id"] == case_id for e in data["events"])
+        receipt = {"receipt_id":"receipt-"+uuid4().hex[:12],"case_id":case_id,
+                   "workspace_ids":workspace_ids,"original_tree_sha256":profile["original_tree_sha256"],
+                   "candidate_tree_sha256":expected_candidate_sha256,"stability_evidence_sha256":profile["stability_evidence_sha256"],
+                   "previous_audit_head":data["events"][-1]["hash"],"removed_event_count":removed,"created_at":now()}
+        data["cases"] = [c for c in data["cases"] if c["case_id"] != case_id]
+        data["events"] = [e for e in data["events"] if e["case_id"] != case_id]
+        previous = "0"*64
+        for event in data["events"]:
+            event["previous_hash"] = previous
+            event["hash"] = digest(canonical({k:v for k,v in event.items() if k != "hash"}))
+            previous = event["hash"]
+        self._event(data, case_id, "case_disposal_prepared",
+                    {"receipt_id":receipt["receipt_id"],"receipt_sha256":digest(canonical(receipt))})
+        data.setdefault("disposal_receipts", []).append(receipt)
+        self._assert_receipts_healthy(data)
+        self._save(data)
+        return receipt
+
+    @_exclusive_ledger_write
+    def complete_disposal(self, receipt_id: str, *, operator_authorized: bool) -> dict[str, Any]:
+        if operator_authorized is not True:
+            raise PermissionError("Operator authorization required.")
+        receipt = next((r for r in self.disposal_receipts() if r["receipt_id"] == receipt_id), None)
+        if receipt is None:
+            raise KeyError("Unknown disposal receipt.")
+        if receipt["cleanup_complete"]:
+            return receipt
+        data = self._load()
+        payload = {k:v for k,v in receipt.items() if k != "cleanup_complete"}
+        self._event(data, receipt["case_id"], "case_disposal_completed",
+                    {"receipt_id":receipt_id,"receipt_sha256":digest(canonical(payload))})
+        self._save(data)
+        return {**receipt,"cleanup_complete":True}
+
     def _event(self, data: dict[str, Any], case_id: str, kind: str, details: dict[str, Any]) -> None:
         self._assert_artifacts_healthy(data)
         self._assert_validations_healthy(data)
         self._assert_identity_snapshots_healthy(data)
+        self._assert_receipts_healthy(data)
         previous = "0" * 64
         for index, existing in enumerate(data["events"]):
             body = {key: value for key, value in existing.items() if key != "hash"}
@@ -282,6 +406,7 @@ class RehabilitationManager:
             self._assert_artifacts_healthy(data)
             self._assert_validations_healthy(data)
             self._assert_identity_snapshots_healthy(data)
+            self._assert_receipts_healthy(data)
         except ValueError as exc:
             return {"valid": False, "reason": str(exc), "entries": len(data["events"])}
         events = data["events"]
@@ -336,6 +461,7 @@ class RehabilitationManager:
                                   ". Evidence retained; no new staging, repair, validation or reintegration.")
         return status
 
+    @_exclusive_ledger_write
     def open_case(self, agent_id: str, *, source: str, identity_snapshot: dict[str, Any] | None = None) -> dict[str, Any]:
         if not isinstance(agent_id, str) or not agent_id.strip() or not isinstance(source, str) or not source.strip():
             raise ValueError("Agent ID and source are required.")
@@ -396,6 +522,7 @@ class RehabilitationManager:
             "interpretation": "Differences are review signals, not proof of damage or permission to overwrite identity. Personality, interaction preferences, values, and beliefs remain individually attributed.",
         }
 
+    @_exclusive_ledger_write
     def observe(self, case_id: str, content: str, *, source: str, source_timestamp: str | None = None) -> dict[str, Any]:
         if not isinstance(content, str) or not content.strip() or len(content) > 20000:
             raise ValueError("Observation must contain 1–20,000 characters.")
@@ -428,6 +555,7 @@ class RehabilitationManager:
         self._save(data)
         return {"duplicate": False, "observation": item, "case_state": case["state"], "risk_signals": list(case["risk_signals"])}
 
+    @_exclusive_ledger_write
     def transition(self, case_id: str, target: str, *, operator_authorized: bool, evidence: str, isolation_attested: bool = False) -> dict[str, Any]:
         if target not in STATES:
             raise ValueError("Unknown rehabilitation state.")
@@ -483,6 +611,7 @@ class RehabilitationManager:
         self._save(data)
         return json.loads(json.dumps(case))
 
+    @_exclusive_ledger_write
     def propose_repair(self, case_id: str, description: str, *, original_sha256: str, patch_text: str = "") -> dict[str, Any]:
         if not isinstance(description, str) or not description.strip():
             raise ValueError("Repair description is required.")
@@ -497,7 +626,7 @@ class RehabilitationManager:
         self.require_repair_open(case_id)
         repair = {
             "repair_id": f"fix-{uuid4().hex[:12]}", "description": description.strip(),
-            "original_sha256": original_sha256.lower(), "patch_text": patch_text,
+            "original_sha256": original_sha256.lower(),
             "patch_sha256": digest(patch_text), "status": "proposed", "created_at": now(),
         }
         case["repairs"].append(repair)
@@ -508,6 +637,7 @@ class RehabilitationManager:
         self._save(data)
         return json.loads(json.dumps(repair))
 
+    @_exclusive_ledger_write
     def record_artifact(self, case_id: str, artifact_type: str, payload: dict[str, Any], *, operator_authorized: bool) -> dict[str, Any]:
         if operator_authorized is not True:
             raise PermissionError("Operator authorization is required to attach case evidence.")
@@ -531,6 +661,7 @@ class RehabilitationManager:
         self._save(data)
         return json.loads(json.dumps(artifact))
 
+    @_exclusive_ledger_write
     def record_validation(self, case_id: str, *, isolated_workspace_attested: bool, tests_passed: bool, evidence: str, evidence_sha256: str, candidate_sha256: str, workspace_id: str, isolation_basis: str, operator_authorized: bool) -> dict[str, Any]:
         if operator_authorized is not True:
             raise PermissionError("Operator authorization is required to record validation.")

@@ -76,6 +76,17 @@ hash; type your reason and submit it yourself.
   import the agent, execute its code, transfer a file, or grant permissions.
   Preserve contributor attribution and review license and compatibility before
   any production integration.
+- After personally handing back the reviewed source, type the exact
+  `Lab dispose LAB-ID SHA256: HANDOFF CONFIRMED` command shown by `Lab profile`.
+  This irreversible, owner-operated operation retires every lab-created
+  workspace in that case, cancels pending code exchanges, deletes the
+  case's generated lessons, and retains a minimal hash-only verification receipt.
+  It does not delete the owner's intake folder, external handoff copies,
+  backups, unrelated cases or memory. Logical file removal is not a guarantee
+  of physical-media erasure. If cleanup is interrupted, the case is no longer
+  runnable; use `Lab receipts` and `Lab finish-disposal RECEIPT-ID` to complete
+  the exact pending cleanup. Audit compaction retains the former chain head
+  and re-chains the remaining unchanged event payloads.
 
 Original source, visitor identity and attributed memories are never overwritten by
 this workflow. The original and candidate are ordinary local source files; use

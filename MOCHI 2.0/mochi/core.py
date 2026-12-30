@@ -8,6 +8,7 @@ register a consenting adapter before the runtime can send it a task.
 from __future__ import annotations
 
 import hashlib
+from functools import wraps
 import json
 import os
 import re
@@ -339,6 +340,23 @@ class PersonalityEngine:
         return "\n".join(lines)
 
 
+def _exclusive_lesson_write(method):
+    @wraps(method)
+    def guarded(self,*args,**kwargs):
+        self.path.parent.mkdir(parents=True,exist_ok=True)
+        lock=self.path.with_name(self.path.name+".lock")
+        try:
+            with lock.open("x",encoding="ascii") as stream:
+                stream.write("lesson-ledger-write")
+        except FileExistsError:
+            raise PermissionError("Lesson ledger is locked; retry only after review.") from None
+        try:
+            return method(self,*args,**kwargs)
+        finally:
+            lock.unlink()
+    return guarded
+
+
 class LessonLedger:
     """Keep experience with provenance; lessons require review before reuse."""
 
@@ -363,6 +381,7 @@ class LessonLedger:
             records = [item for item in records if item.get("status") == status]
         return records
 
+    @_exclusive_lesson_write
     def record(
         self,
         lesson: str,
@@ -389,6 +408,7 @@ class LessonLedger:
         atomic_json_write(self.path, records)
         return item
 
+    @_exclusive_lesson_write
     def review(
         self,
         lesson_id: str,
@@ -413,6 +433,23 @@ class LessonLedger:
                 atomic_json_write(self.path, records)
                 return item
         raise KeyError(f"Unknown lesson: {lesson_id}")
+
+
+    @_exclusive_lesson_write
+    def remove_rehabilitation_case(self, case_id: str, *, operator_authorized: bool) -> int:
+        """Remove only generated case-specific lessons after confirmed disposal."""
+        if operator_authorized is not True or self.require_operator_sessions:
+            raise PermissionError("Local operator authorization required for case lesson disposal.")
+        if not isinstance(case_id,str) or not re.fullmatch(r"rehab-[a-f0-9]{12}",case_id):
+            raise ValueError("Invalid rehabilitation case.")
+        prefix="Rehabilitation case "+case_id+" restored and validated:"
+        records=self.list()
+        kept=[r for r in records if not (r.get("category")=="rehabilitation"
+                                         and str(r.get("lesson","")).startswith(prefix))]
+        removed=len(records)-len(kept)
+        if removed:
+            atomic_json_write(self.path,kept)
+        return removed
 
 
 class MemoryStore:
