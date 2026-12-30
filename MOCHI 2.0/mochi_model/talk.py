@@ -647,7 +647,7 @@ def _respond(application, agent_id, prompt, session_id):
         context = None
         if match := re.fullmatch(r"recall:\s*(.+)", prompt.strip(), re.I):
             context = offline_reasoning.answer(application, agent_id, match[1])
-        elif memory.likes_query(prompt):
+        elif memory.likes_query(prompt) or memory.preference_topic(prompt):
             context = notes._from_notes(application.runtime.memory, agent_id, prompt)
         return memory_conflicts.response(proposal, session_id, context=context)
     extra = _memory_talk(application, agent_id, _plain(prompt))

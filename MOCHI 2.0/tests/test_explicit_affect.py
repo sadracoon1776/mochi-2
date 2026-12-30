@@ -149,6 +149,36 @@ class ExplicitAffectTests(unittest.TestCase):
         self.assertFalse(memory.likes_query("What kind of tea do I like?"))
         self.assertIn("Good evening", talk._small_talk(self.app, "mochi-local", "Hello Mochi, good evening!", "hello mochi good evening"))
 
+    def test_topical_preference_recall_cites_lexical_hint_without_learning(self):
+        self.ask("I enjoy blueberry muffins.")
+        self.ask("I like curly poodles.")
+        self.ask("I like chili peppers.")
+        before = self.app.runtime.memory.records_for_agent("mochi-local")
+        result = self.ask("What kind of dog did I say I liked?", "session-topic-recall")
+        self.assertIn("curly poodles", result["text"])
+        self.assertIn("WordNet", result["text"])
+        self.assertIn("not verified", result["text"])
+        self.assertNotIn("blueberry muffins", result["text"])
+        exact = self.ask("What kind of peppers do I like?")
+        self.assertIn("chili peppers", exact["text"])
+        self.assertNotIn("WordNet", exact["text"])
+        empty = self.ask("What sort of boat do I like?")
+        self.assertIn("won't guess", empty["text"])
+        self.assertEqual(self.app.runtime.memory.records_for_agent("mochi-local"), before)
+        self.assertEqual(self.adapter.calls, 0)
+
+    def test_topic_recall_keeps_ambiguity_and_conflicts(self):
+        self.app.remember("mochi-local", "I like espresso", category="note", source="chat")
+        self.app.remember("mochi-local", "I dislike espresso", category="note", source="chat")
+        self.app.remember("mochi-local", "I like bass", category="note", source="chat")
+        result = self.ask("What kind of coffee do I like?")
+        self.assertIn("conflicting", result["text"].lower())
+        self.assertNotIn("You told me you like: espresso", result["text"])
+        self.assertNotIn("bass", result["text"])
+        self.assertIn("memory_conflict", result)
+        self.assertIsNone(memory.preference_match("fish", "bass"))
+        self.assertEqual(self.adapter.calls, 0)
+
     def test_proofs_and_explicit_memory_commands_retain_priority(self):
         proof = self.ask("Mira is taller than Jo. Jo is taller than Sol. Who is shortest?")
         self.assertIn("Sol", proof["text"])

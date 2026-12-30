@@ -73,6 +73,52 @@ def likes_query(text):
         r"(?:do you (?:know|remember) )?what (?:do i like|i like|did i say i liked|did i tell you i liked|did i say i like)", q))
 
 
+def preference_topic(text):
+    """A bounded, explicit topical recall request; no guessed user intent."""
+    if not isinstance(text, str) or len(text) > 160:
+        return None
+    q = " ".join(text.casefold().strip().rstrip(".?! ").split())
+    q = re.sub(r"^(?:anyway|so|well),? ", "", q)
+    match = re.fullmatch(
+        r"what (?:kind|type|sort) of ([a-z][a-z -]{0,39}) (?:do i like|did i say i liked|did i tell you i liked|did i say i like)", q)
+    if not match:
+        match = re.fullmatch(r"what ([a-z][a-z -]{0,39}) did i say i liked", q)
+    return match[1] if match and consolidation._plain_object(match[1]) else None
+
+
+def preference_match(topic, target, *, lexical=True):
+    """Use literal word overlap or a single-sense local noun reference.
+
+    A lexical match is a navigation hint only. It never establishes a user's
+    preference beyond the exact stored statement or an inferred class relation.
+    """
+    terms = retrieval.words(topic)
+    words = retrieval.words(target)
+    if not terms or not words:
+        return None
+    if terms <= words:
+        return "wording"
+    # WordNet is used only to propose a possibly related stored note.
+    # Avoid arbitrary phrase parsing and polysemous words.
+    if not lexical or len(terms) != 1 or len(target) > 80:
+        return None
+    from . import dictionary
+    head = target.split()[-1].strip(".,!?")
+    if not re.fullmatch(r"[a-z]{2,30}", head):
+        return None
+    try:
+        senses = [r for r in dictionary.lookup(head)
+                  if r["part_of_speech"] == "noun"]
+    except (dictionary.DictionaryError, ValueError):
+        return None
+    if len(senses) != 1:
+        return None
+    definition = senses[0]["definition"].split('; "', 1)[0]
+    if terms <= retrieval.words(definition + " " + " ".join(senses[0]["synonyms"])):
+        return "lexical_hint"
+    return None
+
+
 def natural_note(text):
     """Recognize a narrow set of durable chat facts without writing anything.
 

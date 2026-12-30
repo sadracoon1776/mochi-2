@@ -169,8 +169,9 @@ def existing(application, owner, session_id, prompt):
     q = consolidation.normalized(prompt).replace("favourite", "favorite").replace("colour", "color")
     recall = re.fullmatch(r"recall:\s*(.+)", q)
     likes = memory.likes_query(prompt)
+    topic = memory.preference_topic(prompt)
     slot_query = re.fullmatch(r"(?:what|who) is my (.+)", q)
-    if not (recall or likes or slot_query):
+    if not (recall or likes or topic or slot_query):
         return None
     if recall:
         terms = retrieval.words(recall[1])
@@ -182,11 +183,18 @@ def existing(application, owner, session_id, prompt):
         for key, value in relations(record["content"]):
             grouped.setdefault(key, {}).setdefault(value, []).append(record)
     ordered = sorted(grouped.items(), key=lambda kv: max(r.get("created_at", "") for rows in kv[1].values() for r in rows), reverse=True)
+    lexical_checked = 0
     for key, values in ordered:
         if len(values) < 2:
             continue
-        if likes and key[0] != "preference":
+        if (likes or topic) and key[0] != "preference":
             continue
+        if topic and not memory.preference_match(topic, key[1], lexical=False):
+            if lexical_checked >= 40:
+                continue  # notes._from_notes also withholds any contested match
+            lexical_checked += 1
+            if not memory.preference_match(topic, key[1]):
+                continue
         if slot_query and not (key[0] in {"slot","slot-value"} and key[1] == "my " + slot_query[1]):
             continue
         if recall:

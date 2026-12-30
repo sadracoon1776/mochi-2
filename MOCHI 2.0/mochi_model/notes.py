@@ -342,7 +342,8 @@ def _from_notes(store, agent_id, question):
             if found:
                 return f"You live {found.group(1).lower()} {found.group(2)}."
         return None
-    if memory.likes_query(q):
+    topic = memory.preference_topic(q)
+    if memory.likes_query(q) or topic:
         from mochi import consolidation
         likes, dislikes = {}, set()
         for fact in facts:
@@ -357,6 +358,30 @@ def _from_notes(store, agent_id, question):
                     dislikes.add(key)
                 else:
                     likes.setdefault(key, match[2])
+        if topic:
+            matches = {}
+            # Bound optional dictionary lookups; never turn a lexical match into
+            # a new preference or a categorical assertion.
+            for k in likes:
+                if match := memory.preference_match(topic, k, lexical=False):
+                    matches[k] = match
+            for k in [key for key in likes if key not in matches][:40]:
+                if match := memory.preference_match(topic, k):
+                    matches[k] = match
+            contested = [likes[k] for k in matches if k in dislikes]
+            exact = [likes[k] for k, m in matches.items() if m == "wording" and k not in dislikes]
+            related = [likes[k] for k, m in matches.items() if m == "lexical_hint" and k not in dislikes]
+            lines = ["You told me you like: " + ", ".join(exact[:8]) + "."] if exact else []
+            if related:
+                lines.append("You told me you like: " + ", ".join(related[:8]) +
+                             ". My local WordNet dictionary suggests a connection to " + topic +
+                             "; I have not verified that this is the kind you meant.")
+            if contested:
+                lines.append("You have conflicting saved preferences about " + ", ".join(contested[:8]) +
+                             ". Which is current?")
+            if len(likes) - len(exact) > 40:
+                lines.append("I checked literal matches and up to 40 recent lexical candidates.")
+            return "\n".join(lines) or "I don't have a matching saved preference about " + topic + ". I won't guess."
         contested = [likes[k] for k in likes if k in dislikes]
         clear = [likes[k] for k in likes if k not in dislikes]
         lines = ["You like: " + ", ".join(reversed(clear)) + "."] if clear else []
