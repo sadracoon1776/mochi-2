@@ -926,13 +926,12 @@ class MochiApplication:
             self._sessions[key] = current
         return key, current
 
-    @staticmethod
-    def _memory_context(runtime: MochiRuntime, agent_id: str, message: str) -> list[str]:
+    def _memory_context(self, runtime: MochiRuntime, agent_id: str, message: str) -> list[str]:
         """Use the shared offline retrieval pipeline for each conversational turn."""
         memory_lines = retrieval.context(runtime.memory, agent_id, message)
         # Approved relationships add navigation context, never evidence or authority.
         return (memory_lines + links.context(runtime.memory, agent_id, message)
-                + skills.context(runtime.memory, agent_id, message))
+                + skills.context(runtime.memory, agent_id, message, application=self))
 
     def chat(
         self,

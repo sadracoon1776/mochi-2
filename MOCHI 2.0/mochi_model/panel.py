@@ -82,6 +82,14 @@ def _review(application, owner):
             data = item["data"]
             if item["kind"] == "skill":
                 detail = f"Skill '{data['name']}' v{data['version']}{_steps(data)}"
+                if "reference_bindings" in data:
+                    ok, note = skills.support_status(application, owner, item)
+                    detail += "\n   " + note
+                    if ok:
+                        ids = {b["claim_id"] for b in data["reference_bindings"]}
+                        for claim in application.list_curated_knowledge():
+                            if claim["claim_id"] in ids:
+                                detail += f"\n   Reference {claim['claim_id']}: {' '.join(claim['statement'].split())} ({claim['source_url']})"
             elif item["kind"] == "link":
                 detail = (f"Link: {_memory(store, owner, data['a'])} [{data['type']}] "
                           f"{_memory(store, owner, data['b'])}")
@@ -126,7 +134,10 @@ def _decide(application, owner, decision, code):
             except (KeyError, ValueError):
                 return "The wording records changed or are no longer eligible. Reject the stale link."
         if decision == "approve" and item["kind"] == "skill":
-            skills.approve(store, owner, identifier)  # also retires the version it replaces
+            try:
+                skills.approve(store, owner, identifier, application=application, reason=REASON)
+            except (ValueError, PermissionError) as error:
+                return str(error)
             return "Approved."
     else:
         body = _fields(_records(application, owner, kind).get(identifier, {}))
@@ -210,8 +221,24 @@ def handle(application, owner, text):
         return continuity.summary(application, owner)
     if command in ("skills", "show skills"):
         used = Registry(store).items(owner, "skill", "approved")
-        return "\n".join(f"{i['data']['name']} v{i['data']['version']}{_steps(i['data'])}"
-                         for i in used) or "No approved skills yet. Add one with: Skill: name: step; step"
+        shown = []
+        for i in used:
+            ok, note = skills.support_status(application, owner, i)
+            shown.append(f"{i['data']['name']} v{i['data']['version']}" + (_steps(i['data']) if ok else "")
+                         + ("\n   " + note if "reference_bindings" in i['data'] else ""))
+        return "\n".join(shown) or "No approved skills yet. Add one with: Skill: name: step; step"
+    if re.match(r"^skill with references\s*:", text.strip(), re.I):
+        parsed = re.fullmatch(r"\s*skill with references\s*:\s*([^:]+):\s*(claim-[a-f0-9]{12}(?:\s*,\s*claim-[a-f0-9]{12}){0,3}):\s*(.+)", text, re.I | re.S)
+        if not parsed:
+            return "Use Skill with references: name: claim-ID, claim-ID: step; step (up to four claim IDs)."
+        try:
+            ids = tuple(s.strip().lower() for s in parsed[2].split(","))
+            bound = skills.reference_bindings(application, owner, ids)
+            item = skills.propose(store, owner, parsed[1], re.split(r"[;\n]", parsed[3]), by="owner",
+                                  why="You described the skill and selected exact reviewed references.", reference_bindings=bound)
+        except (ValueError, KeyError, TypeError, PermissionError, OSError) as error:
+            return f"Skill not proposed: {error}"
+        return "Saved as a reference-bound proposal. Say 'review' before approval. No permission or execution granted." if item else "I already have that exact version."
     if new := re.fullmatch(r"\s*skill\s*:\s*([^:]+):\s*(.+)", text, re.I | re.S):
         try:
             item = skills.propose(store, owner, new.group(1), re.split(r"[;\n]", new.group(2)),
@@ -222,7 +249,10 @@ def handle(application, owner, text):
     if found := re.fullmatch(r"retire skill (.+)", command):
         return "Retired." if skills.retire(store, owner, found.group(1)) else "No skill in use has that name."
     if found := re.fullmatch(r"roll ?back skill (.+)", command):
-        item = skills.rollback(store, owner, found.group(1))
+        try:
+            item = skills.rollback(store, owner, found.group(1), application=application)
+        except PermissionError as error:
+            return str(error)
         return f"Back to version {item['data']['version']}." if item else "There's no earlier approved version."
     if found := re.fullmatch(r"link note (\d{1,4}) to note (\d{1,4}) as ([a-z_ ]+)", command):
         saved = memory.notes(application, owner)

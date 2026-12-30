@@ -235,3 +235,73 @@ class ReviewedChatTests(unittest.TestCase):
         self.assertIn("does not establish a contradiction", self.ask("Check lesson: Is the porch gate closed? = Closed")["text"])
         self.assertIn("couldn't compare the exact meaning", self.ask("Check lesson: Is the porch gate open or closed? = Yes")["text"])
         self.assertNotIn("conflicts with a current reviewed reference", self.ask("Check lesson: Is the porch gate open? = Maybe")["text"])
+
+    def propose_bound_skill(self, claims, name="orchard inspection"):
+        from mochi.governance import Registry
+        ids = ", ".join(c["claim_id"] for c in claims)
+        reply = self.ask(f"Skill with references: {name}: {ids}: read marker; record result")
+        self.assertIn("reference-bound proposal", reply["text"])
+        item = Registry(self.app.runtime.memory).items("mochi-local", "skill", "proposed")[-1]
+        self.assertIn(item["id"], self.ask("review")["text"])
+        return item
+
+    def test_skill_reference_approval_reuse_and_stale_draft(self):
+        from mochi import skills
+        claim = self.admit("The orchard valve is open.", "https://fixture.example/a")
+        item = self.propose_bound_skill([claim])
+        self.assertEqual(skills.context(self.app.runtime.memory,"mochi-local","orchard inspection",application=self.app),[])
+        review = self.ask("review")["text"]
+        self.assertIn(claim["claim_id"],review)
+        self.assertIn("orchard valve is open",review)
+        self.assertIn("Approved", self.ask("approve review " + item["id"])["text"])
+        result = self.ask("Help me plan orchard inspection")
+        self.assertIn("Reusing approved local skill",result["text"])
+        self.assertIn("read marker",result["text"])
+        self.assertIn("source support only",result["text"])
+        self.assertIn("read marker", " ".join(self.app._memory_context(self.app.runtime,"mochi-local","orchard inspection")))
+        self.assertEqual(skills.context(self.app.runtime.memory,"mochi-local","orchard inspection"),[])
+        self.app.knowledge_ledger.ingest(source_url=claim["source_url"],content="new unreviewed version")
+        self.assertIn("Nothing saved", self.ask("save plan")["text"])
+        self.assertEqual(self.app.list_plans("mochi-local"),[])
+        withheld = self.ask("Help me plan orchard inspection")["text"]
+        self.assertIn("withheld reuse",withheld)
+        self.assertNotIn("read marker",withheld)
+        self.assertEqual(skills.context(self.app.runtime.memory,"mochi-local","orchard inspection",application=self.app),[])
+        self.assertNotIn("read marker", " ".join(self.app._memory_context(self.app.runtime,"mochi-local","orchard inspection")))
+        self.start_app()
+        self.assertIn("withheld reuse",self.ask("Help me plan orchard inspection")["text"])
+        self.assertEqual(self.adapter.calls,0)
+
+    def test_skill_conflicting_reference_and_no_duplicate_credit(self):
+        from mochi import skills
+        a = self.admit("The garden gate is open.", "https://fixture.example/a", "identical report")
+        b = self.admit("The garden gate is open.", "https://copy.example/b", "identical report")
+        item = self.propose_bound_skill([a,b], "garden inspection")
+        self.assertEqual(len(item["data"]["reference_bindings"]),2)
+        self.assertIn("1 distinct current content",self.ask("review")["text"])
+        self.assertIn("Approved",self.ask("approve review " + item["id"])["text"])
+        self.admit("The garden gate is closed.", "https://fixture.example/c")
+        reply = self.ask("Help me plan garden inspection")["text"]
+        self.assertIn("conflicting current evidence",reply)
+        self.assertNotIn("read marker",reply)
+        self.assertEqual(skills.context(self.app.runtime.memory,"mochi-local","garden inspection",application=self.app),[])
+        denied = self.ask(f"Skill with references: garden check: {a['claim_id']}: read marker; record result")
+        self.assertIn("not proposed",denied["text"])
+
+    def test_bound_skill_stale_before_approval_and_scope_guards(self):
+        from mochi import skills
+        from mochi.governance import Registry
+        a = self.admit("The garage door is open.", "https://fixture.example/a")
+        item = self.propose_bound_skill([a], "garage inspection")
+        with self.assertRaises(PermissionError):
+            skills.reference_bindings(self.app,"visitor",(a["claim_id"],))
+        with patch.object(self.app.runtime,"consent_ledger",object()):
+            with self.assertRaises(PermissionError):
+                skills.reference_bindings(self.app,"mochi-local",(a["claim_id"],))
+        self.app.knowledge_ledger.ingest(source_url=a["source_url"],content="new unreviewed version")
+        reply = self.ask("approve review " + item["id"])["text"]
+        self.assertIn("withheld reuse",reply)
+        self.assertEqual(Registry(self.app.runtime.memory).items("mochi-local","skill","approved"),[])
+        with self.assertRaises(PermissionError):
+            self.app.decide_review_item("mochi-local","registry/"+item["id"],"approve",reason="test",operator_authorized=True)
+        self.assertEqual(self.adapter.calls,0)

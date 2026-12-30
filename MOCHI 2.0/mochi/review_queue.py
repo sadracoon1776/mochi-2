@@ -38,6 +38,7 @@ class UnifiedReviewQueue:
                     "details": data.get("evidence_details", [])[:10] if isinstance(data.get("evidence_details"), list) else [],
                     "corrections": data.get("corrections", [])[:10] if isinstance(data.get("corrections"), list) else [],
                     "failures": data.get("failures", [])[:10] if isinstance(data.get("failures"), list) else [],
+                    "reviewed_reference_bindings": data.get("reference_bindings", [])[:4] if isinstance(data.get("reference_bindings"), list) else [],
                 },
                 "decision_policy": "owner_review",
             })
@@ -179,9 +180,13 @@ class UnifiedReviewQueue:
                 raise ValueError("Registry decisions must be approve, reject, or retire.")
             if target.get("status") != "proposed":
                 raise ValueError("Only pending proposals can be decided from the review queue.")
-            result = Registry(app.runtime.memory).set_status(
-                owner, identifier, statuses[decision], reason=reason
-            )
+            if decision == "approve" and target.get("kind") == "skill":
+                from . import skills
+                result = skills.approve(app.runtime.memory, owner, identifier, application=app, reason=reason)
+            else:
+                result = Registry(app.runtime.memory).set_status(
+                    owner, identifier, statuses[decision], reason=reason
+                )
             return {"ref": item_ref, "status": result["status"], "effect": "review_decision_only"}
 
         if kind == "action":

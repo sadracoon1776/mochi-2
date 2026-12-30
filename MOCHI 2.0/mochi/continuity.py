@@ -42,7 +42,7 @@ def handoff(application: Any, owner: str) -> dict:
             "blockers": blockers,
             "dependency_review_required": schedule_error,
             "memories": [r["memory_id"] for r in retrieval.rank(records, plan.get("title", ""))[:3]],
-            "skills": [i["data"]["name"] for i in skills.relevant(store, owner, plan.get("title", ""))],
+            "skills": [i["data"]["name"] for i in skills.relevant(store, owner, plan.get("title", ""), application=application)],
         })
         for step in steps:
             for event in step.get("outcome_history", [])[-5:]:

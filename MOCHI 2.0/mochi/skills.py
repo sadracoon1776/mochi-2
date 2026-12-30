@@ -5,6 +5,7 @@ A skill is guidance. It holds no permissions and nothing here runs a step.
 from __future__ import annotations
 
 from typing import Any
+import re
 
 from . import retrieval
 from .governance import Registry
@@ -19,7 +20,8 @@ def versions(store: Any, owner: str, name: str) -> list[dict]:
 
 
 def propose(store: Any, owner: str, name: str, steps: list[str], *, by: str, why: str,
-            evidence: list[str] | None = None, failures: list[str] | None = None) -> dict | None:
+            evidence: list[str] | None = None, failures: list[str] | None = None,
+            reference_bindings: list[dict] | None = None) -> dict | None:
     name, steps = name.strip()[:80], [s.strip()[:200] for s in steps if s.strip()][:30]
     if not name or len(steps) < 2:
         raise ValueError("A skill needs a name and at least two steps.")
@@ -27,10 +29,15 @@ def propose(store: Any, owner: str, name: str, steps: list[str], *, by: str, why
     data = {"name": name, "purpose": name, "steps": steps, "inputs": "not recorded",
             "prerequisites": "not recorded", "expected_output": "not recorded",
             "failures": failures or [], "permissions": [], "evidence": evidence,
-            "confidence": "low" if len(evidence) < 3 else "medium",
+            "confidence": "low",  # repeated reported completion is not independent evidence
             "version": len(versions(store, owner, name)) + 1}
-    return Registry(store).propose(owner, "skill", data, by=by, why=why,
-                                   key=[_key(name), [_key(s) for s in steps]])
+    key = [_key(name), [_key(s) for s in steps]]
+    if reference_bindings is not None:
+        if by != "owner" or not reference_bindings:
+            raise ValueError("Only an explicit owner proposal can bind reviewed references.")
+        data["reference_bindings"] = reference_bindings
+        key.append(reference_bindings)
+    return Registry(store).propose(owner, "skill", data, by=by, why=why, key=key)
 
 
 def from_plans(store: Any, owner: str, plans: list[dict]) -> int:
@@ -94,10 +101,16 @@ def from_plans(store: Any, owner: str, plans: list[dict]) -> int:
     return added
 
 
-def approve(store: Any, owner: str, item_id: str) -> dict:
-    """Approving a version retires the one in use."""
+def approve(store: Any, owner: str, item_id: str, *, application=None, reason=None) -> dict:
+    """Approving a version retires the one in use, after dependency checks."""
     registry = Registry(store)
-    item = registry.set_status(owner, item_id, "approved")
+    target = next((i for i in registry.items(owner, "skill", "proposed") if i["id"] == item_id), None)
+    if target is None:
+        raise ValueError("A pending skill proposal is required.")
+    ok, note = support_status(application, owner, target)
+    if not ok:
+        raise PermissionError(note)
+    item = registry.set_status(owner, item_id, "approved", reason=reason)
     for other in versions(store, owner, item["data"]["name"]):
         if other["id"] != item_id and other["status"] == "approved":
             registry.set_status(owner, other["id"], "retired")
@@ -111,29 +124,110 @@ def retire(store: Any, owner: str, name: str) -> bool:
     return bool(current)
 
 
-def rollback(store: Any, owner: str, name: str) -> dict | None:
+def rollback(store: Any, owner: str, name: str, *, application=None) -> dict | None:
     """Go back to the newest earlier version you had approved."""
     found = versions(store, owner, name)
     current = next((i for i in found if i["status"] == "approved"), None)
     used = {h["item"] for h in Registry(store).history(owner) if h["change"].endswith("-> approved")}
     earlier = [i for i in found if i["status"] == "retired" and i["id"] in used
                and (current is None or i["data"]["version"] < current["data"]["version"])]
-    return Registry(store).restore_retired_skill(
-        owner, max(earlier, key=lambda i: i["data"]["version"])["id"]
-    ) if earlier else None
+    if not earlier:
+        return None
+    target = max(earlier, key=lambda i: i["data"]["version"])
+    ok, note = support_status(application, owner, target)
+    if not ok:
+        raise PermissionError(note)
+    return Registry(store).restore_retired_skill(owner, target["id"])
 
 
-def relevant(store: Any, owner: str, message: str) -> list[dict]:
+
+def reference_bindings(application, owner, claim_ids):
+    """Bind exact, current reviewed claims to an owner-authored skill version.
+
+    Select potential competing claims too; no repeated report adds reliability.
+    A binding shows only review provenance, not permission, truth or tested skill
+    competence. An uncertain/oversized snapshot fails closed.
+    """
+    from .knowledge_reconciliation import _possible_conflict
+    if application is None or owner != "mochi-local" or application.runtime.consent_ledger is not None:
+        raise PermissionError("Reviewed skill references require authorized local owner access.")
+    if (not isinstance(claim_ids, tuple) or not 1 <= len(claim_ids) <= 4
+            or len(set(claim_ids)) != len(claim_ids)
+            or not all(isinstance(i,str) and re.fullmatch(r"claim-[a-f0-9]{12}",i) for i in claim_ids)):
+        raise ValueError("Select 1–4 distinct curated claim IDs.")
+    runtime = application.runtime
+    runtime._require_operator_session(None, "knowledge.review", legacy_authorized=True)
+    runtime._assert_audit_healthy()
+    confidence = application.knowledge_confidence
+    before = confidence.archive_fingerprint()
+    claims = confidence.reconciliation.list_claims()
+    if len(claims) > 1000:
+        raise ValueError("Reviewed skill dependency check exceeds its claim budget.")
+    by_id = {c["claim_id"]: c for c in claims}
+    if any(i not in by_id for i in claim_ids):
+        raise ValueError("Unknown curated claim; no skill reference was bound.")
+    chosen = [by_id[i] for i in claim_ids]
+    if any(len(c["statement"]) > 400 or len(c["source_url"]) > 400 for c in chosen):
+        raise ValueError("Selected reference is too long to show in the skill review.")
+    others = [c["claim_id"] for c in claims if c["claim_id"] not in claim_ids
+              and c.get("lifecycle_status") == "active"
+              and any(_possible_conflict(v["statement"], c["statement"]) for v in chosen)]
+    if len(others) + len(claim_ids) > 32:
+        raise ValueError("Too many possible conflicting references; review them first.")
+    view = confidence.reviewed_focus("skill-reference", claim_ids + tuple(others), operator_authorized=True)
+    if confidence.archive_fingerprint() != before:
+        raise ValueError("Reviewed reference state changed; retry the check.")
+    lineage = {row.claim_id:row for row in view.lineage}
+    if any(i not in lineage for i in claim_ids):
+        raise ValueError("A required skill reference is stale, retired, unreviewed or invalid.")
+    for cid in claim_ids:
+        if any(_possible_conflict(lineage[cid].statement, other.statement)
+               for oid, other in lineage.items() if oid != cid):
+            raise ValueError("A required skill reference has conflicting current evidence; review it before reuse.")
+    return [{"claim_id": i, "observation_id": lineage[i].observation_id,
+             "source_revision": lineage[i].source_revision, "content_hash": lineage[i].content_hash,
+             "review_id": lineage[i].review_id, "proposal_id": lineage[i].proposal_id}
+            for i in sorted(claim_ids)]
+
+
+def support_status(application, owner, item):
+    """Existing unlinked guidance remains manual; linked versions are gated."""
+    if "reference_bindings" not in item["data"]:
+        return True, "Owner-approved manual guidance; no reviewed reference dependency."
+    bindings = item["data"]["reference_bindings"]
+    try:
+        if item.get("owner") != owner or not isinstance(bindings, list):
+            raise ValueError("Invalid owner or bindings.")
+        current = reference_bindings(application, owner, tuple(b["claim_id"] for b in bindings))
+        if current != bindings:
+            raise ValueError("Reference changed since skill review.")
+        return True, f"{len({b['content_hash'] for b in current})} distinct current content digest(s); source support only, not independent proof of competence or permission."
+    except (ValueError, KeyError, TypeError, AttributeError, PermissionError, OSError) as error:
+        return False, f"Skill source check withheld reuse: {error}. Review a new version; nothing was executed."
+
+
+def matching(store: Any, owner: str, message: str) -> list[dict]:
     wanted = retrieval.words(message)
-    return [i for i in Registry(store).items(owner, "skill", "approved")
-            if wanted & retrieval.words(i["data"]["name"])][:2]
+    matched = [i for i in Registry(store).items(owner, "skill", "approved")
+               if wanted & retrieval.words(i["data"]["name"])]
+    return sorted(matched, key=lambda i: _key(i["data"]["name"]) != _key(message))[:2]
 
 
-def context(store: Any, owner: str, message: str) -> list[str]:
+def relevant(store: Any, owner: str, message: str, *, application=None) -> list[dict]:
+    return [i for i in matching(store, owner, message) if support_status(application, owner, i)[0]]
+
+
+def context(store: Any, owner: str, message: str, *, application=None) -> list[str]:
     lines = []
-    for item in relevant(store, owner, message):
+    for item in matching(store, owner, message):
+        ok, note = support_status(application, owner, item)
+        if not ok:
+            # Do not leak unsupported steps into a provider's context.
+            continue
         data = item["data"]
         line = f"- {data['name']} v{data['version']}: " + "; ".join(data["steps"])[:600]
+        if "reference_bindings" in data:
+            line += " (" + note + ")"
         trouble = " | ".join(" ".join(f.split()) for f in data.get("failures", [])[:3])
         if trouble:
             line += f" (went wrong before: {trouble[:400]})"

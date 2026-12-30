@@ -148,25 +148,31 @@ def answer(application, owner, question):
 
 
 def draft_plan(application, owner, goal):
-    """Build a reviewable proposal from a related approved skill or a generic scaffold."""
+    """Draft guidance, revalidating an approved skill before every reuse."""
     if owner != "mochi-local":
         return None
     runtime = application.runtime
-    relevant = [] if runtime.consent_ledger is not None else skills.relevant(runtime.memory, owner, goal)
+    relevant = [] if runtime.consent_ledger is not None else skills.matching(runtime.memory, owner, goal)
     found = next((item for item in relevant if _matches(item["data"]["name"], goal)), None)
+    withheld = ""
     if found:
         detail = found["data"]
-        steps = [str(step)[:200] for step in detail["steps"][:10]]
-        if len(steps) >= 2:
-            return steps, f"Reusing approved local skill {detail['name']} v{detail['version']}; review its suitability."
-    # Explicitly label the deterministic framework. It is not domain expertise,
-    # does not presume external permissions, and no step is ever performed.
+        ok, note = skills.support_status(application, owner, found)
+        if ok:
+            steps = [str(step)[:200] for step in detail["steps"][:10]]
+            if len(steps) >= 2:
+                rationale = f"Reusing approved local skill {detail['name']} v{detail['version']}; review its suitability."
+                if "reference_bindings" in detail:
+                    rationale += " " + note
+                return steps, rationale, found if "reference_bindings" in detail else None
+        else:
+            withheld = note + " "
     return [
         f"Define the expected outcome for: {goal}"[:200],
         "List current resources, constraints, prerequisites and unknowns.",
         "Break the work into the smallest reversible next steps.",
         "Review risks and test the result against the expected outcome.",
-    ], "Native planning scaffold; add domain-specific details before relying on it."
+    ], withheld + "Native planning scaffold; add domain-specific details before relying on it.", None
 
 # Bounded compositional paths. The input facts belong only to this turn.
 # These are deterministic symbolic computations, not learned model weights.
@@ -944,15 +950,8 @@ def _contextual_paths(text):
 # only matching reviewed references; a graph proof follows the read-only
 # provenance check. No arbitrary prose, provider answer, or user note becomes
 # a graph premise. The state and geography frames are deliberately finite.
-_STATE_SUBJECT = r"(?:[a-z][a-z0-9-]* ){0,5}(?:valve|door|window|gate)"
-_STATE_VALUE = r"open|closed|not open|not closed"
-
-
-def _state_subject(value):
-    # Reject embedded relations and temporal modifiers instead of guessing a
-    # reference frame from a longer clause. The final word names the object.
-    return (consolidation._plain_object(value) and not consolidation._qualified(value)
-            and not re.search(r"\b(?:valve|door|window|gate|near|beside|inside|outside|under|above|on|in|at|the|is|was|will|currently|now|previously|formerly|old)\b", value.rsplit(" ", 1)[0] if " " in value else ""))
+from mochi.knowledge_reconciliation import (STATE_SUBJECT as _STATE_SUBJECT, STATE_VALUE as _STATE_VALUE,
+    state_subject as _state_subject, reviewed_relation as _reviewed_relation, incompatible_values)
 
 
 def reviewed_demand(text):
@@ -974,16 +973,6 @@ def reviewed_demand(text):
         match = re.fullmatch(pattern, q)
         if match and _state_subject(match[1]):
             return ("open-closed", match[1]), (match[2] if match.lastindex == 2 and not q.endswith(" or closed") else None), explicit
-    return None
-
-
-def _reviewed_relation(statement):
-    signature = consolidation.note_signature(statement)
-    if signature[0] == "capital-of" and not consolidation._qualified(statement):
-        return signature
-    match = re.fullmatch(rf"(?:the )?({_STATE_SUBJECT}) is ({_STATE_VALUE})", consolidation.statement_normalized(statement))
-    if match and _state_subject(match[1]):
-        return "open-closed", match[1], match[2]
     return None
 
 
@@ -1054,7 +1043,7 @@ def reviewed_answer(application, owner, question):
         # do not assume 'not open' means closed or infer flow from valve state.
         pairs = []
         for a, b in itertools.combinations(sorted(by_value), 2):
-            if relation == "capital-of" or {a,b} in ({"open","closed"}, {"open","not open"}, {"closed","not closed"}):
+            if incompatible_values(relation, a, b):
                 pairs.append((key(a), key(b)))
         if len(pairs) > 32:
             return withheld("evidence_budget", "Too many competing reference paths to check safely. Please review the records.")
@@ -1128,7 +1117,7 @@ def reviewed_lesson_check(application, owner, question, answer):
         comparison = "I couldn't compare the exact meaning of your teaching with the reviewed records."
     elif candidate in values:
         comparison = "Your teaching matches a current reviewed relation, but the match is not independent proof."
-    elif relation == "capital-of" or any({candidate, v} in ({"open", "closed"}, {"open", "not open"}, {"closed", "not closed"}) for v in values):
+    elif any(incompatible_values(relation, candidate, v) for v in values):
         comparison = "Your teaching conflicts with a current reviewed reference. I won't choose a winner or change either record."
     else:
         comparison = "Your teaching differs, but the reviewed relationship does not establish a contradiction."

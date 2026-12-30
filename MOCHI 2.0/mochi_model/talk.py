@@ -15,7 +15,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from mochi.emotions import EMOTIONS
-from mochi import consolidation
+from mochi import consolidation, skills
 from mochi.personality import explicit_self_report, respond_to_self_report
 from mochi.core import atomic_json_write, read_json
 
@@ -49,12 +49,17 @@ def _steps(reply):
 def _draft_plan(application, agent_id, goal, session_id):
     """Ask the model for steps. They are only a suggestion until the user saves them."""
     goal = " ".join(goal.split())[:200]
-    if not brain.model(application, agent_id):
+    # A linked approved skill always follows the checked local path, even
+    # with an optional provider enabled. A stale one cannot enter a draft.
+    linked = agent_id == "mochi-local" and application.runtime.consent_ledger is None and any(
+        "reference_bindings" in item["data"] and offline_reasoning._matches(item["data"]["name"], goal)
+        for item in skills.matching(application.runtime.memory, agent_id, goal))
+    if linked or not brain.model(application, agent_id):
         offline = offline_reasoning.draft_plan(application, agent_id, goal)
         if offline is None:
             return {"session_id": session_id, "text": "Write a plan: Plan: title = first step; second step"}
-        steps, rationale = offline
-        STATE["draft"] = (goal, steps, rationale)
+        steps, rationale, linked_skill = offline
+        STATE["draft"] = (goal, steps, rationale, linked_skill)
         listing = "\n".join(f"{n}. {step}" for n, step in enumerate(steps, 1))
         return {"session_id": session_id, "text": f"Offline draft plan for {goal}:\n{rationale}\n{listing}\n"
                 "Say 'save plan' to keep it, or 'discard plan'. Nothing has run."}
@@ -820,6 +825,12 @@ def chat(application, agent_id, prompt, session_id=None):
             return say("I have no draft plan. Try: help me plan a vegetable garden")
         if q == "discard plan":
             return say("Discarded. Nothing was saved.")
+        if len(draft) > 3 and draft[3] is not None:
+            from mochi.governance import Registry
+            current = next((i for i in Registry(application.runtime.memory).items(agent_id,"skill","approved")
+                            if i["id"] == draft[3]["id"]), None)
+            if current != draft[3] or not skills.support_status(application, agent_id, current)[0]:
+                return say("The skill or its reviewed references changed since the draft. Nothing saved; ask for a new plan.")
         application.create_plan(agent_id, draft[0], draft[1], rationale=draft[2] + " Approved by the user.")
         return say(f"Saved. First step: {draft[1][0]}")
     taught = re.fullmatch(r"the answer is:?\s+(.+)", text, re.I | re.S)

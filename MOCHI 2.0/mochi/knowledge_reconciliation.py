@@ -34,14 +34,42 @@ def _tokens(value: str) -> set[str]:
     }
 
 
+# Shared exact relation frames used by local chat and reviewed skill checks.
+STATE_SUBJECT = r"(?:[a-z][a-z0-9-]* ){0,5}(?:valve|door|window|gate)"
+STATE_VALUE = r"open|closed|not open|not closed"
+
+
+def state_subject(value):
+    from .consolidation import _plain_object, _qualified
+    prefix = value.rsplit(" ", 1)[0] if " " in value else ""
+    return (_plain_object(value) and not _qualified(value)
+            and not re.search(r"\b(?:valve|door|window|gate|near|beside|inside|outside|under|above|on|in|at|the|is|was|will|currently|now|previously|formerly|old)\b", prefix))
+
+
+def reviewed_relation(statement):
+    from .consolidation import note_signature, statement_normalized, _qualified
+    signature = note_signature(statement)
+    if signature[0] == "capital-of" and not _qualified(statement):
+        return signature
+    match = re.fullmatch(rf"(?:the )?({STATE_SUBJECT}) is ({STATE_VALUE})", statement_normalized(statement))
+    if match and state_subject(match[1]):
+        return "open-closed", match[1], match[2]
+    return None
+
+
+def incompatible_values(relation, a, b):
+    if a == b:
+        return False
+    return relation == "capital-of" or (relation == "open-closed" and {a,b} in (
+        {"open", "closed"}, {"open", "not open"}, {"closed", "not closed"}))
+
+
 def _possible_conflict(left: str, right: str) -> bool:
     # The existing memory compiler recognizes these unqualified relation
     # frames. Same subject and different value merits review, not a verdict.
-    from .consolidation import note_signature, _qualified
-    x, y = note_signature(left), note_signature(right)
-    if (x[0] == y[0] == "capital-of" and x[1] == y[1] and x[2] != y[2]
-            and not _qualified(left) and not _qualified(right)):
-        return True
+    x, y = reviewed_relation(left), reviewed_relation(right)
+    if x and y and x[:2] == y[:2]:
+        return incompatible_values(x[0], x[2], y[2])
     a, b = _tokens(left), _tokens(right)
     a_negated, b_negated = bool(a & NEGATIONS), bool(b & NEGATIONS)
     a -= NEGATIONS
