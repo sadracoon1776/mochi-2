@@ -45,10 +45,20 @@ class ConsentTests(unittest.TestCase):
         self.assertNotIn("I will remember", self.say("yes"))
 
     def test_moving_on_does_not_save(self):
-        self.say("teach: what is my password = swordfish")
+        self.say("teach: what is my diagnosis = swordfish")
         reply = self.say("what is 2 + 2?")
         self.assertIn("didn't save the sensitive thing", reply)
         self.say("yes")
+        self.assertNotIn("swordfish", self.saved())
+
+    def test_credentials_never_create_pending_consent_or_teaching(self):
+        reply = self.say("Teach: what is my password = swordfish")
+        self.assertIn("credential", reply)
+        self.assertNotIn("swordfish", reply)
+        self.say("yes")
+        self.assertNotIn("swordfish", self.saved())
+        self.assertIn("credential", self.say("What is my password?"))
+        self.assertNotIn("Save it?", self.say("The answer is four"))
         self.assertNotIn("swordfish", self.saved())
 
     def test_answers_to_its_questions_are_checked_too(self):

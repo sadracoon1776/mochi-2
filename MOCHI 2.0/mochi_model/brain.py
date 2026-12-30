@@ -17,7 +17,7 @@ from contextlib import contextmanager
 from typing import NamedTuple
 
 from mochi import consolidation, retrieval
-from . import collective, documents, intentions, knowledge, packs, preferences, selfhood
+from . import collective, consent, documents, intentions, knowledge, packs, preferences, selfhood
 
 CLOUD_API = "https://ollama.com/api/chat"  # fixed official HTTPS endpoint
 URL = "http://127.0.0.1:11434"  # fixed loopback endpoint; Ollama itself may relay cloud requests
@@ -215,8 +215,8 @@ def ask_cloud_once(name, question, *, route="relay", api_key=None):
         raise PermissionError("Unknown cloud connector.")
     if not isinstance(question, str) or not question.strip() or len(question) > 4000:
         raise ValueError("Cloud question must contain 1–4000 characters.")
-    if api_key and api_key in question:
-        raise ValueError("Do not include the API key in a question.")
+    if (api_key and api_key in question) or consent.credential_disclosure(question):
+        raise ValueError("Do not include credential values in a question.")
     body = {"model": name, "stream": False, "messages": [{"role": "user", "content": question}],
             "options": {"num_predict": 500}}
     result = _direct_cloud_call(body, api_key) if route == "direct" else _call("/api/chat", body, timeout=300)
@@ -225,7 +225,8 @@ def ask_cloud_once(name, question, *, route="relay", api_key=None):
         raise ValueError("The cloud model returned no text.")
     if api_key:
         answer = answer.replace(api_key, "[credential redacted]")
-    return re.sub(r"<think>.*?</think>", "", answer, flags=re.S).strip()[:8000]
+    answer = re.sub(r"<think>.*?</think>", "", answer, flags=re.S).strip()[:8000]
+    return consent.CREDENTIAL_OUTPUT if consent.credential_disclosure(answer) else answer
 
 def _words(text):
     return set(re.findall(r"[a-z0-9']{3,}", text.lower()))
@@ -297,7 +298,7 @@ def select_review_context(application, question, history, budget):
         return "", ()
     ranked = []
     for f in knowledge.facts(application):
-        if f["confidence_status"] == "never_verified":
+        if f["confidence_status"] == "never_verified" or consent.credential_disclosure(f["statement"]):
             continue
         terms = retrieval.words(f["statement"])
         overlap = terms & query

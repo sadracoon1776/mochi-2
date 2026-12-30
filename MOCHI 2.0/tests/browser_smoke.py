@@ -622,6 +622,31 @@ def main():
                     expect(page.get_by_role("combobox",name="Mochi outfit")).to_have_value("cozy")
                     page.get_by_role("combobox",name="Mochi outfit").select_option("original")
                     page.wait_for_url(url+"/",wait_until="domcontentloaded",timeout=30000)
+                    # A failed conversation deletion must retain the actual
+                    # session identity for an explicit retry, on either page.
+                    from mochi import application as application_module
+                    say("What is my favorite color?", "amber")
+                    forget_sid = page.evaluate("localStorage.getItem('mochi-session')")
+                    assert forget_sid and forget_sid in json.loads(app._session_path.read_text(encoding="utf-8"))
+                    original_session_write = application_module.atomic_json_write
+                    def fail_forget(path, value):
+                        if Path(path)==app._session_path:
+                            raise OSError("synthetic conversation deletion unavailable")
+                        return original_session_write(path,value)
+                    clear = page.get_by_role("button", name="Clear the screen and forget this conversation", exact=True)
+                    with patch("mochi.application.atomic_json_write",side_effect=fail_forget):
+                        with page.expect_response(lambda r:r.url==url+"/chat" and r.status==503) as failed_clear:
+                            clear.click()
+                        expect(page.locator("#messages > .msg").last).to_contain_text("saved copy is still present")
+                    assert failed_clear.value.request.post_data_json["session_id"]==forget_sid
+                    assert page.evaluate("localStorage.getItem('mochi-session')")==forget_sid
+                    assert forget_sid in json.loads(app._session_path.read_text(encoding="utf-8"))
+                    with page.expect_response(lambda r:r.url==url+"/chat" and r.status==200) as retried_clear:
+                        clear.click()
+                    assert retried_clear.value.request.post_data_json["session_id"]==forget_sid
+                    page.wait_for_function("localStorage.getItem('mochi-session')===null")
+                    expect(page.locator("#messages > .msg")).to_have_count(0)
+                    assert forget_sid not in json.loads(app._session_path.read_text(encoding="utf-8"))
                     # Same player in the legacy/fallback interface; the preference
                     # survives navigation but speech remains off until requested.
                     page.goto(url + "/classic", wait_until="domcontentloaded")
@@ -671,6 +696,46 @@ def main():
                     expect(page.get_by_role("slider", name="Cycle jitter")).to_have_value("0")
                     expect(page.get_by_role("slider", name="Cycle shimmer")).to_have_value("0")
                     expect(page.get_by_role("slider", name="Pitch", exact=True)).to_have_value("205")
+                    # Classic page must not silently retry writes in a new
+                    # session or strand a failed deletion by dropping its ID.
+                    classic_input=page.locator("#box")
+                    def classic_say(prompt, expected):
+                        classic_input.fill(prompt)
+                        classic_input.press("Enter")
+                        expect(page.locator("#log .msg.mochi").last).to_contain_text(expected,timeout=15000)
+                        expect(page.locator("#log .msg.mochi").last).not_to_contain_text("Thinking...",timeout=15000)
+                    classic_say("What is my favorite color?", "amber")
+                    classic_sid=page.evaluate("JSON.parse(localStorage.getItem('mochi_chat')).session")
+                    assert classic_sid
+                    browser_canary="SYNTH-CLASSIC-PRIVATE-CANARY"
+                    classic_say("My API key is "+browser_canary,"Please don't enter")
+                    assert not page.evaluate("(marker) => JSON.stringify(localStorage).includes(marker)",browser_canary)
+                    assert browser_canary not in app._session_path.read_text(encoding="utf-8")
+                    attempts=[]
+                    def fail_classic_memory(path,value):
+                        if Path(path)==app.runtime.memory.path:
+                            attempts.append(path)
+                            raise OSError("synthetic storage unavailable")
+                        return actual_write(path,value)
+                    with patch("mochi.core.atomic_json_write",side_effect=fail_classic_memory):
+                        classic_say("Remember I keep a red marble in the jar.","couldn't save that note")
+                    assert len(attempts)==1
+                    assert page.evaluate("JSON.parse(localStorage.getItem('mochi_chat')).session")==classic_sid
+                    assert not any("red marble" in r["content"] for r in app.runtime.memory.records_for_agent("mochi-local"))
+                    classic_say("Remember I keep a red marble in the jar.","remember")
+                    assert sum("red marble" in r["content"] for r in app.runtime.memory.records_for_agent("mochi-local"))==1
+                    classic_say("Forget that","red marble")
+                    with patch("mochi.application.atomic_json_write",side_effect=fail_forget):
+                        with page.expect_response(lambda r:r.url==url+"/chat" and r.status==503) as classic_failed:
+                            page.locator("#clear").click()
+                        expect(page.locator("#log .msg.mochi").last).to_contain_text("saved copy is still present")
+                    assert classic_failed.value.request.post_data_json["session_id"]==classic_sid
+                    assert page.evaluate("JSON.parse(localStorage.getItem('mochi_chat')).session")==classic_sid
+                    with page.expect_response(lambda r:r.url==url+"/chat" and r.status==200) as classic_retry:
+                        page.locator("#clear").click()
+                    assert classic_retry.value.request.post_data_json["session_id"]==classic_sid
+                    page.wait_for_function("JSON.parse(localStorage.getItem('mochi_chat')).session===null")
+                    assert classic_sid not in json.loads(app._session_path.read_text(encoding="utf-8"))
                     assert adapter.calls == 0, "Operator workflow invoked the model"
                     assert not errors, errors
                     assert not unexpected, unexpected

@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from http.server import HTTPServer
 from pathlib import Path
@@ -96,6 +97,163 @@ class BackendSupportTests(unittest.TestCase):
             result = self.request("/chat", b"{", [("Content-Length", "100")])
             self.assertEqual(result, (408, {"error": "request_body_timeout"}))
         self.assertEqual(self.request("/health", method="GET")[0], 200)
+
+    def test_malformed_and_absolute_request_targets_are_rejected_without_dispatch(self):
+        for target in ("http://[broken", "http://127.0.0.1/health", "/health#fragment", "/bad\\path"):
+            for method in ("GET", "POST"):
+                with self.subTest(target=target, method=method):
+                    payload = b'{"prompt":"Remember phantom fixture"}' if method == "POST" else b""
+                    self.assertEqual(self.request(target, payload, method=method), (400, {"error":"invalid_request_target"}))
+        self.assertEqual(self.app.runtime.memory.records_for_agent(server.AGENT_ID), [])
+        self.assertEqual(self.request("/health", method="GET")[0], 200)
+
+    def test_trickled_headers_have_a_total_deadline_and_release_dispatch(self):
+        with patch.object(server, "HEADER_IDLE_SECONDS", 2.0), patch.object(server, "HEADER_TOTAL_SECONDS", .25):
+            with socket.create_connection(("127.0.0.1", self.web.server_port), timeout=3) as conn:
+                conn.sendall((f"GET /health HTTP/1.1\r\nHost: {self.host}\r\nX-Fixture: ").encode())
+                stopped = threading.Event()
+                def trickle():
+                    for _ in range(30):
+                        if stopped.wait(.04):
+                            break
+                        try:
+                            conn.sendall(b"x")
+                        except OSError:
+                            break
+                worker = threading.Thread(target=trickle, daemon=True)
+                worker.start()
+                try:
+                    time.sleep(.45)
+                    start = time.monotonic()
+                    self.assertEqual(self.request("/health", method="GET")[0],200)
+                    self.assertLess(time.monotonic()-start,1.0)
+                finally:
+                    stopped.set()
+                    worker.join(2)
+
+    def test_header_deadline_does_not_interrupt_valid_dispatch(self):
+        from mochi_model import talk
+        actual = talk.respond
+        def slow(*args,**kwargs):
+            time.sleep(.3)
+            return actual(*args,**kwargs)
+        with patch.object(server, "HEADER_TOTAL_SECONDS", .15), patch.object(talk, "respond", side_effect=slow):
+            body=json.dumps({"prompt":"hello","session_id":"header-dispatch-fixture"}).encode()
+            status, reply=self.request("/chat",body)
+        self.assertEqual(status,200)
+        self.assertTrue(reply.get("text"))
+
+    def test_forget_failure_cannot_claim_success_or_resurrect_on_retry(self):
+        from mochi_model import talk
+        from mochi.core import read_json
+        talk.STATES.clear()
+        sid, other = "forget-privacy-fixture", "separate-preserved-fixture"
+        self.app.chat(server.AGENT_ID,"synthetic private dialogue",session_id=sid)
+        self.app.chat(server.AGENT_ID,"unrelated dialogue",session_id=other)
+        body=json.dumps({"prompt":"forget our conversation","session_id":sid}).encode()
+        def fail(path,value):
+            if Path(path)==self.app._session_path:
+                raise OSError("synthetic disk unavailable")
+            raise AssertionError("unexpected write")
+        with patch("mochi.application.atomic_json_write",side_effect=fail):
+            status,result=self.request("/chat",body)
+        self.assertEqual(status,503)
+        self.assertEqual(result["error"]["code"],"CONVERSATION_FORGET_FAILED")
+        self.assertIs(result["error"]["removed"],False)
+        self.assertEqual(result["session_id"],sid)
+        self.assertNotIn(sid,self.app._sessions)
+        self.assertIn(sid,read_json(self.app._session_path,{}))
+        self.assertIn(sid,MochiApplication(build_runtime(self.data))._sessions)
+        status,result=self.request("/chat",body)
+        self.assertEqual(status,200)
+        self.assertIn("I forgot this conversation",result["text"])
+        self.assertNotIn(sid,read_json(self.app._session_path,{}))
+        restarted=MochiApplication(build_runtime(self.data))
+        self.assertNotIn(sid,restarted._sessions)
+        self.assertIn(other,restarted._sessions)
+
+    def test_forget_confirmed_after_replace_and_unknown_readback(self):
+        from mochi.core import atomic_json_write,read_json
+        for name, mode in (("forget-after-replace","after"),("forget-unreadable-copy","unknown")):
+            self.app.chat(server.AGENT_ID,"synthetic dialogue",session_id=name)
+            body=json.dumps({"prompt":"forget our conversation","session_id":name}).encode()
+            def after(path,value):
+                atomic_json_write(path,value)
+                if Path(path)==self.app._session_path:
+                    raise OSError("simulated error after replace")
+            def unreadable(path,default):
+                if Path(path)==self.app._session_path:
+                    raise OSError("simulated readback unavailable")
+                return read_json(path,default)
+            with (patch("mochi.application.atomic_json_write",side_effect=after) if mode=="after" else
+                  patch("mochi.application.read_json",side_effect=unreadable)):
+                status,result=self.request("/chat",body)
+            self.assertNotIn(name,read_json(self.app._session_path,{}))
+            if mode=="after":
+                self.assertEqual(status,200)
+            else:
+                self.assertEqual(status,503)
+                self.assertIsNone(result["error"]["removed"])
+                self.assertEqual(self.request("/chat",body)[0],200)
+            self.assertNotIn(name,self.app._sessions)
+
+    def test_session_owner_receipts_survive_eviction_forget_and_restart(self):
+        from mochi.application import MAX_SESSIONS
+        from mochi.core import read_json
+        self.app.connect_agent(agent_id="other-fixture",identity={"name":"Other"},adapter=Echo(),
+                               consent=True,operator_authorized=True,declared_capabilities=["text_generation"])
+        sid="old-owned-session"
+        self.app.chat("other-fixture","private fixture canary",session_id=sid)
+        for i in range(MAX_SESSIONS+5):
+            self.app._session(server.AGENT_ID,f"new-session-{i:05d}")
+        self.assertNotIn(sid,self.app._sessions)
+        self.assertRaises(PermissionError,self.app._session,server.AGENT_ID,sid)
+        self.assertRaises(PermissionError,self.app.forget_session,server.AGENT_ID,sid)
+        self.app.forget_session("other-fixture",sid)
+        self.assertRaises(PermissionError,self.app._session,server.AGENT_ID,sid)
+        receipts=read_json(self.app._session_owner_path,{})
+        self.assertNotIn(sid,json.dumps(receipts))
+        self.assertNotIn("private fixture canary",json.dumps(receipts))
+        restarted=MochiApplication(build_runtime(self.data))
+        self.assertRaises(PermissionError,restarted._session,server.AGENT_ID,sid)
+        _,session=restarted._session("other-fixture",sid)
+        self.assertEqual(session["messages"],[])
+
+    def test_unconfirmed_owner_receipt_blocks_dispatch(self):
+        from mochi.core import atomic_json_write,read_json
+        sid="receipt-write-failure"
+        def fault(path,value):
+            if Path(path)==self.app._session_owner_path:
+                raise OSError("synthetic receipt failure")
+            return atomic_json_write(path,value)
+        body=json.dumps({"prompt":"Remember my new fixture note.","session_id":sid}).encode()
+        with patch("mochi.application.atomic_json_write",side_effect=fault):
+            status,result=self.request("/chat",body)
+        self.assertEqual(status,503)
+        self.assertNotIn(sid,self.app._sessions)
+        self.assertNotIn("receipt-write-failure",json.dumps(read_json(self.app._session_owner_path,{})))
+        self.assertEqual(self.app.runtime.memory.records_for_agent(server.AGENT_ID),[])
+        self.assertEqual(self.request("/chat",body)[0],200)
+        self.assertIn(self.app._session_owner_key(sid),read_json(self.app._session_owner_path,{})["owners"])
+
+    def test_unauthorized_origin_and_agent_session_cannot_obtain_canary(self):
+        from mochi_model import talk
+        sid="agent-private-canary"
+        canary="sensitive-cross-session-fixture-ZQ91"
+        self.app.connect_agent(agent_id="other-fixture",identity={"name":"Other"},adapter=Echo(),
+                               consent=True,operator_authorized=True,declared_capabilities=["text_generation"])
+        self.app.chat("other-fixture",canary,session_id=sid)
+        payload=json.dumps({"prompt":"What did I just say?","session_id":sid}).encode()
+        for origin in ("https://foreign.invalid","null","chrome-extension://"+("b"*32)):
+            for route in ("/chat","/panel","/status"):
+                result=self.request(route,payload, [("Content-Length",str(len(payload))),("Origin",origin)],
+                                    method="GET" if route=="/status" else "POST")
+                self.assertEqual(result[0],403)
+                self.assertNotIn(canary,json.dumps(result))
+        status,result=self.request("/chat",payload)
+        self.assertEqual(status,400)
+        self.assertNotIn(canary,json.dumps(result))
+        self.assertEqual(self.request("/health",method="GET")[0],200)
 
     def test_duplicate_origin_host_and_content_type_rejected(self):
         body = b'{"prompt":"hello"}'

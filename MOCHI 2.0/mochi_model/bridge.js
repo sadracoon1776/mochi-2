@@ -440,7 +440,7 @@
       // A slow or disconnected mood request may never block ordinary chat.
       void showMood(thisTurn);
     } catch (error) {
-      waiting.textContent = error.code === 'MEMORY_WRITE_FAILED'
+      waiting.textContent = ['MEMORY_WRITE_FAILED', 'CONVERSATION_FORGET_FAILED'].includes(error.code)
         ? error.message + (error.requestId ? ' Reference: ' + error.requestId : '')
         : "I couldn't answer (" + error.message + '). Is the MOCHI window still open?';
       mood('worried');
@@ -496,15 +496,22 @@
     if (busy) return;
     busy = true;
     hush();
-    let failed = false;
+    let failure = null;
     if (session) {
       try { await post('/chat', {prompt: 'forget our conversation', session_id: session}); }
-      catch (e) { failed = true; }
+      catch (e) { failure = e; }
     }
-    session = null;
-    try { localStorage.removeItem('mochi-session'); } catch (e) {}
+    pendingConflict = null;
     log.textContent = '';
-    if (failed) show("I cleared the screen, but couldn't delete the saved copy. Is the MOCHI window still open?");
+    if (failure) {
+      // Retain the exact ID locally so Clear can retry this deletion.
+      // Discarding the ID here strands an unconfirmed saved conversation.
+      show(failure.code === 'CONVERSATION_FORGET_FAILED' ? failure.message :
+        "I cleared the screen, but couldn't confirm deletion. Use Clear again when MOCHI is available.");
+    } else {
+      session = null;
+      try { localStorage.removeItem('mochi-session'); } catch (e) {}
+    }
     busy = false;
   });
   form.before(quick);

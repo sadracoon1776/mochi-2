@@ -2140,6 +2140,7 @@ class MochiRuntime:
         requires_approval: bool = False,
         expression_context: dict[str, bool] | None = None,
         memory_scopes: set[str] | None = None,
+        lesson_privacy_filter=None,
     ) -> dict[str, Any]:
         key = agent_id.strip()
         clean_task = task.strip()
@@ -2269,9 +2270,17 @@ class MochiRuntime:
                 "error_type": type(exc).__name__,
             })
             raise
-        response = self._capture_lesson_proposal(
-            agent_id=key, request_id=request_id, task=clean_task, response=response,
-        )
+        if lesson_privacy_filter is not None and (lesson_privacy_filter(clean_task) or lesson_privacy_filter(response)):
+            # Even a pending proposed lesson contains a durable copy of
+            # the originating task and response. Private turns never enter it.
+            response = re.sub(r"<mochi_lesson_proposal>.*?</mochi_lesson_proposal>", "", response, flags=re.S|re.I).strip()
+            response = re.split(r"<mochi_lesson_proposal\b", response, maxsplit=1, flags=re.I)[0].strip()
+            if not response:
+                response = "I don't have a non-private answer to share."
+        else:
+            response = self._capture_lesson_proposal(
+                agent_id=key, request_id=request_id, task=clean_task, response=response,
+            )
         result = {
             "request_id": request_id,
             "agent_id": key,

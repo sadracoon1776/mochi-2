@@ -39,6 +39,10 @@ def damaged(folder):
 
 def message(bad):
     listed = "\n".join(f"  {path}" for path in bad)
+    if any(Path(path).name == "session_owners.json" for path in bad):
+        return ("MOCHI can't start because session ownership receipts are damaged:\n" + listed +
+                "\nNothing was changed. Restore the verified local backup; do not rename or discard ownership receipts, "
+                "because they prevent old conversation identities being reassigned.")
     return ("MOCHI can't start because saved data is damaged:\n" + listed +
             "\nNothing was changed. Keep a copy of the file, since it may be repairable."
             "\nTo start without it, add .damaged to the end of its name, then start MOCHI again."

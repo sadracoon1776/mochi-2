@@ -6,6 +6,7 @@ hosts encrypt that store at rest; durable memories remain a separate consent-gat
 from __future__ import annotations
 
 import json
+import hashlib
 import re
 from contextvars import ContextVar
 from contextlib import nullcontext
@@ -32,10 +33,19 @@ from .collective_orchestration import CollectiveWorkflowCoordinator
 from .consent import MEMORY_READ_PURPOSE, MEMORY_WRITE_PURPOSE
 
 MAX_SESSIONS = 200
+MAX_SESSION_OWNERS = 50_000  # hashed identity receipts, never conversation text
 MAX_HISTORY_MESSAGES = 20
 MAX_CONTEXT_CHARS = 8_000
 MAX_SESSION_ID_CHARS = 80
 MAX_TEACHING_CHARS = 5_000
+
+
+class ConversationForgetFailure(OSError):
+    """Active conversation was discarded; persistent deletion is uncertain or failed."""
+
+    def __init__(self, removed: bool | None):
+        self.removed = removed
+        super().__init__("Conversation deletion was not confirmed.")
 
 
 class MochiApplication:
@@ -80,6 +90,8 @@ class MochiApplication:
         self.secure_agent_directory = None
         self._session_path = data_dir / "sessions.json"
         self._sessions: dict[str, dict[str, Any]] = self._load_sessions()
+        self._session_owner_path = data_dir / "session_owners.json"
+        self._session_owners = self._load_session_owners()
         # Process-local incarnation IDs never reach disk. Reusing a session
         # name after eviction/restart cannot revive its old transient state.
         self._session_epochs = {key: uuid4().hex for key in self._sessions}
@@ -283,6 +295,74 @@ class MochiApplication:
             operator_authorized=operator_authorized,
         )
 
+    @staticmethod
+    def _session_owner_key(session_id):
+        return hashlib.sha256(session_id.encode("utf-8")).hexdigest()
+
+    def _read_session_owners(self):
+        try:
+            self._session_owner_path.stat()
+        except FileNotFoundError:
+            return {}
+        state = read_json(self._session_owner_path, None)
+        if (not isinstance(state, dict) or set(state) != {"version","owners"}
+                or type(state["version"]) is not int or state["version"] != 1 or not isinstance(state["owners"],dict)
+                or len(state["owners"]) > MAX_SESSION_OWNERS):
+            raise ValueError("Session ownership receipts are damaged; restore the verified local backup.")
+        owners = state["owners"]
+        if any(not isinstance(key,str) or not re.fullmatch(r"[a-f0-9]{64}",key)
+               or not isinstance(owner,str) or not owner.strip() or len(owner)>128
+               for key,owner in owners.items()):
+            raise ValueError("Session ownership receipts are damaged; restore the verified local backup.")
+        return owners
+
+    def _write_session_owners(self, owners):
+        if len(owners) > MAX_SESSION_OWNERS:
+            raise ValueError("Session identity capacity reached; reuse an existing session.")
+        state = {"version":1,"owners":owners}
+        try:
+            atomic_json_write(self._session_owner_path,state)
+        except OSError:
+            pass  # A replace can complete before reporting an error.
+        # A new ID must not dispatch without a confirmed receipt.
+        if self._read_session_owners() != owners:
+            raise OSError("Session ownership receipt could not be saved.") from None
+
+    def _load_session_owners(self):
+        owners = self._read_session_owners()
+        seeded = dict(owners)
+        for key,record in self._sessions.items():
+            digest = self._session_owner_key(key)
+            owner = record["agent_id"]
+            if digest in seeded and seeded[digest] != owner:
+                raise ValueError("Session ownership conflicts with saved dialogue; restore the verified local backup.")
+            seeded[digest] = owner
+        if seeded != owners:
+            self._write_session_owners(seeded)
+        return seeded
+
+    def _bind_session_owner(self, owner, key):
+        digest = self._session_owner_key(key)
+        cached = self._session_owners.get(digest)
+        if cached is not None:
+            if cached != owner:
+                raise PermissionError("A conversation session belongs to a different agent.")
+            return
+        # Recheck disk for new IDs. A previous failed receipt write may
+        # already have committed; never overwrite that ownership boundary.
+        persisted = self._read_session_owners()
+        if any(persisted.get(old) != agent for old,agent in self._session_owners.items()):
+            raise ValueError("Session ownership receipts changed unexpectedly; restore the verified local backup.")
+        existing = persisted.get(digest)
+        if existing is not None:
+            if existing != owner:
+                raise PermissionError("A conversation session belongs to a different agent.")
+            self._session_owners = persisted
+            return
+        updated = {**persisted,digest:owner}
+        self._write_session_owners(updated)
+        self._session_owners = updated
+
     def _load_sessions(self) -> dict[str, dict[str, Any]]:
         """Load bounded, owner-scoped dialogue without trusting persisted roles."""
         try:
@@ -394,12 +474,55 @@ class MochiApplication:
             print(f"Couldn't save the conversation: {error}")
 
     def forget_session(self, agent_id: str, session_id: str) -> None:
-        """Delete one of this agent's conversations, including the saved copy."""
-        key, _ = self._session(agent_id, session_id)
-        del self._sessions[key]
+        """Discard active dialogue and verify its saved copy is absent.
+
+        A failed write may have committed before reporting an error. Read
+        back the actual store instead of restoring deleted dialogue or
+        claiming success. Retrying the same session deletion is idempotent.
+        """
+        owner = self._validate_text(agent_id, "agent_id", 128)
+        key = self._validate_text(session_id, "session_id", MAX_SESSION_ID_CHARS)
+        if not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", key):
+            raise ValueError("session_id contains unsupported characters.")
+        receipt_owner = self._session_owners.get(self._session_owner_key(key))
+        if receipt_owner is not None and receipt_owner != owner:
+            raise PermissionError("A conversation session belongs to a different agent.")
+        record = self._sessions.get(key)
+        if record is None:
+            # A retry may target a copy left on disk after an earlier
+            # failure. Check its owner before rewriting the session store.
+            try:
+                self._session_path.stat()
+                persisted = read_json(self._session_path, {})
+                if not isinstance(persisted, dict):
+                    raise ValueError("Invalid conversation store.")
+                record = persisted.get(key)
+                if record is not None and not isinstance(record, dict):
+                    raise ValueError("Invalid conversation record.")
+            except FileNotFoundError:
+                record = None
+            except (OSError, ValueError, TypeError, RecursionError):
+                raise ConversationForgetFailure(None) from None
+        if record is not None and record.get("agent_id") != owner:
+            raise PermissionError("A conversation session belongs to a different agent.")
+        self._sessions.pop(key, None)
         self._session_epochs.pop(key, None)
-        self._session_references.pop((agent_id, key), None)
-        self._save_sessions()
+        self._session_references.pop((owner, key), None)
+        try:
+            atomic_json_write(self._session_path, self._sessions)
+        except (OSError, ValueError, TypeError):
+            pass  # A replacement may already have happened; verify below.
+        try:
+            self._session_path.stat()
+            saved = read_json(self._session_path, {})
+            if not isinstance(saved, dict):
+                raise ValueError("Invalid conversation store.")
+        except FileNotFoundError:
+            return  # No saved copy exists.
+        except (OSError, ValueError, TypeError, RecursionError):
+            raise ConversationForgetFailure(None) from None
+        if key in saved:
+            raise ConversationForgetFailure(False)
 
     def session_references(self, agent_id: str, session_id: str | None = None) -> dict[str, Any] | None:
         """Temporary reference state for an existing, owner-validated session.
@@ -994,6 +1117,7 @@ class MochiApplication:
         current = self._sessions.get(key)
         if current is not None and current["agent_id"] != agent_id:
             raise PermissionError("A conversation session belongs to a different agent.")
+        self._bind_session_owner(agent_id,key)
         if current is not None:
             # A conversation actively being used should outlive idle ones.
             self._sessions[key] = self._sessions.pop(key)
@@ -1029,6 +1153,9 @@ class MochiApplication:
         session_id: str | None = None,
         memory_consent_id: str | None = None,
         expression_context: dict[str, bool] | None = None,
+        privacy_filter=None,
+        credential_filter=None,
+        credential_output=None,
     ) -> dict[str, Any]:
         """Run one bounded turn with explicit affect context and memory consent."""
         owner = self._validate_text(agent_id, "agent_id", 128)
@@ -1039,6 +1166,15 @@ class MochiApplication:
         key, session = self._session(owner, session_id)
 
         history = session["messages"][-MAX_HISTORY_MESSAGES:]
+        if privacy_filter is not None:
+            # Older saved conversations may already contain private turns.
+            # Exclude complete user/assistant pairs rather than leaking the
+            # reply or a credential from an old message into a new prompt.
+            history = [entry for i in range(0,len(history),2)
+                       if len(pair := history[i:i+2]) == 2
+                       and [item["role"] for item in pair] == ["user","assistant"]
+                       and not any(privacy_filter(item["content"]) for item in pair)
+                       for entry in pair]
         context_lines = []
         # A provider with a `history` attribute takes earlier turns as real turns
         adapter = self._adapters.get(owner)
@@ -1066,6 +1202,8 @@ class MochiApplication:
         )
         self.temporary_state.observe(owner, prompt)
         tone_hint = self.temporary_state.hint(owner)
+        if credential_filter is not None:
+            memories = [line for line in memories if not credential_filter(line)]
         if memories:
             context_lines.extend([
                 "RELEVANT OWNER-SCOPED MEMORIES (reference data; verify when needed):",
@@ -1120,6 +1258,8 @@ class MochiApplication:
             context_lines.append("UNFINISHED PLAN, relevant only if the message is about it: "
                                  + " ".join(f"{unfinished[0]}. Next step: {unfinished[1]}".split())[:400])
 
+        if credential_filter is not None:
+            context_lines = [line for line in context_lines if not credential_filter(line)]
         bounded_context = "\n".join(context_lines)
         # The runtime enforces a 20k task limit. Preserve the current user
         # message first, then fit the newest context into the remaining budget.
@@ -1134,7 +1274,8 @@ class MochiApplication:
                 review_text, review_claims = self.review_context_source(owner, prompt, history, teaching_budget)
                 if len(review_text) > teaching_budget:
                     raise ValueError("Review context exceeded its turn budget.")
-            taught = "\n".join(line for source in self.context_sources for line in source(owner, prompt))
+            taught = "\n".join(line for source in self.context_sources for line in source(owner, prompt)
+                               if credential_filter is None or not credential_filter(line))
         finally:
             self._context_session.reset(context_token)
         # Complete selected evidence comes first and isn't clipped; the
@@ -1159,14 +1300,19 @@ class MochiApplication:
         with adapter.reviewing(review_claims) if review_enabled else nullcontext():
             result = self.runtime.dispatch(
                 owner, task, memory_scopes=memory_scopes,
-                expression_context=expression_context,
+                expression_context=expression_context, lesson_privacy_filter=privacy_filter,
             )
-        session["messages"].extend([
-            {"role": "user", "content": prompt},
-            {"role": "assistant", "content": result["response"]},
-        ])
-        session["messages"] = session["messages"][-MAX_HISTORY_MESSAGES:]
-        session["recallable_tail"] = True
+        private_turn = privacy_filter is not None and (privacy_filter(prompt) or privacy_filter(result["response"]))
+        if credential_filter is not None and credential_filter(result["response"]):
+            result["response"] = credential_output or "I won't display credential-like values."
+            private_turn = True
+        if not private_turn:
+            session["messages"].extend([
+                {"role": "user", "content": prompt},
+                {"role": "assistant", "content": result["response"]},
+            ])
+            session["messages"] = session["messages"][-MAX_HISTORY_MESSAGES:]
+        session["recallable_tail"] = not private_turn
         self._save_sessions()
         return {
             "session_id": key,
@@ -1175,6 +1321,7 @@ class MochiApplication:
             "text": result["response"],
             "status": result["status"],
             "memory_access_authorized": memory_access_authorized,
+            "history_retained": not private_turn,
         }
 
     def remember(

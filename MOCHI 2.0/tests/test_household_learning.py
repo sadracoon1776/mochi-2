@@ -259,7 +259,7 @@ class HouseholdLearningTests(unittest.TestCase):
         self.assertEqual(self.say("What does glim mean?"), "A lamp")
 
     def test_sensitive_pending_question_requires_confirmation_even_if_answer_is_ordinary(self):
-        self.say("What is my password?")
+        self.say("What is my diagnosis?")
         self.assertEqual(talk._missed(self.app, self.owner), [])
         self.assertIn("Save it?", self.say("The answer is four"))
         self.assertIn("didn't save", self.say("No"))

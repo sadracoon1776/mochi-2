@@ -61,31 +61,48 @@ function show(who, text) {
 }
 function add(who, text) { state.messages.push({ who, text }); save(); show(who, text); }
 
-async function ask(prompt, retried) {
+async function ask(prompt) {
   const res = await fetch("/chat", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ prompt, session_id: state.session }),
   });
   const data = await res.json();
-  if (!res.ok && state.session && !retried) { state.session = null; return ask(prompt, true); }
-  if (!res.ok) throw new Error(data.error || res.status);
+  if (!res.ok) {
+    // Never rerun a failed write or deletion in a new session.
+    if (data.error && typeof data.error === "object") {
+      const error = new Error(typeof data.error.message === "string" ? data.error.message : "Local request failed.");
+      error.code = data.error.code;
+      throw error;
+    }
+    throw new Error(data.error || res.status);
+  }
   state.session = data.session_id || state.session;
-  return data.text || "(empty reply)";
+  return {text: data.text || "(empty reply)", privateTurn: data.private_turn !== false};
 }
 async function say(prompt) {
   prompt = prompt.trim();
   if (!prompt || busy || recorder || micPending) return false;
   hush();
   busy = true;
-  add("you", prompt);
+  // Display immediately, but wait for the backend's privacy decision
+  // before putting either half of the exchange in browser storage.
+  show("you", prompt);
   const waiting = document.createElement("div");
   waiting.className = "msg mochi";
   waiting.textContent = "Thinking...";
   $("log").append(waiting);
   $("log").scrollTop = $("log").scrollHeight;
-  try { const reply = await ask(prompt); add("mochi", reply); speak(reply); }
-  catch (error) { add("mochi", "I couldn't answer (" + error.message + "). Is the MOCHI window still open?"); }
+  try {
+    const reply = await ask(prompt);
+    if (!reply.privateTurn) {
+      state.messages.push({who:"you",text:prompt},{who:"mochi",text:reply.text});
+    }
+    save(); // Always keep the confirmed session ID, not protected text.
+    show("mochi",reply.text); speak(reply.text);
+  }
+  catch (error) { show("mochi", ["MEMORY_WRITE_FAILED", "CONVERSATION_FORGET_FAILED"].includes(error.code)
+    ? error.message : "I couldn't answer (" + error.message + "). Is the MOCHI window still open?"); }
   waiting.remove();
   busy = false;
   return true;
@@ -102,14 +119,17 @@ $("clear").addEventListener("click", async () => {
   if (busy) return;
   busy = true;
   hush();
-  let failed = false;
+  let failure = null;
   if (state.session) {
-    try { await ask("forget our conversation", true); } catch { failed = true; }
+    try { await ask("forget our conversation"); } catch (error) { failure = error; }
   }
-  state = { session: null, messages: [] };
+  // Keep only the session identity if deletion isn't confirmed, so the
+  // same saved copy can be retried. The visible chat is still cleared.
+  state = { session: failure ? state.session : null, messages: [] };
   save();
   $("log").textContent = "";
-  if (failed) show("mochi", "I cleared the screen, but couldn't delete the saved copy. Is the MOCHI window still open?");
+  if (failure) show("mochi", failure.code === "CONVERSATION_FORGET_FAILED" ? failure.message :
+    "I cleared the screen, but couldn't confirm deletion. Use Clear again when MOCHI is available.");
   busy = false;
 });
 // MOCHI generates her voice locally with no voice model or browser speech API.

@@ -2,9 +2,8 @@
 from __future__ import annotations
 
 from pathlib import Path
-from urllib.parse import urlsplit
 
-from . import backup, brain, face, local_clock, panel, pats, portrait, rehab_panel, server, talk, wardrobe
+from . import backup, brain, consent, face, local_clock, panel, pats, portrait, rehab_panel, server, talk, wardrobe
 
 PACKAGE = Path(__file__).resolve().parent
 NAME = "Mochi-2 Interface.html"
@@ -78,7 +77,9 @@ class InterfaceHandler(Base):
             pass  # a wardrobe switch or closed tab cancelled the local page load
 
     def do_GET(self):
-        path = urlsplit(self.path).path
+        path = self._request_path()
+        if path is None:
+            return
         if path not in ("/classic", "/mood", "/connectors", "/temperament", "/clock"):
             return super().do_GET()
         if not self._request_allowed():
@@ -135,7 +136,9 @@ class InterfaceHandler(Base):
             return self._send_json(503, {"error": "Connector configuration unavailable."})
 
     def do_POST(self):
-        path = urlsplit(self.path).path
+        path = self._request_path()
+        if path is None:
+            return
         if path not in ("/panel", "/pat", "/connectors", "/temperament", "/clock"):
             return super().do_POST()
         if not self._request_allowed():
@@ -193,6 +196,10 @@ class InterfaceHandler(Base):
             session_id = body.get("session_id")
             if session_id is not None:
                 session_id, _ = self.application._session(server.AGENT_ID, session_id)
+            # Ordinary protected requests go through the same chat boundary
+            # before any panel-specific handler can reveal or mutate data.
+            if consent.credential_disclosure(prompt) or consent.credential_request(prompt) or consent.internal_surface(prompt):
+                return self._send_json(200, {"text": None})
             lab = rehab_panel.handle_result(self.application, prompt)
             if lab is not None:
                 talk.cancel_recipe_source(server.AGENT_ID, session_id, self.application)

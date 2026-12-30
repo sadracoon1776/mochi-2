@@ -42,12 +42,18 @@ $("go").addEventListener("click", async () => {
     }
     const answer = data.text || "The local model returned an empty response.";
     $("out").textContent = answer;
-    lastExchange = "User: " + prompt + "\nMOCHI: " + answer;
-    $("remember").disabled = false;
-    $("remember").textContent = "Save last exchange to memory";
+    if (data.private_turn === false) {
+      lastExchange = "User: " + prompt + "\nMOCHI: " + answer;
+      $("remember").disabled = false;
+      $("remember").textContent = "Save last exchange to memory";
+    } else {
+      lastExchange = "";
+      $("remember").disabled = true;
+      $("remember").textContent = "Private exchange not available for saving";
+    }
     $("prompt").value = "";
   } catch (error) {
-    $("out").textContent = error.code === "MEMORY_WRITE_FAILED" ? error.message :
+    $("out").textContent = ["MEMORY_WRITE_FAILED", "CONVERSATION_FORGET_FAILED"].includes(error.code) ? error.message :
       "Couldn't reach MOCHI or the request failed. Check the local window before retrying.";
   } finally {
     $("go").disabled = false;

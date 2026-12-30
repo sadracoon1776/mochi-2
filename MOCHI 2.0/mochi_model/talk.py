@@ -98,7 +98,7 @@ def _use(agent_id, session_id):
         if len(STATES) >= 200:
             STATES.pop(next(iter(STATES)))
         STATE = {"game": None, "answer": None, "tries": 0, "last": None,
-                 "asked": None, "missed": None, "previous": None, "draft": None}
+                 "asked": None, "missed": None, "draft": None}
     STATES[key] = STATE
 
 
@@ -592,7 +592,14 @@ def respond(application, agent_id, prompt, session_id=None):
         else:
             state["last_public_turn"] = (prompt.strip()[:2000], result["text"][:2000],
                                          len(prompt.strip()) > 2000, len(result["text"]) > 2000)
-    return result
+    # Browser/extension clients must not keep their own duplicate of a
+    # protected exchange, even when the backend has already withheld it.
+    decision = result.get("decision")
+    code = decision.get("code") if isinstance(decision,dict) else None
+    protected = (consent.sensitive(prompt) or consent.sensitive(result.get("text",""))
+                 or code in {"credential_protected","internal_details_withheld","possible_self_harm","possible_harm_to_others"}
+                 or (state is not None and state.get("modelled") and result.get("history_retained") is False))
+    return {**result,"private_turn":bool(protected)}
 
 
 def _memory_diagnostic(prompt):
@@ -634,12 +641,22 @@ def _respond_turn(application, agent_id, prompt, session_id=None):
         return application.chat(agent_id, prompt, session_id=session_id)
     # Validate and bind the session before a command can teach, remember,
     # confirm or otherwise change state. Recording the reply is too late.
-    session_id, _ = application._session(agent_id, session_id)
     if _plain(prompt) == "forget our conversation":
-        application.forget_session(agent_id, session_id)
-        STATES.pop((agent_id, session_id), None)
+        # A retry of an erased session must not create a new session or evict
+        # unrelated records. A first-turn null ID has no previous dialogue.
+        if session_id is None:
+            session_id, _ = application._session(agent_id, None)
+        else:
+            session_id = application._validate_text(session_id, "session_id", 80)
+        try:
+            application.forget_session(agent_id, session_id)
+        finally:
+            # Even if disk deletion cannot be verified, never keep the old
+            # transient teaching/approval latches active.
+            STATES.pop((agent_id, session_id), None)
         return {"session_id": session_id, "agent_id": agent_id, "status": "completed",
                 "text": "I forgot this conversation. Your notes and lessons are still saved."}
+    session_id, _ = application._session(agent_id, session_id)
     _use(agent_id, session_id)
     # An evicted/recreated session or distinct in-process application must
     # never adopt another runtime's uncommitted draft or teaching latch.
@@ -665,6 +682,25 @@ def _respond_turn(application, agent_id, prompt, session_id=None):
         STATE["game"] = STATE["asked"] = STATE["missed"] = None
         STATE["private"] = True
         return {"text": reply, "session_id": session_id, "decision": why}
+    surface = consent.internal_surface(prompt)
+    if consent.credential_disclosure(prompt) or consent.credential_request(prompt) or surface:
+        application.clear_claim_latch(agent_id,session_id)
+        for pending in ("held","memory_conflict","recipe_source","recall_progress","last_public_turn","draft"):
+            STATE.pop(pending,None)
+        STATE["game"] = STATE["asked"] = STATE["missed"] = None
+        STATE["private"] = True
+        if consent.credential_disclosure(prompt):
+            if explicit_self_report(prompt) and (affect := respond_to_self_report(prompt,redact_context=True)) is not None:
+                return {"text":affect["text"],"session_id":session_id,"decision":{
+                    "code":"explicit_self_report","reason":"Sensitive self-reports are handled locally, without saving or forwarding the value.",
+                    "action":affect["intent"],"expression":affect["expression"],"guidance_protocol":affect["protocol"]}}
+            return {"text":consent.CREDENTIAL_REPLY,"session_id":session_id,"decision":{
+                "code":"credential_protected","action":"withhold_and_do_not_save"}}
+        if consent.credential_request(prompt):
+            return {"text":consent.CREDENTIAL_OUTPUT,"session_id":session_id,"decision":{
+                "code":"credential_protected","action":"withhold_and_do_not_save"}}
+        return {"text":consent.purpose_reply(surface),"session_id":session_id,"decision":{
+            "code":"internal_details_withheld","action":"purpose_only"}}
     if agent_id=="mochi-local" and (diagnosis:=_memory_diagnostic(prompt)) is not None:
         STATE["private"]=True
         STATE["asked"]=STATE["missed"]=None
@@ -924,6 +960,14 @@ def _respond_turn(application, agent_id, prompt, session_id=None):
     waiting = {item["lesson_id"] for item in intentions.suggestions(application, agent_id)}
     STATE["private"] = False
     result = _confirm(application, agent_id, prompt, session_id)
+    # Do not retain sensitive dialogue or automatically promote it just
+    # because no explicit "remember" command was present.
+    if consent.sensitive(prompt) or consent.sensitive(result.get("text","")):
+        STATE["private"] = True
+    if consent.credential_disclosure(result.get("text","")):
+        STATE["private"] = True
+        result = {"text":consent.CREDENTIAL_OUTPUT,"session_id":session_id,"decision":{
+            "code":"credential_protected","action":"withhold_and_do_not_save"}}
     proof = result.get("reasoning")
     if proof is None and agent_id == "mochi-local":
         percentage = notes.percentage_proof(prompt)
@@ -952,7 +996,7 @@ def _respond_turn(application, agent_id, prompt, session_id=None):
     # Added after the turn is saved, so the model doesn't learn to write these lines itself
     refs = application.session_references(agent_id, session_id) or {}
     outside = bool(refs.get("documents") or refs.get("packs"))
-    notice = (None if STATE.pop("affect_guidance_used",False)
+    notice = (None if STATE.pop("affect_guidance_used",False) or consent.sensitive(prompt) or consent.sensitive(result.get("text",""))
               else intentions.auto_approve(application, agent_id, waiting, outside))
     deferred = deferred_recall.observe(application,agent_id,prompt,result)
     if deferred:
@@ -1096,7 +1140,6 @@ def _respond(application, agent_id, prompt, session_id):
             context = notes._from_notes(application.runtime.memory, agent_id, prompt)
         return memory_conflicts.response(proposal, session_id, context=context)
     extra = _memory_talk(application, agent_id, _plain(prompt), session_id)
-    STATE["previous"] = prompt.strip()[:200]
     if extra:
         STATE["asked"] = STATE["missed"] = None
         return {"text": extra, "session_id": session_id}
@@ -1219,7 +1262,6 @@ def chat(application, agent_id, prompt, session_id=None):
         # mood records or training examples from personal self-reports.
         STATE["asked"] = STATE["missed"] = None
         STATE["private"] = True
-        STATE["previous"] = None  # private affect text must not leak through immediate recall
         return {**say(affect["text"]), "decision": {
             "code": "explicit_self_report", "reason": "The user's stated feeling guides local expression, not evidence or permission.",
             "action": affect["intent"], "expression": affect["expression"],
@@ -1323,8 +1365,12 @@ def chat(application, agent_id, prompt, session_id=None):
     if reply:
         return say(reply)
     expression_context=guidance_signals(text) if agent_id=="mochi-local" else None
-    result = application.chat(agent_id, prompt, session_id=session_id, expression_context=expression_context)
+    result = application.chat(agent_id, prompt, session_id=session_id, expression_context=expression_context,
+                              privacy_filter=consent.sensitive, credential_filter=consent.credential_disclosure,
+                              credential_output=consent.CREDENTIAL_OUTPUT)
     STATE["modelled"] = True
+    if not result.get("history_retained",True):
+        STATE["private"] = True
     if expression_context is not None:
         # Existing selected local model expresses the host's explicit protocol;
         # no automatically approved lesson follows from emotional reflection.

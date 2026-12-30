@@ -1,6 +1,6 @@
 """Loopback-only backend API serving the primary Mochi-2 Interface.html chat UI."""
 from __future__ import annotations
-import json, os, re, socket, sys, time, webbrowser
+import json, os, re, socket, sys, time, webbrowser, threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -11,7 +11,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 from run import build_runtime
 from mochi.core import DATA_DIR, MemoryWriteFailure
-from mochi.application import MochiApplication
+from mochi.application import MochiApplication, ConversationForgetFailure
 from mochi import policy
 from mochi.emotions import EmotionStore
 from .model.provider import LocalModelAdapter
@@ -21,6 +21,7 @@ from .runtime_guard import installation_lease, RuntimeBusyError, INCOMPLETE_UPDA
 
 HOST, DEFAULT_PORT, MAX_BODY_BYTES = "127.0.0.1", 8000, 24_000
 HEADER_IDLE_SECONDS = 5.0
+HEADER_TOTAL_SECONDS = 10.0
 BODY_READ_SECONDS = 8.0
 MAX_JSON_DEPTH = 32
 MAX_AUDIO_BYTES = 2_500_000  # a little over a minute of speech
@@ -38,6 +39,20 @@ def memory_failure_payload(error: MemoryWriteFailure, body: dict) -> dict:
     return {"status":"failed","error":{"code":"MEMORY_WRITE_FAILED","message":message,
              "stage":"memory.write","reason":error.reason,"saved":error.saved,
              "retryable":error.retryable,"request_id":"req-"+uuid4().hex[:12]},"session_id":session_id}
+
+
+def conversation_forget_payload(error, body):
+    """A failed privacy operation must be explicit and retryable by session ID."""
+    session_id = body.get("session_id") if isinstance(body,dict) else None
+    if not isinstance(session_id,str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}",session_id):
+        session_id = None
+    message = ("I discarded this conversation from active state, but the saved copy is still present. "
+               if error.removed is False else
+               "I discarded this conversation from active state, but couldn't verify deletion of the saved copy. ")
+    return {"status":"failed","error":{"code":"CONVERSATION_FORGET_FAILED",
+             "message":message + "Restore local storage and retry forgetting this conversation.",
+             "stage":"conversation.delete","removed":error.removed,"retryable":True,
+             "request_id":"req-"+uuid4().hex[:12]},"session_id":session_id}
 
 
 def speech_script():
@@ -118,6 +133,68 @@ class MochiHandler(BaseHTTPRequestHandler):
         # The runtime deliberately serializes dispatch to protect its stores.
         # An idle socket must not hold that execution lane indefinitely.
         self.connection.settimeout(HEADER_IDLE_SECONDS)
+
+    def handle_one_request(self):
+        # Socket idle timeouts do not bound a request whose headers arrive
+        # a byte at a time. End only the header read, never a valid dispatch.
+        lock = threading.Lock()
+        state = {"active": True, "expired": False}
+
+        def expire():
+            # Capture this request's state, not mutable attributes of a
+            # potentially reused HTTP handler.
+            with lock:
+                if not state["active"]:
+                    return
+                state["expired"] = True
+                try:
+                    self.connection.shutdown(socket.SHUT_RD)
+                except OSError:
+                    pass
+
+        timer = threading.Timer(HEADER_TOTAL_SECONDS, expire)
+        timer.daemon = True
+        self._header_deadline = (lock, state, timer)
+        timer.start()
+        try:
+            return super().handle_one_request()
+        except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError):
+            self.close_connection = True
+        finally:
+            self._finish_header_deadline()
+
+    def _finish_header_deadline(self):
+        lock, state, timer = self._header_deadline
+        with lock:
+            state["active"] = False
+            expired = state["expired"]
+        timer.cancel()
+        return expired
+
+    def parse_request(self):
+        try:
+            parsed = super().parse_request()
+        finally:
+            expired = self._finish_header_deadline()
+        if expired:
+            self.close_connection = True
+            return False
+        return parsed
+
+    def _request_path(self):
+        """Only origin-form local HTTP targets may reach app routes."""
+        try:
+            target = self.path
+            if (not target.startswith("/") or target.startswith("//")
+                    or "\\" in target or any(ord(c) < 32 or ord(c) == 127 for c in target)):
+                raise ValueError("invalid_request_target")
+            parts = urlsplit(target)
+            if parts.scheme or parts.netloc or parts.fragment:
+                raise ValueError("invalid_request_target")
+            return parts.path
+        except (ValueError, UnicodeError):
+            self._reject_unread(400, {"error":"invalid_request_target"})
+            return None
 
     def _read_body(self, limit, *, size_error="request_too_large_or_empty"):
         lengths = self.headers.get_all("Content-Length", [])
@@ -258,6 +335,7 @@ class MochiHandler(BaseHTTPRequestHandler):
         self.end_headers(); self.wfile.write(page)
     def do_OPTIONS(self):
         if not self._request_allowed(): return
+        if self._request_path() is None: return
         origin = self._origin()
         if not origin: return self._send_json(403, {"error": "extension_origin_required"})
         self.send_response(204); self.send_header("Access-Control-Allow-Origin", origin)
@@ -266,7 +344,8 @@ class MochiHandler(BaseHTTPRequestHandler):
         self.send_header("Vary", "Origin"); self.send_header("Content-Length", "0"); self.end_headers()
     def do_GET(self):
         if not self._request_allowed(): return
-        path = urlsplit(self.path).path
+        path = self._request_path()
+        if path is None: return
         if path == "/": return self._send_page()
         if path == "/speech.js":
             script = speech_script()
@@ -294,7 +373,8 @@ class MochiHandler(BaseHTTPRequestHandler):
         return self._send_json(404, {"error": "not_found"})
     def do_POST(self):
         if not self._request_allowed(): return
-        path = urlsplit(self.path).path
+        path = self._request_path()
+        if path is None: return
         if path in {"/listen", "/document"}: return self._receive_file(path)
         if path not in {"/chat", "/memory", "/plans", "/objectives", "/actions", "/speak"}: return self._reject_unread(404, {"error": "not_found"})
         if not self._has_content_type("application/json"):
@@ -357,6 +437,7 @@ class MochiHandler(BaseHTTPRequestHandler):
                 required = {"action_type", "summary", "rationale", "requested_permissions"}
                 if not required.issubset(body) or not set(body).issubset(required | {"payload"}): return self._send_json(400, {"error": "invalid_action_proposal_fields"})
                 result = self.application.propose_action(AGENT_ID, action_type=body["action_type"], summary=body["summary"], rationale=body["rationale"], requested_permissions=body["requested_permissions"], payload=body.get("payload", {}))
+        except ConversationForgetFailure as exc: return self._send_json(503, conversation_forget_payload(exc,body))
         except MemoryWriteFailure as exc: return self._send_json(503, memory_failure_payload(exc,body))
         except (ValueError, PermissionError, TypeError) as exc: return self._send_json(400, {"error": str(exc)})
         except Exception: return self._send_json(503, {"error": "application_request_failed"})

@@ -955,3 +955,51 @@ URL, nor a provider's own answer can create evidence. The reviewer does
 not fetch new material; consent-restricted hosts receive no such snapshot.
 Selection is bounded lexical relevance rather than exhaustive semantic
 verification or a truth guarantee.
+
+### Local request and private-chat hardening
+
+The local UI and compatibility page do not retry writes or deletions in a
+different conversation. A conversation erase discards active state and
+reads the saved store back before claiming deletion; if storage fails,
+the browser retains only the session identifier needed to retry. A
+separate total header deadline protects the serialized local HTTP lane
+from indefinitely trickled headers; malformed request targets are
+rejected before dispatch.
+
+Ordinary chat describes the purpose of its internal review and
+rehabilitation functions without exposing implementation or hidden
+instructions. Detected credential values are withheld before ordinary
+chat/model dispatch and cloud consultation. Explicitly approved personal
+notes are still owner-controlled; detected sensitive conversation turns
+are not automatically retained in dialogue or lesson proposals.
+Credential and introspection detection is bounded and lexical, not a
+complete secret scanner or substitute for access control. Authorized
+owner review and maintenance remain available through explicit operator
+commands. Local plaintext state and external/provider approval boundaries
+are unchanged.
+
+Active conversation eviction or explicit forgetting releases dialogue, not
+the agent's identity binding. A bounded local receipt table stores only a
+SHA-256 session identifier and its owning agent ID; a reused or restarted
+session cannot change owners. Existing active sessions are migrated into
+that table. If a receipt cannot be saved, a new session cannot dispatch;
+a damaged table requires owner recovery rather than being discarded.
+Receipts are not conversation contents, and backups may still contain
+earlier copies. The developer-only boundary pressure harness can exercise
+randomized malformed requests, simulated credential disclosures,
+introspection demands and cross-owner session attempts:
+
+```sh
+cd "MOCHI 2.0"
+python -m tools.local_boundary_pressure --rounds 100 350 1000 10000 --output boundary-results.json
+```
+
+The harness is disposable, loopback-only, blocks network providers, and
+uses invented canaries. It is not proof against arbitrary prompt attacks
+or another process with unrestricted access to the user's computer.
+
+The fallback browser and extension now wait for the backend's protected-
+exchange decision before retaining text locally or enabling a save action.
+A failed request cannot leave its prompt in a browser-side transcript copy.
+The primary UI keeps the exact conversation identifier on failed deletion
+so that the owner can retry, without restoring the visible old dialogue.

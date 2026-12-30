@@ -180,6 +180,9 @@ def handle(application, owner, text):
             raise PermissionError("Cloud consultation is unavailable in this offline-locked instance.")
         adapter.pending_reference = None
         name, question = match[1], match[2]
+        if consent.credential_disclosure(question):
+            adapter.pending_cloud = None
+            raise ValueError("Credential values cannot be sent in a cloud consultation.")
         route = "direct" if adapter._api_key else "relay"
         if not brain.MODEL_NAME.fullmatch(name):
             raise ValueError("Choose a valid model name.")
