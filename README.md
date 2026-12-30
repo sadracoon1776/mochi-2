@@ -846,3 +846,9 @@ specific reviewed claims, and keep conflicting evidence separate. Source
 framing warnings, exact claim checks and deferred recall feed the reviewed
 Infinity Chess route; reference frequency or repeated wording is not proof,
 and a language or dictionary answer never writes itself into the ledger.
+
+The prepared private Windows x64 kit supplies a pinned Python 3.13 CPU
+wheelhouse, the Latin reference and approved local Piper/Vosk assets.
+The existing MOCHI.bat automatically detects the kit and starts offline.
+See [release and offline installation instructions](RELEASING.md). The
+public signed updater and the personal-use kit are separate.

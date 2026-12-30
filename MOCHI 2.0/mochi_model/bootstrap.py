@@ -141,6 +141,8 @@ def _enter_venv(args) -> int | None:
         command.append("--retrain")
     if args.wheelhouse:
         command.extend(["--wheelhouse", str(args.wheelhouse)])
+    if args.offline_kit:
+        command.extend(["--offline-kit", str(args.offline_kit)])
     if args.setup_openvoice:
         command.append("--setup-openvoice")
     if args.setup_piper:
@@ -194,6 +196,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--offline", action="store_true", help="Lock provider routing offline, disallow update and dependency downloads.")
     parser.add_argument("--skip-dependencies", action="store_true")
     parser.add_argument("--wheelhouse", type=Path, help="Install required dependencies only from a local wheel directory (no package index).")
+    parser.add_argument("--offline-kit", type=Path, help="Install the verified Windows x64 CPython 3.13 offline kit.")
     speech_setup = parser.add_mutually_exclusive_group()
     speech_setup.add_argument("--setup-openvoice", action="store_true", help="Explicit one-time online setup of the alternate local conversion voice.")
     speech_setup.add_argument("--setup-piper", action="store_true", help="Explicit one-time online setup of the default local Piper voice.")
@@ -214,6 +217,16 @@ def main(argv: list[str] | None = None) -> int:
             print("The local wheelhouse directory does not exist.")
             return 2
         args.offline = True
+    if args.offline_kit is not None:
+        args.offline_kit = args.offline_kit.resolve()
+        args.offline = True
+        if args.wheelhouse or args.skip_dependencies or args.setup_openvoice or args.setup_piper or args.update:
+            print("The verified offline kit cannot be combined with alternate installation or update modes.")
+            return 2
+        from mochi_model import offline_bundle
+        if not offline_bundle.compatible():
+            print("This offline kit requires 64-bit Windows and CPython 3.13.")
+            return 2
     os.chdir(ROOT)
     if (args.setup_openvoice or args.setup_piper) and (args.offline or os.environ.get("MOCHI_OFFLINE_LOCK", "").strip() == "1"):
         print("Speech installation requires an explicit online setup. Offline launch never downloads voice models.")
@@ -260,7 +273,10 @@ def main(argv: list[str] | None = None) -> int:
         venv_result = _enter_venv(args)
         if venv_result is not None:
             return venv_result
-        if not args.skip_dependencies:
+        if args.offline_kit:
+            from mochi_model import offline_bundle
+            offline_bundle.install(args.offline_kit, ROOT / "data")
+        elif not args.skip_dependencies:
             _ensure_dependencies(offline=args.offline, wheelhouse=args.wheelhouse)
         if args.setup_openvoice or args.setup_piper:
             from mochi.core import DATA_DIR

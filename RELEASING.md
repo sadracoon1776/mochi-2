@@ -129,3 +129,42 @@ and https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/COMMERCIAL_USE.md .
 monotonic release versions or expiration. An older correctly signed archive can still
 verify if served as latest. Key rotation/revocation requires a separately verified
 manual trust-anchor replacement. The signing key is not provisioned by the repository.
+
+## Personal Windows x64 offline installation kit
+
+The reviewed kit targets **64-bit CPython 3.13 on Windows**, with CPU
+PyTorch 2.9.0, cryptography, Piper 1.9.3, Vosk 0.3.45 and the pinned
+Lewis & Short reference. The exact wheel and asset hashes are embedded in
+`MOCHI 2.0/mochi_model/offline_install_manifest.json`. A kit assembled
+from a different set of wheels must be separately reviewed and pinned,
+not silently substituted. The local bundle installer fails closed for
+missing or changed files and refuses to overwrite different personal
+voice/reference files. It calls pip with no index and required hashes.
+
+The privately prepared ZIP includes the official Python 3.13.16 and
+Microsoft Visual C++ runtime installers as optional prerequisites.
+Install them if necessary, verifying their publisher signatures first.
+Extract the kit to a local NTFS folder and run the existing `MOCHI.bat`
+with no arguments. It detects `offline-kit/requirements.lock` and uses
+`--offline-kit`; it starts offline-locked, verifies the payload, installs
+the 30 wheels into its isolated venv and prepares the pinned language and
+speech assets. If the folder already has an incompatible venv, use a
+clean installation directory rather than deleting any personal data.
+
+To reproduce the private package from a prepared payload:
+
+```sh
+python tools/export_runtime.py --ref main --output mochi-runtime.zip
+python tools/build_offline_kit.py --source mochi-runtime.zip --kit /path/to/verified-kit --output mochi-windows-offline.zip
+```
+
+The private kit is not a public redistribution of the Amy speech model.
+The **public signed updater** remains a separate app-only archive with
+no wheelhouse, prerequisite EXEs, optional speech models, personal data
+or private key. The source package produced by `export_runtime.py` is
+an unsigned archive until the owner signs its exact bytes; it can be
+named `mochi-update.zip` and signed with the existing owner-operated
+`tools/sign_update.py` command after testing. An ephemeral test key is
+never the release trust anchor. The public release still requires the
+owner's established signing key and independently verified client trust
+root. Never send a private signing key or passphrase to an assistant.

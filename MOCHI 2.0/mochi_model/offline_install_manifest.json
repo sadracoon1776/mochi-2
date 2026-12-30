@@ -1,0 +1,270 @@
+{
+  "format": "mochi-offline-win-amd64-cp313/1",
+  "files": [
+    {
+      "file": "assets/reference/LEWIS-SHORT-ATTRIBUTION.txt",
+      "bytes": 869,
+      "sha256": "80ec8dfcc1469e96096652a943782e94756d6701d94e50f71ee5753ba4f2e552"
+    },
+    {
+      "file": "assets/reference/Lewis-Short-REFERENCE-MANIFEST.json",
+      "bytes": 910,
+      "sha256": "746d8069e78d58ca56d2b652e0b2ba2c5c975158d63cd9140dd51421957dc2cb"
+    },
+    {
+      "file": "assets/reference/MOCHI-Latin-Lewis-Short.sqlite3.xz",
+      "bytes": 8497700,
+      "sha256": "4b56f460ea385a42ea6affc980e47ee2b1f6ee1c38e8b337af2349eba46f631c"
+    },
+    {
+      "file": "assets/voice/openvoice/PIPER_MODEL_CARD",
+      "bytes": 461,
+      "sha256": "01937275ee0231667fdfb8eec381948acdc9ace98d4bab625dd30dc55c0f3cfe"
+    },
+    {
+      "file": "assets/voice/openvoice/en_US-amy-medium.onnx",
+      "bytes": 63221984,
+      "sha256": "cf9ccdec59f05adee47173f6fb4d89e8b0c5f30c178748d2572fe4efd1d2724c"
+    },
+    {
+      "file": "assets/voice/openvoice/en_US-amy-medium.onnx.json",
+      "bytes": 6289,
+      "sha256": "27490c2197e3e7b566b051fc0b1dae21200e72b44c209731419effdbbe0789e5"
+    },
+    {
+      "file": "assets/voice/vosk-model-small-en-us-0.15/README",
+      "bytes": 199,
+      "sha256": "c0cf286e4f7783306c5f6469b37db69228fb16803b03cae661edb2d7bba64ebb"
+    },
+    {
+      "file": "assets/voice/vosk-model-small-en-us-0.15/am/final.mdl",
+      "bytes": 15962575,
+      "sha256": "75370a0137f9daf8f469dedd7daa4513ae7a621f03240c6e512e2b50b656a7b6"
+    },
+    {
+      "file": "assets/voice/vosk-model-small-en-us-0.15/conf/mfcc.conf",
+      "bytes": 131,
+      "sha256": "1e2228006d01d805ad1c267fee9f79709ca87ac51bd82b0e3f5c69ba543f0fc4"
+    },
+    {
+      "file": "assets/voice/vosk-model-small-en-us-0.15/conf/model.conf",
+      "bytes": 290,
+      "sha256": "8f14cb1eeb07c762c371db648c6be688d347236155ca0f64fb13b6567a8ce81f"
+    },
+    {
+      "file": "assets/voice/vosk-model-small-en-us-0.15/graph/Gr.fst",
+      "bytes": 24013795,
+      "sha256": "023c8b7e30704a9e37765c635c252e608a02f361235bf94abdcf2a5225d85b20"
+    },
+    {
+      "file": "assets/voice/vosk-model-small-en-us-0.15/graph/HCLr.fst",
+      "bytes": 22416994,
+      "sha256": "5caafba3081e1646545ac6bff0dd7a318e53dcbdc86f237909ce1d2ac1293d34"
+    },
+    {
+      "file": "assets/voice/vosk-model-small-en-us-0.15/graph/disambig_tid.int",
+      "bytes": 102,
+      "sha256": "9ad87cc166d0998f08f758f47a6223a120dfffcbee805c4849c3aa5e6bb3c0fc"
+    },
+    {
+      "file": "assets/voice/vosk-model-small-en-us-0.15/graph/phones/word_boundary.int",
+      "bytes": 1761,
+      "sha256": "da199d9c991e0e84681ddbb34627b915b26302d50a8fdaa23c51e2bc3a50b5c3"
+    },
+    {
+      "file": "assets/voice/vosk-model-small-en-us-0.15/ivector/final.dubm",
+      "bytes": 168048,
+      "sha256": "8c5d7dd69d2122313baaf19f61f35dd3fa18b70c62ac0687e311e1c46e6daca7"
+    },
+    {
+      "file": "assets/voice/vosk-model-small-en-us-0.15/ivector/final.ie",
+      "bytes": 8288887,
+      "sha256": "3f37faf90c375b9e4740b569398b5829ed9cc07d19be6d441f72c3b71d7efcc6"
+    },
+    {
+      "file": "assets/voice/vosk-model-small-en-us-0.15/ivector/final.mat",
+      "bytes": 44975,
+      "sha256": "ddd83586dc5f928cda8738b922c85ffe38fc789cb5f9151a712ca12f37265382"
+    },
+    {
+      "file": "assets/voice/vosk-model-small-en-us-0.15/ivector/global_cmvn.stats",
+      "bytes": 1080,
+      "sha256": "33be09afcc80059847a275c3d043b51f1ab954c7c2438ddbbf4745e8ba144ff9"
+    },
+    {
+      "file": "assets/voice/vosk-model-small-en-us-0.15/ivector/online_cmvn.conf",
+      "bytes": 95,
+      "sha256": "a2f3571754b64297cb7efb2e7ca3df61995c5a45fcbb97188f90613552bb2dfe"
+    },
+    {
+      "file": "assets/voice/vosk-model-small-en-us-0.15/ivector/splice.conf",
+      "bytes": 35,
+      "sha256": "9f0c5f7c82d18eaf25d8bce470efa9f7741f88411fe428774bc0a9bb69a24756"
+    },
+    {
+      "file": "prerequisites/python-3.13.16-amd64.exe",
+      "bytes": 29935584,
+      "sha256": "fb4f9f5d438b2396da0086dc70b935c530cb578e37adc6d354f7ad2037fee83b"
+    },
+    {
+      "file": "prerequisites/vc_redist.x64.exe",
+      "bytes": 18863152,
+      "sha256": "7aca0477c32519e54d888102ecf02495c8c05f83d61858a73bf75958ddc29835"
+    },
+    {
+      "file": "requirements.lock",
+      "bytes": 2872,
+      "sha256": "af9758457e6b28f577c2505f090d6c02a267045ef22f647bfad1e07a7fe07083"
+    },
+    {
+      "file": "wheels/certifi-2026.11.20-py3-none-any.whl",
+      "bytes": 127913,
+      "sha256": "7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f"
+    },
+    {
+      "file": "wheels/cffi-2.1.1-cp313-cp313-win_amd64.whl",
+      "bytes": 185688,
+      "sha256": "1aa5645c30469b09530c4ebca77ebf8f17618293c58f8549cb1a543a50236e7d"
+    },
+    {
+      "file": "wheels/charset_normalizer-3.5.3-cp313-cp313-win_amd64.whl",
+      "bytes": 213792,
+      "sha256": "cb18428af7399e0a6f7e3b45f110d57a1a47cf07fd4b3ce50e2366d99a38959a"
+    },
+    {
+      "file": "wheels/colorama-0.4.6-py2.py3-none-any.whl",
+      "bytes": 25335,
+      "sha256": "4f1d9991f5acc0ca119f9d443620b77f9d6b33703e51011c16baf57afb285fc6"
+    },
+    {
+      "file": "wheels/cryptography-45.0.7-cp311-abi3-win_amd64.whl",
+      "bytes": 3405400,
+      "sha256": "3808e6b2e5f0b46d981c24d79648e5c25c35e59902ea4391a0dcb3e667bf7443"
+    },
+    {
+      "file": "wheels/filelock-4.7.0-py3-none-any.whl",
+      "bytes": 250968,
+      "sha256": "4683ff145006a0a568ae9ebcacedab5b7c36974ff1852beb8d24eb543b68769b"
+    },
+    {
+      "file": "wheels/flatbuffers-26.12.11-py3-none-any.whl",
+      "bytes": 30962,
+      "sha256": "d66fbef33012bcb895eed8254f91ced8c3d5ef4ed6019ae3fe96195edd53e6b3"
+    },
+    {
+      "file": "wheels/fsspec-2026.9.0-py3-none-any.whl",
+      "bytes": 221738,
+      "sha256": "8dd6e646e99ea382bd85f97a45e6b526a442d79423a7dc673f1e2756d05fcb5f"
+    },
+    {
+      "file": "wheels/idna-3.22-py3-none-any.whl",
+      "bytes": 70668,
+      "sha256": "31a31af1332d71003834bba75d6ace36b5c68932a27e803d745d3fb0e78988e4"
+    },
+    {
+      "file": "wheels/jinja2-3.1.6-py3-none-any.whl",
+      "bytes": 134899,
+      "sha256": "85ece4451f492d0c13c5dd7c13a64681a86afae63a5f347908daf103ce6d2f67"
+    },
+    {
+      "file": "wheels/markupsafe-3.0.4-cp313-cp313-win_amd64.whl",
+      "bytes": 14313,
+      "sha256": "1f1f9477e174582b0a1b583d60b66e1f2cf5d3fe12cee985e4aedf44766600e5"
+    },
+    {
+      "file": "wheels/mpmath-1.3.0-py3-none-any.whl",
+      "bytes": 536198,
+      "sha256": "a0b2b9fe80bbcd81a6647ff13108738cfb482d481d826cc0e02f5b35e5c88d2c"
+    },
+    {
+      "file": "wheels/networkx-3.7-py3-none-any.whl",
+      "bytes": 2142205,
+      "sha256": "e3fd2c13a7814cee3746340d8d7f8598a67f16a58bf47fb7f8793fab6efca1b0"
+    },
+    {
+      "file": "wheels/numpy-2.6.0-cp313-cp313-win_amd64.whl",
+      "bytes": 14041948,
+      "sha256": "7fb5108428ca11eee17d8323ffaa75a9e3b27dcf5a24d59195eaecbbc7a7a6a3"
+    },
+    {
+      "file": "wheels/onnxruntime-1.32.0-cp313-cp313-win_amd64.whl",
+      "bytes": 16697937,
+      "sha256": "c7f9aa98036ba2a47aa041a4a8c6d0a1f7bfe1bde44c131dcd15ce334f2f148d"
+    },
+    {
+      "file": "wheels/packaging-26.4-py3-none-any.whl",
+      "bytes": 140049,
+      "sha256": "81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2"
+    },
+    {
+      "file": "wheels/pathvalidate-3.3.1-py3-none-any.whl",
+      "bytes": 24305,
+      "sha256": "5263baab691f8e1af96092fa5137ee17df5bdfbd6cff1fcac4d6ef4bc2e1735f"
+    },
+    {
+      "file": "wheels/piper_tts-1.9.3-cp39-abi3-win_amd64.whl",
+      "bytes": 34805038,
+      "sha256": "afa19c21053251dfbcacf803b8ec56c34c905a25b75b65e7a5216ac6d711bf7c"
+    },
+    {
+      "file": "wheels/protobuf-7.37.1-cp310-abi3-win_amd64.whl",
+      "bytes": 473735,
+      "sha256": "95e9203bdda228df098d4edee78602d00d31939189cddebd488e2c3990834cc8"
+    },
+    {
+      "file": "wheels/pycparser-3.12-py3-none-any.whl",
+      "bytes": 62600,
+      "sha256": "a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e"
+    },
+    {
+      "file": "wheels/requests-2.34.2-py3-none-any.whl",
+      "bytes": 73075,
+      "sha256": "2a0d60c172f83ac6ab31e4554906c0f3b3588d37b5cb939b1c061f4907e278e0"
+    },
+    {
+      "file": "wheels/setuptools-84.2.1-py3-none-any.whl",
+      "bytes": 876263,
+      "sha256": "ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2"
+    },
+    {
+      "file": "wheels/srt-3.5.3-py3-none-any.whl",
+      "bytes": 22513,
+      "sha256": "eca06296f8b7811f97a333f2b490cda35390cd1004a58a1e7d6a7852e8ff81ed"
+    },
+    {
+      "file": "wheels/sympy-1.14.0-py3-none-any.whl",
+      "bytes": 6299353,
+      "sha256": "e091cc3e99d2141a0ba2847328f5479b05d94a6635cb96148ccb3f34671bd8f5"
+    },
+    {
+      "file": "wheels/torch-2.9.0+cpu-cp313-cp313-win_amd64.whl",
+      "bytes": 109200319,
+      "sha256": "728372e3f58c5826445f677746e5311c1935c1a7c59599f73a49ded850e038e8"
+    },
+    {
+      "file": "wheels/tqdm-4.70.2-py3-none-any.whl",
+      "bytes": 80326,
+      "sha256": "5420da0446299e28e4ffacbf567e78f76c304202c830ce2d8333284137ec592e"
+    },
+    {
+      "file": "wheels/typing_extensions-4.16.0-py3-none-any.whl",
+      "bytes": 45571,
+      "sha256": "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8"
+    },
+    {
+      "file": "wheels/urllib3-2.8.1-py3-none-any.whl",
+      "bytes": 137362,
+      "sha256": "12e17a1ecf5a4b92c85b50e43c624b039033bf0ffadb98f77cd8e53fa57b0435"
+    },
+    {
+      "file": "wheels/vosk-0.3.45-py3-none-win_amd64.whl",
+      "bytes": 13997596,
+      "sha256": "6994ddc68556c7e5730c3b6f6bad13320e3519b13ce3ed2aa25a86724e7c10ac"
+    },
+    {
+      "file": "wheels/websockets-17.4-cp313-cp313-win_amd64.whl",
+      "bytes": 219560,
+      "sha256": "203e42eb77e06f85778a908b34c5ad032f34e98a68ef33920d6685c1e65a9420"
+    }
+  ]
+}
