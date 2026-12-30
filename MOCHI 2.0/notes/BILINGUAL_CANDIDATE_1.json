@@ -1,0 +1,21 @@
+{
+  "train_pairs": 5992,
+  "heldout_pairs": 1688,
+  "parameters": 51794,
+  "epochs": 30,
+  "raw_heldout": {
+    "en-la": {
+      "exact": 844,
+      "total": 844,
+      "token_accuracy": 1.0
+    },
+    "la-en": {
+      "exact": 844,
+      "total": 844,
+      "token_accuracy": 1.0
+    }
+  },
+  "split": "SHA256 of semantic triple, both directions and all number forms grouped",
+  "promotion": false,
+  "scope": "controlled grammar only; no external weights or corpus"
+}

@@ -511,6 +511,17 @@ def respond(application, agent_id, prompt, session_id=None):
         STATE["game"] = STATE["asked"] = STATE["missed"] = None
         STATE["private"] = True
         return {"text": reply, "session_id": session_id, "decision": why}
+    if agent_id == "mochi-local":
+        from . import bilingual, latin_reference
+        language = bilingual.handle(prompt) or latin_reference.handle(
+            Path(application.runtime.registry_path).parent,prompt)
+        if language is not None:
+            STATE["private"] = True
+            STATE["asked"] = STATE["missed"] = None
+            for key in ("held","memory_conflict","recipe_source","recall_progress"):
+                STATE.pop(key,None)
+            return {"text":language,"session_id":session_id,
+                    "language_reference":{"authority":"read_only","learned":False}}
     from . import deferred_recall
     if (parked:=deferred_recall.handle(application,agent_id,prompt)) is not None:
         STATE["private"]=True

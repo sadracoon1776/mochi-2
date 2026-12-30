@@ -807,3 +807,42 @@ Persistent scheduled wakes now reuse the same encrypted identity, consent, runti
 Operator sessions are permission-scoped Ed25519 attestations verified against an offline-root-signed registry. Each challenge nonce is one-use, persisted encrypted, and accepted only within a five-minute clock window. Persistent host startup requires `runtime.start`; core agent lifecycle operations require `agent.manage`; identity, consent, action-proposal, and lesson review require their corresponding scoped permissions. The runtime and backing identity/consent/action stores reject boolean-only authorization in strict persistent-host mode. Legacy boolean gates remain only for non-strict local/demo compatibility and are not treated as cryptographic proof.
 
 The integration tests cover identity tamper recovery, provider/model replacement, consent boundaries, signed-session scope and replay protection, encrypted JSON and SQLite persistence, conversation-session restoration, and cross-wake identity continuity. External operator key custody, backup policy, and encryption of rehabilitation source/candidate worktree files remain host deployment responsibilities.
+
+### In-house bilingual experiment and optional offline Latin reference
+
+The existing English dictionary is unchanged. Explicit **Translate to Latin:**
+and **Translate to English:** requests use a small house-authored grammar with
+present-tense agreement; **Latin help** explains the boundary. Unsupported
+translations abstain. These routes are read-only and never save lessons,
+execute commands or give model output knowledge authority.
+
+The separate, randomly initialized 51,794-parameter bilingual candidate
+(`MOCHI 2.0/tools/train_bilingual_candidate.py`) was trained on 5,992 original
+controlled sentence pairs in both directions. Its frozen semantic-combination
+holdout was 1,688/1,688 exact under raw greedy decoding. All number variants
+and directions of a semantic triple stay together in one split. This measures
+controlled translation only, not conversational fluency. It is not a default
+checkpoint and does not replace the stable native brain.
+
+Optional reference: **Lewis & Short, A Latin Dictionary** (Oxford, 1879), the
+Perseus Digital Library machine-readable transcription, CC BY-SA 4.0.
+Install the separately distributed verified pack
+`MOCHI-Latin-Lewis-Short.sqlite3.xz` under the local application
+`data/reference/` directory. The pack holds 51,645 entries. Try
+`Latin dictionary: puella`, `Latin dictionary: puellam`, or
+`Latin dictionary: liber` (multiple senses retained). It validates the
+pack/database hashes, supports direct headwords and only the grammar's
+explicit inflection mappings, and returns bounded, attributed excerpts.
+Missing, modified or unsupported material does not trigger a download or
+invented definition. No reference text is used in the bilingual trainer.
+Source: [Perseus Digital Library](https://github.com/PerseusDL/lexica/blob/master/CTS_XML_TEI/perseus/pdllex/lat/ls/lat.ls.perseus-eng2.xml),
+with funding from the National Endowment for the Humanities.
+[License](https://creativecommons.org/licenses/by-sa/4.0/).
+
+The reference pack is optional and stored under user data so an application
+update does not erase it. For other books, use the existing reference
+ingestion and review workflow: record provenance, preserve versions, admit
+specific reviewed claims, and keep conflicting evidence separate. Source
+framing warnings, exact claim checks and deferred recall feed the reviewed
+Infinity Chess route; reference frequency or repeated wording is not proof,
+and a language or dictionary answer never writes itself into the ledger.

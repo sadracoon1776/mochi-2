@@ -1,0 +1,13 @@
+{
+  "source": "Lewis & Short, A Latin Dictionary (Oxford, 1879), Perseus Digital Library",
+  "source_url": "https://github.com/PerseusDL/lexica/blob/master/CTS_XML_TEI/perseus/pdllex/lat/ls/lat.ls.perseus-eng2.xml",
+  "credit": "Text provided by Perseus Digital Library, https://www.perseus.tufts.edu/, with National Endowment for the Humanities funding.",
+  "license": "CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.0/",
+  "transformation": "XML entries converted to plain text; whitespace normalized; diacritic-insensitive index; markup not retained.",
+  "source_sha256": "933ba8fde0ef06823f69a130c95ba6f345ece3cb1603514b17972d1edd421d32",
+  "count": "51645",
+  "database_bytes": 31952896,
+  "archive_bytes": 8497700,
+  "database_sha256": "6ff861bbe9e9753a436be3a911f71a68a44f660833b60aafb29a0151289c7232",
+  "archive_sha256": "4b56f460ea385a42ea6affc980e47ee2b1f6ee1c38e8b337af2349eba46f631c"
+}
