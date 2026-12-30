@@ -72,15 +72,26 @@ def lookup(root,term):
     finally:
         con.close()
 
-def handle(root,text):
+def lookup_result(root,text):
     match=re.fullmatch(r"(?:latin dictionary|define latin)\s*:\s*(.+)",text.strip(),re.I)
     if not match: return None
+    def fail(message,status):
+        return {"text":message,"language_reference":{"authority":"read_only","learned":False,
+                "kind":"dictionary","status":status}}
     try: rows=lookup(root,match[1])
     except FileNotFoundError:
-        return f"The optional Latin dictionary is not installed. Place {PACK} in MOCHI's data/reference folder. Nothing was downloaded."
+        return fail(f"The optional Latin dictionary is not installed. Place {PACK} in MOCHI's data/reference folder. Nothing was downloaded.","not_installed")
     except (OSError,ValueError,sqlite3.Error,lzma.LZMAError):
-        return "The local Latin dictionary could not be safely checked. I will not use unverified reference data."
+        return fail("The local Latin dictionary could not be safely checked. I will not use unverified reference data.","integrity_or_lookup_failure")
     if not rows:
-        return "I found no exact Latin headword or supported inflection. I won't invent a definition."
-    return "\n".join([f"{SOURCE}. Reference excerpts, not verified factual claims.",
-        *[f"{row['headword']} [{row['entry_id']}]: {row['excerpt']}"+("…" if row['truncated'] else "") for row in rows]])
+        return fail("I found no exact Latin headword or supported inflection. I won't invent a definition.","no_exact_entry")
+    return {"text":"\n".join([f"{SOURCE}. Reference excerpts, not verified factual claims.",
+        *[f"{row['headword']} [{row['entry_id']}]: {row['excerpt']}"+("…" if row['truncated'] else "") for row in rows]]),
+        "language_reference":{"authority":"read_only","learned":False,"kind":"dictionary","status":"reference_excerpt",
+        "source":SOURCE,"archive_sha256":ARCHIVE_SHA256,"database_sha256":DB_SHA256,
+        "entry_ids":[row["entry_id"] for row in rows],"homographs_preserved":True,"independent_sources_added":0}}
+
+
+def handle(root,text):
+    result=lookup_result(root,text)
+    return result["text"] if result is not None else None

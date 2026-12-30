@@ -290,7 +290,37 @@ def teachings(application, agent_id, message, *, session_id=None):
     return lines
 
 
-def ask(name, system_prompt, message, history=()):
+CHAT_GENERATION_TOKENS = 500
+REVIEW_GENERATION_TOKENS = 2 * CHAT_GENERATION_TOKENS
+
+def _compact_review_report(text):
+    """Expose the answer only, never an internal critique or partial evidence.
+
+    Provider tokenization varies, so the compiled text has conservative
+    character and word ceilings, not a claimed exact token count.
+    """
+    if not isinstance(text,str):
+        return None
+    value=text.strip()
+    if value.startswith("{"):
+        try:
+            record=json.loads(value)
+        except (ValueError,TypeError,RecursionError):
+            return None
+        if (not isinstance(record,dict) or set(record)!={"review","answer"}
+                or not isinstance(record["review"],str) or len(record["review"])>6000
+                or not isinstance(record["answer"],str)):
+            return None
+        value=record["answer"].strip()
+    if (not value or len(value)>2000 or len(value.split())>255
+            or re.search(r"<\s*/?\s*(?:think|mochi_lesson_proposal|lesson_proposal|tool_call|function|review)\b",value,re.I)
+            or re.search(r"(?im)^\s*(?:internal review|review notes|private analysis|critique)\s*:",value)
+            or any(ord(c)<32 and c not in "\n\t\r" for c in value)):
+        return None
+    return value
+
+
+def ask(name, system_prompt, message, history=(), *, review=False):
     """Return the model's answer, or None if it couldn't give one."""
     global LAST_ERROR
     if _locked() or cloud_name(name) or not MODEL_NAME.fullmatch(name):
@@ -298,7 +328,7 @@ def ask(name, system_prompt, message, history=()):
         return None
     body = {"model": name, "stream": False, "think": False, "keep_alive": "30m",
             # A low temperature: less invention in factual answers
-            "options": {"num_ctx": 8192, "num_predict": 500, "temperature": 0.4},
+            "options": {"num_ctx": 8192, "num_predict": REVIEW_GENERATION_TOKENS if review else CHAT_GENERATION_TOKENS, "temperature": 0.4},
             "messages": [{"role": "system", "content": system_prompt},
                          *_recent(history),
                          {"role": "user", "content": message}]}
@@ -314,8 +344,10 @@ def ask(name, system_prompt, message, history=()):
         # is taken out of the reply and waits for your approval like any other
         text = re.sub(r"<think>.*?</think>", "", result["message"]["content"], flags=re.S)
         text = re.sub(r"<(/?)lesson_proposal>", r"<\1mochi_lesson_proposal>", text).strip()
+        if review:
+            text = _compact_review_report(text)
         if not text:
-            raise ValueError("empty reply")
+            raise ValueError("empty or noncompact review reply" if review else "empty reply")
         LAST_ERROR = None
         return text
     except (OSError, ValueError, KeyError, TypeError) as error:
@@ -421,8 +453,12 @@ class BrainAdapter:
                         ["Meaning/progression concerns: " + " ".join(progression)] if progression else []
                     ) + "\n" + "\n".join(
                         ["Evidence/justification concerns: " + " ".join(evidence)] if evidence else []
-                    ) + "\nAnswer the original user question. Do not claim verification you lack, invent evidence, or repeat the earlier response."
-                    revised = ask(name, revision_prompt, question, frozen_history)
+                    ) + ("\nUse the enlarged internal review budget to inspect the issue. "
+                         "Return a JSON object with exactly the strings review and answer. The review stays internal; "
+                         "the answer is a compact report answering the original question, with essential evidence, uncertainty "
+                         "and safety constraints intact. Do not claim verification you lack, invent evidence, save lessons, "
+                         "or repeat the earlier response. Keep the answer at most about 200 words.")
+                    revised = ask(name, revision_prompt, question, frozen_history, review=True)
                     if revised:
                         remaining = _review_draft(question, revised, snapshot, frozen_history)
                         if not any(remaining):

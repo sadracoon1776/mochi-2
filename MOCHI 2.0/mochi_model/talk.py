@@ -619,14 +619,23 @@ def _respond_turn(application, agent_id, prompt, session_id=None):
             STATE.pop(key,None)
         return {"text":task_memory_panel.handle(application,agent_id,prompt),"session_id":session_id}
     if agent_id == "mochi-local":
-        from . import bilingual, latin_reference
-        language = bilingual.handle(prompt) or latin_reference.handle(
+        from . import bilingual, latin_reference, translation_provenance
+        if (translation:=translation_provenance.handle(application,agent_id,prompt)) is not None:
+            STATE["private"]=True
+            STATE["asked"]=STATE["missed"]=None
+            for key in ("held","memory_conflict","recipe_source","recall_progress"):
+                STATE.pop(key,None)
+            return {**translation,"session_id":session_id}
+        language = bilingual.handle(prompt)
+        dictionary_result = None if language is not None else latin_reference.lookup_result(
             Path(application.runtime.registry_path).parent,prompt)
-        if language is not None:
+        if language is not None or dictionary_result is not None:
             STATE["private"] = True
             STATE["asked"] = STATE["missed"] = None
             for key in ("held","memory_conflict","recipe_source","recall_progress"):
                 STATE.pop(key,None)
+            if dictionary_result is not None:
+                return {**dictionary_result,"session_id":session_id}
             return {"text":language,"session_id":session_id,
                     "language_reference":{"authority":"read_only","learned":False}}
     from . import deferred_recall

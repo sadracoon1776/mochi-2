@@ -34,6 +34,16 @@ _ROUTES = {
     "claim_review_failed": ("verification_failure", "rehabilitate_or_recheck", "repaired claim state"),
     "claim_reference_supported": ("reference_supported", "report_current_sources", "source revision or context change"),
     "claim_permission_required": ("permission_required", "stop", "explicit authorized local access"),
+    "translation_unsupported": ("capability_gap", "request_clearer_language", "supported wording or new grammar"),
+    "translation_ambiguous": ("ambiguity", "clarify", "unambiguous wording"),
+    "translation_meaning_mismatch": ("disagreement", "rehabilitate_or_recheck", "reviewed language correction"),
+    "translation_source_stale": ("missing_information", "recheck_source", "new reviewed source revision"),
+    "translation_rules_stale": ("verification_failure", "recheck_translation", "current grammar"),
+    "translation_flagged": ("disagreement", "hold_for_review", "explicit review or revised grammar"),
+    "translation_review_failed": ("verification_failure", "rehabilitate_or_recheck", "repaired source or translation state"),
+    "translation_permission_required": ("permission_required", "stop", "authorized local access"),
+    "translation_budget": ("bounded_stop", "review_or_narrow", "available journal capacity"),
+    "translation_missing": ("missing_information", "clarify", "exact translation ID"),
 }
 
 

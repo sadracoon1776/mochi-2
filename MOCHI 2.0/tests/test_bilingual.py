@@ -54,6 +54,10 @@ class LanguageTests(unittest.TestCase):
             with patch.multiple(latin_reference,ARCHIVE_BYTES=len(pack),ARCHIVE_SHA256=hashlib.sha256(pack).hexdigest(),
                                 DB_BYTES=len(raw),DB_SHA256=hashlib.sha256(raw).hexdigest()):
                 self.assertEqual(len(latin_reference.lookup(root,"lĭber")),2)
+                provenance=latin_reference.lookup_result(root,"Latin dictionary: liber")["language_reference"]
+                self.assertEqual(provenance["entry_ids"],["f1","f2"])
+                self.assertEqual(provenance["archive_sha256"],hashlib.sha256(pack).hexdigest())
+                self.assertEqual(provenance["independent_sources_added"],0)
                 self.assertEqual(latin_reference.lookup(root,"puellam")[0]["headword"],"puella")
                 self.assertEqual(latin_reference.lookup(root,"amant")[0]["headword"],"amo")
                 self.assertIn("no exact",latin_reference.handle(root,"Latin dictionary: unrecognized"))

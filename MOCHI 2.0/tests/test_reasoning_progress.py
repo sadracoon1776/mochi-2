@@ -164,7 +164,7 @@ class ReasoningProgressTests(unittest.TestCase):
     def test_existing_local_provider_reconsiders_once_before_history(self):
         self.curate("https://one.example/capital", "The capital of France is Paris.")
         self.app.context_sources.append(lambda a, m: brain.teachings(self.app, a, m))
-        outputs = iter(["The capital of France is Lyon.", "The capital of France is Paris."])
+        outputs = iter(["The capital of France is Lyon.", json.dumps({"review":"private comparison, not user-facing","answer":"The capital of France is Paris."})])
         calls = []
         def fake(path, body=None, timeout=2):
             if path == "/api/tags":
@@ -175,6 +175,8 @@ class ReasoningProgressTests(unittest.TestCase):
         with patch.dict("os.environ", {"MOCHI_OFFLINE_LOCK":"", "MOCHI_BRAIN":"ollama", "MOCHI_REVIEWED_REASONING":"off"}), patch.object(brain, "_call", fake):
             self.assertEqual(self.ask("According to my records, what is the capital of France?"), "The capital of France is Paris.")
         self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[1]["options"]["num_predict"], 2*calls[0]["options"]["num_predict"])
+        self.assertNotIn("private comparison", (self.data / "sessions.json").read_text())
         self.assertIn("Evidence/justification concerns", calls[1]["messages"][0]["content"])
         self.assertNotIn("Lyon", json.loads((self.data / "sessions.json").read_text())["reasoning-test"]["messages"][-1]["content"])
 

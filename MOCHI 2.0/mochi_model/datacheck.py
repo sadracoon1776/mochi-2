@@ -6,7 +6,7 @@ from pathlib import Path
 # Conversations, missed questions and outcome rewards are optional support
 # state. Rewards fail closed to neutral ordering if unreadable; do not block
 # the entire assistant or silently replace damaged evidence.
-OPTIONAL = {"sessions.json", "unknown.json", "outcome_rewards.json"}
+OPTIONAL = {"sessions.json", "unknown.json", "outcome_rewards.json", "translation_provenance.json"}
 OPTIONAL_DATABASES = {"outcome_rewards.sqlite3"}
 
 

@@ -119,3 +119,48 @@ rehabilitate and recheck after a meaningful change; harm → support and stop;
 unauthorized → stop until authorized. No classification itself schedules
 a retry, permits an action, or reopens a dormant path. Existing deferred
 recall and task recovery remain authoritative for their own state transitions.
+
+### Translation provenance and compact review
+
+`Translate to Latin: ...` and `Translate to English: ...` now run the
+house grammar proposer through an independent finite role/number checker.
+The response identifies the original input, language pair, rule identity and
+limitations. Ordinary translations are read-only and ephemeral, not source
+claims. Unsupported grammar and ambiguous/mismatched semantics abstain.
+The optional pinned Latin dictionary also emits source, archive/database
+digests and exact entry IDs (homographs preserved).
+
+For an exact curated claim ID, `Translate claim claim-... to Latin` (or
+English) translates the **reviewed statement**, not an entire page or
+unreviewed observation. The journal records its original claim, observation,
+review, proposal, source URL/revision/content digest, rule identity and
+language evaluation. Infinity Chess derives the rendering from the same
+reviewed root: zero new independent sources, no new trusted claim. A repeated
+request reuses the exact record and cannot create additional evidence or
+reward. `Translation history` lists historical IDs; `Review translation ID`
+checks current source and rules and withholds stale renderings. A missing
+grammar match remains inert and can be checked again after a relevant change.
+`Flag translation ID` withholds a disputed rendering; `Clear flag on
+translation ID` requests fresh validation, not proof of correctness.
+`Discard translation ID` explicitly removes only that derivation, preserving
+the original claim. The bounded owner-local archive refuses excess capacity
+or corruption rather than evicting automatically. User text in ordinary chat,
+sensitive material and provider outputs are not persisted by this pathway.
+
+`Reason from translation ID: What does the girl read?` is a thin live
+translation-to-reasoning path for exact subject, action and object questions.
+It validates the original root and rendering, then adds a second
+justification edge to the answer. Inference has the same single original
+root; it never guesses reasons or unsupported facts. A stale, flagged,
+missing or ambiguous transformation cannot enter reasoning.
+
+The selected optional local generative provider retains a 500-token normal
+answer budget; the existing one-time reviewer reconsideration has a
+1,000-token cap, and neither creates new external calls or sources. The
+reviewer returns a review/answer object; the core exposes only a bounded
+answer and runs the existing deterministic scrutiny again. Invalid,
+overlength or noncompact reports abstain, rather than truncating evidence or
+safety caveats. Legacy compact answer-only outputs remain accepted. Native
+character-token generation remains at its existing limit; its deterministic
+reviewers do not generate hidden token streams. No outside model becomes
+necessary for offline translation or provenance.
