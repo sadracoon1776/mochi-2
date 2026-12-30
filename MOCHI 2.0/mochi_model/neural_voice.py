@@ -205,23 +205,33 @@ def _download(directory, asset):
         temp.unlink(missing_ok=True)
 
 
-def setup(directory: Path) -> dict:
+def setup(directory: Path, *, piper_only: bool = False) -> dict:
     """Owner-chosen, one-time online installation. Never called at normal startup."""
     with _SETUP_LOCK:
         if _locked():
-            raise ValueError("Offline lock is active. First-time OpenVoice setup requires an explicit online launch.")
-        sample_paths()
-        vendor_root()
+            raise ValueError("Offline lock is active. First-time speech setup requires an explicit online launch.")
+        if not piper_only:
+            sample_paths()
+            vendor_root()
         packages = []
         if not _installed("piper-tts", PIPER_VERSION):
             packages.append(f"piper-tts=={PIPER_VERSION}")
-        if shutil.which("ffmpeg") is None and not _installed("imageio-ffmpeg", FFMPEG_VERSION):
+        if not piper_only and shutil.which("ffmpeg") is None and not _installed("imageio-ffmpeg", FFMPEG_VERSION):
             packages.append(f"imageio-ffmpeg=={FFMPEG_VERSION}")
         if packages:
             subprocess.run([sys.executable, "-m", "pip", "install", *packages], check=True, timeout=900)
         importlib.invalidate_caches()
-        for asset in ASSETS:
+        for asset in ASSETS[2:] if piper_only else ASSETS:
             _download(directory, asset)
+        if piper_only:
+            for asset in ASSETS[2:]:
+                if not _verified(directory / asset.file, asset):
+                    raise ValueError(f"Piper asset missing or integrity check failed: {asset.file}")
+            result = status(directory)
+            if not result["piper_ready"]:
+                raise ValueError("Piper setup is incomplete: " + "; ".join(result["piper_missing"]))
+            print("Piper is ready for local use. Launch with MOCHI.bat --offline after setup.", flush=True)
+            return result
         verify_assets(directory)
         result = status(directory)
         if not result["ready"]:
@@ -364,7 +374,7 @@ def _piper_engine(directory):
     global _PIPER, _PIPER_KEY
     result = status(directory)
     if not result["piper_ready"]:
-        raise ValueError("Piper is not set up. Close MOCHI and run MOCHI.bat --setup-openvoice once while online.")
+        raise ValueError("Piper is not set up. Close MOCHI and run MOCHI.bat --setup-piper once while online, or explicitly choose the original synthesizer.")
     key = tuple((str(p.resolve()), p.stat().st_size, p.stat().st_mtime_ns)
                 for p in (directory/a.file for a in ASSETS[2:]))
     if _PIPER_KEY != key:
@@ -481,4 +491,4 @@ def synthesize(directory: Path, text, *, rate=_USE_DEFAULT_RATE, engine="openvoi
             return _engine(Path(directory)).synthesize(text, float(rate), float(strength), float(noise))
         except (ImportError, OSError, RuntimeError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
             print(f"Local OpenVoice failed: {type(error).__name__}: {error}", flush=True)
-            raise ValueError("The neural voice could not synthesize locally. Check the MOCHI console or rerun --setup-openvoice; you can select the original voice instead.") from error
+            raise ValueError("The neural voice could not synthesize locally. Check the MOCHI console or rerun the explicit --setup-piper or --setup-openvoice command for your selected voice; you can select the original voice instead.") from error

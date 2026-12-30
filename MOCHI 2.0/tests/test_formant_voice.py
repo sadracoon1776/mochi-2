@@ -278,7 +278,7 @@ class LocalSpeechEndpointTests(unittest.TestCase):
 
     def test_real_api_returns_wav_without_model_or_microphone_setup(self):
         with patch.object(voice, "ready", side_effect=AssertionError("Recognizer not needed")):
-            with self.request({"text": "Hello, I'm Mochi.", "pitch": 140, "rate": .9}, Origin=self.url) as response:
+            with self.request({"engine": "formant", "text": "Hello, I'm Mochi.", "pitch": 140, "rate": .9}, Origin=self.url) as response:
                 self.assertEqual(response.status, 200)
                 self.assertEqual(response.headers.get_content_type(), "audio/wav")
                 self.assertEqual(response.headers["Cache-Control"], "no-store")
@@ -288,7 +288,7 @@ class LocalSpeechEndpointTests(unittest.TestCase):
         # No application/brain was attached; synthesis is a read-only utility.
 
     def test_profile_is_applied_in_the_real_local_endpoint(self):
-        body = {"text": "Hello, I'm Mochi.", "pitch": 180, "rate": .95,
+        body = {"engine": "formant", "text": "Hello, I'm Mochi.", "pitch": 180, "rate": .95,
                 "profile": {"voice_depth": .91, "vocal_weight": .8, "breathiness": .1}}
         with self.request(body, Origin=self.url) as response:
             self.assertEqual(response.status, 200)
@@ -296,7 +296,7 @@ class LocalSpeechEndpointTests(unittest.TestCase):
         self.assertEqual(data, formant.synthesize(body["text"], pitch=180, rate=.95, profile=body["profile"]))
         self.assertNotEqual(data, formant.synthesize(body["text"], pitch=180, rate=.95))
         for bad in (None, [], {"voice_depth": 0}, {"vocal_weight": True}, {"command": "other"}):
-            with self.request({"text": "hello", "profile": bad}) as response:
+            with self.request({"engine": "formant", "text": "hello", "profile": bad}) as response:
                 self.assertEqual(response.status, 400)
 
     def test_endpoint_accepts_valid_reference_pulse_and_refuses_invalid_arrays(self):
@@ -304,7 +304,7 @@ class LocalSpeechEndpointTests(unittest.TestCase):
         mean = sum(pulse)/128
         peak = max(abs(v-mean) for v in pulse)
         pulse = [(v-mean)/peak for v in pulse]
-        body = {"text": "Hello.", "pitch": 205, "profile": {"syllable_lilt": .56}, "excitation": pulse}
+        body = {"engine": "formant", "text": "Hello.", "pitch": 205, "profile": {"syllable_lilt": .56}, "excitation": pulse}
         with self.request(body) as response:
             self.assertEqual(response.status, 200)
             self.assertEqual(response.read(), formant.synthesize("Hello.", pitch=205, profile={"syllable_lilt":.56}, excitation=pulse))
@@ -317,7 +317,7 @@ class LocalSpeechEndpointTests(unittest.TestCase):
             with self.request({"text": "hello"}, Origin=origin) as response:
                 self.assertEqual(response.status, 403)
         for body in ({"text": "hello", "url": "https://elsewhere.invalid"}, {"text": []},
-                     {"text": "x" * 401}, {"text": "hello", "pitch": 1000}):
+                     {"text": "x" * 401}, {"engine": "formant", "text": "hello", "pitch": 1000}):
             with self.request(body) as response:
                 self.assertEqual(response.status, 400)
         with self.request({"text": "hello"}, **{"Content-Type": "text/plain"}) as response:
@@ -377,19 +377,30 @@ class LocalSpeechEndpointTests(unittest.TestCase):
                 self.assertEqual(response.status, 200)
             self.assertEqual(render.call_args.kwargs["engine"], "piper")
             self.assertEqual(render.call_args.kwargs["rate"], .95)
+            with self.request({"text": "Hello."}) as response:
+                self.assertEqual(response.status, 200)
+            self.assertEqual(render.call_args.kwargs["engine"], "piper")
+            self.assertEqual(render.call_args.kwargs["rate"], .95)
             for body in ({"engine":"other","text":"hello"}, {"engine":"piper","text":"hello","noise":.2},
                          {"engine":"openvoice","text":"hello","pitch":200}):
                 with self.request(body) as response:
                     self.assertEqual(response.status, 400)
             with self.request({"engine":"openvoice","text":"Hello."}, Origin="https://elsewhere.invalid") as response:
                 self.assertEqual(response.status, 403)
-            self.assertEqual(render.call_count, 2)
+            self.assertEqual(render.call_count, 3)
         with patch.object(neural_voice, "status", return_value={"ready":False,"piper_ready":True}):
             with self.opener.open(self.url + "/voice/status") as response:
                 self.assertEqual(json.load(response), {"ready":False,"piper_ready":True})
             with self.assertRaises(urllib.error.HTTPError) as error:
                 self.opener.open(urllib.request.Request(self.url + "/voice/status", headers={"Origin":"https://elsewhere.invalid"}))
             self.assertEqual(error.exception.code, 403)
+
+    def test_default_piper_missing_is_not_silent_formant_fallback(self):
+        with patch.object(neural_voice, "status", return_value={"piper_ready": False}), \
+                patch.object(formant, "synthesize", side_effect=AssertionError("unexpected fallback")):
+            with self.request({"text": "Hello."}) as response:
+                self.assertEqual(response.status, 400)
+                self.assertIn("--setup-piper", json.load(response)["error"])
 
     def test_classic_ui_has_the_shared_local_player(self):
         with self.opener.open(self.url + "/classic", timeout=10) as result:

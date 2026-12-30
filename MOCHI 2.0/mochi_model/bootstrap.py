@@ -143,6 +143,8 @@ def _enter_venv(args) -> int | None:
         command.extend(["--wheelhouse", str(args.wheelhouse)])
     if args.setup_openvoice:
         command.append("--setup-openvoice")
+    if args.setup_piper:
+        command.append("--setup-piper")
     command.extend(["--steps", str(args.steps)])
     return subprocess.run(command, cwd=ROOT, check=False).returncode
 
@@ -192,7 +194,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--offline", action="store_true", help="Lock provider routing offline, disallow update and dependency downloads.")
     parser.add_argument("--skip-dependencies", action="store_true")
     parser.add_argument("--wheelhouse", type=Path, help="Install required dependencies only from a local wheel directory (no package index).")
-    parser.add_argument("--setup-openvoice", action="store_true", help="Explicit one-time online setup of the optional local neural voice.")
+    speech_setup = parser.add_mutually_exclusive_group()
+    speech_setup.add_argument("--setup-openvoice", action="store_true", help="Explicit one-time online setup of the alternate local conversion voice.")
+    speech_setup.add_argument("--setup-piper", action="store_true", help="Explicit one-time online setup of the default local Piper voice.")
     parser.add_argument("--no-ollama", action="store_true")
     parser.add_argument("--retrain", action="store_true")
     parser.add_argument("--steps", type=int, default=3000)
@@ -211,8 +215,8 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         args.offline = True
     os.chdir(ROOT)
-    if args.setup_openvoice and (args.offline or os.environ.get("MOCHI_OFFLINE_LOCK", "").strip() == "1"):
-        print("OpenVoice installation requires an explicit online setup. Offline launch never downloads voice models.")
+    if (args.setup_openvoice or args.setup_piper) and (args.offline or os.environ.get("MOCHI_OFFLINE_LOCK", "").strip() == "1"):
+        print("Speech installation requires an explicit online setup. Offline launch never downloads voice models.")
         return 2
     if args.offline:
         os.environ["MOCHI_OFFLINE_LOCK"] = "1"
@@ -228,8 +232,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         if _existing_mochi(port):
-            if args.setup_openvoice:
-                print("Close the existing MOCHI window before installing the optional OpenVoice voice.")
+            if args.setup_openvoice or args.setup_piper:
+                print("Close the existing MOCHI window before installing local speech.")
                 return 2
             return 0
     except RuntimeError as error:
@@ -258,10 +262,10 @@ def main(argv: list[str] | None = None) -> int:
             return venv_result
         if not args.skip_dependencies:
             _ensure_dependencies(offline=args.offline, wheelhouse=args.wheelhouse)
-        if args.setup_openvoice:
+        if args.setup_openvoice or args.setup_piper:
             from mochi.core import DATA_DIR
             from mochi_model import neural_voice
-            neural_voice.setup(neural_voice.directory_for(DATA_DIR))
+            neural_voice.setup(neural_voice.directory_for(DATA_DIR), piper_only=args.setup_piper)
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
         print(f"Dependency setup failed: {error}")
         return 2

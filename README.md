@@ -237,12 +237,15 @@ reference pulse without imported speech phrases or recordings. Old settings-only
 profiles still load. Use the original oscillator or reset at any time.
 See [the voice design](MOCHI%202.0/notes/FORMANT_VOICE.md).
 
-For a more natural offline voice, close MOCHI and run `MOCHI.bat --setup-openvoice`
-once while connected to the internet. This explicitly installs the optional local
-Piper and OpenVoice V2 assets (about 186 MiB of model files, plus dependencies).
-After setup, disconnect or use `MOCHI.bat --offline`. In **Voice settings**, choose
-**OpenVoice V2** to use the two MOCHI voice samples, **MOCHI Refined Clear Voice** (Piper) to bypass conversion
-for the approved clear speech at 0.95× speed (preferred automatically when installed and no engine is explicitly selected), or **Original synthesizer** for the zero-setup oscillator.
+The default voice is **MOCHI Refined Clear Voice** (Piper, Amy Medium),
+at 0.95× speed without voice conversion. Close MOCHI and run
+`MOCHI.bat --setup-piper` once while online to install its pinned local assets
+(about 60 MiB of model files, plus dependencies). After setup, disconnect or use
+`MOCHI.bat --offline`. Speech never downloads models or substitutes another voice
+automatically. Existing explicitly selected engine preferences are retained.
+Choose **Original synthesizer** for the zero-setup oscillator, or optionally
+run `MOCHI.bat --setup-openvoice` to install the additional OpenVoice V2 converter
+(about 186 MiB of model files total, plus dependencies).
 Reference strength and conversion noise control the converted voice; start lower
 if vowels sound rough. The references and weights stay on your computer during speech.
 See [offline neural voice setup and pronunciation training](MOCHI%202.0/notes/OPENVOICE.md).

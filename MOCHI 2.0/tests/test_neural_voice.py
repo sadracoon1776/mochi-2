@@ -31,6 +31,23 @@ class NeuralVoiceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Offline lock"):
                 nv.setup(Path("unused"))
 
+    def test_piper_only_setup_does_not_install_conversion_or_reference_assets(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"MOCHI_OFFLINE_LOCK": ""}), \
+                patch.object(nv, "_installed", return_value=True), \
+                patch.object(nv, "_download") as download, \
+                patch.object(nv, "_verified", return_value=True), \
+                patch.object(nv, "status", return_value={"piper_ready": True, "ready": False}), \
+                patch.object(nv, "sample_paths", side_effect=AssertionError("reference")), \
+                patch.object(nv, "vendor_root", side_effect=AssertionError("converter")), \
+                patch.object(nv.subprocess, "run", side_effect=AssertionError("install")):
+            directory = Path(tmp)
+            self.assertTrue(nv.setup(directory, piper_only=True)["piper_ready"])
+            self.assertEqual([call.args[1] for call in download.call_args_list], list(nv.ASSETS[2:]))
+        with patch.dict(os.environ, {"MOCHI_OFFLINE_LOCK": "1"}), \
+                patch.object(nv, "_download", side_effect=AssertionError("network")):
+            with self.assertRaisesRegex(ValueError, "Offline lock"):
+                nv.setup(Path("unused"), piper_only=True)
+
     def test_download_is_atomic_and_pinned(self):
         good = b"test asset"
         entry = nv.Asset("sample", "https://example.invalid", len(good), hashlib.sha256(good).hexdigest())

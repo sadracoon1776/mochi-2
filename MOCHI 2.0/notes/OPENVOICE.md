@@ -20,14 +20,16 @@ MOCHI and unambiguous numeric SI units such as mL, kg and cm do not change
 the text in conversation or the underlying measurement conversions.
 
 
-- Close the running app. On Windows run `MOCHI.bat --setup-openvoice` once online.
-  In the app folder on Linux use `python mochi_model/bootstrap.py --setup-openvoice`.
-  The regular launcher and offline mode never download these optional components.
+- Close the running app. On Windows run `MOCHI.bat --setup-piper` once online.
+  In the app folder on Linux use `python mochi_model/bootstrap.py --setup-piper`.
+  This installs only the default clear voice. For optional reference conversion,
+  explicitly run the same launcher with `--setup-openvoice` instead.
+  The regular launcher and offline mode never download these speech components.
 - Start with `MOCHI.bat --offline`; open Voice settings, select OpenVoice V2,
   then Voice preview. The two named MP4 files sit beside the primary HTML interface
   (or inside the app directory on signed incremental installations).
 - Piper mode uses the same local pronunciation engine without reference conversion.
-  It is preferred when installed and no engine is explicitly selected. A local
+  It is the default when no engine is explicitly selected, whether or not setup is complete. A local
   pronunciation override corrects MOCHI to “moh-chee”; Vowel practice preview
   reads the vowel names and minimal pairs in the selected voice.
   Original synthesizer mode has no model requirement. No automatic substitution

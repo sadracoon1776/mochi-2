@@ -102,9 +102,27 @@ On Linux use `python mochi_model/bootstrap.py --wheelhouse /path/to/wheels`.
 This creates the isolated environment, installs only local binary wheels
 with no package index, and enables the offline provider lock. Incomplete
 or incompatible wheelhouses fail closed instead of attempting a download.
-The native model and handmade voice are bundled; optional neural voice or
-speech recognition assets must be prepared separately. The Linux and
-Windows wheels are not interchangeable.
+The native model and the explicit alternate handmade synthesizer are bundled.
+The default speech engine is the approved local Piper Amy Medium profile
+(MOCHI Refined Clear Voice 1.0, 0.95×, no conversion). On an online machine,
+run `MOCHI.bat --setup-piper` once; this installs only the pinned Piper
+assets/dependencies. Then use `MOCHI.bat --offline`. The default never
+silently downloads models or switches to a different engine. A prepared
+offline installation needs the compatible Piper packages and three verified
+files in `MOCHI 2.0/data/voice/openvoice/` (the ONNX model, JSON configuration
+and PIPER_MODEL_CARD). An existing installation retains those files; the
+source/update ZIP does not replace them. Offline speech recognition assets
+must also be prepared separately. Linux and Windows wheels are not
+interchangeable.
+
+The Piper model repository declares MIT for its model files, but the Amy
+model card points to Mimic 3 without a documented per-dataset license.
+The Piper maintainer's commercial-use guidance flags Amy's dataset license
+as undocumented. Keep the pinned model as a separately obtained personal
+installation asset; do not imply unrestricted redistribution of its
+training recordings or bundle it in a public release without establishing
+the relevant rights. See https://huggingface.co/rhasspy/piper-voices/blob/b35e8d70c72a6e090b48d2886a80bce91d8a9593/en/en_US/amy/medium/MODEL_CARD
+and https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/COMMERCIAL_USE.md .
 
 **Current limits:** this protocol authenticates archives but does not yet enforce
 monotonic release versions or expiration. An older correctly signed archive can still

@@ -195,7 +195,7 @@ class MochiHandler(BaseHTTPRequestHandler):
                 # use the local utility. It never invokes the conversation model.
                 if self._origin():
                     return self._send_json(403, {"error": "origin_not_allowed"})
-                engine = body.get("engine", "formant")
+                engine = body.get("engine", "piper")
                 if engine not in ("formant", "openvoice", "piper"):
                     return self._send_json(400, {"error": "unknown_voice_engine"})
                 if engine in ("openvoice", "piper"):

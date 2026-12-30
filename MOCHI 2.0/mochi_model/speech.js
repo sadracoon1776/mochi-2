@@ -134,11 +134,10 @@
         const stored = localStorage.getItem('mochi_voice_excitation');
         if (stored !== null) this.excitation = validateExcitation(JSON.parse(stored));
       } catch (_) { this.excitation = null; }
-      this.engine = 'formant';
-      this.hasEnginePreference = false;
+      this.engine = 'piper';
       try {
         const savedEngine = localStorage.getItem('mochi_voice_engine');
-        if (['formant', 'openvoice', 'piper'].includes(savedEngine)) { this.engine = savedEngine; this.hasEnginePreference = true; }
+        if (['formant', 'openvoice', 'piper'].includes(savedEngine)) this.engine = savedEngine;
       } catch (_) {}
       this.clearRate = loadNumber('mochi_clear_voice_rate', clearIdentity.rate, .75, 1.3);
       this.neuralStrength = loadNumber('mochi_openvoice_strength', neuralDefaults.strength, 0, 1);
@@ -162,7 +161,6 @@
       // one consistent identity, even if a slider is moved mid-playback.
       const {pitch, rate: legacyRate, ...profile} = this.settings;
       const excitation = this.excitation ? this.excitation.slice() : null;
-      if (this.engineReady) await this.engineReady;
       if (signal.aborted) return;
       const engine = this.engine;
       const rate = engine === "piper" ? this.clearRate : legacyRate;
@@ -277,7 +275,7 @@
     engineLabel.textContent = 'Speech engine: ';
     const engineSelect = document.createElement('select');
     engineSelect.setAttribute('aria-label', 'Speech engine');
-    for (const [id, label] of [['formant', 'Original synthesizer (offline)'], ['openvoice', 'OpenVoice V2 (local neural voice)'], ['piper', clearIdentity.name + ' (Piper)']]) {
+    for (const [id, label] of [['piper', clearIdentity.name + ' (Piper, default)'], ['formant', 'Original synthesizer (offline alternate)'], ['openvoice', 'OpenVoice V2 (local conversion alternate)']]) {
       const choice = document.createElement('option');
       choice.value = id; choice.textContent = label;
       engineSelect.appendChild(choice);
@@ -302,9 +300,9 @@
         const value = await response.json();
         if (!response.ok) throw new Error(value.error || 'Status unavailable');
         if (version !== statusGeneration || player.engine === 'formant') return;
-        engineStatus.textContent = player.engine === 'piper' ? (value.piper_ready ? 'Piper is installed locally. This mode bypasses voice conversion for cleaner pronunciation.' : value.message) : value.message + (value.ready ? ' Lower conversion noise or reference strength if vocals sound rough.' : '');
+        engineStatus.textContent = player.engine === 'piper' ? (value.piper_ready ? 'Piper is installed locally. No voice conversion.' : 'Piper is not set up. Close MOCHI and run MOCHI.bat --setup-piper once while online, or explicitly choose the original synthesizer.') : value.message + (value.ready ? ' Lower conversion noise or reference strength if vocals sound rough.' : '');
       } catch (_) {
-        if (version === statusGeneration) engineStatus.textContent = 'Could not check the local OpenVoice installation.';
+        if (version === statusGeneration) engineStatus.textContent = 'Could not check the local speech installation.';
       }
     };
     const setEngine = (engine) => {
@@ -312,7 +310,6 @@
       editVersion++;
       player.stop();
       player.engine = engine;
-      player.hasEnginePreference = true;
       engineSelect.value = engine;
       try { localStorage.setItem('mochi_voice_engine', engine); } catch (_) {}
       for (const sync of rows) sync();
@@ -321,21 +318,6 @@
     };
     engineSelect.addEventListener('change', () => setEngine(engineSelect.value));
     refreshEngineStatus();
-    // Prefer the owner-approved clean voice only when it is installed and no
-    // engine has been explicitly selected. This is a local status check, not setup.
-    if (!player.hasEnginePreference) {
-      player.engineReady = fetch('/voice/status', {cache: 'no-store'})
-        .then(response => response.ok ? response.json() : null)
-        .then(value => {
-          if (value?.piper_ready && !player.hasEnginePreference) {
-            player.engine = 'piper';
-            engineSelect.value = 'piper';
-            for (const sync of rows) sync();
-            syncSource();
-            refreshEngineStatus();
-          }
-        }).catch(() => {});
-    }
     const vowelPreview = document.createElement('button');
     vowelPreview.type = 'button';
     vowelPreview.textContent = 'Vowel practice preview';
