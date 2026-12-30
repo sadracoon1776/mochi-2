@@ -154,6 +154,34 @@
       "raw_sha256": "6e7ab0313c9a97ad0842c979eabb85e00df1a7c27205052ae5c05219e3273041",
       "raw_bytes": 13161,
       "gutenberg": false
+    },
+    {
+      "id": "breads-pizza",
+      "title": "From Flour to Oven: Breads, Flatbreads and Pizza",
+      "author": "MOCHI Academy (original; owner-requested recipes)",
+      "kind": "original kitchen reference",
+      "source": "Original recipes and measuring explanations. Safety references: US FDA flour handling, https://www.fda.gov/food/buy-store-serve-safe-food/handling-flour-safely-what-you-need-know; Health Canada safe cooking temperatures, https://www.canada.ca/en/health-canada/services/general-food-safety-tips/safe-internal-cooking-temperatures.html; FoodSafety.gov clean/separate/cook/chill and cold storage. Full direct URLs in the book.",
+      "rights": "Original recipes and explanatory text, with attributed public food-safety facts and no reproduced copyrighted cookbook text.",
+      "file": "breads-pizza.txt",
+      "bytes": 7223,
+      "sha256": "440274d9c390f3fe21d5af14b351065e4841dadd9d6fc8803e41ae1de156613e",
+      "raw_sha256": "440274d9c390f3fe21d5af14b351065e4841dadd9d6fc8803e41ae1de156613e",
+      "raw_bytes": 7223,
+      "gutenberg": false
+    },
+    {
+      "id": "stews-pantry",
+      "title": "Everyday Pots and Pantry: Stews, Meats, Plant Drinks and Mayonnaise",
+      "author": "MOCHI Academy (original; owner-requested recipes)",
+      "kind": "original kitchen reference",
+      "source": "Original recipes. Safety guidance summarized from Health Canada safe cooking temperatures and egg safety; US FDA egg and plant-beverage guidance; FoodSafety.gov clean/separate/cook/chill and cold storage; USDA FSIS homemade mayonnaise guidance; Health Canada infant nutrition. Direct URLs and conservative storage-limit qualifications in the book. Rice handling: UK Food Standards Agency and Health Canada leftover guidance.",
+      "rights": "Original recipes and explanatory text, with attributed public food-safety facts and no reproduced copyrighted cookbook text.",
+      "file": "stews-pantry.txt",
+      "bytes": 15253,
+      "sha256": "c6d84f91c1fd97e75d9e8d6c66f5dbbd9fac35347b0dfc3cf84bd1191ab31192",
+      "raw_sha256": "c6d84f91c1fd97e75d9e8d6c66f5dbbd9fac35347b0dfc3cf84bd1191ab31192",
+      "raw_bytes": 15253,
+      "gutenberg": false
     }
   ]
 }

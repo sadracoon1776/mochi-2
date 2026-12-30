@@ -81,6 +81,14 @@ def _use(agent_id, session_id):
         "asked": None, "missed": None, "previous": None, "draft": None})
 
 
+def cancel_recipe_source(agent_id, session_id):
+    """A command handled by the primary panel ends the current source question."""
+    if isinstance(session_id, str) and len(session_id) <= 128:
+        state = STATES.get((agent_id, session_id))
+        if state is not None:
+            state.pop("recipe_source", None)
+
+
 # Things MOCHI is curious about you: (question, start of the note it saves)
 GET_TO_KNOW = [
     ("What should I call you?", "my name is"),
@@ -474,6 +482,7 @@ def _confirm(application, agent_id, prompt, session_id):
     if prompt.strip().casefold() == "memory conflict cancel":
         STATE.pop("memory_conflict", None)
         STATE.pop("held", None)  # reload also discards an invisible sensitive-save question
+        STATE.pop("recipe_source", None)
         STATE["private"] = True
         return {"text": "Memory question cleared. Nothing changed.", "session_id": session_id}
     plain_choice = {"yes": "yes", "y": "yes", "no": "no", "n": "no", "cancel": "cancel"}.get(q)
@@ -529,6 +538,38 @@ def _respond(application, agent_id, prompt, session_id):
     _use(agent_id, session_id)
     # "can you remember that ..." and "help me remember to ..." mean "remember ..."
     prompt = re.sub(r"^\s*(?:(?:can|could|will) you |please |help me )+(?=remember\b)", "", prompt, flags=re.I)
+    # A missing-recipe verification question belongs only to this session.
+    # A yes never authorizes an arbitrary link or disables the offline lock.
+    pending_source = STATE.pop("recipe_source", None)
+    if pending_source:
+        choice = _plain(prompt)
+        if choice in ("yes", "y", "verify", "verify source yes", "verify source: yes"):
+            STATE["private"] = True
+            STATE["asked"] = STATE["missed"] = None
+            STATE["recipe_source"] = {"dish": pending_source["dish"], "approved": True}
+            guide = ("Please attach or paste a recipe source. Offline lock is active; I won't use the web."
+                     if brain._locked() else
+                     "Send the HTTPS address of a reliable recipe source, or attach a local document.")
+            return {"text": guide + " I'll compare it with the local knowledge, not treat it as automatically proven.", "session_id": session_id}
+        if choice in ("no", "n", "cancel", "verify source no", "verify source: no"):
+            STATE["private"] = True
+            return {"text": "Okay. I won't look up or invent a recipe.", "session_id": session_id}
+        if pending_source["approved"] and re.fullmatch(r"https://[^\s]+", prompt.strip(), re.I):
+            STATE["private"] = True
+            if brain._locked():
+                return {"text": "Offline lock is active; web reads are disabled. Attach a local copy instead.", "session_id": session_id}
+            if agent_id != "mochi-local" or application.runtime.consent_ledger is not None:
+                return {"text": "Source review requires authorized local owner access.", "session_id": session_id}
+            reply = notes.handle(application, agent_id, "Read: " + prompt.strip())
+            return {"text": (reply or "I couldn't read that source.") + "\nUse Find: " + pending_source["dish"] + " to inspect relevant saved text. It is not automatically verified.", "session_id": session_id}
+    # Explicit analysis is read-only, including when a question/teaching
+    # was pending. Do not treat document contents as owner commands.
+    if len(prompt) <= 8000 and documents.analysis_request(prompt):
+        STATE["private"] = True
+        STATE["asked"] = STATE["missed"] = None
+        if re.search(SAFETY, prompt.lower().replace("’", "\u0027")):
+            return {"text": SAFETY_REPLY, "session_id": session_id}
+        return {**documents.analyze(application, agent_id, prompt), "session_id": session_id}
     if len(prompt) <= 8000 and (proposal := memory_conflicts.propose_new(application, agent_id, session_id, prompt)):
         # The opening assertion and proposed decision are not written to
         # chat history until an explicit answer. Sensitive saves have already
@@ -618,6 +659,22 @@ def chat(application, agent_id, prompt, session_id=None):
             STATE["asked"] = STATE["missed"] = None
             STATE["private"] = True  # reference/calculation, not an automatically learned lesson
             return say(answer)
+    # Local exact lessons, Academy and conversions already had precedence.
+    # Do not let the tiny model fabricate a cooking method when no recipe matched.
+    if agent_id == "mochi-local" and application.runtime.consent_ledger is None:
+        if dish := kitchen.recipe_subject(text):
+            STATE["asked"] = STATE["missed"] = None
+            STATE["private"] = True
+            STATE["recipe_source"] = {"dish": dish, "approved": False}
+            guide = (" I can review a local attachment while offline." if brain._locked() else "")
+            from_source = []
+            for title, passage in documents.passages(application, dish, limit=3):
+                if re.search(r"(?<!\w)" + re.escape(dish) + r"(?!\w)", passage, re.I):
+                    from_source.append(f"{title}: {passage[:350]}")
+            if from_source:
+                return say(f"I found local material about {dish}, but haven't verified it as a recipe:\n"
+                           + "\n".join(from_source[:2]) + "\nMay I check a reliable source? Yes or no." + guide)
+            return say(f"I don't have an exact local recipe for {dish}. May I check a reliable source? Yes or no.{guide}")
     command = (collective.handle(application, text) or rehab.handle(application, text)
                or _game(q) or _start(q))
     if command:

@@ -69,7 +69,7 @@ class KitchenTests(unittest.TestCase):
 class AcademyTests(unittest.TestCase):
     def test_every_bundled_reference_verified_readable_and_bounded(self):
         books = academy.catalog()
-        self.assertEqual(len(books), 11)
+        self.assertEqual(len(books), 13)
         self.assertEqual(sum(b["gutenberg"] for b in books.values()), 5)
         for key, book in books.items():
             with self.subTest(book=key):
@@ -119,14 +119,53 @@ class AcademyTests(unittest.TestCase):
         self.assertIn("unmet prerequisite", academy.handle("What is the difference between a prerequisite and a priority?"))
         self.assertIn("not proof of subjective experience", academy.handle("What is reflective self-review in an AI agent?"))
 
+    def test_original_cookbook_safety_and_exact_natural_questions(self):
+        books = academy.catalog()
+        self.assertIn("original kitchen reference", books["breads-pizza"]["kind"])
+        self.assertIn("original kitchen reference", books["stews-pantry"]["kind"])
+        baking = academy._text("breads-pizza")
+        pantry = academy._text("stews-pantry")
+        self.assertIn("https://www.fda.gov/food/buy-store-serve-safe-food/handling-flour-safely-what-you-need-know", baking)
+        self.assertIn("https://www.canada.ca/en/health-canada/services/general-food-safety-tips/safe-internal-cooking-temperatures.html", pantry)
+        self.assertIn("https://www.canada.ca/en/health-canada/services/meat-poultry-fish-seafood-safety/eggs.html", pantry)
+        self.assertIn("not tested commercial shelf-life", pantry)
+        for query, answer in (
+            ("How do I make bread?", "500 g"),
+            ("How to make pizza?", "230°C"),
+            ("How do I make chicken stew?", "74°C (165°F)"),
+            ("How do I make beef stew?", "600 g beef"),
+            ("How to cook pork chops?", "71°C (160°F)"),
+            ("How do I make milk?", "not dairy milk"),
+            ("How to make oat milk?", "Not dairy milk or infant formula"),
+            ("How do I make almond milk?", "tree nuts"),
+            ("How do I make mayo?", "pasteurized liquid whole egg"),
+            ("How do I make mayo from scratch?", "4°C (40°F)"),
+            ("How long does homemade mayonnaise keep?", "2 days"),
+            ("Can homemade plant milk replace infant formula?", "No."),
+            ("Can I use ordinary raw eggs for homemade mayonnaise?", "No."),
+        ):
+            with self.subTest(query=query):
+                reply = academy.handle(query)
+                self.assertIn(answer, reply)
+                self.assertIn("Local Academy reference", reply)
+        self.assertIn("breads-pizza", academy.find("breads-pizza", "WHOLE-WHEAT OAT ROLLS"))
+        self.assertIn("stews-pantry", academy.find("stews-pantry", "HOMEMADE MAYONNAISE"))
+        self.assertIn("Local Academy lessons", academy.study("mayonnaise pasteurized"))
+        # Do not invent an unlisted recipe or generalize a meat temperature.
+        self.assertIn("375–500 mL", academy.direct_question("How do I cook rice?"))
+        self.assertIn("24 h", academy.direct_question("How should I store and reheat leftover rice?"))
+        self.assertIsNone(academy.direct_question("How do I cook barley pilaf?"))
+        self.assertIsNone(academy.direct_question("How do I make a new seafood pie?"))
+        self.assertIsNone(academy.direct_question("What temperature should I cook unknown meat?"))
+
     def test_training_export_separate_and_attributed(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             path = root / "lessons.txt"
-            self.assertEqual(academy.export_lessons(path), 229)
+            self.assertEqual(academy.export_lessons(path), 258)
             self.assertEqual(path.read_bytes(), (academy.ROOT / "training_qa.txt").read_bytes())
             rows = records(path.read_text(encoding="utf-8"))
-            self.assertEqual(len(rows), 229)
+            self.assertEqual(len(rows), 258)
             train, heldout, _ = grouped_split(path.read_text(encoding="utf-8"))
             validate_split(render(train), render(heldout))
             self.assertTrue(all(s.startswith("MOCHI Academy") for s, _, _ in rows))
@@ -166,6 +205,9 @@ class AcademyTests(unittest.TestCase):
             self.assertIn("132.1 g", panel.handle(app, "mochi-local", "Convert: 250 ml flour to g"))
             self.assertIn("132.1 g", talk.respond(app, "mochi-local", "Convert: 250 ml flour to g", session_id="test-academy")["text"])
             self.assertIn("proprioception", talk.respond(app, "mochi-local", "Study: proprioception", session_id="test-academy")["text"].lower())
+            self.assertIn("pasteurized liquid whole egg",
+                          panel.handle(app, "mochi-local", "How do I make mayo?"))
+            self.assertIn("230°C", talk.respond(app, "mochi-local", "How to make pizza?", session_id="test-academy")["text"])
             self.assertFalse(net.called)
 
 

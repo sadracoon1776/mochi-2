@@ -14,7 +14,7 @@
 
   const NEW_COMMANDS = '\n\nReview and skills:\nSkill: name: step; step\nReview\n' +
     'Approve review CODE / Reject review CODE\nSkills\nRetire skill name\nRollback skill name\n' +
-    'Link note 1 to note 2 as supports\nLearning history\nHandoff\nBack up\nLab help — agent rehabilitation\nWorkspace help — private drafts, journal and lineage\nBrain help — choose native, local or single-use cloud inference\nDictionary — offline English vocabulary\nDefine: word / Synonyms: word\nAcademy — offline books and study\nBook: language-reasoning 1 / Study: rhetoric / Sense: word | context\nConvert: 250 ml flour to g\nMemory compiler — organize memory wordings\nMemory compile / Memory candidates\nReason in detail: explicit premises and question';
+    'Link note 1 to note 2 as supports\nLearning history\nHandoff\nBack up\nLab help — agent rehabilitation\nWorkspace help — private drafts, journal and lineage\nBrain help — choose native, local or single-use cloud inference\nDictionary — offline English vocabulary\nDefine: word / Synonyms: word\nAcademy — offline books and study\nBook: language-reasoning 1 / Study: rhetoric / Sense: word | context\nConvert: 250 ml flour to g\nMemory compiler — organize memory wordings\nMemory compile / Memory candidates\nReason in detail: explicit premises and question\nAnalyze document 1: question / Analyze documents 1, 2: question — grounded reasoning\nAnalyze text: premises || Question: ...';
 
   const style = document.createElement('style');
   style.textContent = '#messages{max-height:min(34vh,320px)}' +  // room to read a review
@@ -296,7 +296,7 @@
       }
     }
     if (!/^memory conflict [a-f0-9]{16} (yes|no|cancel)$/i.test(prompt)) {
-      const command = await post('/panel', {prompt});
+      const command = await post('/panel', {prompt, session_id: session});
       if (typeof command.text === 'string') return {text: command.text, command: true, labActions: command.lab_actions};
     }
     let reply;
@@ -404,7 +404,7 @@
       if (reply.command && /^review( queue)?[.!?]*$/i.test(prompt)) addDecisions(waiting, reply.text);
       if (reply.command && /^lab(?:\s|$)/i.test(prompt)) addLabActions(waiting, reply.labActions);
       if (reply.conflictCode) addConflictActions(waiting, reply.conflictCode);
-      if(reply.reasoning && reply.reasoning.source === 'local_deterministic') {
+      if(reply.reasoning && ['local_deterministic','local_document_deduction'].includes(reply.reasoning.source)) {
         const trace = document.createElement('details'); trace.className = 'reasoning-trace';
         const summary = document.createElement('summary');
         summary.textContent = 'Local reasoning · ' + reply.reasoning.status;
@@ -412,7 +412,7 @@
         const op = document.createElement('p'); op.textContent = 'Path: ' + reply.reasoning.operation.replaceAll('_',' ');
         trace.appendChild(op);
         if(typeof reply.reasoning.explanation === 'string'){ const explanation = document.createElement('p'); explanation.textContent = reply.reasoning.explanation; trace.appendChild(explanation); }
-        const caption = document.createElement('p'); caption.textContent = 'Premises supplied in this message (not independently verified):';
+        const caption = document.createElement('p'); caption.textContent = reply.reasoning.source === 'local_document_deduction' ? 'Premises from the selected source text (not independently verified):' : 'Premises supplied in this message (not independently verified):';
         trace.appendChild(caption);
         const list = document.createElement('ul');
         for(const premise of reply.reasoning.evidence) {const item = document.createElement('li');item.textContent = premise;list.appendChild(item);}
@@ -490,7 +490,7 @@
 
   const picker = document.createElement('input');
   picker.type = 'file';
-  picker.accept = '.txt,.md,.csv,.log,.docx,.pdf,.zip';
+  picker.accept = '.txt,.md,.csv,.log,.html,.htm,.docx,.pdf,.zip';
   picker.hidden = true;
   form.appendChild(picker);
   picker.addEventListener('change', async () => {

@@ -44,7 +44,7 @@ serve the stated educational purposes without appropriating modern works.
 
 Commands in main chat:
 
-- `Academy` — list the nine titles.
+- `Academy` — list the thirteen titles.
 - `Book: senses 1` — open reader pages; the response shows how to advance.
 - `Find in book: fairy-tales | frog` — locate up to five pages and excerpts.
 - `Study: rhetoric` or `Study: autonomy` — curated lesson results.
@@ -89,7 +89,7 @@ python -m mochi_model.academy --export-lessons --output academy-lessons.txt
 python -m mochi_model.academy --export-reading fables --output academy-fables.txt
 ```
 
-A ready-to-use [training source](../mochi_model/academy_data/training_qa.txt) is included and verified against the exporter. The lesson export writes 102 original, attributed Q/A examples: 40 prepared
+A ready-to-use [training source](../mochi_model/academy_data/training_qa.txt) is included and verified against the exporter. The lesson export writes 258 original, attributed Q/A examples: 196 prepared
 lessons and 62 calculated practice exercises. The reading export is a separate
 prose source and includes the original compressed source/license sidecar for
 public-domain Gutenberg texts. The bundled reader verifies checksums and strips
@@ -109,5 +109,55 @@ contrastive examples, excitation/inhibition analogies, conditional route rewards
 validation, drift, and reviewed deployment. Try `Book: learning-pipelines 1`,
 `Study: similarity equivalence`, or `What is the difference between retrieval and fine-tuning?`.
 References are attributed in the catalog and the book itself. The explicit
-training export now contains 229 attributed Q/A records including unit
+training export now contains 258 attributed Q/A records including unit
 exercises; it is not automatically ingested into the shipped native corpus.
+
+
+### Two original offline cookbooks
+
+- [From Flour to Oven: Breads, Flatbreads and Pizza](../mochi_model/academy_data/breads-pizza.txt):
+  everyday yeast bread, whole-wheat oat rolls, skillet flatbread, basic pizza dough,
+  tomato cheese pizza and sheet-pan vegetable pizza. Includes metric working
+  measurements, approximate US customary quantities and separate imperial-unit
+  definitions, raw-flour handling and leftover guidance.
+- [Everyday Pots and Pantry: Stews, Meats, Plant Drinks and Mayonnaise](../mochi_model/academy_data/stews-pantry.txt):
+  beef, chicken-chickpea and lentil stews; chicken thighs, pork chops and
+  meatballs; cooked oat drink, roasted almond drink, pasteurized-egg mayo and
+  egg-free aquafaba dressing; white/brown rice, fried rice and rice storage. Canadian safe internal temperatures are clearly
+  distinguished from approximate cooking times. The 24-hour plant-drink, 2-day
+  dressing and 3-day cooked-leftover limits are conservative recipe choices,
+  not tested commercial shelf-life guarantees. No infant formula, shelf-stable
+  preservation or dairy equivalence is claimed.
+
+The safety sections summarize [Health Canada cooking temperatures](https://www.canada.ca/en/health-canada/services/general-food-safety-tips/safe-internal-cooking-temperatures.html),
+[Health Canada egg safety](https://www.canada.ca/en/health-canada/services/meat-poultry-fish-seafood-safety/eggs.html),
+[FDA flour guidance](https://www.fda.gov/food/buy-store-serve-safe-food/handling-flour-safely-what-you-need-know),
+[FDA egg safety](https://www.fda.gov/food/retail-food-industryregulatory-assistance-training/assuring-safety-eggs-and-menu-and-deli-items-made-raw-shell-eggs),
+[FoodSafety.gov handling guidance](https://www.foodsafety.gov/keep-food-safe/4-steps-to-food-safety)
+and other attributed government references in the books (checked December 30,
+2026). Recipes and prose are newly written for MOCHI, not copied cookbooks.
+
+29 additional curated Q/A entries and exact natural paraphrases are available
+in ordinary chat: `How do I make bread?`, `How to make pizza?`, `How do I make
+mayo?`, `How do I make oat milk?`, and the specific stew and meat recipes.
+The reader also supports `Book: breads-pizza 1` and `Book: stews-pantry 1`.
+Unlisted dishes do not receive a fabricated Academy answer. These references
+are local and included in the optional training export; shipped native weights
+and original corpus are unchanged.
+
+### Short recipe questions and missing-source review
+
+The local chat accepts concise exact aliases such as `bread recipe`,
+`pizza recipe`, `recipe for beef stew`, `oat milk recipe` and
+`mayonnaise recipe`. Unspecified recipes are not invented. For example,
+`barley pilaf recipe` asks permission to check a reliable source rather than
+extrapolating an unlisted recipe. White, brown and fried rice have explicit
+local lessons with [rice-specific safety guidance](https://www.food.gov.uk/sites/default/files/media/document/sfbb-chinese-05-cooking-04-rice_0.pdf).
+
+Answer yes to receive the local attachment or explicitly selected HTTPS
+source workflow; answer no to decline. The offline lock is never changed
+by this decision. With it enabled, no online source is read; attach a
+local document instead. If web reads are enabled, an affirmative response
+followed by a specific HTTPS URL uses the existing read-only source scanner
+and retains an unverified observation for review, not an automatically
+accepted fact. An unrelated chat turn cancels the pending request.

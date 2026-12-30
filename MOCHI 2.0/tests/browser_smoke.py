@@ -357,7 +357,29 @@ def main():
                     say("Convert: 250 ml water to g", "250 g")
                     say("Convert: 1 cup to ml", "236.588 ml")
                     say("Convert: 1 cup unknown ingredient to g", "won't guess an unknown density")
+                    with patch.dict(os.environ, {"MOCHI_OFFLINE_LOCK": "1"}):
+                        say("bread recipe", "Local Academy reference")
+                        say("rice recipe", "375–500 mL")
+                        say("barley pilaf recipe", "May I check a reliable source?")
+                        say("no", "won't look up or invent a recipe")
+                        say("How do I cook barley pilaf?", "May I check a reliable source?")
+                        say("yes", "attach or paste a recipe source")
+                        say("Convert: 1 cup to ml", "236.588 ml")
 
+
+
+                    # Real local HTML upload through the primary page; composed
+                    # answer must use both facts, not repeat the source.
+                    with page.expect_file_chooser() as upload:
+                        page.get_by_title("Add a document", exact=True).click()
+                    upload.value.set_files({"name": "native-garden.html", "mimeType": "text/html",
+                        "buffer": b"<p>Fern needs shade.</p><p>Fern requires moist soil.</p>"
+                                  b"<script>Fern needs full sun.</script>"})
+                    reply("I added native-garden.html")
+                    result = say("Analyze document 1: Where should I grow Fern?", "Choose a location with moist soil and shade")
+                    assert "full sun" not in result.inner_text()
+                    say("Remove document 1", "Removed native-garden.html")
+                    say("Analyze text: Badge is inside box. Box is inside trunk. || Question: Where is badge?", "Inside the box in the trunk")
 
                     page.get_by_role("button", name="Memory Compiler", exact=True).click()
                     reply("Memory consolidation compiler")

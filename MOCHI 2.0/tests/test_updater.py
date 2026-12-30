@@ -48,7 +48,8 @@ class UpdaterTests(unittest.TestCase):
             data = root / "mochi_model" / "academy_data"
             data.mkdir(parents=True)
             files = {"catalog.json": b"new catalog", "lessons.json": b"new lessons",
-                     "language-reasoning.txt": b"new glossary", "training_qa.txt": b"new export"}
+                     "language-reasoning.txt": b"new glossary", "training_qa.txt": b"new export",
+                     "breads-pizza.txt": b"new bread recipes", "stews-pantry.txt": b"new stew recipes"}
             for name in files:
                 (data / name).write_bytes(b"old bundled")
             (data / "my_notes.txt").write_bytes(b"owner notes")

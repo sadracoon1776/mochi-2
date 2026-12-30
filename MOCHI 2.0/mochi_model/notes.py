@@ -439,7 +439,7 @@ def handle(application, agent_id, prompt):
                 "Plan: title = step; step\nShow plans\nDone 1\nNext step\nBlocked 2: reason\n"
                 "Dependencies in plan: 2 <- 1; 3 <- 1,2\nReady steps\nStart step 1\nDone 1: evidence\nRetry step 1: review\nRevise step 1: title\n"
                 "Help me plan ...\nSave plan\nDrop plan\nResume plan\nRead: https://...\nShow sources\nTrust source 1\nFact from 1 = ...\nFacts\nFind: word\n"
-                "What is 12 x 8?\nWhat time is it?\nWhat is the date?\nWhat can you do?\nWhat don't you know?\nStatus\nWhere were we?\nObjective: ... because ...\nObjectives\nSuggestions\nDocuments\nRemove document 1\nPacks\nPack info 1\nWhere did that come from?\nPack review\nRemove pack 1\nTell me about ...\nNext part\nSearch documents: word\nSet up voice\nCollective help")
+                "What is 12 x 8?\nWhat time is it?\nWhat is the date?\nWhat can you do?\nWhat don't you know?\nStatus\nWhere were we?\nObjective: ... because ...\nObjectives\nSuggestions\nDocuments\nRemove document 1\nPacks\nPack info 1\nWhere did that come from?\nPack review\nRemove pack 1\nTell me about ...\nNext part\nSearch documents: word\nAnalyze document 1: question / Analyze documents 1, 2: question\nAnalyze text: premises || Question: your question\nSet up voice\nCollective help")
     if command == "what did i teach you":
         from mochi import consolidation
         newest = {}

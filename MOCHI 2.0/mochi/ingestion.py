@@ -10,6 +10,7 @@ import hashlib
 import http.client
 import ipaddress
 import json
+import re
 import socket
 import urllib.error
 import urllib.parse
@@ -41,37 +42,67 @@ def canonical(value: Any) -> str:
 
 
 class _TextExtractor(HTMLParser):
-    """Extract visible text only; scripts, styles, and hidden document data are ignored."""
+    """Extract static document text without executing or fetching HTML.
 
-    BLOCKED = {"script", "style", "noscript", "svg", "canvas", "template"}
-    BLOCKS = {"p", "div", "article", "section", "main", "header", "footer", "li", "h1", "h2", "h3", "h4", "br", "tr"}
+    Ignore non-content tags and simple explicit hidden markers. This is not a
+    browser/CSS renderer; arbitrary stylesheets and dynamic content are not read.
+    """
+
+    BLOCKED = {"head", "script", "style", "noscript", "svg", "canvas", "template", "iframe", "object"}
+    BLOCKS = {"p", "div", "article", "section", "main", "header", "footer", "li",
+              "h1", "h2", "h3", "h4", "h5", "h6", "br", "tr", "td", "th", "pre"}
+    VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link",
+            "meta", "param", "source", "track", "wbr"}
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.parts: list[str] = []
+        self.stack: list[tuple[str, bool]] = []
         self.blocked_depth = 0
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag in self.BLOCKED:
-            self.blocked_depth += 1
-        if not self.blocked_depth and tag in self.BLOCKS:
+        attr = dict(attrs)
+        style = re.sub(r"\s+", "", attr.get("style") or "").casefold()
+        hidden = (tag in self.BLOCKED or "hidden" in attr or
+                  (attr.get("aria-hidden") or "").casefold() == "true" or
+                  bool(re.search(r"(?:^|;)(?:display:none|visibility:hidden)(?:!important)?(?:;|$)", style)))
+        if tag not in self.VOID:
+            if len(self.stack) >= 256:
+                raise ValueError("HTML nesting is too deep for bounded text extraction.")
+            self.stack.append((tag, hidden))
+            self.blocked_depth += int(hidden)
+        if not self.blocked_depth and not hidden and tag in self.BLOCKS:
             self.parts.append("\n")
 
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.handle_starttag(tag, attrs)
+        if tag not in self.VOID:
+            self.handle_endtag(tag)
+
     def handle_endtag(self, tag: str) -> None:
-        if tag in self.BLOCKED and self.blocked_depth:
-            self.blocked_depth -= 1
+        # Do not prematurely leave a hidden subtree on an unmatched end tag.
+        for i in range(len(self.stack) - 1, -1, -1):
+            if self.stack[i][0] == tag:
+                self.blocked_depth -= sum(hidden for _, hidden in self.stack[i:])
+                del self.stack[i:]
+                break
         if not self.blocked_depth and tag in self.BLOCKS:
             self.parts.append("\n")
 
     def handle_data(self, data: str) -> None:
         if not self.blocked_depth:
-            clean = " ".join(data.split())
-            if clean:
-                self.parts.append(clean)
+            self.parts.append(data)
 
     def text(self) -> str:
         lines = [" ".join(line.split()) for line in "".join(self.parts).splitlines()]
         return "\n".join(line for line in lines if line).strip()
+
+
+def extract_html_text(decoded: str) -> str:
+    parser = _TextExtractor()
+    parser.feed(decoded)
+    parser.close()
+    return parser.text()
 
 
 def _public_addresses(host: str, port: int) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
@@ -184,10 +215,7 @@ def fetch_public_page(url: str, *, timeout: int = TIMEOUT_SECONDS, max_bytes: in
         raise ValueError(f"Source fetch failed: {exc}") from exc
     decoded = body.decode(charset, errors="replace")
     if content_type == "text/html":
-        parser = _TextExtractor()
-        parser.feed(decoded)
-        parser.close()
-        decoded = parser.text()
+        decoded = extract_html_text(decoded)
     else:
         decoded = "\n".join(line.strip() for line in decoded.splitlines() if line.strip())
     if not decoded:

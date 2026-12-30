@@ -192,6 +192,7 @@ class Deduction:
             "ownership": "I matched the requested description to the stated owners. If the wording identifies multiple possibilities, the owner is not uniquely determined.",
             "constraints": "I enumerated the finite assignments allowed by the distinctness rule, discarded assignments that violate any stated condition, and checked whether every remaining assignment agrees on the requested value.",
             "path_disagreement": "More than one complete local grammar recognized the question but their results disagree. I cannot safely choose a branch by its learned score.",
+            "requirement_match": "I compared each explicitly named option with every stated requirement, keeping missing conditions separate from known matches. A matching option is supported by the supplied descriptions; the source may omit attributes of other options.",
             "propositional_logic": "I followed the stated logical implications and their contrapositives until no further literals could be derived. I checked for both a statement and its negation; an unsupported converse is not a valid inference.",
         }
         # Count words and punctuation locally; this is a display token budget,
@@ -447,6 +448,72 @@ def _propositional(text):
     return _unknown(op,statements)
 
 
+def _requirement_match(text):
+    """Combine explicit requirements with named option attributes.
+
+    A missing attribute is unknown, never a negative observation. Do not
+    infer compatibility from similar words or arbitrary descriptions.
+    """
+    q = re.search(r"\bwhich (?:location|site|place|option|candidate) (?:meets|satisfies) (?:the )?("
+                  + _ENTITY + r")[’']s requirements\s*\??$", text, re.I)
+    recommendation = re.search(
+        r"\bwhere (?:should|could|can) i (?:grow|plant|put|place) (?:the )?(" + _ENTITY + r")\s*\??$",
+        text, re.I)
+    if not (q or recommendation):
+        return None
+    q = q or recommendation
+    statements = [x.strip() for x in re.split(r"[.;]+", text[:q.start()].strip(" .;!?")) if x.strip()]
+    needs = re.compile(r"(?:the )?(" + _ENTITY + r") (?:needs|requires) (.+)", re.I)
+    has = re.compile(r"(?:the )?(" + _ENTITY + r") has (.+)", re.I)
+    def attributes(raw):
+        parts = re.split(r"\s*,\s*(?:and\s+)?|\s+and\s+", raw)
+        values = [" ".join(p.casefold().split()) for p in parts]
+        if not 1 <= len(values) <= 8 or any(
+            not re.fullmatch(r"[a-z][a-z -]{0,39}", p) or re.search(
+                r"\b(?:not|no|never|without|maybe|might|probably|sometimes|unless|or|if|except|only)\b", p)
+            for p in values):
+            return None
+        return set(values)
+    target = q[1].casefold()
+    required, options, evidence = set(), {}, []
+    for statement in statements:
+        m = needs.fullmatch(statement)
+        if m and m[1].casefold() == target:
+            values = attributes(m[2])
+            if values is None:
+                return None
+            required.update(values)
+            evidence.append(statement)
+            continue
+        m = has.fullmatch(statement)
+        if not m or m[1].casefold() == target:
+            return None
+        values = attributes(m[2])
+        if values is None:
+            return None
+        name = m[1].casefold()
+        if name in options and options[name][1] != values:
+            # Conflicting or incomplete option descriptions require review.
+            return None
+        options[name] = (m[1], values)
+        evidence.append(statement)
+    if not required or len(required) > 12 or len(options) > 12:
+        return None
+    terms = sorted(required)
+    conditions = " and ".join(terms) if len(terms) <= 2 else ", ".join(terms[:-1]) + ", and " + terms[-1]
+    if recommendation and not options:
+        return _supported("requirement_match", "Choose a location with " + conditions
+                          + ". No specific location was established by the supplied text.", evidence)
+    if not options:
+        return _unknown("requirement_match", evidence)
+    complete = [name for name, values in options.values() if required <= values]
+    if len(complete) != 1:
+        return _unknown("requirement_match", evidence)
+    return _supported("requirement_match",
+                      f"{complete[0]} is the only stated option shown to meet all requirements: " + conditions + ".",
+                      evidence)
+
+
 def solve(question):
     """Select only a fully understood, finite question grammar.
 
@@ -459,7 +526,7 @@ def solve(question):
     text=" ".join(question.strip().split())
     if len(re.split(r"[.;]+",text)) > 34:
         return None  # bounded premise count, even on short inputs
-    paths = (_ordering,_containment,_counting,_sequence,_state,_deduce,_literal,_ownership,_constraints,_propositional)
+    paths = (_ordering,_containment,_counting,_sequence,_state,_deduce,_literal,_ownership,_constraints,_propositional,_requirement_match)
     # Neural routing is advisory only. Every existing parser remains available,
     # and no score can turn an unsupported conclusion into evidence.
     from .model.pathway_routing import suggest

@@ -235,3 +235,33 @@ def handle(prompt):
         return convert(found[1])
     except (ValueError, ArithmeticError) as exc:
         return str(exc)
+
+
+_CULINARY = {"rice", "bread", "pizza", "milk", "mayonnaise", "mayo", "stew",
+             "soup", "pasta", "cake", "cookies", "pancakes", "sauce", "gravy",
+             "dough", "porridge", "oatmeal", "salad", "meatballs", "chicken",
+             "beef", "pork", "fish", "eggs", "lentils", "beans"}
+
+
+def recipe_subject(prompt):
+    """Identify short culinary requests; never invent a recipe from a word."""
+    if not isinstance(prompt, str) or len(prompt) > 150:
+        return None
+    q = " ".join(prompt.casefold().strip().rstrip(".?!").split())
+    q = re.sub(r"^(?:mochi,? |please )+", "", q)
+    explicit = re.fullmatch(
+        r"(?:(?:give me|can you give me|show me|i need|i want) (?:a )?)?recipe (?:for )?(.+)", q)
+    trailing = re.fullmatch(r"(.+?) recipe", q)
+    cooking = re.fullmatch(r"(?:(?:how (?:do i |can i |should i |to )?|can you |could you |please ))?"
+                           r"(?:cook|bake|roast|boil|fry|steam) (.+)", q)
+    making = re.fullmatch(r"(?:how (?:do i |can i |to )|can you |could you )make (.+)", q)
+    match = explicit or trailing or cooking
+    if not match and making:
+        words = set(re.findall(r"[a-z]+", making[1]))
+        if words & _CULINARY or making[1] in FOODS:
+            match = making
+    if not match:
+        return None
+    dish = re.sub(r"^(?:a|an|the) ", "", match[1]).strip()
+    dish = re.sub(r" from scratch$", "", dish)
+    return dish if re.fullmatch(r"[a-z][a-z0-9 -]{0,69}", dish) else None

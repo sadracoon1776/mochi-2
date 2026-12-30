@@ -179,6 +179,61 @@ def direct_question(prompt):
                "what is autonomy": "what is bounded agent autonomy",
                "what is the sixth sense": "what is proprioception sometimes called a sixth sense",
                "what is the difference between observation and inference": "what is the difference between an observation and an inference"}
+    # Exact, bounded recipe paraphrases; unspecified dishes are not guessed.
+    aliases.update({
+        "how do i make bread": "how do i make bread from scratch",
+        "how do i bake bread": "how do i make bread from scratch",
+        "how to make bread": "how do i make bread from scratch",
+        "how to bake bread": "how do i make bread from scratch",
+        "how to make bread from scratch": "how do i make bread from scratch",
+        "how do i make flatbread": "how do i make yogurt flatbread",
+        "how to make flatbread": "how do i make yogurt flatbread",
+        "how do i make pizza": "how do i make pizza dough",
+        "how to make pizza": "how do i make pizza dough",
+        "how to make pizza dough": "how do i make pizza dough",
+        "how to make beef stew": "how do i make beef stew",
+        "how do i make chicken stew": "how do i make chicken and chickpea stew",
+        "how to make chicken stew": "how do i make chicken and chickpea stew",
+        "how do i make lentil stew": "how do i make red lentil stew",
+        "how to make lentil stew": "how do i make red lentil stew",
+        "how do i cook chicken thighs": "how do i cook chicken thighs safely",
+        "how to cook chicken thighs": "how do i cook chicken thighs safely",
+        "how do i cook pork chops": "how do i cook pork chops safely",
+        "how to cook pork chops": "how do i cook pork chops safely",
+        "how to make meatballs": "how do i make meatballs",
+        "how do i make milk": "how do i make milk at home",
+        "how to make milk": "how do i make milk at home",
+        "how do i make plant milk": "how do i make milk at home",
+        "how to make oat milk": "how do i make oat milk",
+        "how to make almond milk": "how do i make almond milk",
+        "how do i make mayo": "how do i make mayonnaise from scratch",
+        "how do i make mayo from scratch": "how do i make mayonnaise from scratch",
+        "how do i make mayonnaise": "how do i make mayonnaise from scratch",
+        "how to make mayo": "how do i make mayonnaise from scratch",
+        "how to make mayonnaise": "how do i make mayonnaise from scratch",
+        "how to make mayonnaise from scratch": "how do i make mayonnaise from scratch",
+        "how to make egg free mayonnaise": "how do i make egg free mayonnaise",
+        "how to cook rice": "how do i cook rice",
+        "how do i make rice": "how do i cook rice",
+        "how do i cook white rice": "how do i cook rice",
+        "how to cook brown rice": "how do i cook brown rice",
+        "how to make fried rice": "how do i make fried rice",
+    })
+    for dish, recipe in {
+        "bread": "bread from scratch", "pizza": "sheet pan vegetable pizza",
+        "pizza dough": "pizza dough", "beef stew": "beef stew",
+        "chicken stew": "chicken and chickpea stew", "lentil stew": "red lentil stew",
+        "oat milk": "oat milk", "almond milk": "almond milk",
+        "mayonnaise": "mayonnaise from scratch", "mayo": "mayonnaise from scratch",
+        "meatballs": "meatballs", "flatbread": "yogurt flatbread",
+        "fried rice": "fried rice",
+    }.items():
+        aliases[dish + " recipe"] = "how do i make " + recipe
+        aliases["recipe for " + dish] = "how do i make " + recipe
+    for dish, target in {"rice": "how do i cook rice", "white rice": "how do i cook rice",
+                         "brown rice": "how do i cook brown rice"}.items():
+        aliases[dish + " recipe"] = target
+        aliases["recipe for " + dish] = target
     key = aliases.get(key, key)
     if not key.startswith(("what ", "how ", "why ", "can ", "does ", "do ", "is ", "are ", "should ")):
         return None

@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import backup, brain, face, local_clock, panel, pats, portrait, rehab_panel, server, wardrobe
+from . import backup, brain, face, local_clock, panel, pats, portrait, rehab_panel, server, talk, wardrobe
 
 PACKAGE = Path(__file__).resolve().parent
 NAME = "Mochi-2 Interface.html"
@@ -193,12 +193,15 @@ class InterfaceHandler(Base):
         try:
             lab = rehab_panel.handle_result(self.application, prompt)
             if lab is not None:
+                talk.cancel_recipe_source(server.AGENT_ID, body.get("session_id"))
                 return self._send_json(200, {"text": lab.text, "lab_actions": lab.actions})
             reply = backup.handle(self.application, prompt)
             if reply is None:
                 reply = pats.handle(self.application, server.AGENT_ID, prompt)
             if reply is None:
                 reply = panel.handle(self.application, server.AGENT_ID, prompt)
+            if reply is not None:
+                talk.cancel_recipe_source(server.AGENT_ID, body.get("session_id"))
         except (ValueError, KeyError, PermissionError) as error:
             return self._send_json(400, {"error": str(error)})
         except Exception:  # includes a copy that failed, such as a full disk
