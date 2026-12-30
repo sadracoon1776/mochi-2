@@ -191,6 +191,7 @@ class Deduction:
             "literal_recall": "I used only the word provided in this turn, not an external source or a saved secret.",
             "ownership": "I matched the requested description to the stated owners. If the wording identifies multiple possibilities, the owner is not uniquely determined.",
             "constraints": "I enumerated the finite assignments allowed by the distinctness rule, discarded assignments that violate any stated condition, and checked whether every remaining assignment agrees on the requested value.",
+            "path_disagreement": "More than one complete local grammar recognized the question but their results disagree. I cannot safely choose a branch by its learned score.",
             "propositional_logic": "I followed the stated logical implications and their contrapositives until no further literals could be derived. I checked for both a statement and its negation; an unsupported converse is not a valid inference.",
         }
         # Count words and punctuation locally; this is a display token budget,
@@ -465,8 +466,17 @@ def solve(question):
     preferred = suggest(text)
     first = next((path for path in paths if path.__name__ == "_"+str(preferred)), None)
     ordered = (first, *(path for path in paths if path is not first)) if first else paths
+    recognized = []
     for path in ordered:
-        result=path(text)
+        result = path(text)
         if result is not None:
-            return result
-    return None
+            recognized.append(result)
+    if not recognized:
+        return None
+    # Similarity activates candidates, not truth. The lightweight parsers
+    # all operate on the same bounded prompt. Agreement is not independent
+    # corroboration; a conflicting competing branch is a reason to abstain.
+    if len({(r.status, r.answer) for r in recognized}) > 1:
+        evidence = tuple(dict.fromkeys(item for r in recognized for item in r.evidence))
+        return _unknown("path_disagreement", evidence)
+    return recognized[0]

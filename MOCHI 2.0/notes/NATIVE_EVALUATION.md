@@ -153,3 +153,54 @@ PyTorch already present in the development environment, and adds no dependency
 or inference cost to normal chat. Very small or locked-down photo frames and
 e-readers have not been verified to run this application. No runtime redesign
 is implied by this experiment.
+
+## Conditional pathway reinforcement and stable training pipeline
+
+The existing 256-feature, 18-hidden-unit route selector has a developer-only
+conditional reinforcement exercise:
+
+```sh
+python -m mochi_model.model.pathway_routing --reinforce --steps 4800 --output new-route-candidate.json
+```
+
+The policy proposes one of the existing routes. It receives +1 for matching
+the predeclared synthetic fixture's route, status and exact answer (including
+a justified abstention), -0.5 for a route that recognizes nothing, and -1 for
+an incorrect recognized outcome or incorrect unknown selection. The explicit
+unknown action only earns credit on designated unknown fixtures. A small
+exploratory sampling mixture tests alternate branches; the existing feature
+layer stays frozen. No private chat, approval, external provider, native
+language model weights or deployed routing weights are modified.
+
+In the development run (seed 42 training, seed 71 new values, removing exact
+training prompt overlaps), both base and reinforced candidates achieved
+204/216 guarded route/status/answer checks and 32/33 wording holdout route
+labels. The experimental conditional reinforcement did not warrant promotion.
+The 12 misses were unknown prompts routed toward a similarly worded containment
+pattern; the runtime returned no unsupported conclusion because it still
+requires a full grammar match. These results test only the supplied grammars.
+No claim of biological neural behavior or independent corroboration is made.
+
+During normal chat each bounded grammar can now examine the same input; if
+recognized paths disagree on a status or answer the system abstains, rather
+than letting the highest confidence settle it. The learned selector remains
+advisory. This is inspired by, not a simulation of, excitatory and inhibitory
+signals described by the [Queensland Brain Institute](https://qbi.uq.edu.au/brain-basics/brain/brain-physiology/action-potentials-and-synapses).
+
+Normal launcher startup verifies the existing checkpoint/corpus pair and
+does not regenerate source text or retrain weights. Explicit `--retrain`
+creates a separate candidate in `mochi_model/build/experiments/`. The candidate
+corpus requires every configured source, rejects invalid UTF-8 and oversized
+data, preserves distinctions in capitalization, records every source occurrence
+of deduplicated paragraphs, and keeps the original sources read-only. It then
+exports the verified Academy lesson shelf, combines only explicit project Q/A
+records, and creates the existing grouped train/validation split before training.
+Private household memory and fetched documents are never included. This is
+a deliberate data-quality/lineage boundary, not automatic deployment. Compare
+candidate evaluation with the known-good release before manually selecting it.
+
+A real CPU smoke run of the [combined grouped split](evaluation/learning-pipeline-grouped-split.json)
+created 422 unique Q/A records in 230 groups (325 training, 97 validation).
+One training step completed and SHA-256 verification confirmed both previously
+shipped checkpoints and their original corpus remained byte-identical. This
+verifies the pipeline and isolation, not an accuracy improvement.

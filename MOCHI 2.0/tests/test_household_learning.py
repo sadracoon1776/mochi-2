@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from mochi import consolidation
 from mochi.application import MochiApplication
-from mochi_model import brain, local_clock, memory, notes, talk
+from mochi_model import brain, local_clock, memory, notes, panel, talk
 from run import build_runtime
 
 
@@ -58,6 +58,16 @@ class HouseholdLearningTests(unittest.TestCase):
         self.assertIn("forgot", self.say("Forget lesson: What does glim mean?"))
         self.assertEqual(self.app.runtime.memory.records_for_agent(self.owner), [])
         self.assertEqual(self.say("Define glim?", owner="other"), "Another owner's answer")
+
+    def test_browser_panel_defers_to_explicitly_taught_definition(self):
+        self.assertIn("offline English dictionary", panel.handle(self.app, self.owner, "Define glim?"))
+        self.say("Teach: Define glim = A small light")
+        self.say("Teach: What is the definition of glim = A bright lamp")
+        self.assertIsNone(panel.handle(self.app, self.owner, "Define glim?"))
+        self.assertEqual(self.say("Define glim?"), "A bright lamp")
+        self.assertIn("offline English dictionary", panel.handle(self.app, "other", "Define glim?"))
+        self.say("Forget lesson: What does glim mean?")
+        self.assertIn("offline English dictionary", panel.handle(self.app, self.owner, "Define glim?"))
 
     def test_legacy_conflicting_lessons_not_silently_resolved(self):
         for content in ("Define glim = first", "What does glim mean = second"):

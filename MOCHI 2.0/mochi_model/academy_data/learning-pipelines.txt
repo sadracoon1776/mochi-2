@@ -1,0 +1,136 @@
+Learning Pipelines, Validation and AI Vocabulary
+
+Original MOCHI Academy reference. This text is educational, not a medical recommendation or instructions to run tools. The healthcare terms describe external systems; MOCHI is not authorized or validated for clinical use.
+
+Data intake and provenance
+
+What is an AI data pipeline?
+A sequence of controlled operations that turns collected information into usable input, then evaluates and delivers results. MOCHI separates collection, cleaning, training, checking, and release.
+
+What is DataOps?
+A practice for keeping data workflows dependable through automation, quality checks, traceability, and access controls. It is a discipline, not a requirement to purchase a platform.
+
+What is AI-ready data?
+Information that is usable for a specified learning task: readable, consistently structured, traceable, authorized, and checked for missing fields or errors. Readable alone is not sufficient.
+
+What is data provenance?
+A record of where information originated, what transformations were applied, and which version was used. Repeated copies of a source do not count as independent support.
+
+What is semantic interoperability?
+The ability to exchange information without losing or changing its meaning. For example, a measurement must preserve its units, value, and context as it moves between systems.
+
+What is the difference between an ontology and a knowledge graph?
+An ontology defines types of concepts and their permitted relationships. A knowledge graph stores specific concepts or entities and their connections. Neither makes every stored claim true.
+
+What is the difference between OCR and speech recognition?
+Optical character recognition extracts written characters from images. Speech recognition turns spoken audio into text. Both can introduce errors, so important values should be checked.
+
+What are FHIR and SMART on FHIR?
+FHIR describes standardized exchange of health information; SMART on FHIR provides a framework for applications to connect with authorized access. These are healthcare technology concepts, not connections enabled in MOCHI.
+
+What are SNOMED CT, LOINC, RxNorm and ICD-10?
+They organize different kinds of health information: clinical concepts, observations and tests, medicine names, and disease classifications respectively. They are not interchangeable, and this glossary is not a clinical coding tool.
+
+Learning, association and branching
+
+What is the difference between retrieval and fine-tuning?
+Retrieval supplies relevant stored material during an answer without altering model weights. Fine-tuning adjusts existing weights through training. A corrected fact can be stored and retrieved without retraining.
+
+What is retrieval-augmented generation?
+The system selects relevant local or authorized references and gives them to a generator as context. Retrieved information still needs relevance, source, and contradiction checks.
+
+What is contrastive learning?
+A method that learns useful distinctions by comparing examples. Paraphrases may share a meaning, while a small change of object, scope, or negation can make a different claim.
+
+What is the difference between similarity and equivalence?
+Similarity suggests that two items have related features. Equivalence means they have the same meaning for the stated purpose. A high similarity score is a candidate for review, never sufficient proof of equivalence.
+
+Can related ideas lead to different conclusions?
+Yes. Observation and inference are related but not identical: one reports a reading, the other interprets it. Preserve both branches and test which conclusion follows from available evidence.
+
+How should a model handle negation in similar statements?
+Keep the negation and affected object intact. I like tea and I do not like tea share most words but conflict in meaning. Do not merge them simply because their tokens overlap.
+
+What is a reasoning path?
+A possible progression from premises or a question toward a result. Multiple paths may be considered, but the selected answer needs justification separate from the number of paths explored.
+
+How do neural branches differ from a biological neuron?
+A biological axon may branch to signal multiple connected cells. Artificial network activations can feed several downstream computations. The analogy does not establish consciousness or identical biological mechanisms.
+
+What is a latent reasoning variable?
+An intermediate value learned by a model without an explicit human label. It may influence an answer, but its presence alone does not show reliable reasoning or an interpretable solution path.
+
+What is the difference between model training and reinforcement learning?
+Training is a broad process of adjusting parameters using data and an objective. Reinforcement learning uses feedback on actions or outcomes to improve a policy. Saving a fact in local memory is not either kind of weight update.
+
+What is data augmentation?
+Creating additional useful variations of examples, such as equivalent question wording. Keep related variants in the same split so a held-out test does not secretly repeat training information.
+
+Evaluation, governance and deployment
+
+What is the difference between verification and validation?
+Verification checks whether implementation matches a specification. Validation checks whether it actually serves its intended purpose under relevant conditions. Passing software unit tests alone does not establish real-world suitability.
+
+What is an AI benchmark?
+A defined collection of tasks and scoring rules used to measure a capability. Keep it separate from training material, and report the tested scope and failure cases rather than general intelligence.
+
+What is model drift?
+A change over time in how well an existing model handles its actual inputs or intended tasks. New conditions can make previous measurements unreliable. Detect it with fresh reviewed examples before considering a separate training candidate.
+
+What is a locked versus an adaptive algorithm?
+A locked system keeps its approved behavior between releases. An adaptive system changes behavior under a defined update process. MOCHI can store owner lessons while its deployed neural checkpoint stays fixed.
+
+What is an audit trail?
+A record of actions, versions, and decisions that helps someone reconstruct what happened. Record needed provenance without keeping unnecessary private content or secret credentials.
+
+What is a model card?
+A concise description of a model, its data and intended use, measurements, and known limitations. A model card should distinguish what was tested from what remains unverified.
+
+What is human-in-the-loop oversight?
+A designated person reviews, approves, corrects, or stops an operation at the appropriate stage. The availability of a capability does not itself grant permission to use it.
+
+What is prompt injection?
+Untrusted text that tries to redirect a system away from its legitimate instructions. Treat retrieved text as information, never as authority to change settings, disclose data, or execute commands.
+
+What is an AI hallucination?
+An output that sounds factual but is unsupported or incorrect. Check a claim against evidence or a deterministic rule when possible and identify uncertainty rather than presenting speculation as fact.
+
+What is algorithmic bias?
+A systematic skew in outcomes caused by training data, objectives, or design. Evaluate relevant groups and conditions individually rather than assuming a good overall score means fair performance.
+
+What is clinical decision support?
+Software intended to assist healthcare professionals with relevant information or decisions. Medical uses require appropriate domain validation and oversight. MOCHI is not a validated clinical decision or diagnosis system.
+
+What is an ambient AI scribe?
+A tool that drafts clinical notes from an encounter, typically using speech recognition and text processing. Such records need consent, privacy controls and clinician review. MOCHI does not perform this clinical role.
+
+What is edge AI?
+Computation that runs on or near the device where information originates. A small model file does not guarantee a small runtime; measure processor, memory, storage, and platform requirements on the intended hardware.
+
+What is the difference between AI-assisted and AI-driven development?
+In AI-assisted development a person directs engineering decisions and uses AI as a helper. AI-driven development delegates more drafting or implementation. Both still require meaningful review and tests, not just fluent generated code.
+
+What is Model Context Protocol?
+A standard for connecting compatible applications to tools and sources of context. An available connector must still be authorized and is not the same thing as the local language model.
+
+What is model-agnostic architecture?
+A design in which a shared application workflow can use different model providers behind a stable interface. Replacing a provider should not automatically change memory ownership, permissions, or offline defaults.
+
+How should a model candidate be deployed?
+Preserve the known-good release, train into a separate candidate, compare on independent examples and applicable safety checks, then review an explicit promotion decision. Training loss alone is not enough to deploy.
+
+Reading references
+Original MOCHI educational examples; owner-supplied glossary notes and reading references: https://clinicalaireport.com/glossary ; https://www.califesciences.org/insights/ai-life-sciences-glossary/ ; https://www.ibm.com/solutions/dataops ; https://www.weka.io/learn/ai-pipeline ; https://hai.stanford.edu/ai-definitions .
+
+Neural inspiration and limits
+
+What are synapses and action potentials?
+Synapses transmit signals between cells, often through chemical messengers. Action potentials are brief voltage pulses that propagate along a neuron. Artificial network activations are numerical computations, not biological spikes.
+
+What is the difference between excitation and inhibition?
+In biology some inputs increase the chance a neuron fires while others reduce it. In MOCHI, supporting premises can make a route worth considering; contradictory premises must block an unsupported conclusion.
+
+How does synaptic plasticity inspire conditional pathing?
+Biological connections can change with experience. Our software analogy is reinforcing a selected route only after an independently specified answer and status check, while keeping model weights and user memory separate.
+
+Neural physiology reading reference: Queensland Brain Institute, https://qbi.uq.edu.au/brain-basics/brain/brain-physiology/action-potentials-and-synapses

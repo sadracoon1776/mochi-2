@@ -25,6 +25,7 @@ INTERFACE = "Mochi-2 Interface.html"
 # Keep them refreshable together with catalog.json and lessons.json.
 ACADEMY_GLOSSARY_ASSETS = frozenset({
     "mochi_model/academy_data/language-reasoning.txt",
+    "mochi_model/academy_data/learning-pipelines.txt",
     "mochi_model/academy_data/training_qa.txt",
 })
 # Only the exact bundled, integrity-checked language assets are replaceable.

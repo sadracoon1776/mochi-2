@@ -140,6 +140,20 @@
       "raw_sha256": "3af52900815cfa690e81fc978e0fd53eefce7b7609719fd9d99a7e45c7f639a0",
       "raw_bytes": 45374,
       "gutenberg": false
+    },
+    {
+      "id": "learning-pipelines",
+      "title": "Learning Pipelines, Validation and AI Vocabulary",
+      "author": "MOCHI Academy (original, owner-curated topics)",
+      "kind": "AI learning and reliability primer",
+      "source": "Original MOCHI educational examples; owner-supplied glossary notes and reading references: https://clinicalaireport.com/glossary ; https://www.califesciences.org/insights/ai-life-sciences-glossary/ ; https://www.ibm.com/solutions/dataops ; https://www.weka.io/learn/ai-pipeline ; https://hai.stanford.edu/ai-definitions . Neural physiology: https://qbi.uq.edu.au/brain-basics/brain/brain-physiology/action-potentials-and-synapses.",
+      "rights": "Original concise educational explanations and project examples; no article text copied.",
+      "file": "learning-pipelines.txt",
+      "bytes": 10645,
+      "sha256": "48ebfa4a50e3e4bfa994637dbfdd7a66801a42280ae9524ca7af0e40197d1675",
+      "raw_sha256": "48ebfa4a50e3e4bfa994637dbfdd7a66801a42280ae9524ca7af0e40197d1675",
+      "raw_bytes": 10645,
+      "gutenberg": false
     }
   ]
 }

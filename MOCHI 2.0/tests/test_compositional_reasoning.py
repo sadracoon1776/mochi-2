@@ -123,6 +123,39 @@ class CompositionalTests(unittest.TestCase):
                 self.assertLessEqual(len(re.findall(r"\w+|[^\w\s]",r["text"])),255)
 
 
+    def test_competing_recognized_paths_cannot_win_by_similarity(self):
+        from mochi_model.model import pathway_routing as router
+        first = offline_reasoning.Deduction("count", "supported", "4", ("stated input",))
+        second = offline_reasoning.Deduction("sequence", "supported", "5", ("stated input",))
+        def _counting(text):
+            return first
+        def _sequence(text):
+            return second
+        with patch.object(router, "suggest", return_value="counting"), patch.object(
+                offline_reasoning, "_counting", new=_counting), patch.object(
+                offline_reasoning, "_sequence", new=_sequence):
+            result = offline_reasoning.solve("A bounded synthetic question?")
+            self.assertEqual(result.operation, "path_disagreement")
+            self.assertEqual(result.status, "insufficient")
+            self.assertIn("don't know", result.render())
+
+    def test_conditional_reward_only_for_correct_route_status_and_result(self):
+        from mochi_model.model import pathway_routing as router
+        fixtures = router.conditional_cases(77, rounds=2)
+        self.assertTrue(all(router.conditional_reward(row, row[0]) == 1 for row in fixtures))
+        for row in fixtures:
+            wrong = next(label for label in router.LABELS if label != row[0])
+            self.assertLess(router.conditional_reward(row, wrong), 0)
+        base = router.load()
+        import copy
+        untouched = copy.deepcopy(base)
+        candidate = router.reinforce(base, steps=20, seed=99)
+        self.assertEqual(base, untouched)
+        self.assertEqual(candidate["w1"], base["w1"])
+        self.assertEqual(candidate["b1"], base["b1"])
+        self.assertNotEqual(candidate["w2"], base["w2"])
+        self.assertEqual(router.conditional_evaluate(candidate, fixtures)["count"], len(fixtures))
+
     def test_homebrew_neural_routing_is_advisory_and_separately_scored(self):
         from mochi_model.model import pathway_routing as router
         model=router.load()

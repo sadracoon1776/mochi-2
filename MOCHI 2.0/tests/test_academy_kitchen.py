@@ -69,7 +69,7 @@ class KitchenTests(unittest.TestCase):
 class AcademyTests(unittest.TestCase):
     def test_every_bundled_reference_verified_readable_and_bounded(self):
         books = academy.catalog()
-        self.assertEqual(len(books), 10)
+        self.assertEqual(len(books), 11)
         self.assertEqual(sum(b["gutenberg"] for b in books.values()), 5)
         for key, book in books.items():
             with self.subTest(book=key):
@@ -110,14 +110,21 @@ class AcademyTests(unittest.TestCase):
         self.assertIn("permission", academy.handle("What is the difference between capability and permission?").lower())
         self.assertIn("not a software knowledge capability", academy.handle("Does quantum entanglement let MOCHI know distant events?"))
 
+    def test_learning_pipeline_glossary_distinguishes_similarity_from_proof(self):
+        self.assertIn("Learning Pipelines", academy.handle("Academy"))
+        self.assertIn("never sufficient proof", academy.handle("What is the difference between similarity and equivalence?"))
+        self.assertIn("without altering model weights", academy.handle("What is the difference between retrieval and fine-tuning?"))
+        self.assertIn("not a validated clinical", academy.handle("What is clinical decision support?"))
+        self.assertIn("traceability", academy.handle("What is DataOps?"))
+
     def test_training_export_separate_and_attributed(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             path = root / "lessons.txt"
-            self.assertEqual(academy.export_lessons(path), 181)
+            self.assertEqual(academy.export_lessons(path), 221)
             self.assertEqual(path.read_bytes(), (academy.ROOT / "training_qa.txt").read_bytes())
             rows = records(path.read_text(encoding="utf-8"))
-            self.assertEqual(len(rows), 181)
+            self.assertEqual(len(rows), 221)
             train, heldout, _ = grouped_split(path.read_text(encoding="utf-8"))
             validate_split(render(train), render(heldout))
             self.assertTrue(all(s.startswith("MOCHI Academy") for s, _, _ in rows))

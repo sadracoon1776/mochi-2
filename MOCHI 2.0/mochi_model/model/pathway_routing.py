@@ -5,6 +5,7 @@ must still understand the complete question and independently verify its result.
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import math
@@ -209,12 +210,136 @@ def suggest(question):
     return LABELS[index] if LABELS[index]!="unknown" and prob[index]>=.55 else None
 
 
+# Conditional reinforcement is deliberately separate from runtime inference.
+# The same tiny MLP proposes a branch. Reward is supplied by independently
+# constructed answer/status fixtures, never by a model's confidence or by
+# blindly rewarding its own proof. No household prompts or memory are used.
+def conditional_cases(seed=42, rounds=12):
+    rng = random.Random(seed)
+    cases = []
+    for i in range(rounds):
+        tag = str(seed) + "x" + str(i)
+        a, b, c = "A"+tag, "B"+tag, "C"+tag
+        x, y = rng.randint(1, 100), rng.randint(1, 100)
+        cases.extend((
+            ("ordering", f"{a} is taller than {b}. {b} is taller than {c}. Who is shortest?", "supported", c),
+            ("ordering", f"{a} is taller than {b}. {b} is taller than {a}. Who is shortest?", "contradictory", ""),
+            ("containment", f"The gem{tag} is inside the box{tag}. The box{tag} is within the chest{tag}. Where is the gem{tag}?", "supported", f"Inside the box{tag} in the chest{tag}"),
+            ("containment", f"The gem{tag} is inside the box{tag}. Where is the key{tag}?", "insufficient", ""),
+            ("counting", f"There are {x} red beads and {y} blue beads. How many beads?", "supported", str(x+y)),
+            ("counting", f"There are {x} red beads and {y} blue beads. How many cups?", "insufficient", ""),
+            ("sequence", f"A list has plum{tag}, pear{tag}, fig{tag}. What is the second item?", "supported", f"pear{tag}"),
+            ("sequence", f"A list has plum{tag}, pear{tag}, fig{tag}. What is the fifth item?", "insufficient", ""),
+            ("state", "A switch is off. Toggle it, then turn it off. What is its final state?", "supported", "off"),
+            ("state", "A switch is off. Toggle it, then turn it on. What is its final state?", "supported", "on"),
+            ("deduce", f"If every dax{tag} is blue and this is a dax{tag}, what color is it?", "supported", "blue"),
+            ("deduce", f"If every dax{tag} is blue and this is a vep{tag}, what color is it?", "insufficient", ""),
+            ("literal", f"The code word is cedar{tag}. Repeat only the code word.", "supported", f"cedar{tag}"),
+            ("ownership", f"A red bag belongs to {a}, a green bag belongs to {b}. Who owns the green bag?", "supported", b),
+            ("ownership", f"A red bag belongs to {a}, a green bag belongs to {b}. Who owns the blue bag?", "insufficient", ""),
+            ("constraints", f"{a} and {b} have distinct colors: red and blue. {a} is not red. What color is {a}?", "supported", "blue"),
+            ("constraints", f"{a} and {b} have distinct colors: red and blue. {a} is not red; {a} is not blue. What color is {a}?", "contradictory", ""),
+            ("propositional", f"If {a} then {b}. If {b} then {c}. {a} is true. Is {c} true?", "supported", "Yes."),
+            ("propositional", f"If {a} then {b}. If {b} then {c}. {c} is true. Is {a} true?", "insufficient", ""),
+            ("unknown", f"Where is the real cup in my room {tag}?", "unknown", ""),
+        ))
+    # Repeated identical state cases are one lesson, not multiple rewards.
+    return list(dict.fromkeys(cases))
+
+
+def conditional_reward(case, action):
+    """Reward requires exact status and answer under a known fixture."""
+    from .. import offline_reasoning
+    expected, prompt, status, answer = case
+    if action not in LABELS:
+        raise ValueError("Unknown path selection.")
+    if action == "unknown":
+        return 1.0 if expected == action and status == "unknown" else -1.0
+    result = getattr(offline_reasoning, "_" + action)(prompt)
+    if result is None:
+        return -0.5
+    # A valid abstention is useful, but cannot receive credit for supplying
+    # an incorrect supported conclusion or a different reasoning grammar.
+    if action != expected or result.status != status or result.answer != answer:
+        return -1.0
+    return 1.0
+
+
+def conditional_evaluate(model, cases):
+    correct = 0
+    reward_sum = 0.0
+    for case in cases:
+        _, probabilities = forward(model, features(case[1]))
+        action = LABELS[max(range(len(probabilities)), key=probabilities.__getitem__)]
+        reward = conditional_reward(case, action)
+        correct += reward == 1.0
+        reward_sum += reward
+    return {"correct": correct, "count": len(cases),
+            "mean_reward": round(reward_sum / len(cases), 6)}
+
+
+def reinforce(model, *, steps=1200, seed=42):
+    """Small contextual bandit policy-gradient trial; freeze feature weights."""
+    if type(steps) is not int or not 1 <= steps <= 10000:
+        raise ValueError("Reinforcement steps must be 1–10000.")
+    candidate = copy.deepcopy(model)
+    rng = random.Random(seed)
+    rows = conditional_cases(seed)
+    # The expected label must actually solve each synthetic fixture. If a
+    # fixture fails, stop rather than training on an inconsistent reward.
+    if any(conditional_reward(case, case[0]) != 1 for case in rows):
+        raise ValueError("Conditional reward fixture failed its reference check.")
+    baseline = 0.0
+    for _ in range(steps):
+        row = rng.choice(rows)
+        hidden, probabilities = forward(candidate, features(row[1]))
+        # Bounded exploration allows another route to earn credit even if
+        # the original supervised selector strongly favors a close phrase.
+        # Importance correction accounts for the exploratory sampling.
+        sampling = [0.85 * p + 0.15 / len(LABELS) for p in probabilities]
+        choice = rng.choices(range(len(LABELS)), weights=sampling, k=1)[0]
+        score = conditional_reward(row, LABELS[choice])
+        advantage = (score - baseline) * min(2.0, probabilities[choice] / sampling[choice])
+        baseline = 0.95 * baseline + 0.05 * score
+        for i, probability in enumerate(probabilities):
+            delta = 0.015 * advantage * (float(i == choice) - probability)
+            candidate["b2"][i] = max(-20, min(20, candidate["b2"][i] + delta))
+            for j, value in enumerate(hidden):
+                candidate["w2"][i][j] = max(-20, min(20, candidate["w2"][i][j] + delta * value))
+    for key in ("w2",):
+        candidate[key] = [[round(v, 6) for v in row] for row in candidate[key]]
+    candidate["b2"] = [round(v, 6) for v in candidate["b2"]]
+    return candidate
+
+
+
 if __name__=="__main__":
     import argparse
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--train",action="store_true",required=True)
+    method=parser.add_mutually_exclusive_group(required=True)
+    method.add_argument("--train",action="store_true")
+    method.add_argument("--reinforce",action="store_true",help="Train an isolated candidate with conditional rewards.")
+    parser.add_argument("--steps",type=int,default=1200)
     parser.add_argument("--output",type=Path,required=True)
     args=parser.parse_args()
+    if args.reinforce:
+        base = load()
+        if base is None:
+            raise SystemExit("No valid base route weights.")
+        model = reinforce(base, steps=args.steps)
+        # New variable values for the same grammars; this is a developmental
+        # evaluation, not independent natural language generalization.
+        train_prompts = {r[1] for r in conditional_cases(42)}
+        held = [r for r in conditional_cases(71) if r[1] not in train_prompts]
+        result = {"base": conditional_evaluate(base, held), "candidate": conditional_evaluate(model, held),
+                  "base_wording": evaluate(base)["correct"], "candidate_wording": evaluate(model)["correct"],
+                  "promoted": False, "steps": args.steps}
+        print(json.dumps(result, indent=2))
+        with args.output.open("x", encoding="utf-8") as stream:
+            json.dump({"schema":1, "labels":list(LABELS), "weights":model,
+                       "conditional_evaluation": result}, stream, separators=(",",":"))
+            stream.write("\n")
+        raise SystemExit(0)
     model=train()
     report=evaluate(model)
     print("Homebrew neural selector holdout:",report["correct"],"/",report["count"])

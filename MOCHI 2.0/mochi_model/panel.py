@@ -3,7 +3,7 @@ import hashlib
 import json
 import re
 
-from mochi import continuity, links, retrieval, skills
+from mochi import consolidation, continuity, links, retrieval, skills
 from mochi.governance import Registry
 from . import academy, brain_panel, consolidation_panel, dictionary, kitchen, memory, rehab_panel, workspace_panel
 
@@ -140,6 +140,14 @@ def _decide(application, owner, decision, code):
 def handle(application, owner, text):
     """Return None when the message isn't one of these commands."""
     for reference in (kitchen.handle, academy.handle, dictionary.handle):
+        # The primary HTML checks /panel before /chat. A definition the
+        # owner explicitly taught must use the normal chat lesson lookup;
+        # do not let a dictionary miss bypass the saved correction.
+        # Keep explicit conversions, Academy commands and other panel
+        # controls on their existing deterministic paths.
+        if (reference is dictionary.handle and consolidation.question_signature(text)[0] == "definition"
+                and memory.matching_lessons(application, owner, text)):
+            return None
         result = reference(text)
         if result is not None:
             return result
