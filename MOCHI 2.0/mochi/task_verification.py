@@ -15,7 +15,7 @@ from uuid import uuid4
 from .competency import SkillCompetencyTracker
 from .orchestration import DAGTaskOrchestrator
 from .task_planning import AgentTaskPlanner
-from .task_evidence import load_verified_task
+from .task_evidence import load_verified_task, scope_matches, evidence_ref_matches
 from .evidence_store import EvidenceStore
 from .reviewer_registry import ReviewerRegistry
 
@@ -67,6 +67,7 @@ class TaskResultVerifier:
                 "source_uri": record["source_uri"],
                 "source_type": record["source_type"],
                 "captured_at": record["captured_at"],
+                "captured_by": record["captured_by"],
             })
         return resolved
 
@@ -114,6 +115,8 @@ class TaskResultVerifier:
             raise KeyError(step_id)
         if step.get("status") != "in_progress":
             raise PermissionError("Only an in-progress task can be reviewed.")
+        if DAGTaskOrchestrator.dependency_controlled(plan):
+            DAGTaskOrchestrator.schedule(plan)
 
         try:
             executions = json.loads(self.planner._workspace.read_file(EXECUTIONS_PATH)["content"])["executions"]
@@ -128,8 +131,10 @@ class TaskResultVerifier:
         )
         if not isinstance(execution, dict) or execution.get("status") != "succeeded":
             raise PermissionError("Review must reference a successful model execution for this task.")
-        if execution_id not in step.get("model_execution_ids", []):
-            raise PermissionError("Execution is not linked to this task.")
+        if not step.get("model_execution_ids") or execution_id != step["model_execution_ids"][-1]:
+            raise PermissionError("Review must reference the latest linked execution for this task.")
+        if not scope_matches(plan, step, execution):
+            raise PermissionError("Task scope changed since execution; new evidence is required.")
         if reviewer_id.casefold() in {
             str(execution.get("model_id", "")).casefold(),
             str(execution.get("provider", "")).casefold(),
@@ -172,9 +177,17 @@ class TaskResultVerifier:
             all(item["status"] in {"verified", "not_applicable"} for item in clean_criteria)
             and all(item["classification"] == "verified" for item in clean_claims)
         )
+        references = [ref for item in clean_criteria + clean_claims for ref in item["evidence_refs"]]
         review = {
             "verification_id": uuid4().hex,
-            "evidence_register": "workspace-evidence-v1",
+            "task_scope_sha256": execution.get("task_scope_sha256"),
+            "evidence_summary": {
+                "unique_snapshot_ids": len({ref["evidence_id"] for ref in references}),
+                "unique_content_digests": len({ref["sha256"] for ref in references}),
+                "distinct_source_uris": len({ref["source_uri"] for ref in references}),
+                "note": "Counts describe recorded references, not independent factual corroboration.",
+            },
+            "evidence_register": "workspace-evidence-v2",
             "execution_id": execution_id,
             "model_output_sha256": hashlib.sha256(execution["response"].encode("utf-8")).hexdigest(),
             "reviewer_id": reviewer_id,
@@ -231,10 +244,9 @@ class TaskResultVerifier:
                         if not isinstance(ref, dict):
                             return False
                         record = store.resolve(ref.get("evidence_id"))
-                        if any(
-                            record.get(field) != ref.get(field)
-                            for field in ("sha256", "source_uri", "source_type", "captured_at")
-                        ):
+                        if not evidence_ref_matches(record, ref, require_capture_identity=(
+                            review.get("evidence_register") == "workspace-evidence-v2" or review.get("task_scope_sha256") is not None
+                        )):
                             return False
             return True
         except (KeyError, TypeError, ValueError, PermissionError):
@@ -253,6 +265,10 @@ class TaskResultVerifier:
                 None,
             )
             if not isinstance(execution, dict) or execution.get("status") != "succeeded":
+                return False
+            plan = self.planner._load(plan_id)
+            step = next((item for item in plan["steps"] if item.get("step_id") == step_id), None)
+            if not isinstance(step, dict) or not scope_matches(plan, step, execution, review):
                 return False
             reviewer_id = review.get("reviewer_id")
             if not isinstance(reviewer_id, str) or reviewer_id.casefold() in {

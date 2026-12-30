@@ -88,6 +88,22 @@ class SkillCompetencyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.tracker.record_outcome("Writing", task_id=task_id, success=True, evidence="Duplicate.")
 
+    def test_later_evidence_change_excludes_historical_outcome_without_deleting_it(self):
+        task_id = self.verified_task()
+        result = self.tracker.record_outcome("Research", task_id=task_id, success=True, evidence="Checked.")
+        self.assertEqual(result["attempts"], 1)
+        self.assertEqual(result["historical_outcomes"], 1)
+        plan_id, step_id = task_id.split(":")
+        plan = self.planner._load(plan_id)
+        plan["steps"][0]["result_verification"]["verification_id"] = "b" * 32
+        self.planner._save(plan)
+        result = self.tracker.assess("Research")
+        self.assertEqual(result["attempts"], 0)
+        self.assertEqual(result["excluded_unverified_outcomes"], 1)
+        self.assertEqual(result["historical_outcomes"], 1)
+        self.assertEqual(result["confidence"], "insufficient")
+        self.assertEqual(len(self.tracker._load()["skills"]["research"]["outcomes"]), 1)
+
     def test_invalid_outcome_is_rejected(self):
         with self.assertRaises(ValueError):
             self.tracker.record_outcome("Writing", task_id="", success=True, evidence="Proof.")

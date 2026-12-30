@@ -146,13 +146,13 @@
       "title": "Learning Pipelines, Validation and AI Vocabulary",
       "author": "MOCHI Academy (original, owner-curated topics)",
       "kind": "AI learning and reliability primer",
-      "source": "Original MOCHI educational examples; owner-supplied glossary notes and reading references: https://clinicalaireport.com/glossary ; https://www.califesciences.org/insights/ai-life-sciences-glossary/ ; https://www.ibm.com/solutions/dataops ; https://www.weka.io/learn/ai-pipeline ; https://hai.stanford.edu/ai-definitions . Neural physiology: https://qbi.uq.edu.au/brain-basics/brain/brain-physiology/action-potentials-and-synapses.",
+      "source": "Original MOCHI educational examples; owner-supplied glossary notes and reading references: https://clinicalaireport.com/glossary ; https://www.califesciences.org/insights/ai-life-sciences-glossary/ ; https://www.ibm.com/solutions/dataops ; https://www.weka.io/learn/ai-pipeline ; https://hai.stanford.edu/ai-definitions . Neural physiology: https://qbi.uq.edu.au/brain-basics/brain/brain-physiology/action-potentials-and-synapses. Planning and assurance reading: https://developers.google.com/optimization/scheduling/job_shop ; https://nvlpubs.nist.gov/nistpubs/ai/NIST.AI.100-1.pdf . Reflection prompt inspiration (not reproduced): https://www.spiritandmuse.com/spirit-muse-blog/70-thought-provoking-questions .",
       "rights": "Original concise educational explanations and project examples; no article text copied.",
       "file": "learning-pipelines.txt",
-      "bytes": 10645,
-      "sha256": "48ebfa4a50e3e4bfa994637dbfdd7a66801a42280ae9524ca7af0e40197d1675",
-      "raw_sha256": "48ebfa4a50e3e4bfa994637dbfdd7a66801a42280ae9524ca7af0e40197d1675",
-      "raw_bytes": 10645,
+      "bytes": 13161,
+      "sha256": "6e7ab0313c9a97ad0842c979eabb85e00df1a7c27205052ae5c05219e3273041",
+      "raw_sha256": "6e7ab0313c9a97ad0842c979eabb85e00df1a7c27205052ae5c05219e3273041",
+      "raw_bytes": 13161,
       "gutenberg": false
     }
   ]

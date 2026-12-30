@@ -88,7 +88,8 @@ class AgentTaskPlanner:
     def get_plan(self, plan_id: str) -> dict[str, Any]:
         return self._load(plan_id)
 
-    def update_step(self, plan_id: str, step_id: str, status: str, *, note: str = "") -> dict[str, Any]:
+    def update_step(self, plan_id: str, step_id: str, status: str, *, note: str = "",
+                    _require_failure_review: bool = False) -> dict[str, Any]:
         if status not in STEP_STATUSES:
             raise ValueError(f"Step status must be one of: {', '.join(sorted(STEP_STATUSES))}.")
         note = _text(note, "Step note", MAX_DETAILS_CHARS, allow_empty=True)
@@ -96,6 +97,30 @@ class AgentTaskPlanner:
         step = next((item for item in plan["steps"] if item["step_id"] == step_id), None)
         if step is None:
             raise KeyError(f"Unknown step: {step_id}")
+        from .orchestration import DAGTaskOrchestrator
+        previous_status, previous_note = step.get("status", "pending"), step.get("note", "")
+        dependency_mode = DAGTaskOrchestrator.dependency_controlled(plan)
+        if previous_status == "blocked" and status != "blocked" and (
+            dependency_mode or step.get("requires_failure_review") is True
+        ):
+            raise PermissionError("A blocked task requires an operator-authorized failure review before retry.")
+        if dependency_mode:
+            scheduled = DAGTaskOrchestrator.schedule(plan)
+            if status != previous_status:
+                allowed = {"pending": {"in_progress"}, "in_progress": {"completed", "blocked"},
+                           "blocked": set(), "completed": set()}
+                if status not in allowed.get(previous_status, set()):
+                    raise PermissionError("Use Start, Done with evidence, or reviewed retry for dependency-controlled tasks.")
+                if plan.get("status") in {"paused", "completed"}:
+                    raise PermissionError("Resume the plan before changing task execution state.")
+                if scheduled["waiting_on"][step_id]:
+                    raise PermissionError("Task prerequisites are not complete.")
+                if status in {"completed", "blocked"} and not note:
+                    raise ValueError("Record completion evidence or a blocking reason.")
+            elif previous_status == "completed" and previous_note != note:
+                raise PermissionError("Completed dependency-controlled task evidence is immutable; create a new task.")
+        if _require_failure_review and status != "blocked":
+            raise ValueError("Failure-review markers apply only to blocked tasks.")
         if status == "completed" and step.get("model_execution_ids"):
             from .task_verification import TaskResultVerifier
             review = step.get("result_verification")
@@ -115,7 +140,6 @@ class AgentTaskPlanner:
                 raise PermissionError(
                     "Model-backed tasks require a passed independent review of the latest execution before completion."
                 )
-        previous_status, previous_note = step.get("status", "pending"), step.get("note", "")
         if previous_status != status or previous_note != note:
             history = step.setdefault("outcome_history", [])
             history.append({
@@ -125,6 +149,10 @@ class AgentTaskPlanner:
             step["outcome_history"] = history[-30:]
         step["status"] = status
         step["note"] = note
+        if status == "blocked" and (dependency_mode or _require_failure_review):
+            step["requires_failure_review"] = True
+        if dependency_mode and status == "in_progress":
+            plan["status"] = "active"
         plan["updated_at"] = datetime.now(timezone.utc).isoformat()
         if all(item["status"] == "completed" for item in plan["steps"]):
             plan["status"] = "completed"
@@ -143,6 +171,11 @@ class AgentTaskPlanner:
         next_title = _text(title, "Step title", MAX_TITLE_CHARS) if title is not None else previous["title"]
         next_details = _text(details, "Step details", MAX_DETAILS_CHARS, allow_empty=True) if details is not None else previous["details"]
         if previous != {"title": next_title, "details": next_details}:
+            from .orchestration import DAGTaskOrchestrator
+            if step.get("model_execution_ids"):
+                raise PermissionError("A model-backed task with recorded execution cannot change scope; create a new task.")
+            if DAGTaskOrchestrator.dependency_controlled(plan) and step.get("status") != "pending":
+                raise PermissionError("Only pending dependency-controlled tasks can be revised; review a blocked task before retry.")
             history = step.setdefault("revision_history", [])
             history.append({
                 "before": previous, "after": {"title": next_title, "details": next_details},
@@ -155,6 +188,9 @@ class AgentTaskPlanner:
 
     def reorder_steps(self, plan_id: str, step_ids: list[str]) -> dict[str, Any]:
         plan = self._load(plan_id)
+        from .orchestration import DAGTaskOrchestrator
+        if DAGTaskOrchestrator.dependency_controlled(plan) and plan.get("status") != "draft":
+            raise PermissionError("Started or paused dependency plans keep stable step numbering.")
         existing = {item["step_id"]: item for item in plan["steps"]}
         if not isinstance(step_ids, list) or len(step_ids) != len(existing) or set(step_ids) != set(existing):
             raise ValueError("Reordering must include every step ID exactly once.")
@@ -166,6 +202,13 @@ class AgentTaskPlanner:
         if status not in PLAN_STATUSES:
             raise ValueError(f"Plan status must be one of: {', '.join(sorted(PLAN_STATUSES))}.")
         plan = self._load(plan_id)
+        from .orchestration import DAGTaskOrchestrator
+        if DAGTaskOrchestrator.dependency_controlled(plan):
+            DAGTaskOrchestrator.schedule(plan)
+            if status == "draft" and plan.get("status") != "draft":
+                raise PermissionError("Started or paused dependency graphs cannot revert to draft.")
+            if plan.get("status") == "completed" and status != "completed":
+                raise PermissionError("Completed dependency-controlled plans cannot reopen; create a new plan.")
         if status == "completed" and not all(item["status"] == "completed" for item in plan["steps"]):
             raise ValueError("A plan can be completed only when every step is complete.")
         plan["status"] = status

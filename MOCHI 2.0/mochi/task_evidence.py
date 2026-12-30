@@ -6,6 +6,47 @@ import hashlib
 from typing import Any
 
 
+def task_scope_sha256(plan: dict[str, Any], step: dict[str, Any]) -> str:
+    """Bind an execution to the task definition, not mutable progress state."""
+    scope = {
+        "schema": "task-scope-v1",
+        "plan_id": plan.get("plan_id"),
+        "plan_title": plan.get("title", ""),
+        "plan_rationale": plan.get("rationale", ""),
+        "step_id": step.get("step_id"),
+        "title": step.get("title", ""),
+        "details": step.get("details", ""),
+        "revision_history": step.get("revision_history", []),
+        "depends_on": sorted(step.get("depends_on", [])),
+        "specialist_id": (step.get("assignment") or {}).get("specialist_id"),
+    }
+    canonical = json.dumps(scope, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def scope_matches(plan: dict[str, Any], step: dict[str, Any],
+                  execution: dict[str, Any], review: dict[str, Any] | None = None) -> bool:
+    """Legacy unbound records remain historical; revised work needs a new proof."""
+    recorded = execution.get("task_scope_sha256")
+    if recorded is None:
+        return not step.get("revision_history") and (review is None or review.get("task_scope_sha256") is None)
+    try:
+        current = task_scope_sha256(plan, step)
+        return recorded == current and (review is None or review.get("task_scope_sha256") == current)
+    except (TypeError, ValueError, AttributeError):
+        return False
+
+
+def evidence_ref_matches(evidence: dict[str, Any], reference: dict[str, Any], *, require_capture_identity: bool = False) -> bool:
+    """New reviews bind capture identity; old references retain earlier checks."""
+    fields = ["sha256", "source_uri", "source_type", "captured_at"]
+    if require_capture_identity and not reference.get("captured_by"):
+        return False
+    if "captured_by" in reference:
+        fields.append("captured_by")
+    return all(evidence.get(field) == reference.get(field) for field in fields)
+
+
 def load_verified_task(workspace: Any, task_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
     """Resolve a completed plan task with an independent passed result review."""
     if not isinstance(task_id, str) or task_id.count(":") != 1:
@@ -86,10 +127,9 @@ def load_verified_task(workspace: Any, task_id: str) -> tuple[dict[str, Any], di
                     if not isinstance(reference, dict):
                         raise PermissionError("Verification evidence reference is malformed.")
                     evidence = evidence_store.resolve(reference.get("evidence_id"))
-                    if any(
-                        evidence.get(field) != reference.get(field)
-                        for field in ("sha256", "source_uri", "source_type", "captured_at")
-                    ):
+                    if not evidence_ref_matches(evidence, reference, require_capture_identity=(
+                        review.get("evidence_register") == "workspace-evidence-v2" or review.get("task_scope_sha256") is not None
+                    )):
                         raise PermissionError("Verification evidence digest or source provenance no longer matches.")
     except (KeyError, TypeError, ValueError) as exc:
         raise PermissionError("Verification evidence could not be validated.") from exc
@@ -110,6 +150,8 @@ def load_verified_task(workspace: Any, task_id: str) -> tuple[dict[str, Any], di
         )
         if not isinstance(execution, dict) or execution.get("status") != "succeeded":
             raise PermissionError("Competency requires a successful linked model execution.")
+        if not scope_matches(plan, step, execution, review):
+            raise PermissionError("Task scope changed since the reviewed execution; new evidence is required.")
         reviewer_id = review.get("reviewer_id")
         if not isinstance(reviewer_id, str) or reviewer_id.casefold() in {
             str(execution.get("model_id", "")).casefold(),
@@ -119,4 +161,6 @@ def load_verified_task(workspace: Any, task_id: str) -> tuple[dict[str, Any], di
         digest = hashlib.sha256(execution.get("response", "").encode("utf-8")).hexdigest()
         if review.get("model_output_sha256") != digest:
             raise PermissionError("The independent review does not match the exact model output.")
+    elif step.get("revision_history") or review.get("task_scope_sha256") is not None:
+        raise PermissionError("Revised or scope-bound work needs a matching execution before competency credit.")
     return plan, step

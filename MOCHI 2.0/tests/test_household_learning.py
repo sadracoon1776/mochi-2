@@ -69,6 +69,18 @@ class HouseholdLearningTests(unittest.TestCase):
         self.say("Forget lesson: What does glim mean?")
         self.assertIn("offline English dictionary", panel.handle(self.app, self.owner, "Define glim?"))
 
+    def test_cross_check_teachings_is_read_only_and_attributed(self):
+        self.say("Teach: Define glim = A small light")
+        before = self.app.runtime.memory.records_for_agent(self.owner)
+        reply = self.say("Check lesson: What does glim mean? = A bright lamp")
+        self.assertIn("You taught: A small light", reply)
+        self.assertIn("review needed", reply)
+        self.assertIn("not automatically a contradiction", reply)
+        self.assertIn("same normalized wording", self.say("Check lesson: Define glim = A small light"))
+        self.assertEqual(before, self.app.runtime.memory.records_for_agent(self.owner))
+        self.assertIn("Local Academy reference", self.say("Check lesson: What is DataOps? = A pipeline"))
+        self.assertNotIn("A small light", self.say("Check lesson: Define glim = A bright lamp", owner="other"))
+
     def test_legacy_conflicting_lessons_not_silently_resolved(self):
         for content in ("Define glim = first", "What does glim mean = second"):
             self.app.remember(self.owner, content, category="lesson", source="legacy")

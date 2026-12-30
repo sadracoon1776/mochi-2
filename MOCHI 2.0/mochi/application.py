@@ -795,15 +795,22 @@ class MochiApplication:
         return messages[-limit:]
 
     def next_step(self, agent_id: str) -> tuple[str, str] | None:
-        """(plan title, next step) for the newest plan that isn't finished or set aside."""
+        """(plan title, next candidate) using the shared dependency scheduler."""
+        from .orchestration import DAGTaskOrchestrator
         for plan in self.list_plans(agent_id):
-            if plan["status"] not in ("completed", "paused"):
-                for step in plan["steps"]:
-                    if step["status"] != "completed":
-                        title = step["title"]
-                        if step["status"] == "blocked":
-                            title += f" (stuck: {step['note'] or 'no reason given'})"
-                        return plan["title"], title
+            if plan["status"] in ("completed", "paused"):
+                continue
+            try:
+                step = DAGTaskOrchestrator.next_candidate(plan)
+            except (PermissionError, ValueError, KeyError):
+                return plan["title"], "Plan needs dependency review; no task is being started."
+            if step is not None:
+                title = step["title"]
+                if step["status"] == "blocked":
+                    title += f" (stuck: {step['note'] or 'no reason given'})"
+                elif DAGTaskOrchestrator.dependency_controlled(plan) and step["status"] == "in_progress":
+                    title += " (in progress)"
+                return plan["title"], title
         return None
 
     def propose_objective(self, agent_id: str, objective: str, *, rationale: str,

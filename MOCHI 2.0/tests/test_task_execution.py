@@ -91,6 +91,15 @@ class TaskModelExecutionTests(unittest.TestCase):
         step = self.planner.get_plan(self.plan_id)["steps"][0]
         self.assertEqual(step["status"], "in_progress")
 
+    def test_inconsistent_legacy_graph_cannot_reach_provider(self):
+        plan = self.planner._load(self.plan_id)
+        plan["steps"].append({"step_id": "a"*32, "title": "Unmet prerequisite", "status": "pending"})
+        plan["steps"][0]["depends_on"] = ["a"*32]
+        self.planner._save(plan)
+        with self.assertRaisesRegex(PermissionError, "prerequisites"):
+            self.execute()
+        self.assertEqual(self.adapter.calls, [])
+
     def test_requires_operator_authorization(self):
         with self.assertRaises(PermissionError):
             self.execute(operator_authorized=False)

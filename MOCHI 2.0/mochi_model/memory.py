@@ -186,6 +186,45 @@ def lesson_answer(application, agent_id, question):
     return matches[-1][2]
 
 
+def check_lesson(application, agent_id, question, proposed):
+    """Compare a proposed answer to owner lessons and a matching Academy reference.
+
+    Read-only and conservative: differing wording is not necessarily a
+    contradiction, and an owner lesson is not independent factual proof.
+    """
+    if agent_id != "mochi-local" or application.runtime.consent_ledger is not None:
+        return "Lesson cross-check requires authorized local owner memory access."
+    from . import academy
+    question, proposed = question.strip(), proposed.strip()
+    if not question or not proposed or len(question) > 500 or len(proposed) > 500:
+        return "Use Check lesson: question = proposed answer (up to 500 characters each)."
+    value = consolidation.statement_normalized(proposed)
+    matches = matching_lessons(application, agent_id, question)
+    answers = list(dict.fromkeys(answer for _, _, answer in matches))
+    lines = ["Local lesson cross-check (read-only):"]
+    for answer in answers[:5]:
+        label = "same normalized wording" if consolidation.statement_normalized(answer) == value else "different wording or claim; review needed"
+        lines.append(f"- You taught: {answer} ({label})")
+    if not answers:
+        lines.append("- No exact or recognized equivalent owner lesson.")
+    if len(answers) > 5:
+        lines.append(f"- {len(answers) - 5} additional stored wordings.")
+    try:
+        reference = academy.direct_question(question)
+    except (OSError, ValueError, TypeError, KeyError):
+        reference = None
+    if reference:
+        content, _, attribution = reference.partition("\n[Local Academy reference:")
+        label = "same normalized wording" if consolidation.statement_normalized(content) == value else "different wording or claim; review needed"
+        lines.append(f"- Academy: {content} ({label})")
+        if attribution:
+            lines.append("[Local Academy reference:" + attribution)
+    else:
+        lines.append("- No exact Academy reference for this question.")
+    lines.append("Matching wording is not independent proof; differing wording is not automatically a contradiction. Neither memory nor weights were changed.")
+    return "\n".join(lines)
+
+
 def stored_location(application, agent_id, question):
     """Answer recognized storage queries only from explicitly saved notes."""
     signature = consolidation.question_signature(question)

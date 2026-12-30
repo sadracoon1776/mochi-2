@@ -116,15 +116,17 @@ class AcademyTests(unittest.TestCase):
         self.assertIn("without altering model weights", academy.handle("What is the difference between retrieval and fine-tuning?"))
         self.assertIn("not a validated clinical", academy.handle("What is clinical decision support?"))
         self.assertIn("traceability", academy.handle("What is DataOps?"))
+        self.assertIn("unmet prerequisite", academy.handle("What is the difference between a prerequisite and a priority?"))
+        self.assertIn("not proof of subjective experience", academy.handle("What is reflective self-review in an AI agent?"))
 
     def test_training_export_separate_and_attributed(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             path = root / "lessons.txt"
-            self.assertEqual(academy.export_lessons(path), 221)
+            self.assertEqual(academy.export_lessons(path), 229)
             self.assertEqual(path.read_bytes(), (academy.ROOT / "training_qa.txt").read_bytes())
             rows = records(path.read_text(encoding="utf-8"))
-            self.assertEqual(len(rows), 221)
+            self.assertEqual(len(rows), 229)
             train, heldout, _ = grouped_split(path.read_text(encoding="utf-8"))
             validate_split(render(train), render(heldout))
             self.assertTrue(all(s.startswith("MOCHI Academy") for s, _, _ in rows))

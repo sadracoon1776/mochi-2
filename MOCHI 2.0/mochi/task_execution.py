@@ -12,6 +12,8 @@ from typing import Any
 
 from .model_provider import ModelProviderError
 from .task_planning import AgentTaskPlanner
+from .task_evidence import task_scope_sha256
+from .orchestration import DAGTaskOrchestrator
 from .circuit_breaker import ExecutionCircuitBreaker
 
 PATH = "routing/executions.json"
@@ -105,6 +107,8 @@ class TaskModelExecutor:
             raise KeyError(step_id)
         if step.get("status") != "in_progress":
             raise PermissionError("A task must be explicitly started before model execution.")
+        if DAGTaskOrchestrator.dependency_controlled(plan):
+            DAGTaskOrchestrator.schedule(plan)  # rejects inconsistent prerequisites before a provider call
 
         selection = step.get("model_selection")
         route_record = step.get("model_routing")
@@ -180,6 +184,7 @@ class TaskModelExecutor:
             "execution_id": __import__("uuid").uuid4().hex,
             "plan_id": plan_id,
             "step_id": step_id,
+            "task_scope_sha256": task_scope_sha256(plan, step),
             "decision_id": selection["decision_id"],
             "model_id": model["model_id"],
             "provider": model["provider"],

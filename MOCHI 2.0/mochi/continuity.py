@@ -17,7 +17,15 @@ def handoff(application: Any, owner: str) -> dict:
         if plan.get("status") == "completed":
             continue
         steps = plan.get("steps", [])
-        next_step = next((s for s in steps if s.get("status") != "completed"), None)
+        from .orchestration import DAGTaskOrchestrator
+        try:
+            next_step = (DAGTaskOrchestrator.next_candidate(plan)
+                         if DAGTaskOrchestrator.dependency_controlled(plan)
+                         else next((s for s in steps if s.get("status") != "completed"), None))
+            schedule_error = False
+        except (PermissionError, ValueError, KeyError):
+            next_step = None
+            schedule_error = True
         blockers = [
             {"step": s.get("title", ""), "reason": s.get("note") or "no reason given"}
             for s in steps if s.get("status") == "blocked"
@@ -32,6 +40,7 @@ def handoff(application: Any, owner: str) -> dict:
                 "status": next_step.get("status"), "note": next_step.get("note", ""),
             } if next_step else None),
             "blockers": blockers,
+            "dependency_review_required": schedule_error,
             "memories": [r["memory_id"] for r in retrieval.rank(records, plan.get("title", ""))[:3]],
             "skills": [i["data"]["name"] for i in skills.relevant(store, owner, plan.get("title", ""))],
         })
@@ -83,7 +92,13 @@ def summary(application: Any, owner: str) -> str:
         lines.append(f"Objective (v{record['objective_version']}): {record['accepted_objective']}")
     for task in record["tasks"]:
         next_step = task["next"]
-        next_text = next_step["title"] if next_step else "No pending step"
+        next_text = next_step["title"] if next_step else (
+            "Dependency review required" if task.get("dependency_review_required") else
+            "Set aside; resume first" if task.get("status") == "paused" else "No pending step")
+        if next_step and next_step.get("status") == "blocked":
+            next_text += " (blocked; review before continuing)"
+        elif next_step and next_step.get("status") == "in_progress":
+            next_text += " (in progress)"
         lines.append(f"{task['objective']} ({task['status']}): {len(task['completed'])} done. Next: {next_text}")
         lines += [f"  Blocked: {item['step']}: {item['reason']}" for item in task["blockers"]]
         if task["skills"]:

@@ -138,6 +138,63 @@ class TaskResultVerificationTests(unittest.TestCase):
         self.assertEqual(competency["attempts"], 1)
         self.assertEqual(competency["success_rate"], 1.0)
 
+    def test_revised_scope_cannot_reuse_execution_or_review(self):
+        from mochi.task_evidence import task_scope_sha256
+        before = self.planner.get_plan(self.plan_id)
+        self.assertEqual(self.executor.list_executions()[-1]["task_scope_sha256"],
+                         task_scope_sha256(before, before["steps"][0]))
+        review = self.review()
+        self.assertEqual(review["task_scope_sha256"], self.executor.list_executions()[-1]["task_scope_sha256"])
+        # Simulate an edited record from an older workspace client.
+        plan = self.planner._load(self.plan_id)
+        plan["steps"][0]["details"] = "Different work and acceptance conditions."
+        self.planner._save(plan)
+        with self.assertRaisesRegex(PermissionError, "scope changed"):
+            self.review()
+        with self.assertRaises(PermissionError):
+            self.verifier.complete_task(self.plan_id, self.step_id)
+        with self.assertRaises(PermissionError):
+            self.planner.update_step(self.plan_id, self.step_id, "completed", note="Old result.")
+
+    def test_revised_completed_task_cannot_receive_stale_competency_credit(self):
+        self.review()
+        self.verifier.complete_task(self.plan_id, self.step_id)
+        plan = self.planner._load(self.plan_id)
+        plan["steps"][0]["title"] = "A different claim"
+        self.planner._save(plan)
+        with self.assertRaisesRegex(PermissionError, "scope changed"):
+            self.verifier.record_skill_outcome("verification", self.plan_id, self.step_id,
+                                               success=True, evidence="Prior result.")
+
+    def test_reference_counts_do_not_claim_independent_corroboration(self):
+        store = EvidenceStore(self.workspace)
+        a = store.capture("Same content", source_uri="test://a", source_type="fixture",
+                          captured_by="test-operator", operator_authorized=True)
+        b = store.capture("Same content", source_uri="test://b", source_type="fixture",
+                          captured_by="test-operator", operator_authorized=True)
+        review = self.review(criteria=[{"criterion":"Example", "status":"verified", "evidence":"Same content.",
+                                        "evidence_refs":[a["evidence_id"],b["evidence_id"]]}],
+                             claims=[{"claim":"Example", "classification":"verified", "evidence":"Same content.",
+                                      "evidence_refs":[a["evidence_id"]]}])
+        summary = review["evidence_summary"]
+        self.assertEqual(summary["unique_snapshot_ids"], 2)
+        self.assertEqual(summary["unique_content_digests"], 1)
+        self.assertIn("not independent", summary["note"])
+        self.assertEqual(review["criteria"][0]["evidence_refs"][0]["captured_by"], "test-operator")
+        data = store._load()
+        data["records"][0]["captured_by"] = "different identity"
+        store._save(data)
+        with self.assertRaises(PermissionError):
+            self.verifier.complete_task(self.plan_id,self.step_id)
+
+    def test_new_review_cannot_drop_capture_identity(self):
+        self.review()
+        plan = self.planner._load(self.plan_id)
+        del plan["steps"][0]["result_verification"]["criteria"][0]["evidence_refs"][0]["captured_by"]
+        self.planner._save(plan)
+        with self.assertRaises(PermissionError):
+            self.verifier.complete_task(self.plan_id, self.step_id)
+
     def test_unverified_claim_prevents_pass_and_competency(self):
         review = self.review(claims=[
             {"claim": "All external references were checked", "classification": "unverified",

@@ -8,7 +8,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
-from .task_planning import AgentTaskPlanner
+from .task_planning import AgentTaskPlanner, PLAN_STATUSES, STEP_STATUSES
 
 
 def _now() -> str:
@@ -72,21 +72,76 @@ class DAGTaskOrchestrator:
             by_id[step_id]["depends_on"] = list(required)
         # Validate the complete graph before persisting any mutation.
         self._graph(plan)
+        plan["dependency_controlled"] = True
         plan["updated_at"] = _now()
         return self.planner._save(plan)
 
+    @staticmethod
+    def dependency_controlled(plan: dict[str, Any]) -> bool:
+        """An explicitly configured graph keeps its stricter transition rules."""
+        return bool(plan.get("dependency_controlled")) or any(
+            "depends_on" in step for step in plan.get("steps", []) if isinstance(step, dict)
+        )
+
+    @classmethod
+    def schedule(cls, plan: dict[str, Any]) -> dict[str, Any]:
+        """Read a stable plan snapshot. Rank ready work by remaining downstream
+        chain length, then original step order (not guessed durations or cost).
+        """
+        graph = cls._graph(plan)
+        order = cls._topological_order(graph)
+        by_id = {step["step_id"]: step for step in plan["steps"]}
+        statuses = {key: step.get("status", "pending") for key, step in by_id.items()}
+        waiting_on = {
+            key: [other for other in by_id if other in deps and statuses[other] != "completed"]
+            for key, deps in graph.items()
+        }
+        if cls.dependency_controlled(plan):
+            if (not isinstance(plan.get("status"), str) or plan["status"] not in PLAN_STATUSES
+                    or any(not isinstance(value, str) or value not in STEP_STATUSES for value in statuses.values())):
+                raise ValueError("Stored dependency plan contains invalid status values.")
+            if any(statuses[key] in {"in_progress", "completed"} and waiting_on[key] for key in by_id):
+                raise PermissionError("Stored task state violates its prerequisites. Review or create a corrected plan before continuing.")
+        successors = {key: [] for key in by_id}
+        for key, deps in graph.items():
+            for dep in deps:
+                successors[dep].append(key)
+        remaining_chain = {}
+        for key in reversed(order):
+            remaining_chain[key] = 0 if statuses[key] == "completed" else (
+                1 + max((remaining_chain[child] for child in successors[key]), default=0)
+            )
+        ready = [key for key in by_id if statuses[key] == "pending" and not waiting_on[key]]
+        position = {key: index for index, key in enumerate(by_id)}
+        ready.sort(key=lambda key: (-remaining_chain[key], position[key]))
+        runnable = plan.get("status") not in {"paused", "completed"}
+        return {
+            "ready": ready if runnable else [],
+            "in_progress": [key for key in by_id if statuses[key] == "in_progress"],
+            "blocked": [key for key in by_id if statuses[key] == "blocked"],
+            "waiting": [key for key in by_id if statuses[key] == "pending" and waiting_on[key]],
+            "waiting_on": waiting_on,
+            "remaining_chain_steps": remaining_chain,
+        }
+
+    @classmethod
+    def next_candidate(cls, plan: dict[str, Any]) -> dict[str, Any] | None:
+        """Selection used by chat, handoff and greeting; does not start a task."""
+        if plan.get("status") in {"paused", "completed"}:
+            return None
+        if not cls.dependency_controlled(plan):
+            return next((s for s in plan["steps"] if s.get("status") != "completed"), None)
+        schedule = cls.schedule(plan)
+        choices = schedule["ready"] or schedule["in_progress"] or schedule["blocked"]
+        if not choices:
+            return None
+        return next(s for s in plan["steps"] if s["step_id"] == choices[0])
+
     def ready_steps(self, plan_id: str) -> list[dict[str, Any]]:
         plan = self.planner._load(plan_id)
-        graph = self._graph(plan)
+        schedule = self.schedule(plan)
         by_id = {step["step_id"]: step for step in plan["steps"]}
-        ready = []
-        for step_id in self._topological_order(graph):
-            step = by_id[step_id]
-            if step.get("status", "pending") == "pending" and all(
-                by_id[dep].get("status", "pending") == "completed" for dep in graph[step_id]
-            ):
-                ready.append(dict(step))
-        return ready
+        return [dict(by_id[key]) for key in schedule["ready"]]
 
     def start_task(self, plan_id: str, step_id: str) -> dict[str, Any]:
         plan = self.planner._load(plan_id)
@@ -96,7 +151,8 @@ class DAGTaskOrchestrator:
         if step_id not in ready_ids:
             raise PermissionError("Task is not ready: prerequisites must be completed first.")
         plan = self.planner.update_step(plan_id, step_id, "in_progress", note="Started by DAG scheduler.")
-        plan = self.planner.set_plan_status(plan_id, "active")
+        if plan["status"] != "active":
+            plan = self.planner.set_plan_status(plan_id, "active")
         step = next(item for item in plan["steps"] if item["step_id"] == step_id)
         return {"plan_id": plan_id, "task": step, "reason": "All declared prerequisites are complete."}
 
@@ -123,7 +179,8 @@ class DAGTaskOrchestrator:
             raise KeyError(step_id)
         if step.get("status") != "in_progress":
             raise ValueError("Only an in-progress task can be marked blocked.")
-        return self.planner.update_step(plan_id, step_id, "blocked", note=reason[:2000])
+        return self.planner.update_step(plan_id, step_id, "blocked", note=reason[:2000],
+                                        _require_failure_review=True)
 
     def checkpoint(self, plan_id: str) -> dict[str, Any]:
         plan = self.planner._load(plan_id)
@@ -144,7 +201,7 @@ class DAGTaskOrchestrator:
     def resume(self, plan_id: str) -> dict[str, Any]:
         """Resume persisted state without resetting completed, running or blocked tasks."""
         plan = self.planner._load(plan_id)
-        self._graph(plan)
+        self.schedule(plan)
         if plan.get("status") == "completed":
             return {"status": "completed", "ready": [], "preserved": True}
         plan = self.planner.set_plan_status(plan_id, "active")
@@ -170,12 +227,16 @@ class DAGTaskOrchestrator:
             raise KeyError(step_id)
         if step.get("status") != "blocked":
             raise ValueError("Only blocked tasks can undergo failure review.")
+        self.schedule(plan)
         history = step.setdefault("failure_reviews", [])
         history.append({"review": review.strip(), "retry_authorized": retry, "operator_authorized": True, "at": _now()})
         step["failure_reviews"] = history[-20:]
         if retry:
             step["status"] = "pending"
             step["note"] = f"Reviewed for retry: {review.strip()}"
+            outcomes = step.setdefault("outcome_history", [])
+            outcomes.append({"from": "blocked", "to": "pending", "note": step["note"], "at": _now()})
+            step["outcome_history"] = outcomes[-30:]
         else:
             step["note"] = f"Reviewed; retry not authorized: {review.strip()}"
         plan["updated_at"] = _now()

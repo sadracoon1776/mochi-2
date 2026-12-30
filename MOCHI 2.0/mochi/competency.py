@@ -64,7 +64,8 @@ class SkillCompetencyTracker:
             raise ValueError("Evidence must contain 1–2000 characters.")
         if not isinstance(verifier, str) or not verifier.strip() or len(verifier) > 128:
             raise ValueError("Verifier must contain 1–128 characters.")
-        load_verified_task(self.workspace, task_id)
+        _, step = load_verified_task(self.workspace, task_id)
+        review = step["result_verification"]
         data = self._load()
         key = name.casefold()
         record = data["skills"].setdefault(key, {"name": name, "outcomes": []})
@@ -80,6 +81,9 @@ class SkillCompetencyTracker:
             "success": success,
             "evidence": evidence.strip(),
             "verifier": verifier.strip(),
+            "verification_id": review["verification_id"],
+            "execution_id": review.get("execution_id"),
+            "task_scope_sha256": review.get("task_scope_sha256"),
             "recorded_at": _now(),
         })
         record["outcomes"] = outcomes
@@ -91,8 +95,30 @@ class SkillCompetencyTracker:
         name = _clean_name(skill_name)
         record = self._load()["skills"].get(name.casefold())
         outcomes = record.get("outcomes", []) if record else []
-        attempts = len(outcomes)
-        successes = sum(1 for item in outcomes if item.get("success") is True)
+        if not isinstance(outcomes, list) or len(outcomes) > MAX_RECORDS_PER_SKILL:
+            raise ValueError("Skill outcome history is invalid.")
+        valid = []
+        seen = set()
+        for item in outcomes:
+            try:
+                if not isinstance(item, dict) or type(item.get("success")) is not bool:
+                    continue
+                task_id = item.get("task_id")
+                if task_id in seen:
+                    continue
+                _, step = load_verified_task(self.workspace, task_id)
+                review = step["result_verification"]
+                if any(item[field] != review.get(field) for field in
+                       ("verification_id", "execution_id", "task_scope_sha256") if field in item):
+                    continue
+                seen.add(task_id)
+                valid.append(item)
+            except (KeyError, TypeError, ValueError, PermissionError, AttributeError):
+                # Keep the historical trial, but don't credit an outcome
+                # whose evidence or review can no longer be resolved.
+                continue
+        attempts = len(valid)
+        successes = sum(1 for item in valid if item.get("success") is True)
         failures = attempts - successes
         rate = successes / attempts if attempts else None
         confidence = "insufficient" if attempts < 3 else ("medium" if attempts < 10 else "high")
@@ -104,7 +130,10 @@ class SkillCompetencyTracker:
             "success_rate": round(rate, 4) if rate is not None else None,
             "confidence": confidence,
             "evidence_based": attempts > 0,
-            "outcomes": list(outcomes[-20:]),
+            "outcomes": list(valid[-20:]),
+            "historical_outcomes": len(outcomes),
+            "excluded_unverified_outcomes": len(outcomes) - len(valid),
+            "confidence_note": "Sample-size category, not a calibrated probability.",
             "updated_at": record.get("updated_at") if record else None,
         }
 

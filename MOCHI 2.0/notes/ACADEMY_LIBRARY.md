@@ -101,7 +101,7 @@ Keep narrative pretraining separate from verified facts and tool-use training.
 
 ### Learning Pipelines, Validation and AI Vocabulary
 
-The new `learning-pipelines` book contains 40 original Q/A lessons based on
+The new `learning-pipelines` book contains 48 original Q/A lessons based on
 owner-curated AI, DataOps, clinical AI terminology, and neural physiology
 topics. It is local reference knowledge, not a validated medical decision
 system or a new model. It explains provenance, contextual meanings,
@@ -109,5 +109,5 @@ contrastive examples, excitation/inhibition analogies, conditional route rewards
 validation, drift, and reviewed deployment. Try `Book: learning-pipelines 1`,
 `Study: similarity equivalence`, or `What is the difference between retrieval and fine-tuning?`.
 References are attributed in the catalog and the book itself. The explicit
-training export now contains 221 attributed Q/A records including unit
+training export now contains 229 attributed Q/A records including unit
 exercises; it is not automatically ingested into the shipped native corpus.

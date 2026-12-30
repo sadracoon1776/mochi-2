@@ -634,6 +634,38 @@ A: In biology some inputs increase the chance a neuron fires while others reduce
 Q: How does synaptic plasticity inspire conditional pathing?
 A: Biological connections can change with experience. Our software analogy is reinforcing a selected route only after an independently specified answer and status check, while keeping model weights and user memory separate.
 
+[Source: MOCHI Academy: Learning Pipelines, Validation and AI Vocabulary]
+Q: What is the difference between a prerequisite and a priority?
+A: A prerequisite is something that must be satisfied before dependent work is ready. Priority ranks ready alternatives by importance or urgency. A high priority does not remove an unmet prerequisite.
+
+[Source: MOCHI Academy: Learning Pipelines, Validation and AI Vocabulary]
+Q: What is a bottleneck in a task pipeline?
+A: A limiting stage that delays the overall flow of work, such as a missing input or saturated resource. Identify the actual constraint rather than repeatedly speeding up stages that are already ready.
+
+[Source: MOCHI Academy: Learning Pipelines, Validation and AI Vocabulary]
+Q: What is a critical path in planning?
+A: With known task durations and dependency relationships, it is the longest dependent sequence that establishes the earliest completion time under the stated scheduling assumptions. Unknown durations or resource conflicts prevent a reliable completion estimate.
+
+[Source: MOCHI Academy: Learning Pipelines, Validation and AI Vocabulary]
+Q: How should a blocked task be rerouted?
+A: Keep the blocker and original task recorded. Look for other ready work or a reversible alternative, obtain needed approval, and reconsider the blocked task only after a documented review. Never declare it complete merely to unlock another step.
+
+[Source: MOCHI Academy: Learning Pipelines, Validation and AI Vocabulary]
+Q: What is the difference between repeated evidence and independent corroboration?
+A: Several copies of one document may share the same content and origin. Independent corroboration requires separate evidence that genuinely supports the claim; a count of links or records cannot establish it.
+
+[Source: MOCHI Academy: Learning Pipelines, Validation and AI Vocabulary]
+Q: What happens to evidence when the task scope changes?
+A: Evidence from an earlier task may remain useful history, but it no longer proves the revised objective. Recheck the new task and its acceptance conditions before claiming completion or giving skill credit.
+
+[Source: MOCHI Academy: Learning Pipelines, Validation and AI Vocabulary]
+Q: What is reflective self-review in an AI agent?
+A: A bounded check of the original objective, the actual observations, the assumptions made, alternatives considered, and whether the outcome met the goal. It is a computational review, not proof of subjective experience.
+
+[Source: MOCHI Academy: Learning Pipelines, Validation and AI Vocabulary]
+Q: How can human reflection inspire a better assistant?
+A: A person can reconsider feelings, expectations, needs and values. MOCHI can borrow the habit of checking stated objectives, uncertainty and owner preferences without inventing physical sensations, private motives, or emotional states.
+
 [Source: MOCHI Academy deterministic unit exercises; NIST]
 Q: Convert 1 metric cup to ml.
 A: 1 metric cup = 250 ml.

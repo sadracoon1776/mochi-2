@@ -5,6 +5,7 @@ import re
 from datetime import datetime
 
 from mochi.ingestion import SourceScanner
+from mochi.orchestration import DAGTaskOrchestrator
 
 from . import knowledge, local_clock, memory
 from mochi import retrieval
@@ -80,13 +81,25 @@ def _stuck_target(rest, titles):
 
 def _plans(application, agent_id, text, command):
     plan = re.match(r"plan:\s*([^=]+?)\s*=\s*(.+)", text, re.I | re.S)
-    done = re.fullmatch(r"(?:step )?done (?:step )?(\d+)(?: (?:in|on) (.+))?", command)
+    done = re.fullmatch(r"(?:step )?done (?:step )?(\d{1,3})(?: (?:in|on) ([^:]+?))?(?:\s*:\s*(.+))?",
+                        text if ":" in text else text.rstrip(".?! "), re.I | re.S)
     upcoming = re.fullmatch(r"(?:next step|whats next|what's next|what is next|what is the next step)"
                             r"(?: (?:in|on|for) (.+))?", command)
     aside = re.fullmatch(r"(?:drop|pause) plan(?: (.+))?", command)
     resume = re.fullmatch(r"resume plan(?: (.+))?", command)
-    stuck = re.fullmatch(r"(?:step )?blocked (\d+)(?:(?=\s*:)|\s+|$)(.*)", text.rstrip(".?! "), re.I | re.S)
-    if not (plan or done or stuck or upcoming or aside or resume or command == "show plans"):
+    stuck = re.fullmatch(r"(?:step )?blocked (\d{1,3})(?:(?=\s*:)|\s+|$)(.*)", text.rstrip(".?! "), re.I | re.S)
+    depends = re.fullmatch(r"dependencies(?: (?:in|on) ([^:]+?))?\s*:\s*(.+)", text, re.I | re.S)
+    ready = re.fullmatch(r"ready steps(?: (?:in|on|for) (.+))?", command)
+    start = re.fullmatch(r"start step (\d{1,3})(?: (?:in|on) (.+))?", command)
+    retry = re.fullmatch(r"retry step (\d{1,3})(?: (?:in|on) ([^:]+?))?\s*:\s*(.+)", text, re.I | re.S)
+    revise = re.fullmatch(r"revise step (\d{1,3})(?: (?:in|on) ([^:]+?))?\s*:\s*(.+)", text, re.I | re.S)
+    if not (plan or done or stuck or upcoming or aside or resume or depends or ready or start or retry or revise or command == "show plans"):
+        if command.startswith("dependencies"):
+            return "Use Dependencies in plan name: 2 <- 1; 3 <- 1,2 (or 2 <- none)."
+        if command.startswith("retry step"):
+            return "Use Retry step N in plan name: explain what changed and why retry is justified."
+        if command.startswith("revise step"):
+            return "Use Revise step N in plan name: new title."
         return None
     if plan:
         steps = [step.strip() for step in plan.group(2).split(";") if step.strip()]
@@ -99,15 +112,17 @@ def _plans(application, agent_id, text, command):
     planner = application.runtime.task_planning_access(agent_id, adapter=application._adapters[agent_id])
     everything = planner.list_plans()  # newest first
     open_plans = [p for p in everything if p["status"] not in ("completed", "paused")]
-    named = (done and done.group(2)) or (upcoming and upcoming.group(1)) \
-        or (aside and aside.group(1)) or (resume and resume.group(1))
+    named = ((done and done.group(2)) or (upcoming and upcoming.group(1)) or
+             (aside and aside.group(1)) or (resume and resume.group(1)) or
+             (depends and depends.group(1)) or (ready and ready.group(1)) or
+             (start and start.group(2)) or (retry and retry.group(2)) or (revise and revise.group(2)))
     reason = ""
     if stuck:
         picked, reason = _stuck_target(stuck.group(2), [p["title"] for p in open_plans])
         if reason is None:
             return f"I'm not sure which plan you mean, so I changed nothing. Say: blocked {stuck.group(1)} in <plan name>: reason"
         named = picked
-    if named:  # "done 1 in garden" picks a plan by part of its title
+    if named:
         pool = [p for p in everything if p["status"] == "paused"] if resume else open_plans
         wanted = named.strip().lower()
         matches = [p for p in pool if p["title"].lower() == wanted] \
@@ -116,55 +131,144 @@ def _plans(application, agent_id, text, command):
             return f"I found no {'set-aside' if resume else 'unfinished'} plan matching '{named}'."
         if len({p["title"].lower() for p in matches}) > 1:  # same name twice: take the newest
             return "That matches more than one plan: " + ", ".join(p["title"] for p in matches[:5])
-        matches = matches[:1]
         if resume:
-            everything = matches
+            everything = matches[:1]
         else:
-            open_plans = matches
+            open_plans = matches[:1]
     if resume:
         paused = [p for p in everything if p["status"] == "paused"]
         if not paused:
             return "No plan is set aside."
-        planner.set_plan_status(paused[0]["plan_id"], "active")
+        try:
+            planner.resume(paused[0]["plan_id"])
+        except (PermissionError, ValueError, KeyError) as error:
+            return f"I couldn't resume that plan: {error}"
         return f"Back to {paused[0]['title']}. Say 'show plans' to see it."
     if not open_plans:
         return "You have no unfinished plans."
-    if aside:
-        planner.set_plan_status(open_plans[0]["plan_id"], "paused")
-        return f"I set {open_plans[0]['title']} aside. Say 'resume plan' to bring it back."
-    if upcoming:
-        current = open_plans[0]
-        pending = next((s for s in current["steps"] if s["status"] != "completed"), None)
-        if not pending:
-            return f"{current['title']} has no steps left."
-        title, step = current["title"], pending["title"]
-        if pending["status"] == "blocked":
-            step += f" (stuck: {pending['note'] or 'no reason given'})"
-        return f"Next for {title}: {step}. Say 'done' and its number when it's finished."
-    if stuck:
-        current, number = open_plans[0], int(stuck.group(1))
-        if not 1 <= number <= len(current["steps"]):
-            return "That plan has no step with that number."
-        reason = reason[:500]
-        planner.update_step(current["plan_id"], current["steps"][number - 1]["step_id"], "blocked", note=reason)
-        return f"Step {number} of {current['title']} is marked as stuck." + (f" Reason: {reason}" if reason else "")
-    if done:
-        current, number = open_plans[0], int(done.group(1))
-        if not 1 <= number <= len(current["steps"]):
-            return "That plan has no step with that number."
-        updated = planner.update_step(current["plan_id"], current["steps"][number - 1]["step_id"], "completed")
-        finished = " The whole plan is complete!" if updated["status"] == "completed" else ""
-        return f"Step {number} of {current['title']} is done.{finished}"
-    lines = []
-    for item in open_plans[:5]:
-        lines.append(item["title"])
-        for number, step in enumerate(item["steps"], 1):
-            mark = {"completed": "x", "blocked": "!"}.get(step["status"], " ")
-            why = f" (stuck: {step['note']})" if step["status"] == "blocked" and step["note"] else ""
-            lines.append(f"  [{mark}] {number}. {step['title']}{why}")
-    if len(open_plans) > 1:
-        lines.append(f"Commands use the top plan. To pick another: done 1 in {open_plans[1]['title']}")
-    return "\n".join(lines)
+    current = open_plans[0]
+    plan_id, title = current["plan_id"], current["title"]
+    indexed = {step["step_id"]: number for number, step in enumerate(current["steps"], 1)}
+    by_id = {step["step_id"]: step for step in current["steps"]}
+    dag = DAGTaskOrchestrator.dependency_controlled(current)
+    try:
+        if aside:
+            planner.set_plan_status(plan_id, "paused")
+            return f"I set {title} aside. Say 'resume plan' to bring it back."
+        if depends:
+            mapping = {}
+            for part in depends[2].split(";"):
+                entry = re.fullmatch(r"\s*(\d{1,3})\s*<-\s*(none|\d{1,3}(?:\s*,\s*\d{1,3})*)\s*", part, re.I)
+                if not entry:
+                    raise ValueError("Use step numbers: 2 <- 1; 3 <- 1,2, or 2 <- none.")
+                number = int(entry[1])
+                required = [] if entry[2].lower() == "none" else [int(v) for v in entry[2].split(",")]
+                if not 1 <= number <= len(current["steps"]) or any(not 1 <= v <= len(current["steps"]) for v in required):
+                    raise ValueError("Every referenced step number must exist in that plan.")
+                step_id = current["steps"][number - 1]["step_id"]
+                if step_id in mapping:
+                    raise ValueError("List each edited step only once.")
+                mapping[step_id] = [current["steps"][v - 1]["step_id"] for v in required]
+            planner.set_dependencies(plan_id, mapping)
+            return f"Dependency plan updated for {title}. Listed prerequisites saved; say Ready steps to see the runnable work."
+        if ready:
+            if not dag:
+                return "This is a simple checklist. To schedule dependencies, use Dependencies: 2 <- 1 before starting."
+            schedule = DAGTaskOrchestrator.schedule(current)
+            lines = [f"Ready steps for {title} (longest remaining chain of steps first, not estimated time):"]
+            lines.extend(f"- {indexed[key]}. {by_id[key]['title']} (chain: {schedule['remaining_chain_steps'][key]} steps)"
+                         for key in schedule["ready"])
+            if not schedule["ready"]:
+                lines.append("None are ready to start.")
+            for key in schedule["in_progress"]:
+                lines.append(f"In progress: {indexed[key]}. {by_id[key]['title']}")
+            for key in schedule["blocked"]:
+                lines.append(f"Blocked: {indexed[key]}. {by_id[key]['title']}: {by_id[key]['note'] or 'no reason given'}")
+            for key in schedule["waiting"]:
+                waiting = ", ".join(str(indexed[dep]) for dep in schedule["waiting_on"][key])
+                lines.append(f"Waiting: {indexed[key]}. {by_id[key]['title']} (requires steps {waiting})")
+            return "\n".join(lines)
+        if upcoming:
+            pending = DAGTaskOrchestrator.next_candidate(current)
+            if not pending:
+                return f"{title} has no runnable steps remaining."
+            step = pending["title"]
+            if pending["status"] == "blocked":
+                step += f" (stuck: {pending['note'] or 'no reason given'})"
+            if dag:
+                number = indexed[pending["step_id"]]
+                if pending["status"] == "blocked":
+                    return (f"No steps are ready for {title}. Review blocked step {number}: {step}. "
+                            "Use Retry step N: reason after reviewing the obstacle.")
+                if pending["status"] == "in_progress":
+                    return f"No additional steps are ready for {title}; step {number} is in progress: {step}."
+                return f"Next for {title}: {step} (step {number} is ready). Say Start step {number} to track it."
+            return f"Next for {title}: {step}. Say 'done' and its number when it's finished."
+        action = stuck or done or start or retry or revise
+        if action:
+            number = int(action[1])
+            if not 1 <= number <= len(current["steps"]):
+                return "That plan has no step with that number."
+            step = current["steps"][number - 1]
+            key = step["step_id"]
+            if stuck:
+                reason = reason[:500]
+                if dag:
+                    planner.block_task(plan_id, key, reason=reason)
+                else:
+                    planner.update_step(plan_id, key, "blocked", note=reason)
+                return f"Step {number} of {title} is marked as stuck." + (f" Reason: {reason}" if reason else "")
+            if done:
+                evidence = (done[3] or "").strip()
+                if dag:
+                    if not evidence:
+                        return f"Dependency-controlled completion requires your observed result: Done {number} in {title}: evidence"
+                    updated = planner.complete_task(plan_id, key, evidence=evidence)
+                else:
+                    updated = planner.update_step(plan_id, key, "completed", note=evidence)
+                finished = " The whole plan is complete!" if updated["status"] == "completed" else ""
+                return f"Step {number} of {title} is done.{finished}"
+            if start:
+                planner.start_task(plan_id, key)
+                return f"Step {number} of {title} is marked in progress. No external action was run."
+            if retry:
+                if agent_id != "mochi-local":
+                    raise PermissionError("Only the authorized local owner may approve a retry from chat.")
+                application.runtime._require_operator_session(None, "agent.manage", legacy_authorized=True)
+                application.runtime._assert_audit_healthy()
+                planner.review_failure(plan_id, key, review=retry[3], retry=True, operator_authorized=True)
+                return f"Step {number} of {title} reviewed and returned to pending. It must still be ready before starting; nothing has run."
+            if revise:
+                if step.get("status") != "pending":
+                    raise PermissionError("Only pending steps can be revised here; review a blocked step before retry.")
+                planner.revise_step(plan_id, key, title=revise[3])
+                return f"Step {number} of {title} revised. Its prerequisite links are unchanged."
+        lines = []
+        for item in open_plans[:5]:
+            lines.append(item["title"])
+            mode = DAGTaskOrchestrator.dependency_controlled(item)
+            schedule = DAGTaskOrchestrator.schedule(item) if mode else None
+            positions = {step["step_id"]: number for number, step in enumerate(item["steps"], 1)}
+            for number, step in enumerate(item["steps"], 1):
+                mark = {"completed": "x", "blocked": "!"}.get(step["status"], " ")
+                why = f" (stuck: {step['note']})" if step["status"] == "blocked" and step["note"] else ""
+                if mode:
+                    key = step["step_id"]
+                    if key in schedule["ready"]:
+                        mark = "r"
+                    elif key in schedule["in_progress"]:
+                        mark = ">"
+                    elif key in schedule["waiting"]:
+                        mark = "~"
+                    prereqs = ", ".join(str(positions[dep]) for dep in step.get("depends_on", []))
+                    if prereqs:
+                        why += f" (requires {prereqs})"
+                lines.append(f"  [{mark}] {number}. {step['title']}{why}")
+        if len(open_plans) > 1:
+            lines.append(f"Commands use the top plan. To pick another: done 1 in {open_plans[1]['title']}")
+        return "\n".join(lines)
+    except (PermissionError, ValueError, KeyError) as error:
+        return f"I couldn't update or schedule that plan: {error}"
 
 
 def _web(application, text, command):
@@ -330,9 +434,11 @@ def handle(application, agent_id, prompt):
         return reply
     if command == "help":
         return ("Remember that ...\nWhat do you remember?\nForget that\nForget note 1\nCorrect note 1: ...\nWhat did we talk about?\nSuggestions\nApprove suggestion 1\nReject suggestion 1\nApproved suggestions\nFrom now on, ...\nPreferences\nForget preference 1\nIdentity\nChange personality: ...\nIdentity history\nAuto approve on\nUndo lesson\nForget our conversation\n"
-                "Teach: question = answer\nWhat did I teach you?\nForget lesson: question\n"
+                "Teach: question = answer\nCheck lesson: question = proposed answer\nWhat did I teach you?\nForget lesson: question\n"
                 "Show my routines\nRecall on yesterday\nRecall last 7 days\nRecall between 2026-01-01 and 2026-01-31: topic\n"
-                "Plan: title = step; step\nShow plans\nDone 1\nNext step\nBlocked 2: reason\nHelp me plan ...\nSave plan\nDrop plan\nResume plan\nRead: https://...\nShow sources\nTrust source 1\nFact from 1 = ...\nFacts\nFind: word\n"
+                "Plan: title = step; step\nShow plans\nDone 1\nNext step\nBlocked 2: reason\n"
+                "Dependencies in plan: 2 <- 1; 3 <- 1,2\nReady steps\nStart step 1\nDone 1: evidence\nRetry step 1: review\nRevise step 1: title\n"
+                "Help me plan ...\nSave plan\nDrop plan\nResume plan\nRead: https://...\nShow sources\nTrust source 1\nFact from 1 = ...\nFacts\nFind: word\n"
                 "What is 12 x 8?\nWhat time is it?\nWhat is the date?\nWhat can you do?\nWhat don't you know?\nStatus\nWhere were we?\nObjective: ... because ...\nObjectives\nSuggestions\nDocuments\nRemove document 1\nPacks\nPack info 1\nWhere did that come from?\nPack review\nRemove pack 1\nTell me about ...\nNext part\nSearch documents: word\nSet up voice\nCollective help")
     if command == "what did i teach you":
         from mochi import consolidation
@@ -348,6 +454,12 @@ def handle(application, agent_id, prompt):
         for record, _, _ in found:
             retrieval.erase(store, record["memory_id"], agent_id)
         return "I forgot that lesson." if found else "I couldn't find that lesson."
+
+    check = re.fullmatch(r"check lesson:\s*([^=]+?)\s*=\s*(.+)", text, re.I | re.S)
+    if check:
+        return memory.check_lesson(application, agent_id, check[1], check[2])
+    if command.startswith("check lesson"):
+        return "Use Check lesson: question = proposed answer."
 
     # Teaching works at once without changing model weights.
     lesson = re.fullmatch(r"teach:\s*([^=]+?)\s*=\s*(.+)", text, re.I | re.S)
