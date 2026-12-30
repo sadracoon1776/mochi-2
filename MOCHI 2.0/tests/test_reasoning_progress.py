@@ -170,7 +170,8 @@ class ReasoningProgressTests(unittest.TestCase):
                 return {"models":[{"name":"local-model","size":100}]}
             calls.append(body)
             return {"message":{"content":next(outputs)}}
-        with patch.dict("os.environ", {"MOCHI_OFFLINE_LOCK":"", "MOCHI_BRAIN":"ollama"}), patch.object(brain, "_call", fake):
+        # Disable the exact reviewed-reference pilot to isolate the provider fallback.
+        with patch.dict("os.environ", {"MOCHI_OFFLINE_LOCK":"", "MOCHI_BRAIN":"ollama", "MOCHI_REVIEWED_REASONING":"off"}), patch.object(brain, "_call", fake):
             self.assertEqual(self.ask("According to my records, what is the capital of France?"), "The capital of France is Paris.")
         self.assertEqual(len(calls), 2)
         self.assertIn("Evidence/justification concerns", calls[1]["messages"][0]["content"])
@@ -200,7 +201,8 @@ class ReasoningProgressTests(unittest.TestCase):
                 return {"models":[{"name":"local-model","size":100}]}
             calls.append(body)
             return {"message":{"content":"The capital of France is Lyon. <mochi_lesson_proposal>{\"lesson\":\"Rejected draft\"}</mochi_lesson_proposal>"}}
-        with patch.dict("os.environ", {"MOCHI_OFFLINE_LOCK":"", "MOCHI_BRAIN":"ollama"}), patch.object(brain, "_call", fake):
+        # Disable the exact reviewed-reference pilot to isolate the provider fallback.
+        with patch.dict("os.environ", {"MOCHI_OFFLINE_LOCK":"", "MOCHI_BRAIN":"ollama", "MOCHI_REVIEWED_REASONING":"off"}), patch.object(brain, "_call", fake):
             result = self.ask("According to my records, what is the capital of France?")
         self.assertIn("can't justify", result)
         self.assertEqual(len(calls), 2)

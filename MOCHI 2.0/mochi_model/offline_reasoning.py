@@ -939,3 +939,152 @@ def _contextual_paths(text):
         return []
     return [r for fn in (_context_state,_context_membership,_context_requirement,_context_transfer)
             if (r:=fn(parts)) is not None]
+
+# A thin live Infinity Chess path. Deterministic demand signatures activate
+# only matching reviewed references; a graph proof follows the read-only
+# provenance check. No arbitrary prose, provider answer, or user note becomes
+# a graph premise. The state and geography frames are deliberately finite.
+_STATE_SUBJECT = r"(?:[a-z][a-z0-9-]* ){0,5}(?:valve|door|window|gate)"
+_STATE_VALUE = r"open|closed|not open|not closed"
+
+
+def _state_subject(value):
+    # Reject embedded relations and temporal modifiers instead of guessing a
+    # reference frame from a longer clause. The final word names the object.
+    return (consolidation._plain_object(value) and not consolidation._qualified(value)
+            and not re.search(r"\b(?:valve|door|window|gate|near|beside|inside|outside|under|above|on|in|at|the|is|was|will|currently|now|previously|formerly|old)\b", value.rsplit(" ", 1)[0] if " " in value else ""))
+
+
+def reviewed_demand(text):
+    """Parse bounded natural questions; the optional source prefix is explicit."""
+    if not isinstance(text, str) or not 0 < len(text) <= 240:
+        return None
+    q = consolidation.normalized(text)
+    prefix = re.match(r"(?:according to (?:my|your|the) (?:reviewed )?(?:sources|records)|based on (?:my|your|the) reviewed (?:sources|records)),? ", q)
+    explicit = bool(prefix)
+    if prefix:
+        q = q[prefix.end():]
+    signature = consolidation.question_signature(q)
+    if signature[0] == "capital-of" and not consolidation._qualified(q):
+        return signature, None, explicit
+    for pattern in (rf"is (?:the )?({_STATE_SUBJECT}) ({_STATE_VALUE})",
+                    rf"what state is (?:the )?({_STATE_SUBJECT}) in",
+                    rf"what is the state of (?:the )?({_STATE_SUBJECT})",
+                    rf"is (?:the )?({_STATE_SUBJECT}) (open) or closed"):
+        match = re.fullmatch(pattern, q)
+        if match and _state_subject(match[1]):
+            return ("open-closed", match[1]), (match[2] if match.lastindex == 2 else None), explicit
+    return None
+
+
+def _reviewed_relation(statement):
+    signature = consolidation.note_signature(statement)
+    if signature[0] == "capital-of" and not consolidation._qualified(statement):
+        return signature
+    match = re.fullmatch(rf"(?:the )?({_STATE_SUBJECT}) is ({_STATE_VALUE})", consolidation.statement_normalized(statement))
+    if match and _state_subject(match[1]):
+        return "open-closed", match[1], match[2]
+    return None
+
+
+def reviewed_answer(application, owner, question):
+    """Resolve a recognized demand from current reviewed records, or abstain.
+
+    Only the known subject receives automatic activation. Explicitly requesting
+    reviewed sources also gets an honest absence answer. This is a reference
+    report, not factual certainty, live hardware observation or new training.
+    """
+    import os
+    from mochi.knowledge_confidence import Justification, reason_snapshot
+    demand = reviewed_demand(question)
+    if not demand or os.environ.get("MOCHI_REVIEWED_REASONING", "on").lower() != "on":
+        return None
+    (relation, subject), _, explicit = demand
+    if owner != "mochi-local" or application.runtime.consent_ledger is not None:
+        return None
+
+    def withheld(code, explanation, *, evidence=()):
+        return {"text": explanation, "decision": {"code": code, "reason": explanation,
+                "action": "withhold_conclusion"}, "reasoning": {"source": "reviewed_reference",
+                "operation": relation, "status": code, "evidence": list(evidence),
+                "explanation": explanation}}
+
+    confidence = application.knowledge_confidence
+    try:
+        application.runtime._require_operator_session(None, "knowledge.review", legacy_authorized=True)
+        application.runtime._assert_audit_healthy()
+        fingerprint = confidence.archive_fingerprint()
+        selected = []
+        for claim in confidence.reconciliation.list_claims():
+            sig = _reviewed_relation(claim["statement"])
+            if sig and sig[:2] == (relation, subject):
+                selected.append((claim["claim_id"], sig[2]))
+                if len(selected) > 32:
+                    return withheld("evidence_budget", "Too many matching reference records for a bounded check. Please review the relevant records before I answer.")
+        if not selected:
+            if confidence.archive_fingerprint() != fingerprint:
+                raise ValueError("Reference state changed during selection")
+            return (withheld("information_gap", "I don't have a reviewed reference for that exact relationship. You can teach me or review a local source.") if explicit else None)
+        scope = "chat-reference:" + hashlib.sha256(repr((relation, subject)).encode()).hexdigest()
+        view = confidence.reviewed_focus(scope, tuple(cid for cid, _ in selected), operator_authorized=True)
+        # Selection and projection must have observed the same archive, including
+        # competing claims that might have appeared between reads.
+        if fingerprint != confidence.archive_fingerprint():
+            raise ValueError("Reference state changed during the check")
+        values = dict(selected)
+        by_value = {}
+        for row in view.lineage:
+            by_value.setdefault(values[row.claim_id], []).append(row)
+        if not by_value:
+            return withheld("information_gap", "I found previous references for that, but none have current reviewed support. I won't reuse an old answer. Please review the current source.")
+        def key(value):
+            return "relation:" + hashlib.sha256(repr((relation, subject, value)).encode()).hexdigest()
+        # Preserve every reviewed wording in the lineage, but select just one
+        # exact root for each (canonical value, source content digest). Copied
+        # or paraphrased reports cannot exhaust the alternative-path budget
+        # by appearing to be new evidence.
+        unique = {}
+        for value, rows in by_value.items():
+            for row in rows:
+                unique.setdefault((value, row.content_hash), row.claim_key)
+        rules = tuple(Justification(scope, key(value), (root,))
+                      for (value, _), root in unique.items())
+        # A different capital is a potential disagreement, not an automatic
+        # winner. For state, negation only excludes that exact positive value;
+        # do not assume 'not open' means closed or infer flow from valve state.
+        pairs = []
+        for a, b in itertools.combinations(sorted(by_value), 2):
+            if relation == "capital-of" or {a,b} in ({"open","closed"}, {"open","not open"}, {"closed","not closed"}):
+                pairs.append((key(a), key(b)))
+        if len(pairs) > 32:
+            return withheld("evidence_budget", "Too many competing reference paths to check safely. Please review the records.")
+        snapshot = reason_snapshot(scope, view.premises, view.current_revisions, rules, tuple(pairs), focus=tuple(key(v) for v in sorted(by_value)))
+        if not snapshot.complete:
+            return withheld("evidence_budget", "The bounded support check exhausted its budget. I won't use a partial conclusion.")
+        # Only currently projected rows may be displayed; copied source content
+        # never increases the reported independent evidence count.
+        def describe(rows):
+            return "\n".join(f"- {r.statement} [source: {r.source_url}; revision {r.source_revision}]" for r in rows[:3])
+        def lineage(rows):
+            return [{"claim_id": r.claim_id, "review_id": r.review_id, "observation_id": r.observation_id,
+                     "proposal_id": r.proposal_id, "source_revision": r.source_revision,
+                     "content_hash": r.content_hash, "source_url": r.source_url} for r in rows]
+        disputed = [r for v, rows in by_value.items() if snapshot.status(key(v)) == "conflict" for r in rows]
+        if disputed:
+            return withheld("conflicting_evidence", "Current reviewed references disagree. I won't choose a winner based on repetition or recency.\n" + describe(disputed), evidence=lineage(disputed))
+        supported = [r for v, rows in by_value.items() if snapshot.status(key(v)) == "supported" for r in rows]
+        if not supported:
+            return withheld("information_gap", "No reviewed reference path supports a conclusion for that question.")
+        # The original exact reviewed wording, rather than synthesized facts,
+        # is the answer. For a binary question, show what is supported without
+        # guessing any unstated opposite or physical consequence.
+        explanation = ("My current reviewed reference" + ("s report:\n" if len(supported) > 1 else " reports:\n") + describe(supported)
+                       + "\nThis is reference support, not independent proof or a live observation.")
+        if len(supported) > 3:
+            explanation += f" ({len(supported)} matching source records; showing three.)"
+        return {"text": explanation, "reasoning": {"source": "reviewed_reference", "operation": relation,
+                "status": "supported", "evidence": lineage(supported), "explanation": explanation,
+                "distinct_content_digests": len({r.content_hash for r in supported}),
+                "graph_steps": snapshot.evaluations, "support_paths": len(unique)}}
+    except (ValueError, KeyError, TypeError, OSError, PermissionError):
+        return withheld("reference_check_failed", "I couldn't safely complete the current reviewed reference check. I won't guess or reuse a stale answer.")

@@ -1,0 +1,190 @@
+"""Thin live path through the real HTTP interface, with disposable reviewed data."""
+import json
+import tempfile
+import threading
+import unittest
+import urllib.request
+from pathlib import Path
+from http.server import HTTPServer
+from unittest.mock import patch
+
+from mochi.application import MochiApplication
+from mochi_model import interface, offline_reasoning, talk
+from run import build_runtime
+
+
+class UnknownModel:
+    def __init__(self):
+        self.calls = 0
+
+    def generate(self, **kwargs):
+        self.calls += 1
+        return talk.UNKNOWN
+
+
+class ReviewedChatTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.adapter = UnknownModel()
+        talk.STATES.clear()
+        env = patch.dict("os.environ", {"MOCHI_BRAIN": "off", "MOCHI_OFFLINE_LOCK": "1", "MOCHI_REVIEWED_REASONING": "on"})
+        env.start()
+        self.addCleanup(env.stop)
+        self.start_app()
+
+    def start_app(self):
+        self.app = MochiApplication(build_runtime(self.root))
+        self.app.connect_agent(agent_id="mochi-local", identity={"name": "Mochi"}, adapter=self.adapter,
+            consent=True, operator_authorized=True, declared_capabilities=["text_generation"])
+        self.app.model_info = {"provider": "local", "model": "test"}
+        handler = type("ReasonHandler", (interface.InterfaceHandler,), {"application": self.app})
+        server = HTTPServer(("127.0.0.1", 0), handler)
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(worker.join, 2)
+        self.addCleanup(server.shutdown)
+        self.url = f"http://127.0.0.1:{server.server_port}/chat"
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    def ask(self, prompt, session="reviewed-route-a"):
+        body = json.dumps({"prompt": prompt, "session_id": session}).encode()
+        # Match the canonical HTML interface's panel-first dispatch.
+        for path in (self.url.removesuffix("/chat") + "/panel", self.url):
+            request = urllib.request.Request(path, body, {"Content-Type": "application/json"})
+            with self.opener.open(request, timeout=10) as result:
+                response = json.load(result)
+            if response.get("text") is not None:
+                return response
+        self.fail("No reply from the chat pipeline")
+
+    def admit(self, statement, url, content=None):
+        row = self.app.knowledge_ledger.ingest(source_url=url, content=content or statement)["observation"]
+        self.app.review_evidence(row["observation_id"], "accept_for_reference", reason="Fixture review", operator_authorized=True)
+        proposal = self.app.create_learning_proposal(row["observation_id"], statement, rationale="Fixture claim", operator_authorized=True)
+        self.app.decide_learning_proposal(proposal["proposal_id"], "approve_for_manual_use", reason="Fixture approval", operator_authorized=True)
+        return self.app.admit_learning_proposal(proposal["proposal_id"], operator_authorized=True)
+
+    def test_actual_chat_rephrasing_and_no_memory_write(self):
+        claim = self.admit("The orchard valve is open.", "https://fixture.example/orchard")
+        self.admit("The garage door is closed.", "https://fixture.example/garage")
+        before = self.app.knowledge_confidence.archive_fingerprint()
+        memory = self.app.runtime.memory.records_for_agent("mochi-local")
+        for question in ("Is the orchard valve open?", "What state is the orchard valve in",
+                         "According to my reviewed sources, what is the state of the orchard valve?",
+                         "Is the orchard valve open or closed?"):
+            reply = self.ask(question)
+            self.assertIn("orchard valve is open", reply["text"])
+            self.assertIn("not independent proof", reply["text"])
+            self.assertEqual(reply["reasoning"]["evidence"][0]["claim_id"], claim["claim_id"])
+            self.assertNotIn("garage", reply["text"])
+        self.assertEqual(self.app.knowledge_confidence.archive_fingerprint(), before)
+        self.assertEqual(self.app.runtime.memory.records_for_agent("mochi-local"), memory)
+        self.assertEqual(self.adapter.calls, 0)
+
+    def test_correction_invalidates_answer_and_followup_across_restart(self):
+        url = "https://fixture.example/report"
+        self.admit("The attic window is open.", url)
+        self.assertIn("window is open", self.ask("Is the attic window open?")["text"])
+        self.app.knowledge_ledger.ingest(source_url=url, content="A new unread revision")
+        self.assertEqual(self.ask("Why?")["decision"]["code"], "information_gap")
+        self.assertEqual(self.ask("Is the attic window open?")["decision"]["code"], "information_gap")
+        self.admit("The attic window is closed.", url)
+        self.start_app()
+        result = self.ask("What state is the attic window in?")
+        self.assertIn("window is closed", result["text"])
+        self.assertNotIn("window is open", result["text"])
+        self.assertEqual(self.adapter.calls, 0)
+
+    def test_conflict_and_unrelated_survivor(self):
+        self.admit("The side gate is open.", "https://fixture.example/a")
+        self.admit("The side gate is closed.", "https://fixture.example/b")
+        self.admit("The front door is closed.", "https://fixture.example/c")
+        result = self.ask("Is the side gate closed?")
+        self.assertEqual(result["decision"]["code"], "conflicting_evidence")
+        self.assertEqual(len(result["reasoning"]["evidence"]), 2)
+        self.assertIn("front door is closed", self.ask("Is the front door closed?")["text"])
+        self.assertEqual(self.adapter.calls, 0)
+
+    def test_same_content_is_not_independent_proof(self):
+        self.admit("The greenhouse valve is open.", "https://fixture.example/a", "identical report")
+        self.admit("The greenhouse valve is open.", "https://copy.example/b", "identical report")
+        result = self.ask("Is the greenhouse valve open?")
+        self.assertEqual(result["reasoning"]["distinct_content_digests"], 1)
+        self.assertEqual(len(result["reasoning"]["evidence"]), 2)
+        self.assertEqual(result["reasoning"]["support_paths"], 1)
+        self.assertIn("not independent proof", result["text"])
+
+    def test_geography_reuses_relation_compiler_and_checks_disagreement(self):
+        self.admit("Riverton is the capital of Northland.", "https://fixture.example/a")
+        for text in ("What is Northland's capital?", "Which city is the capital of Northland?"):
+            self.assertIn("Riverton", self.ask(text)["text"])
+        self.admit("The capital of Northland is Harbor City.", "https://fixture.example/b")
+        self.assertEqual(self.ask("What is the capital of Northland?")["decision"]["code"], "conflicting_evidence")
+
+    def test_unknown_negation_and_no_consequence_inference(self):
+        self.admit("The greenhouse valve is not open.", "https://fixture.example/a")
+        result = self.ask("Is the greenhouse valve closed?")
+        self.assertIn("not open", result["text"])
+        self.assertNotIn("valve is closed", result["text"])
+        self.assertIsNone(offline_reasoning.reviewed_answer(self.app, "mochi-local", "Is water flowing through the greenhouse valve?"))
+        self.assertEqual(self.ask("According to my sources, is the kitchen door open?")["decision"]["code"], "information_gap")
+        self.admit("The greenhouse valve is open.", "https://fixture.example/b")
+        self.assertEqual(self.ask("Is the greenhouse valve open?")["decision"]["code"], "conflicting_evidence")
+
+    def test_explicit_disable_and_no_guest_or_consent_bypass(self):
+        self.admit("The courtyard gate is closed.", "https://fixture.example/a")
+        question = "What state is the courtyard gate in?"
+        with patch.dict("os.environ", {"MOCHI_REVIEWED_REASONING": "off"}):
+            self.assertIsNone(offline_reasoning.reviewed_answer(self.app, "mochi-local", question))
+            old = self.ask(question, "reviewed-off")
+            self.assertNotEqual(old.get("reasoning", {}).get("source"), "reviewed_reference")
+        self.assertIsNone(offline_reasoning.reviewed_answer(self.app, "visitor", question))
+        with patch.object(self.app.runtime, "consent_ledger", object()):
+            self.assertIsNone(offline_reasoning.reviewed_answer(self.app, "mochi-local", question))
+        self.assertEqual(self.ask(question)["reasoning"]["status"], "supported")
+
+    def test_same_session_why_and_operator_gate(self):
+        self.admit("The study door is open.", "https://fixture.example/a")
+        question = "Is the study door open?"
+        self.ask(question)
+        self.assertNotEqual(self.ask("Why?", "reviewed-route-b").get("reasoning", {}).get("source"), "reviewed_reference")
+        self.assertEqual(self.ask("Why?")["reasoning"]["source"], "reviewed_reference")
+        with patch.object(self.app.runtime, "_require_operator_session", side_effect=PermissionError):
+            self.assertEqual(self.ask(question)["decision"]["code"], "reference_check_failed")
+
+    def test_selector_refuses_qualified_and_ambiguous_grammar(self):
+        self.assertIsNone(offline_reasoning.reviewed_demand("Is the valve near the gate open?"))
+        self.assertIsNone(offline_reasoning.reviewed_demand("Is the north or south valve open?"))
+        self.assertIsNone(offline_reasoning._reviewed_relation("The orchard valve might be open."))
+        self.assertIsNone(offline_reasoning._reviewed_relation("The orchard valve is open?"))
+        self.assertIsNone(offline_reasoning._reviewed_relation("Yesterday the orchard valve was open."))
+
+    def test_corrupt_and_budget_limited_checks_never_return_partial_answer(self):
+        self.admit("The patio door is open.", "https://fixture.example/a")
+        data = json.loads(self.app.knowledge_ledger.path.read_text())
+        data["observations"][0]["content"] = "Changed without a new hash"
+        self.app.knowledge_ledger.path.write_text(json.dumps(data))
+        reply = self.ask("Is the patio door open?")
+        self.assertEqual(reply["decision"]["code"], "information_gap")
+        self.assertNotIn("patio door is open", reply["text"])
+        with patch.object(self.app.knowledge_confidence, "archive_fingerprint", side_effect=ValueError):
+            self.assertEqual(self.ask("Is the patio door open?")["decision"]["code"], "reference_check_failed")
+
+    def test_paraphrased_capital_from_same_content_uses_one_path(self):
+        self.admit("Riverton is the capital of Northland.", "https://fixture.example/a", "same report")
+        self.admit("The capital of Northland is Riverton.", "https://fixture.example/b", "same report")
+        result = self.ask("What is the capital of Northland?")
+        self.assertEqual(result["reasoning"]["support_paths"], 1)
+        self.assertEqual(result["reasoning"]["distinct_content_digests"], 1)
+        self.assertEqual(len(result["reasoning"]["evidence"]), 2)
+
+    def test_exact_reference_precedes_optional_provider_even_when_enabled(self):
+        self.admit("The vestibule door is open.", "https://fixture.example/a")
+        from mochi_model import brain
+        with patch.dict("os.environ", {"MOCHI_OFFLINE_LOCK": "", "MOCHI_BRAIN": "ollama"}), patch.object(brain, "_call", side_effect=AssertionError("Provider must not be contacted")):
+            result = self.ask("What state is the vestibule door in?")
+        self.assertEqual(result["reasoning"]["status"], "supported")
+        self.assertIn("vestibule door is open", result["text"])

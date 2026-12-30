@@ -90,6 +90,7 @@ def cancel_recipe_source(agent_id, session_id):
         if state is not None:
             state.pop("recipe_source", None)
             state.pop("prior_proof", None)
+            state.pop("prior_reviewed_demand", None)
 
 
 # Things MOCHI is curious about you: (question, start of the note it saves)
@@ -490,6 +491,7 @@ def respond(application, agent_id, prompt, session_id=None):
                 "text": "I forgot this conversation. Your notes and lessons are still saved."}
     _use(agent_id, session_id)
     prior_proof = STATE.pop("prior_proof", None)
+    prior_reference = STATE.pop("prior_reviewed_demand", None)
     if decision := safety_decision(prompt):
         reply, why = decision
         for pending in ("held", "memory_conflict", "recipe_source", "recall_progress"):
@@ -497,6 +499,17 @@ def respond(application, agent_id, prompt, session_id=None):
         STATE["game"] = STATE["asked"] = STATE["missed"] = None
         STATE["private"] = True
         return {"text": reply, "session_id": session_id, "decision": why}
+    # A reviewed proof can change after a source revision. Keep only the
+    # question, never a cached answer, and repeat the current support check.
+    if (prior_reference and prior_reference["application"] == id(application)
+            and time.monotonic() < prior_reference["expires"]
+            and _plain(prompt) in {"why", "why is that", "show your work", "what did you base that on", "explain that"}):
+        STATE["private"] = True
+        STATE["asked"] = STATE["missed"] = None
+        result = offline_reasoning.reviewed_answer(application, agent_id, prior_reference["question"])
+        if result is None:
+            result = {"text": "That reviewed reference pathway is no longer available. I won't reuse its earlier answer."}
+        return {**result, "session_id": session_id}
     # Purely ephemeral, single-use same-session proof follow-up. No inferred
     # premise, memory write, model call or cross-session reuse is allowed.
     if (prior_proof and prior_proof["application"] == id(application)
@@ -722,6 +735,12 @@ def chat(application, agent_id, prompt, session_id=None):
     if consolidation.asks_for_progress(text) and (progress := STATE.get("recall_progress")):
         STATE["asked"] = STATE["missed"] = None
         return say(_recall_page(application, agent_id, progress["topic"], continuing=True))
+    if (reviewed := offline_reasoning.reviewed_answer(application, agent_id, text)) is not None:
+        STATE["asked"] = STATE["missed"] = None
+        STATE["private"] = True
+        STATE["prior_reviewed_demand"] = {"application": id(application), "expires": time.monotonic() + 180,
+                                          "question": text}
+        return {**reviewed, "session_id": session_id}
     # In-house deterministic composition is independent of provider selection.
     # It uses only explicit premises in this turn; never silently promotes data.
     detail_request = re.fullmatch(r"reason in detail:\s*(.+)", text, re.I | re.S)

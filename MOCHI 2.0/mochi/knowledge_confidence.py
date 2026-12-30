@@ -104,6 +104,22 @@ class KnowledgeConfidence:
         claims = self.reconciliation.list_claims()
         return [self._assess_claim(claim, claims) for claim in claims]
 
+    def archive_fingerprint(self):
+        """Bounded byte identity for demand selection and projection together."""
+        paths = (self.reconciliation.path, self.ledger.path, self.reviews.path,
+                 self.reconciliation.proposals.path)
+        digests = []
+        for path in paths:
+            if not path.exists():
+                digests.append(None)
+                continue
+            with path.open("rb") as handle:
+                data = handle.read(16 * 1024 * 1024 + 1)
+            if len(data) > 16 * 1024 * 1024:
+                raise ValueError("Reviewed focus archive exceeds the read-only limit.")
+            digests.append(hashlib.sha256(data).hexdigest())
+        return tuple(digests)
+
     def reviewed_focus(self, scope: str, claim_ids: tuple[str, ...], *,
                        operator_authorized: bool) -> ReviewedRootProjection:
         """Project a small explicit demand into the shadow proof kernel.
@@ -120,23 +136,7 @@ class KnowledgeConfidence:
                 or len(set(claim_ids)) != len(claim_ids)):
             raise ValueError("Select 1–32 distinct explicit curated claim IDs in a bounded scope.")
         proposals = self.reconciliation.proposals
-        paths = (self.reconciliation.path, self.ledger.path, self.reviews.path, proposals.path)
-
-        def fingerprint():
-            digests = []
-            for path in paths:
-                if not path.exists():
-                    digests.append(None)
-                    continue
-                # A read-only projection must not load indefinitely growing archives.
-                with path.open("rb") as handle:
-                    data = handle.read(16 * 1024 * 1024 + 1)
-                if len(data) > 16 * 1024 * 1024:
-                    raise ValueError("Reviewed focus archive exceeds the read-only limit.")
-                digests.append(hashlib.sha256(data).hexdigest())
-            return tuple(digests)
-
-        before = fingerprint()
+        before = self.archive_fingerprint()
         claims = {row["claim_id"]: row for row in self.reconciliation.list_claims()}
         observations = self.ledger.list_observations()
         by_observation = {row["observation_id"]: row for row in observations}
@@ -207,7 +207,7 @@ class KnowledgeConfidence:
             lineage.append(ReferenceLineage(claim_id, claim_key, statement, url,
                 observation_id, evidence["revision"], content_hash,
                 claim["review_id"], claim["proposal_id"]))
-        if fingerprint() != before:
+        if self.archive_fingerprint() != before:
             raise ValueError("Reviewed source state changed during projection; retry without using these results.")
         return ReviewedRootProjection(scope, tuple(sorted(premises, key=lambda row: (row.claim, row.origin))),
             tuple(sorted(revisions.items())), tuple(lineage), tuple(withheld), tuple(dict.fromkeys(wanted)))
