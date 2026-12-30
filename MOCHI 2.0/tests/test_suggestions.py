@@ -21,7 +21,6 @@ class SuggestionTests(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
         talk.STATES.clear()
-        documents.LAST.clear()
         self.app = self.start()
 
     def fake(self, path, body=None, timeout=2):

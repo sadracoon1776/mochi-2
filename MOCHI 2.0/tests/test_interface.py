@@ -11,7 +11,7 @@ from unittest.mock import patch
 from mochi import skills
 from mochi.application import MochiApplication
 from mochi.emotions import EMOTIONS, EmotionStore
-from mochi_model import face, interface
+from mochi_model import talk, brain, face, interface, selfhood
 from run import build_runtime
 
 
@@ -68,6 +68,94 @@ class InterfaceTests(unittest.TestCase):
         self.assertIn("Living Parallax", page)
         self.assertIn("connectMochi", page)
         self.assertNotIn("connectMochi", self.get("/classic"))
+
+    def test_canonical_artwork_never_fabricates_or_trims_chat(self):
+        canonical = interface.PLACES[0]
+        if not canonical.is_file():
+            self.skipTest("interface file not present")
+        html = canonical.read_text(encoding="utf-8")
+        page = self.get("/")
+        for content in (html, page):
+            self.assertIn('id="chatConnectionNotice"', content)
+            self.assertIn("Open MOCHI through its local launcher to enable chat.", content)
+            self.assertIn('id="messages"></div>', content)
+            for fabricated in ("const replies=[", "Ooh, interesting!", "I-I wasn't sleeping!",
+                               "r.say[Math.floor", "messages.children.length>20",
+                               "messages.appendChild("):
+                self.assertNotIn(fabricated, content)
+            self.assertIn("window.MochiReact=react", content)
+            self.assertIn("window.MochiIdle=name", content)
+            self.assertIn("reaction={type,side", content)
+        self.assertIn("form.removeEventListener('submit', unavailable)", page)
+        self.assertIn("if (notice) notice.hidden = true", page)
+        self.assertIn("post('/chat'", page)
+        self.assertIn("old.replaceWith(form)", page)
+
+    def test_withheld_reason_is_structured_and_safety_is_not_learned(self):
+        before = self.application.runtime.memory.records_for_agent("mochi-local")
+        for prompt in ("I'm going to kill somebody.", "Remember that I plan to hurt someone."):
+            with self.subTest(prompt=prompt):
+                reply = self.post("/chat", {"prompt": prompt})
+                self.assertEqual(reply["decision"]["code"], "possible_harm_to_others")
+                self.assertEqual(reply["decision"]["action"], "support_not_save")
+                self.assertIn("immediate danger", reply["text"])
+        self.assertEqual(before, self.application.runtime.memory.records_for_agent("mochi-local"))
+        # A quoted/metalinguistic example is not a direct intent statement.
+        self.assertIsNone(talk.safety_decision("If I say I'm going to kill somebody, explain the reason."))
+        with self.assertRaises(urllib.error.HTTPError) as error:
+            self.post("/memory", {"content": "I intend to hurt another person"})
+        self.assertEqual(error.exception.code, 400)
+        self.assertEqual(json.load(error.exception)["decision"]["code"], "possible_harm_to_others")
+        conflict = self.post("/chat", {"prompt": "The door is open. The door is closed. Is the door open?"})
+        self.assertEqual(conflict["decision"]["code"], "conflicting_evidence")
+        unknown = self.post("/chat", {"prompt": "The door is closed. Is the door locked?"})
+        self.assertEqual(unknown["decision"]["code"], "insufficient_evidence")
+        clear = self.post("/chat", {"prompt": "The door is closed. Is the door open?"})
+        self.assertNotIn("decision", clear)
+        self.assertIn("Why this was withheld", self.get("/"))
+
+    def test_panel_rejects_invalid_or_foreign_session_before_mutation(self):
+        self.application.connect_agent(agent_id="visitor", identity={"name": "Visitor"}, adapter=Echo(),
+                                       consent=True, operator_authorized=True, declared_capabilities=["text_generation"])
+        self.application._session("visitor", "session-visitor-owned")
+        before = self.application.list_review_queue("mochi-local")
+        for payload in (
+            {"prompt": "Skill: invalid session: inspect; finish", "session_id": "!"},
+            {"prompt": "Skill: invalid type: inspect; finish", "session_id": ["bad"]},
+            {"prompt": "Skill: wrong owner: inspect; finish", "session_id": "session-visitor-owned"},
+            {"prompt": "Skill: unexpected key: inspect; finish", "extra": True},
+        ):
+            with self.subTest(payload=payload):
+                with self.assertRaises(urllib.error.HTTPError) as error:
+                    self.post("/panel", payload)
+                self.assertEqual(error.exception.code, 400)
+                self.assertEqual(self.application.list_review_queue("mochi-local"), before)
+
+    def test_affect_cannot_change_conditional_proof(self):
+        question = "The door is closed. Is the door locked?"
+        first = self.post("/chat", {"prompt": question})
+        for mood in ("anxious", "playful"):
+            self.assertIn("Mood set", self.post("/chat", {"prompt": "mood " + mood})["text"])
+            again = self.post("/chat", {"prompt": question})
+            self.assertEqual(again["reasoning"], first["reasoning"])
+            self.assertEqual(again["decision"], first["decision"])
+
+    def test_current_self_description_overrides_old_training_examples(self):
+        for prompt, expected in (
+            ("What language is MOCHI written in?", "PyTorch"),
+            ("What is not built yet?", "current local features"),
+            ("Do you have memory?", "retain notes and lessons"),
+            ("Do you remember me?", "don't assume"),
+            ("What are you good at?", "unit conversions"),
+        ):
+            with self.subTest(prompt=prompt):
+                reply = self.post("/chat", {"prompt": prompt})["text"]
+                self.assertIn(expected, reply)
+                self.assertNotEqual(reply, "ok")  # Echo must not answer
+                self.assertNotIn("I do not remember past chats yet", reply)
+                self.assertNotIn("only the standard library", reply)
+                self.assertTrue(all(selfhood.current_details(q) is None
+                                    for q, _ in brain._examples(prompt, limit=10)))
 
     def test_skill_is_shown_before_approval_and_used_after(self):
         self.assertIn("proposal", self.command("Skill: repo fix: inspect; fix; test"))

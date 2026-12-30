@@ -183,6 +183,9 @@ class InterfaceHandler(Base):
             if not 0 < size <= server.MAX_BODY_BYTES:
                 return self._send_json(413, {"error": "request_too_large_or_empty"})
             body = json.loads(self.rfile.read(size).decode("utf-8"))
+            allowed = {"zone"} if path == "/pat" else {"prompt", "session_id"}
+            if not isinstance(body, dict) or not set(body).issubset(allowed):
+                raise ValueError
             prompt = body["zone" if path == "/pat" else "prompt"]
             if not isinstance(prompt, str) or len(prompt) > 8000:
                 raise ValueError
@@ -191,9 +194,15 @@ class InterfaceHandler(Base):
         if path == "/pat":
             return self._send_json(200, {"noted": pats.record(self.application, server.AGENT_ID, prompt)})
         try:
+            # The primary HTML calls /panel before /chat. Validate a provided
+            # conversation identity before any panel command can mutate state.
+            # A null first-turn session preserves the existing panel semantics.
+            session_id = body.get("session_id")
+            if session_id is not None:
+                session_id, _ = self.application._session(server.AGENT_ID, session_id)
             lab = rehab_panel.handle_result(self.application, prompt)
             if lab is not None:
-                talk.cancel_recipe_source(server.AGENT_ID, body.get("session_id"))
+                talk.cancel_recipe_source(server.AGENT_ID, session_id)
                 return self._send_json(200, {"text": lab.text, "lab_actions": lab.actions})
             reply = backup.handle(self.application, prompt)
             if reply is None:
@@ -201,7 +210,7 @@ class InterfaceHandler(Base):
             if reply is None:
                 reply = panel.handle(self.application, server.AGENT_ID, prompt)
             if reply is not None:
-                talk.cancel_recipe_source(server.AGENT_ID, body.get("session_id"))
+                talk.cancel_recipe_source(server.AGENT_ID, session_id)
         except (ValueError, KeyError, PermissionError) as error:
             return self._send_json(400, {"error": str(error)})
         except Exception:  # includes a copy that failed, such as a full disk

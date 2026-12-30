@@ -15,6 +15,7 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
@@ -111,6 +112,115 @@ RISK_MODULES = {
     "paramiko": "remote_access",
     "winreg": "system_configuration_access",
 }
+
+
+def _bounded_process(command: list[str], *, timeout: int, limit: int = MAX_OUTPUT) -> dict[str, Any]:
+    """Drain a merged binary pipe into a fixed-size buffer; abort on overflow.
+
+    No candidate-controlled output is written to a host file. A daemon reader
+    is used for Windows pipe compatibility; the coordinator never waits
+    indefinitely for a reader or child that fails to terminate.
+    """
+    output = bytearray()
+    exceeded = threading.Event()
+    failed = threading.Event()
+    done = threading.Event()
+    try:
+        proc = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, bufsize=0,
+                                env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")})
+    except OSError:
+        return {"returncode": None, "error": "process_start_error", "output": b"",
+                "overflow": False, "client_stopped": True}
+
+    def drain() -> None:
+        try:
+            assert proc.stdout is not None
+            with proc.stdout as stream:
+                while chunk := stream.read(8192):
+                    remaining = limit - len(output)
+                    output.extend(chunk[:remaining])
+                    if len(chunk) > remaining:
+                        exceeded.set()
+                        break
+        except (OSError, ValueError):
+            failed.set()
+        finally:
+            done.set()
+
+    reader = threading.Thread(target=drain, daemon=True)
+    reader.start()
+    deadline = time.monotonic() + timeout
+    error = None
+    try:
+        while not (proc.poll() is not None and done.is_set()):
+            if exceeded.is_set():
+                error = "output_limit_exceeded"
+                break
+            if failed.is_set():
+                error = "output_capture_failed"
+                break
+            if time.monotonic() >= deadline:
+                error = "timeout"
+                break
+            done.wait(0.02) if not done.is_set() else time.sleep(0.02)
+    finally:
+        if proc.poll() is None:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+        try:
+            proc.wait(timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            error = error or "client_cleanup_unconfirmed"
+        reader.join(timeout=1)
+    if exceeded.is_set():
+        error = "output_limit_exceeded"
+    elif failed.is_set() or not done.is_set():
+        error = error or "output_capture_failed"
+    stopped = proc.poll() is not None
+    return {"returncode": proc.returncode if stopped else None,
+            "error": error, "output": bytes(output), "overflow": exceeded.is_set(),
+            "client_stopped": stopped}
+
+
+def _container_absent(name: str) -> bool:
+    """Distinguish verified absence from an unavailable Docker daemon."""
+    if not re.fullmatch(r"mochi-rehab-[a-f0-9]{24}", name):
+        return False
+    result = _bounded_process(["docker", "ps", "-a", "--filter", f"name=^/{name}$",
+                               "--format", "{{.Names}}"], timeout=10, limit=4096)
+    return (result["error"] is None and result["returncode"] == 0
+            and result["client_stopped"] is True and not result["output"].strip())
+
+
+def _cleanup_container(name: str, *, interrupted: bool, client_stopped: bool) -> bool:
+    if not re.fullmatch(r"mochi-rehab-[a-f0-9]{24}", name) or client_stopped is not True:
+        return False
+    # For a normally exited CLI, successful enumeration of an empty exact
+    # name is sufficient. On interruption, an empty list alone cannot rule out
+    # a pending daemon creation request: require confirmed removal.
+    if not interrupted and _container_absent(name):
+        return True
+    result = _bounded_process(["docker", "rm", "-f", name], timeout=10, limit=4096)
+    removed = result["error"] is None and result["returncode"] == 0 and result["client_stopped"] is True
+    absent = _container_absent(name)
+    return absent and (removed or not interrupted)
+
+
+def _validation_retry_blocked(manifest: dict[str, Any]) -> bool:
+    # A repair invalidates results but cannot clear a possibly live container.
+    starts = [event for event in manifest.get("events", [])
+              if event["kind"] == "candidate_validation_started"]
+    for start in reversed(starts):
+        finish = next((event for event in manifest["events"]
+                       if event["sequence"] > start["sequence"]
+                       and event["kind"] == "candidate_validation_completed"
+                       and event["details"].get("container_name") == start["details"].get("container_name")), None)
+        if finish is None or finish["details"].get("cleanup_status") != "confirmed_absent":
+            return True
+    return False
 
 
 def _now() -> str:
@@ -339,7 +449,7 @@ class RehabilitationWorkspace:
         # A later edit or approval deliberately invalidates the previous test result.
         # Retain the historical audit event, but never require stale evidence to be current.
         invalidation = next((event for event in reversed(data.get("events", []))
-                             if event["kind"] in {"repair_candidate_proposed", "repair_approved"}), None)
+                             if event["kind"] in {"repair_candidate_proposed", "repair_approved", "candidate_validation_started"}), None)
         if (validation_event and invalidation
                 and invalidation["sequence"] > validation_event["sequence"]):
             validation_event = None
@@ -352,6 +462,12 @@ class RehabilitationWorkspace:
                     or validation.get("error") != details.get("error")
                     or validation.get("approved_repair_ids") != details.get("approved_repair_ids")):
                 raise ValueError("Workspace validation report differs from its audit history.")
+            if "report_sha256" in details:
+                report_body = {key: value for key, value in validation.items() if key != "evidence_sha256"}
+                report_hash = hashlib.sha256(json.dumps(report_body, sort_keys=True, separators=(",", ":"),
+                                                       ensure_ascii=False).encode()).hexdigest()
+                if report_hash != details["report_sha256"]:
+                    raise ValueError("Workspace bounded validation report differs from its audit history.")
         if (digest_event is not None and validation_event is not None
                 and digest_event.get("sequence", 0) > validation_event.get("sequence", 0)):
             if validation is None or validation.get("evidence_sha256") != digest_event["details"].get("evidence_sha256"):
@@ -599,13 +715,15 @@ class RehabilitationWorkspace:
     ) -> dict[str, Any]:
         if operator_authorized is not True:
             raise PermissionError("Explicit operator authorization is required to execute candidate tests.")
-        if not 1 <= timeout_seconds <= 600:
+        if type(timeout_seconds) is not int or not 1 <= timeout_seconds <= 600:
             raise ValueError("Test timeout must be between 1 and 600 seconds.")
         if image != "python:3.12.8-slim":
             raise ValueError("Only the configured Python test image is permitted.")
         manifest, folder = self._load(workspace_id)
         if any(item["status"] == "proposed" for item in manifest["repairs"]):
             raise PermissionError("Every current repair must receive explicit operator approval before testing.")
+        if _validation_retry_blocked(manifest):
+            raise PermissionError("A prior container cleanup is unconfirmed; stop validation and review the recorded container manually.")
         candidate = (folder / "candidate").resolve()
         actual = {rel.as_posix() for _, rel in _scan_tree(candidate)}
         expected = {record["path"] for record in manifest["files"]}
@@ -618,26 +736,42 @@ class RehabilitationWorkspace:
                 raise ValueError("Candidate file missing or unsafe: " + record["path"])
             if _hash_file(candidate_file) != record["candidate_sha256"]:
                 raise ValueError("Candidate hash mismatch; review and record the edit first: " + record["path"])
+        lock_path = folder / "validation.lock"
+        if lock_path.exists() or _linklike(lock_path):
+            raise PermissionError("An earlier validation lock remains; review the recorded run before further testing.")
         image_id = None
         try:
-            image_check = subprocess.run(
+            image_check = _bounded_process(
                 ["docker", "image", "inspect", "--format={{.Id}}", image],
-                capture_output=True, text=True, timeout=10, check=False,
-                env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")},
+                timeout=10, limit=4096,
             )
-            candidate_image_id = image_check.stdout.strip()
-            if image_check.returncode == 0 and re.fullmatch(r"sha256:[a-f0-9]{64}", candidate_image_id):
+            candidate_image_id = image_check["output"].decode("ascii", "replace").strip()
+            if (image_check["error"] is None and image_check["returncode"] == 0
+                    and image_check["client_stopped"] is True
+                    and re.fullmatch(r"sha256:[a-f0-9]{64}", candidate_image_id)):
                 image_id = candidate_image_id
         except (OSError, subprocess.TimeoutExpired):
             image_id = None
         if image_id is None:
             raise ValueError("A pinned local Docker image could not be verified; no candidate was started.")
         image_reference = image_id
-        cid_file = folder / "container.cid"
-        if cid_file.exists():
-            cid_file.unlink()
+        container_name = "mochi-rehab-" + uuid4().hex[:24]
+        try:
+            with lock_path.open("x", encoding="ascii") as lock:
+                lock.write(container_name)
+        except FileExistsError:
+            raise PermissionError("An earlier validation lock remains; review the recorded run before further testing.")
+        # Reload after acquiring the lock, so a report from a competing runner
+        # cannot be silently replaced.
+        manifest, folder = self._load(workspace_id)
+        if _validation_retry_blocked(manifest):
+            raise PermissionError("A prior container cleanup is unconfirmed; manual review required.")
+        manifest["validation"] = None
+        _event(manifest, "candidate_validation_started", {"container_name": container_name,
+               "candidate_tree_sha256": _tree_digest(manifest["files"]), "image_id": image_id})
+        self._save(manifest, folder)
         command = [
-            "docker", "run", "--pull=never", "--rm", "--cidfile", str(cid_file),
+            "docker", "run", "--pull=never", "--rm", "--name", container_name, "--log-driver", "none",
             "--network", "none", "--read-only",
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
             "--ipc", "private", "--shm-size", "16m", "--pids-limit", "64", "--memory", "512m",
@@ -650,48 +784,28 @@ class RehabilitationWorkspace:
             "python", "-I", "-S", "-c", TEST_RUNNER,
         ]
         started = time.monotonic()
-        try:
-            result = subprocess.run(
-                command, capture_output=True, text=True, timeout=timeout_seconds,
-                check=False, env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")},
-            )
-            passed = result.returncode == 0
-            output = (result.stdout + "\n" + result.stderr)[:MAX_OUTPUT]
-            returncode = result.returncode
-            error = None
-        except subprocess.TimeoutExpired as exc:
-            passed, returncode, error = False, None, "timeout"
-            stdout = exc.stdout.decode("utf-8", "replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
-            stderr = exc.stderr.decode("utf-8", "replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
-            output = (stdout + "\n" + stderr)[:MAX_OUTPUT]
-            container_id = ""
-            for _ in range(5):
-                if cid_file.exists():
-                    container_id = cid_file.read_text(encoding="utf-8").strip()
-                    if container_id:
-                        break
-                time.sleep(0.2)
-            if container_id:
-                try:
-                    subprocess.run(["docker", "kill", container_id], capture_output=True, timeout=10, check=False)
-                    subprocess.run(["docker", "rm", "-f", container_id], capture_output=True, timeout=10, check=False)
-                except (OSError, subprocess.TimeoutExpired):
-                    error = "timeout_container_cleanup_unconfirmed"
-            else:
-                error = "timeout_container_id_unavailable_cleanup_unconfirmed"
-        except FileNotFoundError:
-            passed, returncode, error, output = False, None, "docker_not_installed", ""
-        except OSError as exc:
-            passed, returncode, error, output = False, None, "docker_execution_error", type(exc).__name__
-        finally:
-            if cid_file.exists():
-                cid_file.unlink()
+        result = _bounded_process(command, timeout=timeout_seconds)
+        returncode, error = result["returncode"], result["error"]
+        captured = result["output"]
+        # Invalid UTF-8 cannot inflate the persisted output beyond the cap.
+        output = captured.decode("utf-8", "replace").encode("utf-8")[:MAX_OUTPUT].decode("utf-8", "ignore")
+        interrupted = error is not None
+        cleanup_confirmed = _cleanup_container(container_name, interrupted=interrupted,
+                                               client_stopped=result["client_stopped"])
+        cleanup_status = "confirmed_absent" if cleanup_confirmed else "unconfirmed_stop_required"
+        passed = returncode == 0 and error is None and cleanup_confirmed
+        if not cleanup_confirmed:
+            error = error or "container_cleanup_unconfirmed"
+        if not passed and error is None:
+            error = "regression_tests_failed"
         post_test_matches = True
         try:
+            if _exact_snapshot_files(candidate) != {record["path"] for record in manifest["files"]}:
+                post_test_matches = False
             for record in manifest["files"]:
                 relative = _safe_relative(record["path"])
                 candidate_file = candidate / Path(*relative.parts)
-                if not candidate_file.is_file() or _hash_file(candidate_file) != record["candidate_sha256"]:
+                if _linklike(candidate_file) or not candidate_file.is_file() or _hash_file(candidate_file) != record["candidate_sha256"]:
                     post_test_matches = False
                     break
         except (OSError, ValueError):
@@ -699,7 +813,7 @@ class RehabilitationWorkspace:
         if not post_test_matches:
             passed = False
             error = "candidate_changed_during_test"
-            output = (output + "\nCandidate integrity changed during test; result invalidated.")[:MAX_OUTPUT]
+            output = (output + "\nCandidate integrity changed during test; result invalidated.").encode("utf-8")[:MAX_OUTPUT].decode("utf-8", "ignore")
         report = {
             "created_at": _now(), "runner": "docker_disposable_container",
             "image": image, "image_id": image_id, "image_pull_policy": "never", "network": "disabled",
@@ -711,6 +825,11 @@ class RehabilitationWorkspace:
             "cpu_limit": 1, "timeout_seconds": timeout_seconds,
             "duration_seconds": round(time.monotonic() - started, 3),
             "passed": passed, "returncode": returncode, "error": error,
+            "container_name": container_name, "cleanup_status": cleanup_status,
+            "client_stopped": result["client_stopped"], "output_limit_bytes": MAX_OUTPUT,
+            "output_capture": "bounded_merged_binary", "output_overflow": result["overflow"],
+            "captured_output_bytes": len(captured), "captured_output_sha256": hashlib.sha256(captured).hexdigest(),
+            "container_logging": "disabled",
             "output": output, "trust": "untrusted_test_output",
             "warning": "Container isolation is defense in depth, not a perfect security boundary.",
         }
@@ -719,8 +838,14 @@ class RehabilitationWorkspace:
         _event(manifest, "candidate_validation_completed", {
             "passed": passed, "candidate_tree_sha256": report["candidate_tree_sha256"],
             "error": error, "approved_repair_ids": report["approved_repair_ids"],
+            "container_name": container_name, "cleanup_status": cleanup_status,
+            "report_sha256": hashlib.sha256(json.dumps(report, sort_keys=True, separators=(",", ":"),
+                                                    ensure_ascii=False).encode()).hexdigest(),
         })
         self._save(manifest, folder)
+        # An unconfirmed cleanup leaves both the lock and audit evidence intact.
+        if cleanup_confirmed:
+            lock_path.unlink()
         return report
 
 

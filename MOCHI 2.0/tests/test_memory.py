@@ -24,7 +24,6 @@ class MemoryAndProvenanceTests(unittest.TestCase):
         self.folder = tempfile.TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)
         talk.STATES.clear()
-        packs.USED.clear()
         self.app = self.start()
 
     def start(self):

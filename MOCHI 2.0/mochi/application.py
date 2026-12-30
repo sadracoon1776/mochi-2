@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import re
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -78,6 +79,11 @@ class MochiApplication:
         self.secure_agent_directory = None
         self._session_path = data_dir / "sessions.json"
         self._sessions: dict[str, dict[str, Any]] = self._load_sessions()
+        # Reference follow-ups are temporary conversation state, not durable
+        # user memory or globally shared agent facts. Never save them.
+        self._session_references: dict[tuple[str, str], dict[str, Any]] = {}
+        self._context_session: ContextVar[tuple[str, str] | None] = ContextVar(
+            "mochi_reference_session", default=None)
         self._adapters: dict[str, Any] = {}
         # Callables (agent_id, message) -> list of reference lines for that agent's turn
         self.context_sources: list[Any] = []
@@ -334,7 +340,33 @@ class MochiApplication:
         """Delete one of this agent's conversations, including the saved copy."""
         key, _ = self._session(agent_id, session_id)
         del self._sessions[key]
+        self._session_references.pop((agent_id, key), None)
         self._save_sessions()
+
+    def session_references(self, agent_id: str, session_id: str | None = None) -> dict[str, Any] | None:
+        """Temporary reference state for an existing, owner-validated session.
+
+        Existing context-source callbacks keep their two-argument interface.
+        With no explicit session, only the active validated context turn may
+        retrieve prior passages; standalone searches never leave residue.
+        """
+        if session_id is None:
+            active = self._context_session.get()
+            if active is None or active[0] != agent_id:
+                return None
+            session_id = active[1]
+        if not isinstance(session_id, str):
+            return None
+        record = self._sessions.get(session_id)
+        if record is None or record["agent_id"] != agent_id:
+            return None
+        return self._session_references.setdefault((agent_id, session_id), {})
+
+    def clear_session_references(self, *kinds: str) -> None:
+        """Invalidate cached references when a local document/pack changes."""
+        for context in self._session_references.values():
+            for kind in kinds:
+                context.pop(kind, None)
 
     def record_turn(self, agent_id: str, session_id: str, message: str, reply: str,
                     replace: bool = False) -> None:
@@ -888,7 +920,8 @@ class MochiApplication:
         if current is None:
             if len(self._sessions) >= MAX_SESSIONS:
                 oldest = next(iter(self._sessions))
-                self._sessions.pop(oldest, None)
+                previous = self._sessions.pop(oldest)
+                self._session_references.pop((previous["agent_id"], oldest), None)
             current = {"agent_id": agent_id, "messages": []}
             self._sessions[key] = current
         return key, current
@@ -1005,7 +1038,11 @@ class MochiApplication:
         # message first, then fit the newest context into the remaining budget.
         context_budget = max(0, min(MAX_CONTEXT_CHARS, 19_900 - len(prompt)))
         # Teachings have their own share, so a long conversation can't push them out
-        taught = "\n".join(line for source in self.context_sources for line in source(owner, prompt))
+        context_token = self._context_session.set((owner, key))
+        try:
+            taught = "\n".join(line for source in self.context_sources for line in source(owner, prompt))
+        finally:
+            self._context_session.reset(context_token)
         taught = taught[:min(MAX_TEACHING_CHARS, context_budget)]
         context_budget = max(0, context_budget - len(taught) - 1)
         if len(bounded_context) > context_budget:

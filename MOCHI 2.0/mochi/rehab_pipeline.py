@@ -286,6 +286,7 @@ class RehabilitationPipeline:
         expected_hash = _tree_digest(start_manifest["files"])
         results = []
         configs = set()
+        container_names = set()
         for index in range(1, rounds + 1):
             result = self.validate(workspace_id, operator_authorized=True, timeout_seconds=timeout_seconds)
             report = result["report"]
@@ -297,7 +298,9 @@ class RehabilitationPipeline:
             distinct = len({item["evidence_sha256"] for item in results}) == len(results)
             binding = restricted_report_binding(result["case_artifact"]["payload"])
             configs.add(binding)
-            if binding is None or report.get("candidate_tree_sha256") != expected_hash or not distinct or len(configs) != 1:
+            container_names.add(report.get("container_name"))
+            if (binding is None or report.get("candidate_tree_sha256") != expected_hash
+                    or not distinct or len(configs) != 1 or len(container_names) != len(results)):
                 case_id = start_manifest["case_id"]
                 if self._case(case_id)["state"] == "validation":
                     self.manager.transition(case_id,"rehabilitation",operator_authorized=True,
@@ -309,7 +312,7 @@ class RehabilitationPipeline:
                                          evidence=f"Stability round {index} passed; returning to rehabilitation state for the next independent run.")
         stable = (len(results) == rounds and all(item["passed"] and item["candidate_tree_sha256"] == expected_hash
                   for item in results) and len({item["evidence_sha256"] for item in results}) == rounds
-                  and len(configs) == 1 and None not in configs)
+                  and len(configs) == 1 and None not in configs and len(container_names) == rounds)
         manifest, _ = self.workspace._load(workspace_id)
         summary = {"workspace_id": workspace_id, "required_rounds": rounds,
                    "completed_rounds": len(results), "stable": stable, "runs": results,
@@ -471,7 +474,7 @@ class RehabilitationPipeline:
             raise ValueError("Case must be in rehabilitation before entering validation.")
         if operator_authorized is not True:
             raise PermissionError("Explicit operator authorization is required before validation.")
-        if not 1 <= timeout_seconds <= 600:
+        if type(timeout_seconds) is not int or not 1 <= timeout_seconds <= 600:
             raise ValueError("Test timeout must be between 1 and 600 seconds.")
         if any(item["status"] == "proposed" for item in manifest["repairs"]):
             raise PermissionError("Every current repair must be explicitly approved before validation.")
@@ -499,10 +502,30 @@ class RehabilitationPipeline:
         summary["workspace_id"] = workspace_id
         evidence = canonical(summary)
         evidence_hash = digest(evidence)
-        refreshed, refreshed_folder = self.workspace._load(workspace_id)
-        refreshed["validation"]["evidence_sha256"] = evidence_hash
-        _event(refreshed, "validation_evidence_digest_recorded", {"evidence_sha256": evidence_hash})
-        self.workspace._save(refreshed, refreshed_folder)
+        if report.get("passed") is True and restricted_report_binding({**summary, "evidence_sha256": evidence_hash}) is None:
+            self._attach(case_id, "validation_preflight_failure", {
+                "workspace_id": workspace_id, "error_type": "invalid_restricted_runner_binding",
+                "candidate_tree_sha256": report["candidate_tree_sha256"],
+            })
+            self.manager.transition(case_id, "rehabilitation", operator_authorized=True,
+                                    evidence="Passing result rejected: bounded runner evidence did not verify.")
+            raise ValueError("Passing report lacks current bounded runner evidence.")
+        # A changed snapshot deliberately fails _load. Preserve the rejected
+        # report in the case ledger even when the workspace is blocked.
+        try:
+            refreshed, refreshed_folder = self.workspace._load(workspace_id)
+            refreshed["validation"]["evidence_sha256"] = evidence_hash
+            _event(refreshed, "validation_evidence_digest_recorded", {"evidence_sha256": evidence_hash})
+            self.workspace._save(refreshed, refreshed_folder)
+        except (ValueError, OSError):
+            if report.get("passed") is True:
+                self._attach(case_id, "validation_preflight_failure", {
+                    "workspace_id": workspace_id, "error_type": "post_validation_integrity_failure",
+                    "candidate_tree_sha256": report["candidate_tree_sha256"],
+                })
+                self.manager.transition(case_id, "rehabilitation", operator_authorized=True,
+                                        evidence="Passing result rejected: workspace verification failed.")
+                raise
         artifact = self._attach(case_id, "restricted_test_evidence", {
             **summary, "evidence_sha256": evidence_hash,
         })
@@ -642,7 +665,7 @@ def self_test() -> None:
             attempts["count"] += 1
             data, folder = pipeline.workspace._load(workspace_id)
             passed = attempts["count"] != 1
-            from .rehab_workspace import TEST_RUNNER
+            from .rehab_workspace import TEST_RUNNER, MAX_OUTPUT
             # Mock the real report schema for the disposable self-test only.
             report = {
                 "created_at": f"synthetic-test-{attempts['count']}", "runner": "docker_disposable_container",
@@ -657,7 +680,12 @@ def self_test() -> None:
                 "passed": passed, "returncode": 0 if passed else 1,
                 "error": None if passed else "synthetic_regression",
                 "output": "synthetic tests passed" if passed else "synthetic regression detected",
-                "duration_seconds": 0.01,
+                "duration_seconds": 0.01, "output_capture": "bounded_merged_binary",
+                "output_limit_bytes": MAX_OUTPUT, "container_logging": "disabled",
+                "cleanup_status": "confirmed_absent", "client_stopped": True,
+                "output_overflow": False, "captured_output_bytes": 20,
+                "captured_output_sha256": digest(f"mock output {attempts['count']}"),
+                "container_name": "mochi-rehab-" + f"{attempts['count']:024x}",
             }
             data["validation"] = report
             _event(data, "candidate_validation_completed", {

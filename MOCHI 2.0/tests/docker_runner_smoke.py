@@ -9,7 +9,7 @@ from __future__ import annotations
 import tempfile
 from pathlib import Path
 
-from mochi.rehab_workspace import RehabilitationWorkspace
+from mochi.rehab_workspace import RehabilitationWorkspace, _container_absent, MAX_OUTPUT
 
 
 def main() -> int:
@@ -47,7 +47,9 @@ def main() -> int:
             "candidate_mount": "read_only",
             "container_root": "read_only",
             "capabilities": "dropped_all",
-            "no_new_privileges": True,
+            "no_new_privileges": True, "cleanup_status": "confirmed_absent",
+            "container_logging": "disabled", "output_capture": "bounded_merged_binary",
+            "output_limit_bytes": MAX_OUTPUT, "output_overflow": False, "client_stopped": True,
         }
         for key, expected in required.items():
             if report.get(key) != expected:
@@ -63,6 +65,25 @@ def main() -> int:
                 f"was not confirmed in output: {output!r}"
             )
 
+        # A fixed benign fixture, not third-party code. Finite output above the
+        # cap verifies the actual Docker pipe and container cleanup path.
+        noisy = root / "noisy_fixture"
+        noisy.mkdir()
+        (noisy / "test_noisy.py").write_text(
+            "import sys, time, unittest\n"
+            "class NoisyTest(unittest.TestCase):\n"
+            "    def test_output_cap(self):\n"
+            "        sys.stdout.buffer.write(b'x' * 1000000)\n"
+            "        sys.stdout.flush()\n"
+            "        time.sleep(10)\n", encoding="utf-8")
+        noisy_stage = workspace.stage(noisy, case_id="ci-bounded-output-smoke", operator_authorized=True)
+        rejected = workspace.validate_docker(noisy_stage["workspace_id"], operator_authorized=True, timeout_seconds=30)
+        assert rejected["passed"] is False and rejected["error"] == "output_limit_exceeded", rejected
+        assert rejected["output_overflow"] and rejected["captured_output_bytes"] == MAX_OUTPUT, rejected
+        assert len(rejected["output"].encode("utf-8")) <= MAX_OUTPUT
+        # The interrupted CLI may finish before removal; the workspace may
+        # conservatively quarantine it, but no container may remain.
+        assert _container_absent(rejected["container_name"]), "Noisy fixture container was not removed"
         print("MOCHI REAL DOCKER RUNNER SMOKE TEST: PASSED")
         print(f"Image: {report.get('image')} ({report.get('image_id')})")
         print(f"Duration: {report.get('duration_seconds')} seconds")

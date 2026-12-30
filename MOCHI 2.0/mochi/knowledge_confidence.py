@@ -374,3 +374,38 @@ def reason_snapshot(scope: str, premises: tuple[ReviewedPremise, ...],
     stable = {claim: tuple(sorted(tuple(sorted(basis)) for basis in alternatives))
               for claim, alternatives in sorted(support.items())}
     return ReasonSnapshot(scope, stable, tuple(sorted(blocked)), pending, True, work, evaluated)
+
+
+@dataclass(frozen=True)
+class HypotheticalPremise:
+    """A syntactically admitted assumption, not independently reviewed evidence."""
+    claim: str
+    clause: str
+
+
+def hypothetical_snapshot(premises: tuple[HypotheticalPremise, ...],
+                          rules: tuple[Justification, ...],
+                          incompatible: tuple[tuple[str, str], ...],
+                          focus: tuple[str, ...]) -> ReasonSnapshot:
+    """Reuse the bounded proof kernel ONLY for an isolated supplied scenario.
+
+    No curated claim, live source, memory or review is created. A supported
+    result means derivable under the supplied assumptions, not verified true.
+    Repeated identical assertions share an assumption token. The caller must
+    validate the entire input grammar and label any response conditional.
+    """
+    from hashlib import sha256
+    scope = "hypothetical-turn"
+    if not isinstance(premises, tuple) or len(premises) > 128:
+        return ReasonSnapshot(scope, {}, (), (), False, 0)
+    rows = []
+    for premise in premises:
+        if (not isinstance(premise, HypotheticalPremise) or
+                not isinstance(premise.clause, str) or not 0 < len(premise.clause) <= 2000):
+            raise ValueError("Explicit bounded hypothetical clauses required.")
+        token = sha256(" ".join(premise.clause.casefold().split()).encode()).hexdigest()
+        # This in-memory kernel record admits an assumption for a proof. Its
+        # origin and scope cannot be confused with an actual reviewed source.
+        rows.append(ReviewedPremise(scope, premise.claim, "assumption:" + token, "turn", True))
+    revisions = {p.origin: p.revision for p in rows}
+    return reason_snapshot(scope, tuple(rows), revisions, rules, incompatible, focus=focus)

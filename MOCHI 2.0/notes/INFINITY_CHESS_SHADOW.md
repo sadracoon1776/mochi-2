@@ -56,3 +56,140 @@ python -m mochi_model.model.pathway_routing --reinforce --steps 10000 --rounds 6
 A separate 20-question conversational probe (ordinary chat, not explicit Analyze text commands) initially received 20 abstentions. The native guard avoided guessing but did not solve any. The lack of supported input-to-logic patterns was a more important bottleneck than the route classifier. Four existing-symbolic-path extensions now handle explicit multiword comparands, single-collection additions/removals with small spoken numbers, functional object/target matches and weekday offsets. Ambiguous or unsupported conditions still abstain. This remains a deterministic language compiler with deliberately narrow grammatical coverage, not a general language model.
 
 On replay of the same 20 development probes through the real native HTTP chat server, six answered correctly and fourteen abstained (no invented answers). Since these probes motivated development, that is not an independent holdout score. A separate seeded regression of 40 new supported instances across the four families passed 40/40 through the actual chat logic with generation prohibited; ten ambiguous/contradictory/unsupported variants withheld answers. Continuing freeform story generation, arbitrary analogy and unstructured comprehension need more work. No external provider, owner data, model weights or production Infinity Chess shadow activation were introduced.
+
+## Contextual meaning bridge and hypothetical proof adapter
+
+A second bounded experiment extends the existing local solver, not the model
+weights. A meaning frame records the intent, relation, arguments, original
+clauses and a validated canonical question. Only complete, conservative
+surface patterns activate existing solvers; the direct solver takes precedence.
+The frame cannot establish new evidence or insert a memory. Comparative
+dimensions, same-collection arithmetic, explicit functional relations and
+weekday offsets are first supported families.
+
+In an isolated candidate compared to the original native chat, the initial
+fresh 20-question probe improved from 0 to 16 answers; three quantity answers
+were then deliberately withheld because finding an item need not add to a
+collection and using an item need not consume it. Under the unchanged initial
+rubric, the hardened candidate scored 13/20, with 14/14 caution cases withheld.
+Ten further explicit or ambiguous examples passed. This is narrow structured
+coverage, not a general conversation score.
+
+The next slice adds a strictly turn-local hypothetical proof adapter to the
+existing bounded reason maintenance kernel. Its source tokens are marked
+assumptions, never reviewed real-world facts. It handles named reference frames,
+class membership, explicit prerequisites, and matching roles between two
+supplied relations. A closed door need not be locked; states in different
+reference frames are not contradictory merely because they differ. Explicit
+incompatibilities gate only affected proofs, independent alternatives survive.
+No source authority, actual observation, persistent memory write, permission
+or training operation follows from a proof. The live curated knowledge adapter
+remains experimental and is not enabled.
+
+On 18 novel but grammar-bounded scenarios, the prior isolated meaning-bridge
+candidate answered 0/18 and the context candidate 18/18. Both withheld all
+15 uncertain/conflicting cases. On the original 20 open-ended development
+questions, the context candidate answered 9/20; the remaining creative,
+analogy and unfamiliar-language prompts still abstained. The two candidates
+passed 994 and 997 local regression tests respectively. This result does not
+establish broad intelligence or parameter equivalence.
+
+## Interface and test isolation
+
+The standalone visual HTML no longer fabricates a response if the local
+bridge is unavailable. Avatar touch and idle animation no longer append
+canned dialogue or trim chat history. Current operational self-description is
+resolved independently of the original byte-bound model corpus; unchanged
+corpus examples with obsolete self-descriptions are not fed to the optional
+provider. Production memory is not seeded with benchmark examples. The
+developer test suite remains available for regression; test runs use disposable
+stores and their records can be archived separately as reviewed training
+candidates. Evaluation holdouts must remain separate from any later training.
+
+## Progressive offline chat reliability and retention
+
+Five exact-count disposable HTTP `/chat` runs on the unchanged contextual
+candidate completed: 100, 250, 500, 1,000, and 10,000 turns (11,850 total).
+Every run used the native offline provider with external provider calls
+blocked. Across all five, the expected outcomes were 88% correct answers,
+8% correct withholding, 4% answerable abstentions, zero incorrect replies or
+transport errors. The 10,000-turn run comprised 40 independent 250-turn cohorts;
+it did not establish a single 10,000-turn history. The longest continuous
+persistent test was 1,000 turns, 240 durable rows and 120/120 post-restart recall
+checks. On 10,000 turns, 400/400 each consolidation, corrected and superseded
+history, lesson and location record checks passed. An independent literal regrade
+agreed. The 10k test used 25 prompt templates (22 classes), 5,802 distinct prompt
+strings and 350 distinct arithmetic questions. These are structured route and
+memory reliability measurements, **not general chat or intelligence scores**.
+A matched 100-turn comparison with the initial meaning bridge answered 72
+rather than 88 cases; appropriate withholding was 8/100 in both.
+
+The one repeated answerable abstention family was natural unit conversion
+phrasing. A separate change after that frozen run recognizes complete known-unit
+questions with article/number quantities and reuses the existing conversion
+calculator (not new facts or weights). The previous missed question and six
+additional positive/guarded variants passed via the real chat HTTP endpoint.
+No assumption of unknown density or temperature-difference conversion is made.
+Full synthetic prompts, expected outcomes, actual responses, disposable memory
+evidence and reproducibility scripts are retained in a separate developer
+evaluation archive, not the live model corpus or production memory. Review
+before making a training subset; preserve independent heldout evaluation.
+
+## Why a valve stops
+
+An explicit local decision record distinguishes supported reasoning from
+withheld conclusions (conflicting evidence, interpretation disagreement,
+insufficient evidence, unavailable local answer). The UI displays the reason
+as text, not a model-generated command. A narrow direct harm-intent guard
+responds supportively before the local learning/history path, and explicit save
+does not treat such a direct statement as an approved lesson. This is not a
+complete classifier or formal safety certification. An emotional state can
+direct attention or prompt a recheck but cannot be proof of a claim. See
+[Emotional Reasoning: When Feelings Become Facts](https://www.psychologytools.com/articles/emotional-reasoning-when-feelings-become-facts)
+for the human-psychology inspiration; this does not establish subjective AI
+experience or transfer clinical conclusions to software.
+
+The matched 100-turn replay **after** the natural conversion and interface
+changes returned 92 correct replies and 8 appropriate abstentions, all four
+consolidation/correction cases passed. It is a development replay, not a fresh
+independent test or a rerun of the 10,000-turn experiment. The complete local
+suite after adding the reason display and direct harm safety guard ran
+1,001 tests successfully. The browser rendering regression remains subject to
+the real browser CI checks; locally, the actual launcher, HTTP panels, avatar
+touch and offline speech were exercised without a browser binary.
+
+## Architecture boundary review
+
+The primary panel now checks a supplied session identifier before any command
+can mutate the application, matching the ordinary chat boundary. Document
+follow-up and pack provenance/narration are transient, application-local
+references scoped to the validated agent and conversation, not global agent
+memory. Same-conversation follow-ups remain available; a fresh, evicted or
+forgotten session cannot inherit them. Source replacement or removal invalidates
+the transient references. Optional provider context follows those same bounds.
+The official user entry points remain `MOCHI.bat`, `UPDATE.bat` and the primary
+`Mochi-2 Interface.html`, powered by one native offline runtime; optional
+connectors are not required.
+
+A possible future refinement is a lightweight rehabilitation reviewer integrated
+with the existing personality and review pipeline, embodying the original
+foundations of curiosity, humility, compassion, autonomy and honest reflection.
+It may propose explanations and rechecks, not silently overwrite identity,
+knowledge, model weights, permissions or approved results. The proposed
+"inner voice" is a computational review role, not a claim of consciousness or
+a second required model. This reviewer extension is a proposed direction,
+not an automatically active background agent in this build.
+
+Two native offline voice refinement trials were rejected: upper-formant presence
+enhancement tied the baseline at 55/59 Vosk word errors, and a longer initial
+diphthong target worsened a fresh held-out probe from 27/30 to 29/30 word errors.
+Both had zero clipped samples and unchanged duration; two actual offline
+`/speak` probes produced valid 22,050-Hz mono WAVs. Speech recognition agreement
+is a limited proxy, not a human intelligibility assessment. No voice profile
+was changed; clear articulation remains an important outstanding limitation.
+
+Defensive integrity preservation builds on the existing signed-updater,
+audit-chain, permission and rehabilitation gates. On an uncertain or failed
+integrity check, stop the affected operation and preserve bounded evidence for
+owner review. An internal reflective reviewer may propose a trusted recovery,
+but may neither retaliate against an attacker nor override owner authority.

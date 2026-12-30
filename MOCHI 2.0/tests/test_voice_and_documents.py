@@ -42,7 +42,6 @@ class VoiceAndDocumentTests(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         talk.STATES.clear()
-        documents.LAST.clear()
         self.app = MochiApplication(build_runtime(Path(self.folder.name)))
         self.app.connect_agent(agent_id="mochi-local", identity={"name": "M"}, adapter=Tiny(), consent=True,
                                operator_authorized=True, declared_capabilities=["text_generation"])
@@ -79,7 +78,8 @@ class VoiceAndDocumentTests(unittest.TestCase):
 
     def test_follow_ups_keep_the_passage_until_the_subject_changes(self):
         documents.add(self.app, "garden.txt", b"The shed key is blue.")
-        taught = lambda text: "\n".join(brain.teachings(self.app, "mochi-local", text))
+        session_id, _ = self.app._session("mochi-local", "document-follow-up")
+        taught = lambda text: "\n".join(brain.teachings(self.app, "mochi-local", text, session_id=session_id))
         self.assertIn("shed key", taught("what colour is the shed key?"))
         self.assertIn("shed key", taught("tell me more about that"))
         self.assertNotIn("shed key", taught("why do cats purr?"))

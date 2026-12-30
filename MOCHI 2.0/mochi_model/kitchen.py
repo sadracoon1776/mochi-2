@@ -229,10 +229,23 @@ def handle(prompt):
     if p.casefold() in {"ingredients", "conversion ingredients"}:
         return "Supported reference ingredients (approximate portions): " + ", ".join(sorted({x[0] for x in FOODS.values()}))
     found = re.fullmatch(r"convert(?:\s*:\s*|\s+)(.+)", p, re.I)
-    if not found:
-        return None
+    expression = found[1] if found else None
+    if expression is None:
+        # Natural unit questions are another meaning-to-logic route. Recognize
+        # only complete, known unit names; never infer an ingredient or density.
+        question = re.fullmatch(r"how many (.+?) (?:are |is )?in (.+)", _plain(p))
+        if question and (question[1] in UNIT or question[1] in AMBIG):
+            source = re.sub(r"^(?:a|an|one) ", "1 ", question[2])
+            match = QTY.fullmatch(source)
+            if match and (match[2] in UNIT or match[2] in AMBIG):
+                if any(UNIT.get(unit, ("", "", None))[1] == "temperature"
+                       for unit in (question[1], match[2])):
+                    return "Temperature values and temperature differences are not the same. Use Convert: for an explicit temperature value."
+                expression = source + " to " + question[1]
+        if expression is None:
+            return None
     try:
-        return convert(found[1])
+        return convert(expression)
     except (ValueError, ArithmeticError) as exc:
         return str(exc)
 

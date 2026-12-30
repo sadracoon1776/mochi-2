@@ -62,7 +62,7 @@ def restricted_report_binding(report: dict[str, Any]) -> tuple | None:
     This validates structure, configuration and digest, not the truth of
     candidate test output or the authenticity of an external operator.
     """
-    from .rehab_workspace import TEST_RUNNER
+    from .rehab_workspace import TEST_RUNNER, MAX_OUTPUT
     if not isinstance(report, dict):
         return None
     expected = {
@@ -71,6 +71,9 @@ def restricted_report_binding(report: dict[str, Any]) -> tuple | None:
         "container_root": "read_only", "capabilities": "dropped_all", "no_new_privileges": True,
         "pids_limit": 64, "memory_limit": "512m", "cpu_limit": 1,
         "test_runner_sha256": digest(TEST_RUNNER),
+        "output_capture": "bounded_merged_binary", "output_limit_bytes": MAX_OUTPUT,
+        "container_logging": "disabled", "cleanup_status": "confirmed_absent",
+        "client_stopped": True, "output_overflow": False,
     }
     for key, value in expected.items():
         if type(report.get(key)) is not type(value) or report[key] != value:
@@ -89,6 +92,11 @@ def restricted_report_binding(report: dict[str, Any]) -> tuple | None:
             or not all(isinstance(item, str) and re.fullmatch(r"edit-[a-f0-9]{12}", item) for item in approvals)
             or len(set(approvals)) != len(approvals)
             or not all(sha(report.get(key)) for key in ("candidate_tree_sha256", "output_sha256", "evidence_sha256"))
+            or not sha(report.get("captured_output_sha256"))
+            or type(report.get("captured_output_bytes")) is not int
+            or not 0 <= report["captured_output_bytes"] <= MAX_OUTPUT
+            or not isinstance(report.get("container_name"), str)
+            or not re.fullmatch(r"mochi-rehab-[a-f0-9]{24}", report["container_name"])
             or "output" in report):
         return None
     body = {key: value for key, value in report.items() if key != "evidence_sha256"}
@@ -145,6 +153,7 @@ def matching_stability(case: dict[str, Any], workspace_id: str, candidate_sha256
     if len(recent) != required:
         return None
     configs = []
+    container_names = set()
     for i, (run, value, report) in enumerate(zip(runs, hashes, recent), 1):
         binding = restricted_report_binding(report)
         if (binding is None or report.get("workspace_id") != workspace_id
@@ -154,7 +163,8 @@ def matching_stability(case: dict[str, Any], workspace_id: str, candidate_sha256
                 or run.get("candidate_tree_sha256") != candidate_sha256):
             return None
         configs.append(binding)
-    if len(set(configs)) != 1:
+        container_names.add(report["container_name"])
+    if len(set(configs)) != 1 or len(container_names) != required:
         return None
     return summary
 
@@ -543,7 +553,7 @@ def self_test() -> None:
         assert repair["status"] == "proposed"
         # Mock the restricted-report structure only in this disposable self-test.
         # Real production reintegration requires recorded pinned Docker evidence.
-        from .rehab_workspace import TEST_RUNNER
+        from .rehab_workspace import TEST_RUNNER, MAX_OUTPUT
         hashes = []
         for number in (1, 2):
             if number > 1:
@@ -556,7 +566,12 @@ def self_test() -> None:
                       "capabilities": "dropped_all", "no_new_privileges": True, "pids_limit": 64,
                       "memory_limit": "512m", "cpu_limit": 1, "test_runner_sha256": digest(TEST_RUNNER),
                       "timeout_seconds": 30, "approved_repair_ids": [], "passed": True,
-                      "returncode": 0, "error": None, "output_sha256": digest(f"self-test output {number}")}
+                      "returncode": 0, "error": None, "output_sha256": digest(f"self-test output {number}"),
+                      "output_capture": "bounded_merged_binary", "output_limit_bytes": MAX_OUTPUT,
+                      "container_logging": "disabled", "cleanup_status": "confirmed_absent",
+                      "client_stopped": True, "output_overflow": False, "captured_output_bytes": 18,
+                      "captured_output_sha256": digest(f"self-test output {number}"),
+                      "container_name": "mochi-rehab-" + f"{number:024x}"}
             value = digest(canonical(report))
             hashes.append(value)
             manager.record_artifact(cid, "restricted_test_evidence", {**report, "evidence_sha256": value},

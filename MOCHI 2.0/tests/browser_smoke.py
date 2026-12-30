@@ -73,6 +73,8 @@ def main():
                     page.route("**/*", route_request)
                     page.goto(url + "/", wait_until="domcontentloaded")
                     expect(page.locator("#chatInput")).to_be_visible()
+                    expect(page.locator("#chatConnectionNotice")).to_be_hidden()
+                    expect(page.locator("#messages > .msg")).to_have_count(0)
                     inbox = data / "rehab_inbox"
                     form = page.locator("#chatForm")
                     box = page.locator("#chatInput")
@@ -96,6 +98,26 @@ def main():
                     # The canonical art is unchanged; the local served renderer plays
                     # independently drawn intermediate frames in and out of every base pose.
                     page.wait_for_function("window.MochiPortrait && MochiPortrait.getCurrentCel")
+                    # Visual reactions must neither add fake assistant messages
+                    # nor delete existing conversation bubbles. Fixture bubbles
+                    # are UI-only and removed before the actual chat smoke.
+                    page.wait_for_function("typeof MochiReact === 'function' && typeof MochiIdle === 'function'")
+                    result = page.evaluate("""() => {
+                        const log = document.getElementById('messages');
+                        const fixture = Array.from({length:21}, (_,i) => {
+                            const item = document.createElement('div');
+                            item.className = 'msg user'; item.textContent = 'fixture ' + i;
+                            log.appendChild(item); return item;
+                        });
+                        const touched = MochiReact('eye-left');
+                        MochiIdle('doze');
+                        window.dispatchEvent(new Event('pointerdown'));
+                        const preserved = log.children.length === fixture.length &&
+                            fixture.every((node,i) => log.children[i] === node);
+                        fixture.forEach(node => node.remove());
+                        return {touched, preserved};
+                    }""")
+                    assert result == {"touched":True,"preserved":True}, result
                     page.evaluate("MochiPortrait.setPose('resting')")
                     page.wait_for_function("MochiPortrait.getCurrentCel() === 'resting'")
                     # Disable WebGL motion for deterministic cel sampling; the same

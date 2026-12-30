@@ -196,6 +196,10 @@ class Deduction:
             "constraints": "I enumerated the finite assignments allowed by the distinctness rule, discarded assignments that violate any stated condition, and checked whether every remaining assignment agrees on the requested value.",
             "path_disagreement": "More than one complete local grammar recognized the question but their results disagree. I cannot safely choose a branch by its learned score.",
             "requirement_match": "I compared each explicitly named option with every stated requirement, keeping missing conditions separate from known matches. A matching option is supported by the supplied descriptions; the source may omit attributes of other options.",
+            "context_state": "I kept the stated reference frame and the observed state separate from other states or frames. A different property is not evidence for the queried property.",
+            "context_membership": "I applied the supplied class rules in their stated direction only. A conclusion is conditional on those assumptions; conflicting support is withheld.",
+            "context_requirement": "I checked whether every stated prerequisite is present and whether any is explicitly absent. Meeting listed requirements does not prove unlisted conditions.",
+            "relation_transfer": "I matched the roles in two explicitly supplied relationships using their identical predicate, without transferring unprovided properties.",
             "propositional_logic": "I followed the stated logical implications and their contrapositives until no further literals could be derived. I checked for both a statement and its negation; an unsupported converse is not a valid inference.",
         }
         # Count words and punctuation locally; this is a display token budget,
@@ -252,12 +256,14 @@ _COMPARATIVES = {
     "older": ("age", True), "younger": ("age", False),
     "heavier": ("weight", True), "lighter": ("weight", False),
     "faster": ("speed", True), "slower": ("speed", False),
+    "longer": ("length", True), "less long": ("length", False),
 }
 _EXTREMES = {
     "tallest": ("height", True), "shortest": ("height", False),
     "oldest": ("age", True), "youngest": ("age", False),
     "heaviest": ("weight", True), "lightest": ("weight", False),
     "fastest": ("speed", True), "slowest": ("speed", False),
+    "longest": ("length", True), "least long": ("length", False),
 }
 
 
@@ -649,7 +655,7 @@ def _weekday_offset(text):
                       [text.split(".")[0]])
 
 
-def solve(question):
+def _solve_existing(question):
     """Select only a fully understood, finite question grammar.
 
     Unknown/freeform prompts fall through to existing reference/model paths.
@@ -683,3 +689,253 @@ def solve(question):
         evidence = tuple(dict.fromkeys(item for r in recognized for item in r.evidence))
         return _unknown("path_disagreement", evidence)
     return recognized[0]
+
+
+@dataclass(frozen=True)
+class MeaningFrame:
+    """A turn-local, typed activation proposal. Not new evidence or a lesson."""
+    intent: str
+    relation: str
+    arguments: tuple[str, ...]
+    original: tuple[str, ...]
+    canonical: str
+
+
+def _meaning_frames(text):
+    """Conservative interpretation of whole clauses, never insertion of facts.
+
+    Normalize bounded surface forms to existing validated paths. A frame may
+    nominate a path but cannot certify the answer or assign source trust.
+    Preserve original evidence, direction, unit and named target; incomplete
+    or ambiguous interpretations must not be promoted to learned knowledge.
+    """
+    parts=tuple(x.strip() for x in re.split(r"[.;]+",text.strip(" .;")) if x.strip())
+    if not 2<=len(parts)<=16 or not parts[-1].endswith("?"):
+        return ()
+    facts,q=parts[:-1],parts[-1]
+    prefix=". ".join(facts)+". "
+    frames=[]
+    def add(intent,relation,args,canonical):
+        frames.append(MeaningFrame(intent,relation,tuple(args),parts,canonical))
+    # Comparative questions can mean comparison of two objects, not a
+    # superlative across an arbitrary set. Require exactly two distinct names.
+    comp=re.fullmatch(r"which(?: (?:object|item|person|animal|option|one))? is (?:the )?(taller|shorter|older|younger|heavier|lighter|faster|slower|longer)\s*\?",q,re.I)
+    if comp:
+        data=[re.fullmatch(r"("+_OBJECT+r") is ("+"|".join(_COMPARATIVES)+r") than ("+_OBJECT+r")",f,re.I) for f in facts]
+        if all(data) and all(_plain_object_ref(m[j]) for m in data for j in (1,3)):
+            entities={_object_key(m[j]) for m in data for j in (1,3)}
+            dims={_COMPARATIVES[m[2].lower()][0] for m in data}
+            word=comp[1].lower()
+            dim,direction=_COMPARATIVES[word]
+            if word=="shorter" and dims=={"length"}:
+                dim,direction="length",False
+            if dims=={dim} and len(entities)==2:
+                extreme=next((x for x,v in _EXTREMES.items() if v==(dim,direction)),None)
+                if extreme:
+                    add("compare",dim,tuple(sorted(entities))+(str(direction),),prefix+"Which object is "+extreme+"?")
+    # Same function relation; present-tense question identifies target by
+    # named type and verb. Existing matcher still checks uniqueness and negation.
+    verbs={"opens":"open","unlocks":"unlock","fits":"fit","covers":"cover","reaches":"reach"}
+    fn=re.fullmatch(r"which ("+_ENTITY+r") ("+"|".join(verbs)+r") ("+_OBJECT+r")\s*\?",q,re.I)
+    if fn and _plain_object_ref(fn[3]):
+        add("match",verbs[fn[2].lower()],(fn[1],fn[3]),prefix+"Which "+fn[1]+" should I use to "+verbs[fn[2].lower()]+" "+fn[3]+"?")
+    # Scope is the explicit same collection. Only first-person actions
+    # on first-person inventory or an anonymous hypothetical collection;
+    # third-person ownership, uncertain quantity, transfers between people,
+    # other units or recipients are deliberately not inferred.
+    if len(facts)==2:
+        start=re.fullmatch(r"(I have|there are|there is) ("+_NUMBER+r") ("+_ENTITY+r")",facts[0],re.I)
+        ask=re.fullmatch(r"how many ("+_ENTITY+r") (?:are left|remain|do I have left|do I have now)\s*\?",q,re.I)
+        if (start and ask and start[3].lower()==ask[1].lower()
+                and (start[1].lower()=="i have" or "do i have" not in q.lower())):
+            actions=re.split(r"\s+and\s+|,\s*(?:then\s+)?",facts[1],flags=re.I)
+            parsed=[re.fullmatch(r"(?:(I) )?(add|added|remove|removed|give away|gave away|find|found|receive|received|lose|lost|use up|used up) ("+_NUMBER+r")(?: (more))?(?: ("+_ENTITY+r"))?",a,re.I) for a in actions]
+            if 1<=len(parsed)<=6 and all(parsed) and parsed[0][1] and all((not m[5] or m[5].lower()==start[3].lower()) and
+                       (m[2].lower() not in {"find","found"} or m[4]) and
+                       (not m[4] or m[2].lower() in {"add","added","find","found","receive","received"}) for m in parsed):
+                names={"add":"add","added":"add","remove":"remove","removed":"remove","give away":"remove","gave away":"remove","find":"add","found":"add","receive":"add","received":"add","lose":"remove","lost":"remove","use up":"remove","used up":"remove"}
+                normalized=["I "+names[m[2].lower()]+" "+m[3]+" "+start[3] for m in parsed]
+                add("quantity","same-collection",(start[1],start[2],start[3],*tuple(normalized)),"The collection contains "+start[2]+" "+start[3]+". "+" and ".join(normalized)+". How many "+start[3]+" are left?")
+    # Weekday offsets are hypothetical, anchored only by the stated weekday.
+    days="|".join(_WEEKDAYS)
+    if len(facts)==1:
+        day=re.fullmatch(r"(?:if )?today is ("+days+r")",facts[0],re.I)
+        future=re.fullmatch(r"what day will it be in ("+_NUMBER+r") days?\s*\?",q,re.I)
+        past=re.fullmatch(r"what day was it ("+_NUMBER+r") days? ago\s*\?",q,re.I)
+        if day and (future or past):
+            off=future or past
+            direction="after" if future else "before"
+            add("weekday",direction,(day[1],off[1]),"A date is due "+off[1]+" days "+direction+" "+day[1]+". Which day is it due?")
+    return tuple(frames)
+
+
+def solve(question):
+    """Activate existing direct paths first; interpret only a wholly matched
+    fallback proposal. All accepted answers must re-pass a validated solver."""
+    direct=_solve_existing(question)
+    if direct is not None:
+        return direct
+    if not isinstance(question,str) or not 1<=len(question)<=2000:
+        return None
+    text=" ".join(question.strip().split())
+    # A one-sentence conditional date question is split at the explicit comma,
+    # so every other normalization still needs a complete fact + query frame.
+    text=re.sub(r"^(If today is (?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)),\s+(?=what day )",r"\1. ",text,flags=re.I)
+    frames=_meaning_frames(text)
+    candidates=[]
+    for frame in frames:
+        result=_solve_existing(frame.canonical)
+        if result is not None:
+            candidates.append(Deduction(result.operation,result.status,result.answer,frame.original))
+    contextual = _contextual_paths(text)
+    candidates.extend(contextual)
+    if not candidates:
+        return None
+    if len({(r.status,r.answer) for r in candidates}) != 1:
+        return _unknown("path_disagreement",tuple(dict.fromkeys(e for r in candidates for e in r.evidence)))
+    return candidates[0]
+
+
+# First semantic reference-frame experiment: no implicit world facts and no
+# live knowledge write. The resulting proof is conditional on this turn.
+def _context_verdict(op, parts, assumptions, links, exclusions, target, opposite):
+    from mochi.knowledge_confidence import HypotheticalPremise, Justification, hypothetical_snapshot
+    scope="hypothetical-turn"
+    result=hypothetical_snapshot(
+        tuple(HypotheticalPremise(claim,clause) for claim,clause in assumptions),
+        tuple(Justification(scope,out,tuple(required)) for out,required in links),
+        tuple(exclusions),(target,opposite))
+    if not result.complete:
+        return _unknown(op,parts)
+    a,b=result.status(target),result.status(opposite)
+    if "conflict" in (a,b):
+        return _unknown(op,parts,conflict=True)
+    if a=="supported" and b!="supported":
+        return _supported(op,"Yes, from the supplied information.",parts)
+    if b=="supported" and a!="supported":
+        return _supported(op,"No, from the supplied information.",parts)
+    return _unknown(op,parts)
+
+
+# A predicate's opposite is defined only within one explicitly named axis.
+_CONTEXT_OPPOSITES={"open":"closed","closed":"open","locked":"unlocked","unlocked":"locked",
+                    "on":"off","off":"on","present":"absent","absent":"present"}
+
+def _context_state(parts):
+    if len(parts)<2:return None
+    states="|".join(_CONTEXT_OPPOSITES)
+    q=re.fullmatch(r"is ("+_OBJECT+r"|it) ("+states+r")(?: in (?:the )?("+_ENTITY+r"))?\?",parts[-1],re.I)
+    if not q:return None
+    pattern=re.compile(r"(?:(?:in (?:the )?)("+_ENTITY+r"), )?("+_OBJECT+r") is ("+states+r")",re.I)
+    facts=[pattern.fullmatch(p) for p in parts[:-1]]
+    if not all(facts) or any(not _plain_object_ref(m[2]) for m in facts):return None
+    name=_object_key(q[1]); frame=(q[3] or "@turn").lower()
+    if name=="it":
+        names={_object_key(m[2]) for m in facts}
+        if len(names)!=1:return None
+        name=next(iter(names))
+    if not _plain_object_ref(name):return None
+    def key(f,n,s):return f"{f}:{n}:{s}"
+    # Do not allow raw arbitrary entity text to exceed proof ID limits.
+    if len(name)>70:return None
+    state=q[2].lower()
+    assumptions=[(key((m[1] or "@turn").lower(),_object_key(m[2]),m[3].lower()),p)
+                 for m,p in zip(facts,parts[:-1])]
+    if any(len(c)>128 for c,_ in assumptions):return None
+    target,opposite=key(frame,name,state),key(frame,name,_CONTEXT_OPPOSITES[state])
+    return _context_verdict("context_state",parts,assumptions,[],[(target,opposite)],target,opposite)
+
+
+def _context_membership(parts):
+    # Simple explicit class rules, not noun similarity or general world knowledge.
+    q=re.fullmatch(r"is ("+_ENTITY+r") (?:a|an) ("+_ENTITY+r")\?",parts[-1],re.I)
+    if not q:return None
+    subject,asked=q[1].lower(),q[2].lower()
+    rule_pattern=re.compile(r"every ("+_ENTITY+r") is (?:a|an) ("+_ENTITY+r")",re.I)
+    fact_pattern=re.compile(r"(?:(?:a|an) ("+_ENTITY+r") named )?("+_ENTITY+r") is (not )?(?:a|an) ("+_ENTITY+r")",re.I)
+    rules=[]; facts=[]
+    def key(c,negative=False):return ("not:" if negative else "is:")+c
+    for clause in parts[:-1]:
+        if (m:=rule_pattern.fullmatch(clause)):
+            rules.append((m[1].lower(),m[2].lower()))
+        elif (m:=fact_pattern.fullmatch(clause)):
+            if m[2].lower()==subject:
+                facts.append((key(m[4].lower(),bool(m[3])),clause))
+                if m[1]:facts.append((key(m[1].lower()),clause))
+        else:return None
+    if not rules:return None
+    classes={asked}|{x for r in rules for x in r}|{f[0].split(":",1)[1] for f in facts}
+    return _context_verdict("context_membership",parts,facts,
+        [(key(b),(key(a),)) for a,b in rules],
+        [(key(c),key(c,True)) for c in sorted(classes)],key(asked),key(asked,True))
+
+
+def _context_requirement(parts):
+    q=re.fullmatch(r"(?:does ("+_OBJECT+r") meet its stated requirements|is ("+_OBJECT+r") ready)\?",parts[-1],re.I)
+    if not q:return None
+    entity=_object_key(q[1] or q[2])
+    if not _plain_object_ref(entity):return None
+    requirement=re.compile(r"("+_OBJECT+r") (?:requires|needs|must have) (.+)",re.I)
+    fact=re.compile(r"("+_OBJECT+r"|it) (has|lacks|does not have) (.+)",re.I)
+    def items(raw):
+        names=re.split(r"\s+and\s+|,\s*(?:and\s+)?",raw)
+        out=[]
+        for name in names:
+            m=re.fullmatch(r"(?:(?:a|an|the) )?("+_ENTITY+r"(?: "+_ENTITY+r"){0,2})",name,re.I)
+            if m is None or not _plain_object_ref(m[1]) or re.search(r"\b(?:no|none|all|any|some|only|must|may|might|should|needs|requires)\b",m[1],re.I):
+                return None
+            out.append(m[1].lower())
+        return out if 0<len(out)<=8 else None
+    if entity=="it":
+        anchor=requirement.fullmatch(parts[0])
+        if anchor is None or not _plain_object_ref(anchor[1]):return None
+        entity=_object_key(anchor[1])
+    mixed=re.compile(r"("+_OBJECT+r"|it) has (.+) but no (.+)",re.I)
+    required=set();assumptions=[];seen_require=False
+    for clause in parts[:-1]:
+        if (m:=requirement.fullmatch(clause)) and _object_key(m[1])==entity:
+            values=items(m[2])
+            if values is None:return None
+            required.update(values);seen_require=True
+        elif (m:=mixed.fullmatch(clause)) and (_object_key(m[1])==entity or _object_key(m[1])=="it" and seen_require):
+            yes,no=items(m[2]),items(m[3])
+            if yes is None or no is None or len(no)!=1:return None
+            assumptions.extend(("has:"+v,clause) for v in yes)
+            assumptions.append(("lacks:"+no[0],clause))
+        elif (m:=fact.fullmatch(clause)) and (_object_key(m[1])==entity or _object_key(m[1])=="it" and seen_require):
+            values=items(m[3])
+            if values is None:return None
+            # "lacks A and B" may negate both or just the conjunction; reject.
+            if m[2].lower()!="has" and len(values)!=1:return None
+            assumptions.extend((("has:" if m[2].lower()=="has" else "lacks:")+v,clause) for v in values)
+        else:return None
+    if not required or len(required)>8 or any(len(k)>128 for k,_ in assumptions):return None
+    # Positive answer means meets the listed conditions, never proof of actual readiness.
+    checks=[("meets",tuple("has:"+v for v in sorted(required)))] if q[1] else []
+    checks.extend(("not-meets",("lacks:"+v,)) for v in sorted(required))
+    conflicts=[("has:"+v,"lacks:"+v) for v in sorted(required)]
+    return _context_verdict("context_requirement",parts,assumptions,checks,conflicts,"meets","not-meets")
+
+
+def _context_transfer(parts):
+    # A role-mapping exercise, not creative analogy generation. Require
+    # explicit same predicate and exactly two relationships.
+    if len(parts)!=3:return None
+    verbs="opens|unlocks|fits|covers|reaches|protects|contains|supports"
+    pattern=re.compile(r"("+_OBJECT+r") ("+verbs+r") ("+_OBJECT+r")",re.I)
+    a,b=(pattern.fullmatch(p) for p in parts[:2])
+    q=re.fullmatch(r"in the second relationship, what corresponds to ("+_OBJECT+r")\?",parts[-1],re.I)
+    if not a or not b or not q:return None
+    if not all(_plain_object_ref(m[j]) for m in (a,b) for j in (1,3)) or not _plain_object_ref(q[1]):return None
+    if a[2].lower()!=b[2].lower():return _unknown("relation_transfer",parts)
+    roles=[j for j in (1,3) if _object_key(a[j])==_object_key(q[1])]
+    if len(roles)!=1:return _unknown("relation_transfer",parts)
+    return _supported("relation_transfer",_object_name(b[roles[0]]),parts)
+
+
+def _contextual_paths(text):
+    parts=tuple(p.strip() for p in re.split(r"[.;]+",text.strip(" .;")) if p.strip())
+    if not 2<=len(parts)<=16 or not parts[-1].endswith("?"):
+        return []
+    return [r for fn in (_context_state,_context_membership,_context_requirement,_context_transfer)
+            if (r:=fn(parts)) is not None]

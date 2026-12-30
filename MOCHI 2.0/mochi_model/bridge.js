@@ -3,7 +3,13 @@
   const old = document.getElementById('chatForm');
   const log = document.getElementById('messages');
   if (!old || !log) return;
-  const form = old.cloneNode(true);  // a copy drops the built-in sample replies
+  const form = old.cloneNode(true);  // drop the standalone launcher-notice handler
+  const notice = document.getElementById('chatConnectionNotice');
+  const unavailable = event => {
+    event.preventDefault();
+    if (notice) notice.hidden = false;
+  };
+  form.addEventListener('submit', unavailable);
   old.replaceWith(form);
   const box = form.querySelector('#chatInput');
   let session = null;
@@ -312,7 +318,7 @@
     const extra = /^help[.!?]?$/i.test(prompt) ? NEW_COMMANDS : '';
     const code = reply.memory_conflict && reply.memory_conflict.code;
     if (typeof code === 'string' && /^[a-f0-9]{16}$/.test(code)) pendingConflict = code;
-    return {text: (reply.text || '(empty reply)') + extra, command: false, conflictCode: pendingConflict, reasoning: reply.reasoning};
+    return {text: (reply.text || '(empty reply)') + extra, command: false, conflictCode: pendingConflict, reasoning: reply.reasoning, decision: reply.decision};
   }
   // Approve and Reject buttons, so nobody has to type a review code
   function addDecisions(bubble, text) {
@@ -419,6 +425,13 @@
         trace.appendChild(list); waiting.appendChild(trace);
       }
 
+      if (reply.decision && typeof reply.decision.reason === 'string' &&
+          ['possible_self_harm','possible_harm_to_others','interpretation_conflict','conflicting_evidence','insufficient_evidence','information_gap'].includes(reply.decision.code)) {
+        const note = document.createElement('details'); note.className = 'reasoning-trace';
+        const summary = document.createElement('summary'); summary.textContent = 'Why this was withheld';
+        const reason = document.createElement('p'); reason.textContent = reply.decision.reason;
+        note.append(summary, reason); waiting.appendChild(note);
+      }
       speak(reply.text);
       // A slow or disconnected mood request may never block ordinary chat.
       void showMood(thisTurn);
@@ -433,6 +446,7 @@
     log.querySelectorAll('.lab-actions button').forEach(button => { button.disabled = false; });
     return true;
   }
+  form.removeEventListener('submit', unavailable);
   form.addEventListener('submit', (event) => {
     event.preventDefault();
     const text = box.value.trim();
@@ -440,6 +454,7 @@
     box.value = '';
     say(text);
   });
+  if (notice) notice.hidden = true;  // the real request handler is installed
 
   const quick = document.createElement('div');
   quick.className = 'quick';

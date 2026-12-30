@@ -190,8 +190,8 @@ class MochiHandler(BaseHTTPRequestHandler):
             elif path == "/memory":
                 if not set(body).issubset({"content", "category", "tags"}) or "content" not in body: return self._send_json(400, {"error": "expected_content_and_optional_category_tags"})
                 policy.allow_category(body.get("category", "general"))
-                if isinstance(body["content"], str) and re.search(talk.SAFETY, body["content"], re.I):
-                    return self._send_json(400, {"error": talk.SAFETY_REPLY})
+                if decision := talk.safety_decision(body["content"]):
+                    return self._send_json(400, {"error": decision[0], "decision": decision[1]})
                 if isinstance(body["content"], str) and consent.sensitive(body["content"]):
                     return self._send_json(400, {"error": "That looks sensitive, so it wasn't saved. To save it, type 'remember ...' in the chat."})
                 result = self.application.remember(AGENT_ID, body["content"], category=body.get("category", "general"), source="browser_extension_explicit_save", tags=body.get("tags", []))

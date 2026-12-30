@@ -12,7 +12,6 @@ from xml.etree import ElementTree
 MAX_FILE_BYTES = 5_000_000
 MAX_TEXT = 400_000
 PART = 600  # characters in one passage
-LAST = {}  # the passages each agent was last shown, for "tell me more"
 COMMON = set("about after also and any are because been but can could does for from had has have "
              "her here him his how into its just like more most much not now off one only our out "
              "over said say says she should some such tell than that the their them then there these "
@@ -74,6 +73,7 @@ def add(application, name, raw):
         raise ValueError("I found no text in that file. Scanned pictures of pages don't work.")
     folder(application).mkdir(parents=True, exist_ok=True)
     (folder(application) / f"{name}.txt").write_text(text[:MAX_TEXT], encoding="utf-8")
+    application.clear_session_references("documents")
     note = " Only the first part fit." if len(text) > MAX_TEXT else ""
     return f"I added {name}.{note} Ask me about it, or type 'documents' to see its number. For explicit reasoning, use Analyze document NUMBER: question."
 
@@ -100,14 +100,17 @@ def _words(text):
     return {w.rstrip("s") for w in re.findall(r"[a-z0-9']{3,}", text.lower()) if w not in COMMON}
 
 
-def follow(application, agent_id, message):
-    """Passages for one turn. A follow-up with no subject of its own keeps the last ones."""
+def follow(application, agent_id, message, *, session_id=None):
+    """Keep subjectless follow-ups only within their validated conversation."""
     found = passages(application, message)
+    context = application.session_references(agent_id, session_id)
+    if context is None:
+        return found
     if found:
-        LAST[agent_id] = found
+        context["documents"] = found
     elif _words(message):  # a new subject, so the old passages no longer apply
-        LAST.pop(agent_id, None)
-    return LAST.get(agent_id, [])
+        context.pop("documents", None)
+    return context.get("documents", [])
 
 
 def passages(application, message, limit=3):
@@ -150,7 +153,7 @@ def handle(application, prompt):
         if not 1 <= number <= len(files):
             return "There's no document with that number. Type 'documents'."
         files[number - 1].unlink()
-        LAST.clear()
+        application.clear_session_references("documents")
         return f"Removed {_title(files[number - 1])}."
     found = re.fullmatch(r"search documents:?\s+(.+)", command)
     if found:

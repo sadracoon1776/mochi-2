@@ -211,8 +211,9 @@ body{display:grid;place-items:center;padding:18px}
 </div>
 <section class="chat">
 <div class="chathead"><span class="dot"></span><strong>MOCHI</strong><span style="opacity:.65">· here with you</span></div>
-<div aria-live="polite" class="messages" id="messages"><div class="msg">Hey! 🌸 I'm here. What shall we explore today?</div></div>
+<div aria-live="polite" class="messages" id="messages"></div>
 <form class="entry" id="chatForm"><input aria-label="Message Mochi" autocomplete="off" id="chatInput" placeholder="Say something to Mochi…"/><button type="submit">Send</button></form>
+<div class="hint" id="chatConnectionNotice" role="status">Open MOCHI through its local launcher to enable chat.</div>
 <div class="hint">Tap different parts of Mochi to discover her reactions · use the chat below</div>
 </section>
 </main>
@@ -475,8 +476,8 @@ window.MochiPortrait=Object.freeze({
 clearMotion();clearEffects();showPose('resting');
 
 const form=document.getElementById('chatForm'),input=document.getElementById('chatInput'),messages=document.getElementById('messages');
-const replies=["Ooh, interesting! Tell me a little more. ✨","I'm listening. Let's figure it out together. 🌷","That gives me an idea… what if we experiment with it?","Hehe, adding that to our little adventure. 💜","Let's take it one layer at a time. We can make it work."];
-form.addEventListener('submit',e=>{e.preventDefault();const v=input.value.trim();if(!v)return;const u=document.createElement('div');u.className='msg user';u.textContent=v;messages.appendChild(u);input.value='';transitionToEmotion('curious');setTimeout(()=>{const m=document.createElement('div');m.className='msg';m.textContent=replies[Math.floor(Math.random()*replies.length)];messages.appendChild(m);messages.scrollTop=messages.scrollHeight;},450);messages.scrollTop=messages.scrollHeight;});
+// The artwork alone never pretends to answer. The local bridge replaces this handler.
+form.addEventListener('submit',event=>{event.preventDefault();document.getElementById('chatConnectionNotice').hidden=false;});
 
 // ---- Live model: warps the current frame on a canvas so she breathes, blinks and follows you. ----
 (function liveModel(){
@@ -682,15 +683,15 @@ form.addEventListener('submit',e=>{e.preventDefault();const v=input.value.trim()
 
  // ---- Tsundere reactions: base pose, painted face, body move, mark and line ----
  const REACT={
-  poke:   {pose:'resting', body:'flinch',mark:'💢',say:["OW! My eye!! Watch it, dummy!","That HURT! ...No, I'm not crying, baka!"]},
-  annoyed:{pose:'resting', body:'no',    mark:'💢',say:["Quit poking between my eyes!","...Do you mind? That's annoying."]},
-  ear:    {pose:'resting', body:'shiver',mark:'!?',say:["Nyah—! N-not the ears!","Hey! Now it's all floppy... fix it!"]},
-  blush:  {pose:'bashful', body:'fidget',mark:'///',say:["W-what are you doing?! I'm NOT blushing!","It's not like I liked that or anything..."]},
-  flick:  {pose:'resting', body:'recoil',mark:'!!',say:["Itai! What was that for?!"]},
-  pat:    {pose:'serene',  body:'nuzzle',mark:'♡',say:["...Hmph. You can keep going. J-just a little.","I'm only letting you because I'm sleepy."]},
-  chomp:  {pose:'resting', body:'lunge', mark:'💢',say:["Chomp! That's what you get!"]},
-  hmph:   {pose:'curious_thought',body:'hmph',  mark:'hmph',say:["Hmph! Don't get the wrong idea.","I wasn't waiting for you or anything."]},
-  scold:  {pose:'curious_thought',body:'stomp', mark:'💢',say:["Hey! Personal space, you baka!","Hands to yourself, dummy!"]}
+  poke:   {pose:'resting', body:'flinch',mark:'💢'},
+  annoyed:{pose:'resting', body:'no',    mark:'💢'},
+  ear:    {pose:'resting', body:'shiver',mark:'!?'},
+  blush:  {pose:'bashful', body:'fidget',mark:'///'},
+  flick:  {pose:'resting', body:'recoil',mark:'!!'},
+  pat:    {pose:'serene',  body:'nuzzle',mark:'♡'},
+  chomp:  {pose:'resting', body:'lunge', mark:'💢'},
+  hmph:   {pose:'curious_thought',body:'hmph',  mark:'hmph'},
+  scold:  {pose:'curious_thought',body:'stomp', mark:'💢'}
  };
  const ZONES={between:'annoyed','eye-left':'poke','eye-right':'poke','ear-left':'ear','ear-right':'ear','cheek-left':'blush','cheek-right':'blush',
   'hand-left':'blush','hand-right':'blush',forehead:'flick',head:'pat',mouth:'chomp',neck:'hmph',rose:'hmph',bow:'hmph',
@@ -736,8 +737,6 @@ form.addEventListener('submit',e=>{e.preventDefault();const v=input.value.trim()
    lastInput=now;
    if(idle&&idle.name==='doze'){
     idle=null;nextIdle=now+8;playEffects({mark:'!',shake:'',duration:900});
-    const m=document.createElement('div');m.className='msg';m.textContent="I-I wasn't sleeping! I was resting my eyes.";
-    messages.appendChild(m);messages.scrollTop=messages.scrollHeight;
    }
   }
   for(const type of ['pointerdown','pointermove','keydown'])window.addEventListener(type,stir);
@@ -757,8 +756,6 @@ form.addEventListener('submit',e=>{e.preventDefault();const v=input.value.trim()
    if(type==='ear')foldUntil[side]=now+POSE_HOLD/1000-.4;
    activeEmotion=type;
    playEffects({mark:r.mark,shake:'',duration:1400});
-   const m=document.createElement('div');m.className='msg';m.textContent=r.say[Math.floor(Math.random()*r.say.length)];
-   messages.appendChild(m);while(messages.children.length>20)messages.firstChild.remove();messages.scrollTop=messages.scrollHeight;
    return true;
   }
   // ---- Body map: one per drawing, in that drawing's own pixels. ----

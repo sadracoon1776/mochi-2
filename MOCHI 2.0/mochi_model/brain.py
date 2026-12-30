@@ -14,7 +14,7 @@ import urllib.request
 from pathlib import Path
 
 from mochi import consolidation, retrieval
-from . import collective, documents, intentions, knowledge, packs, preferences
+from . import collective, documents, intentions, knowledge, packs, preferences, selfhood
 
 CLOUD_API = "https://ollama.com/api/chat"  # fixed official HTTPS endpoint
 URL = "http://127.0.0.1:11434"  # fixed loopback endpoint; Ollama itself may relay cloud requests
@@ -233,7 +233,8 @@ def _examples(message, limit=3):
         except OSError:
             continue
         pairs.update(re.findall(r"^Q: *(.+?)\r?\nA: *(.+?)\r?$", text, re.M))
-    questions = {question.lower().rstrip("?.! "): question for question in pairs}
+    questions = {question.lower().rstrip("?.! "): question for question in pairs
+                 if selfhood.current_details(question) is None}
     close = difflib.get_close_matches(message.lower().rstrip("?.! "), list(questions), n=limit, cutoff=0.75)
     return [(questions[q], pairs[questions[q]]) for q in close]
 
@@ -244,7 +245,7 @@ def _data(text, limit=300):
     return re.sub(r"(?i)</?mochi_lesson_proposal>?|current user message:", "", text)
 
 
-def teachings(application, agent_id, message):
+def teachings(application, agent_id, message, *, session_id=None):
     """What this agent has been taught, as context lines for one turn."""
     # Owner memories are already supplied by MochiApplication._memory_context
     # through the shared ranked retriever. Do not append a second newest-first copy.
@@ -260,7 +261,7 @@ def teachings(application, agent_id, message):
             for f in knowledge.facts(application)[-10:] if f['confidence_status'] != 'never_verified']),
         ("How you were taught to answer", [f"Q: {q} A: {a}" for q, a in _examples(message)]),
     ]
-    found = documents.follow(application, agent_id, message)
+    found = documents.follow(application, agent_id, message, session_id=session_id)
     lines = ["Your values: " + collective.VALUES,
              "Use your general knowledge for general questions. You can only talk, so never "
              "claim you did something. You are not a person.",
@@ -278,7 +279,7 @@ def teachings(application, agent_id, message):
                 break
             budget -= len(entry)
             lines.append(entry)
-    known = packs.search(application, message, agent_id=agent_id)
+    known = packs.search(application, message, agent_id=agent_id, session_id=session_id)
     if known:
         lines.append("From knowledge packs. Say whose account it is, keep its cautions, and never "
                      "present it as proven medical fact:")

@@ -60,6 +60,21 @@ class KitchenTests(unittest.TestCase):
         self.assertIsNone(kitchen.handle("hello"))
         self.assertIn("250 ml", kitchen.handle("Convert:1 metric cup to ml"))
 
+    def test_natural_conversion_uses_existing_unit_factors(self):
+        for query, expected in (
+            ("How many centimeters are in a meter?", "100 cm"),
+            ("How many millimetres are in 2 metres?", "2000 mm"),
+            ("How many grams in one kilogram?", "1000 g"),
+            ("How many ml are in an imperial pint?", "568.261 ml"),
+            ("How many US cups are in a liter?", "4.227 us cup"),
+        ):
+            with self.subTest(query=query):
+                self.assertIn(expected, kitchen.handle(query))
+        self.assertIn("different", kitchen.handle("How many grams are in a cup?"))
+        self.assertIn("Temperature values and temperature differences", kitchen.handle("How many c are in a f?"))
+        self.assertIsNone(kitchen.handle("How many people are in a room?"))
+        self.assertIsNone(kitchen.handle("How many grams are in a cup of unknown powder?"))
+
     def test_region_round_trip_units(self):
         # Ensure exact core base constants, not rounded display factors.
         self.assertEqual(kitchen.US_GAL / 16, kitchen.US_CUP)

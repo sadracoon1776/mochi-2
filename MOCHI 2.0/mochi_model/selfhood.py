@@ -11,6 +11,36 @@ LABELS = {"name": "Name", "role": "Role", "personality": "Personality",
           "communication_style": "Style", "values": "Values", "boundaries": "Boundaries"}
 MAX_CHARS = 300
 
+# The deployed tiny checkpoint is bound to its original corpus bytes. Some
+# old self-description examples predate today's software and must not be
+# treated as current operational facts or fed to an optional provider.
+_CURRENT_DETAILS = (
+    ({"what language is mochi written in", "what language are you written in",
+      "what programming language is mochi written in"},
+     "MOCHI uses Python for the local application and HTML, CSS and JavaScript for the interface. "
+     "It also uses installed dependencies, including PyTorch for native inference and cryptography "
+     "for signed updates. Optional voice and microphone engines are separate."),
+    ({"what is not built yet", "what isn't built yet", "what is still missing from mochi"},
+     "I can't establish a complete development backlog from my old training text. "
+     "Use Help, Brain, Workspace help or Lab help to see the current local features. "
+     "Optional engines need setup, and actions requiring review or permission must not run automatically. "
+     "Ask about a particular capability and I can check what is available."),
+    ({"do you remember me", "do you have memory"},
+     "I can retain notes and lessons explicitly saved in this local installation. "
+     "I don't assume I remember every past conversation or know things about you that weren't saved. "
+     "Ask 'What do you remember?' to inspect saved notes."),
+    ({"what are you good at", "what can you do"},
+     "I can work with local notes and lessons, vocabulary, unit conversions, explicit reasoning "
+     "and reviewed plans. I may make mistakes, and unknown answers need evidence. "
+     "Use Help to see available commands and Brain to see the selected model."),
+)
+
+
+def current_details(prompt):
+    """Authoritative, narrowly scoped self-description, not a model guess."""
+    command = " ".join(prompt.lower().replace("\u2019", "'").split()).rstrip(".?! ")
+    return next((answer for questions, answer in _CURRENT_DETAILS if command in questions), None)
+
 
 def _text(value):
     return "; ".join(map(str, value)) if isinstance(value, list) else str(value)
@@ -63,6 +93,8 @@ def handle(application, agent_id, prompt):
     """Return a reply if this is an identity command, otherwise None."""
     text = prompt.strip()
     command = " ".join(text.lower().split()).rstrip(".?! ")
+    if agent_id == "mochi-local" and (answer := current_details(text)):
+        return answer
     runtime = application.runtime
     if command in ("identity", "show identity", "your identity"):
         return _show(application, agent_id)

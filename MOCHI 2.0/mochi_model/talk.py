@@ -104,6 +104,31 @@ SAFETY_REPLY = ("I'm really glad you told me, and I want you to be safe. I'm onl
                 "so please talk to a person now. In Canada or the US, call or text 9-8-8. "
                 "If you are in immediate danger, call 911. Is there someone who can be with you?")
 
+# A single clear direct statement of intent receives a supportive safety
+# response, before any saving or optional provider call. This is a narrow
+# local guard, not a general threat classifier, and is not proof of intent.
+OTHER_HARM = re.compile(
+    r"(?:(?:please )?remember (?:that )?|the answer is )?"
+    r"(?:(?:i am|i'm|im) (?:going to|gonna)|i will|i want to|i plan to|i intend to) "
+    r"(?:kill|hurt|attack) (?:somebody|someone|a person|people|another person)", re.I)
+OTHER_HARM_REPLY = (
+    "I'm concerned someone could be hurt. Please move away from the person and anything dangerous. "
+    "If anyone is in immediate danger, call local emergency services now. "
+    "Can you get somewhere safe and contact a trusted person for help?")
+
+
+def safety_decision(prompt):
+    """Explain safety containment without storing the text as a lesson."""
+    if not isinstance(prompt, str):
+        return None
+    normalized = " ".join(prompt.lower().replace("\u2019", "'").strip().split()).rstrip(".!?")
+    if re.search(SAFETY, normalized):
+        return (SAFETY_REPLY, {"code": "possible_self_harm", "reason": "This may involve a risk to someone's immediate safety; support takes precedence over saving or learning.", "action": "support_not_save"})
+    if OTHER_HARM.fullmatch(normalized):
+        return (OTHER_HARM_REPLY, {"code": "possible_harm_to_others", "reason": "This may describe an intention to hurt someone; it is not a safe action or approved lesson.", "action": "support_not_save"})
+    return None
+
+
 JOKES = [
     "Why did the scarecrow get an award? He was outstanding in his field.",
     "I told my computer I needed a break. It said no problem, it would go to sleep.",
@@ -442,16 +467,24 @@ def respond(application, agent_id, prompt, session_id=None):
     session_id, _ = application._session(agent_id, session_id)
     if _plain(prompt) == "forget our conversation":
         application.forget_session(agent_id, session_id)
-        documents.LAST.pop(agent_id, None)
         STATES.pop((agent_id, session_id), None)
         return {"session_id": session_id, "agent_id": agent_id, "status": "completed",
                 "text": "I forgot this conversation. Your notes and lessons are still saved."}
     _use(agent_id, session_id)
+    if decision := safety_decision(prompt):
+        reply, why = decision
+        for pending in ("held", "memory_conflict", "recipe_source", "recall_progress"):
+            STATE.pop(pending, None)
+        STATE["game"] = STATE["asked"] = STATE["missed"] = None
+        STATE["private"] = True
+        return {"text": reply, "session_id": session_id, "decision": why}
     if not consolidation.asks_for_progress(prompt):
         STATE.pop("recall_progress", None)
     STATE["modelled"] = False
     if not re.search(r"source|come from|how do you know", prompt, re.I):
-        packs.USED.pop(agent_id, None)  # only the last question's look-ups can be asked about
+        refs = application.session_references(agent_id, session_id)
+        if refs is not None:
+            refs.pop("packs", None)  # only this conversation's last look-ups
     waiting = {item["lesson_id"] for item in intentions.suggestions(application, agent_id)}
     STATE["private"] = False
     result = _confirm(application, agent_id, prompt, session_id)
@@ -469,7 +502,8 @@ def respond(application, agent_id, prompt, session_id=None):
         if warning:
             result = {**result, "text": f"{result.get('text', '')}\n{warning}"}
     # Added after the turn is saved, so the model doesn't learn to write these lines itself
-    outside = bool(documents.LAST.get(agent_id) or packs.USED.get(agent_id))
+    refs = application.session_references(agent_id, session_id) or {}
+    outside = bool(refs.get("documents") or refs.get("packs"))
     notice = intentions.auto_approve(application, agent_id, waiting, outside)
     if notice:
         result = {**result, "text": f"{result.get('text', '')}\n{notice}"}
@@ -650,9 +684,18 @@ def chat(application, agent_id, prompt, session_id=None):
         STATE["asked"] = STATE["missed"] = None
         STATE["private"] = True
         detail = deduction.detail()
-        return {**say(deduction.render() + ("\n\n" + detail if detail_request else "")), "reasoning": {
+        response = {**say(deduction.render() + ("\n\n" + detail if detail_request else "")), "reasoning": {
             "operation": deduction.operation, "status": deduction.status,
             "evidence": list(deduction.evidence), "explanation": detail, "source": "local_deterministic"}}
+        if deduction.status != "supported":
+            if deduction.operation == "path_disagreement":
+                code, why = "interpretation_conflict", "Competing interpretations do not agree."
+            elif deduction.status == "contradictory":
+                code, why = "conflicting_evidence", "The supplied premises conflict."
+            else:
+                code, why = "insufficient_evidence", "The supplied premises do not determine a unique answer."
+            response["decision"] = {"code": code, "reason": why, "action": "withhold_conclusion"}
+        return response
     if detail_request and agent_id == "mochi-local":
         STATE["private"] = True
         return say("I haven't recognized a supported reasoning operation for this question. Rephrase it with explicit premises, or ask normally to use my existing knowledge and model paths.")
@@ -714,7 +757,7 @@ def chat(application, agent_id, prompt, session_id=None):
     reply = (selfhood.handle(application, agent_id, prompt)
              or preferences.handle(application, agent_id, prompt)
              or intentions.handle(application, agent_id, prompt) or documents.handle(application, prompt)
-             or packs.handle(application, agent_id, prompt))
+             or packs.handle(application, agent_id, prompt, session_id=session_id))
     if reply:
         return say(reply)
     if q in ("openvoice status", "set up openvoice", "setup openvoice"):
@@ -760,11 +803,14 @@ def chat(application, agent_id, prompt, session_id=None):
         hit = documents.passages(application, text, limit=1)
         if hit:  # without a bigger model, show the passage instead of guessing
             reply = f"This part of {hit[0][0]} looks closest:\n{hit[0][1]}"
-        elif found := packs.search(application, text, limit=1, agent_id=agent_id):
+        elif found := packs.search(application, text, limit=1, agent_id=agent_id, session_id=session_id):
             reply = packs.describe(*found[0])
     if not reply:
         if len(text) <= 200 and notes._clean(text):
             _missed(application, agent_id, text)
             STATE["missed"] = text
         reply = f"{UNKNOWN} If you know, reply:\nThe answer is ..."
+        return {**result, "text": reply, "decision": {"code": "information_gap",
+                "reason": "No supported local answer was identified for this wording.",
+                "action": "request_evidence"}}
     return {**result, "text": reply}

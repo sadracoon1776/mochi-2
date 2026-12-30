@@ -27,8 +27,6 @@ LABELS = {
     "hypothesis": "an idea being explored, not established",
     "cited_reference": "the pack says this comes from a published reference; MOCHI has not verified it",
 }
-SPOKEN = {}  # where each agent's narration has reached: (pack id, position)
-USED = {}  # agent -> the entries last looked up, for "where did that come from"
 ABOUT = ("author", "origin", "date", "checked_by", "confidence")  # optional, per pack or per entry
 CONFIDENCE = ("low", "medium", "high")
 
@@ -125,7 +123,7 @@ def install(application, raw):
         {"id": pack_id, "title": title, "about": about, "knowledge": knowledge, "speech": speech},
         ensure_ascii=False, indent=1), encoding="utf-8")
     temporary.replace(target)
-    USED.clear()
+    application.clear_session_references("packs", "pack_narration")
     held = sum(k["review"] for k in knowledge)
     action = "I added" if before is None else f"I replaced version {before} with version {version} of"
     return (f"{action} the knowledge pack {title}: {len(knowledge) - held} entries I can use"
@@ -138,10 +136,13 @@ EVERYDAY = {"cook", "cooking", "food", "eat", "eating", "make", "dinner", "meal"
 CURE = re.compile(r"\b(cure[sd]?|treat(s|ment|ed)?|heal(s|ed|ing)?)\b", re.I)
 
 
-def search(application, message, limit=3, agent_id=None):
+def search(application, message, limit=3, agent_id=None, *, session_id=None):
     """(pack title, entry) pairs that bear on the message, best first. Never review entries."""
+    context = application.session_references(agent_id, session_id) if agent_id else None
     wanted = documents._words(message) - EVERYDAY
     if not wanted:
+        if context is not None:
+            context.pop("packs", None)
         return []
     scored = []
     for _, pack in saved(application):
@@ -159,8 +160,8 @@ def search(application, message, limit=3, agent_id=None):
                   if e["status"] == "author_account" and not e["review"] and re.search(r"\bcure\b", e["text"])
                   and pack["title"] == scored[0][1]][-1:] + scored
     found = [(title, entry) for _, title, entry in scored[:limit]]
-    if agent_id:
-        USED[agent_id] = found
+    if context is not None:
+        context["packs"] = found
     return found
 
 
@@ -181,13 +182,14 @@ def describe(title, entry):
     return f"[{title}, {entry['source']}; {LABELS[entry['status']]}] {entry['text']}"
 
 
-def handle(application, agent_id, prompt):
+def handle(application, agent_id, prompt, *, session_id=None):
     """Return a reply if this is a pack command or a request to hear a pack, otherwise None."""
     command = " ".join(prompt.strip().lower().split()).rstrip(".?! ")
     packs = saved(application)
+    context = application.session_references(agent_id, session_id)
     if command in ("where did that come from", "what is your source", "what's your source",
                    "source for that", "sources for that", "how do you know that"):
-        used = USED.get(agent_id)
+        used = context.get("packs") if context is not None else None
         if not used:
             return "I didn't look anything up in a knowledge pack for my last answer."
         return ("These pack entries were looked up for your last question:\n"
@@ -214,7 +216,7 @@ def handle(application, agent_id, prompt):
         for number, (path, pack) in enumerate(packs, 1):
             if found.group(1) in (str(number), pack["id"], pack["title"].lower()):
                 path.unlink()
-                SPOKEN.clear()
+                application.clear_session_references("packs", "pack_narration")
                 return f"Removed {pack['title']}."
         return "There's no pack with that name. Type 'packs'."
     found = re.fullmatch(r"(?:pack review|review pack)(?: (.+))?", command)
@@ -222,12 +224,14 @@ def handle(application, agent_id, prompt):
         held = [f"- {e['source']}: {e['text']}" for _, p in packs for e in p["knowledge"]
                 if e["review"] and found.group(1) in (None, p["id"], p["title"].lower())]
         return "Held back, never used in answers:\n" + "\n".join(held) if held else "Nothing is held back."
-    if command in ("next part", "keep reading", "continue reading") and agent_id in SPOKEN:
-        pack_id, position = SPOKEN[agent_id]
+    if command in ("next part", "keep reading", "continue reading"):
+        if context is None or "pack_narration" not in context:
+            return "No knowledge pack is being read in this conversation. Name the pack to start."
+        pack_id, position = context["pack_narration"]
         for _, pack in packs:
             if pack["id"] == pack_id and position + 1 < len(pack["speech"]):
-                return _speak(agent_id, pack, position + 1)
-        SPOKEN.pop(agent_id, None)
+                return _speak(context, pack, position + 1)
+        context.pop("pack_narration", None)
         return "That was the last part."
     found = re.fullmatch(r"(?:(?:can|could) you |please )?(?:tell me about|explain|narrate|read me)"
                          r"(?: the| my)? (.+?)", command)
@@ -236,14 +240,15 @@ def handle(application, agent_id, prompt):
         plain = lambda name: re.sub(r"^(?:the|my) ", "", name.lower())
         for _, pack in packs:
             if asked in (pack["title"].lower(), pack["id"]):
-                return _speak(agent_id, pack, 0)
+                return _speak(context, pack, 0)
             for position, chunk in enumerate(pack["speech"]):
                 if asked in [plain(n) for n in [chunk["title"]] + chunk["keywords"]]:
-                    return _speak(agent_id, pack, position)
+                    return _speak(context, pack, position)
     return None
 
 
-def _speak(agent_id, pack, position):
-    SPOKEN[agent_id] = (pack["id"], position)
-    more = "\n(Say 'next part' to go on.)" if position + 1 < len(pack["speech"]) else ""
+def _speak(context, pack, position):
+    if context is not None:
+        context["pack_narration"] = (pack["id"], position)
+    more = "\n(Say 'next part' to go on.)" if context is not None and position + 1 < len(pack["speech"]) else ""
     return pack["speech"][position]["text"] + more
