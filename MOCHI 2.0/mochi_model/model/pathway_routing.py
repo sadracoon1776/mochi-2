@@ -222,6 +222,7 @@ FEEDBACK_OPERATIONS = {
     "functional_match": "_functional_match", "weekday_offset": "_weekday_offset",
     "context_state": "_context_state", "context_membership": "_context_membership",
     "context_requirement": "_context_requirement", "relation_transfer": "_context_transfer",
+    "motif_containment": "motif_containment", "motif_comparison": "motif_comparison", "motif_analogy": "motif_analogy",
 }
 from threading import RLock
 _FEEDBACK_LOCK = RLock()

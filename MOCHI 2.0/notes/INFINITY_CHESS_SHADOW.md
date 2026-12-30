@@ -420,3 +420,39 @@ Unsupported claims remain unverified; disputed claims are retained as
 references for review, not promoted as truth. Source admission remains an
 explicit owner operation and shows the pre-admission comparison. No automatic
 web access, source trust score, factual learning or identity change follows.
+
+## Motif interpretation: phrase segments and candidate ranking
+
+The new bounded `pattern_interpretation.py` is part of the existing live
+Infinity Chess solver, not a second reasoning engine. It uses house-authored
+clause episodes, smoothed token/phrase emissions and transition counts, and
+a small Viterbi-style sequence ranking inspired by birdsong annotation.
+Recognition scores have **no authority**: a complete explicit relationship
+template must match each clause, and the existing deterministic verifier
+checks the canonical premises. All competing proposals are checked. Only
+narrow cue-word spelling variants are corrected, never subject names,
+negation, quantities, or relationship directions. No external model/data,
+neural checkpoint modification, or provider call is required.
+
+Examples in ordinary chat:
+- `The brass key is stored in the red box; the cabinet contains the red box; where can the brass key be found?`
+- `The otter weighs more than the weasel; the weasel weighs more than the mouse; who weighs the least?`
+- `The lock is opened by the key; the gate is opened by the lever; what plays the same role as the key in the second relationship?`
+- After a supported containment example, `And where is the red box?` rechecks
+  the exact same-session premises. Ambiguous pronouns require clarification.
+- `Interpret: ...` exposes an advisory sequence label diagnostic.
+- `Reasoning feedback: useful` / `Reasoning feedback: wrong` on a recent
+  supported motif proof update the existing capped owner-scoped route counters;
+  the counters change only path order, not evidence, permissions or truth.
+
+Different predicates, negated or uncertain relations, mismatched objects,
+cycles, missing premises and unknown templates cannot establish a supported
+motif. Unsupported free-form language still falls back to the existing
+paths. Unrestricted fluency, arbitrary fuzzy entity matching, and autonomous
+self-labeling are outside this bounded milestone.
+
+The independent synthetic motif benchmark is available with
+`python -m tools.motif_benchmark --seed 71842 --output motif-report.json`
+from the app directory. Its 60 positive and 40 contrast/uncertainty controls
+are held out from the sequence-learning examples. These are intentionally
+targeted controlled patterns, not general-purpose language benchmarks.

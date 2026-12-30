@@ -852,3 +852,11 @@ wheelhouse, the Latin reference and approved local Piper/Vosk assets.
 The existing MOCHI.bat automatically detects the kit and starts offline.
 See [release and offline installation instructions](RELEASING.md). The
 public signed updater and the personal-use kit are separate.
+
+Infinity Chess now also supports bounded phrase segmentation and a
+house-authored probabilistic sequence ranking inspired by birdsong analysis.
+The candidate matcher interprets selected paraphrases, narrow cue typos,
+passive-voice role analogies, nested named objects and explicit same-session
+containment follow-ups, then reruns the existing evidence/logic checks.
+Scores are not truth or permission; user feedback can reprioritize routes
+but cannot bypass a check. See the Infinity Chess notes for examples.

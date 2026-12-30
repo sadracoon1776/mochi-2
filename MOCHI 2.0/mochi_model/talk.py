@@ -536,9 +536,11 @@ def respond(application, agent_id, prompt, session_id=None):
         for key in ("held","memory_conflict","recipe_source","recall_progress"):
             STATE.pop(key,None)
         proposed=intent_hint(interpret[1])
+        from . import pattern_interpretation
+        sequence=pattern_interpretation.sequence_hint(interpret[1])
         return {"text":("My inner comprehension path suggests "+proposed["intent"]+". This is a routing hint, not knowledge, permission or a command."
                         if proposed else "The intended route is uncertain. I would ask you to clarify rather than choose one."),
-                "session_id":session_id,"intent_hint":proposed}
+                "session_id":session_id,"intent_hint":proposed,"sequence_hint":sequence}
     # The writing component proposes prose only. A written command cannot
     # flow into memory, action, identity, or task handlers. The continuation
     # retains one short same-session draft, never a durable memory.
@@ -578,7 +580,7 @@ def respond(application, agent_id, prompt, session_id=None):
             return {"text": pathway_routing.feedback_status(application,agent_id), "session_id": session_id}
         if (not prior_proof or prior_proof["application"]!=id(application) or
                 time.monotonic()>=prior_proof["expires"] or
-                not pathway_routing.record_feedback(application,agent_id,prior_proof["reasoning"]["operation"],feedback[1].lower())):
+                not pathway_routing.record_feedback(application,agent_id,prior_proof["reasoning"].get("pattern_path",prior_proof["reasoning"]["operation"]),feedback[1].lower())):
             return {"text":"No eligible recent local proof or feedback access. No route feedback saved.","session_id":session_id}
         return {"text":"Feedback saved for this local reasoning route. It may change route order, not evidence or truth; all competing checks still run.","session_id":session_id}
     # A reviewed proof can change after a source revision. Keep only the
@@ -642,6 +644,34 @@ def respond(application, agent_id, prompt, session_id=None):
         STATE["draft"] = (goal, steps, rationale, bound, {"question":prior_reference["question"],"proof":proof})
         listing = "\n".join(f"{n}. {step}" for n,step in enumerate(steps,1))
         return {"text":f"Offline draft for {goal}:\n{checked['text']}\n{listing}\nSay 'save plan' to keep this reviewable draft. Nothing has run.","session_id":session_id}
+    # Named follow-up within the same ephemeral, supported containment problem.
+    # No pronoun is guessed, no world fact is learned, and the original
+    # premise set is rerun rather than retrieving a prior answer.
+    if (prior_proof and prior_proof["application"] == id(application)
+            and time.monotonic() < prior_proof["expires"]
+            and prior_proof["reasoning"].get("operation") == "containment"
+            and not consent.sensitive(prompt)):
+        from . import pattern_interpretation
+        expanded = pattern_interpretation.containment_followup(prior_proof["reasoning"].get("evidence",()),prompt)
+        if expanded is not None:
+            from .model import pathway_routing
+            result=offline_reasoning.solve(expanded,pathway_routing.preferred_routes(application,agent_id))
+            if result is not None:
+                STATE["private"]=True
+                STATE["asked"]=STATE["missed"]=None
+                proof={"operation":result.operation,"status":result.status,"evidence":list(result.evidence),
+                       "explanation":result.detail(),"source":"local_deterministic"}
+                if result.pattern_path:proof["pattern_path"]=result.pattern_path
+                if result.status=="supported":
+                    STATE["prior_proof"]={"application":id(application),"expires":time.monotonic()+180,"reasoning":dict(proof)}
+                return {"text":result.render()+" (From this conversation's supplied premises.)",
+                        "session_id":session_id,"reasoning":proof}
+        if re.fullmatch(r"(?:and )?where is (?:it|that|this)(?: then)?\?",prompt.strip(),re.I):
+            STATE["private"]=True
+            STATE["asked"]=STATE["missed"]=None
+            return {"text":"Which object do you mean? I won't infer a referent from that containment example.",
+                    "session_id":session_id,"decision":{"code":"clarify_context","action":"request_evidence",
+                    "reason":"The prior example contains more than one possible referent."}}
     # Purely ephemeral, single-use same-session proof follow-up. No inferred
     # premise, memory write, model call or cross-session reuse is allowed.
     if (prior_proof and prior_proof["application"] == id(application)
@@ -901,6 +931,8 @@ def chat(application, agent_id, prompt, session_id=None):
         response = {**say(deduction.render() + ("\n\n" + detail if detail_request else "")), "reasoning": {
             "operation": deduction.operation, "status": deduction.status,
             "evidence": list(deduction.evidence), "explanation": detail, "source": "local_deterministic"}}
+        if deduction.pattern_path:
+            response["reasoning"]["pattern_path"]=deduction.pattern_path
         if deduction.status != "supported":
             if deduction.operation == "path_disagreement":
                 code, why = "interpretation_conflict", "Competing interpretations do not agree."

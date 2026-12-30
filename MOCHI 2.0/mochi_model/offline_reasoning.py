@@ -184,6 +184,7 @@ class Deduction:
     status: str
     answer: str
     evidence: tuple[str, ...]
+    pattern_path: str | None = None
 
     def detail(self):
         """Useful bounded natural-language elaboration, not a learned-token claim."""
@@ -211,6 +212,8 @@ class Deduction:
         # Count words and punctuation locally; this is a display token budget,
         # distinct from the native byte tokenizer's training/generation budget.
         sentences = [methods.get(self.operation, "I applied a bounded deterministic rule to the supplied premises.")]
+        if self.pattern_path:
+            sentences.insert(0,"I segmented the stated clauses and matched their exact directed roles before running the existing verifier.")
         if self.status == "supported":
             sentences.append("The conclusion follows from the supplied premises, assuming they are true.")
         elif self.status == "contradictory":
@@ -329,21 +332,23 @@ def _ordering(text):
 
 
 def _containment(text):
-    q = re.search(r"\bwhere is (?:the )?(" + _ENTITY + r")\s*\??$",text,re.I)
-    if not q:
+    # Named, tightly bounded noun phrases; never guess pronoun referents.
+    ref=r"(?:(?:the) "+_ENTITY+r"(?: "+_ENTITY+r"){0,2}|"+_ENTITY+r")"
+    q = re.search(r"\bwhere is (" + ref + r")\s*\??$",text,re.I)
+    if not q or not _plain_object_ref(q[1]):
         return None
-    pattern = re.compile(r"(?:the )?(" + _ENTITY + r") is (?:inside|in|within) (?:the )?(" + _ENTITY + r")", re.I)
+    pattern = re.compile(r"(" + ref + r") is (?:inside|in|within) (" + ref + r")", re.I)
     sentences=[s.strip() for s in re.split(r"[.;]+",text[:q.start()].strip(" .;!?")) if s.strip()]
     facts=[pattern.fullmatch(s) for s in sentences]
-    if not facts or not all(facts):
+    if not facts or not all(facts) or any(not _plain_object_ref(f[j]) for f in facts for j in (1,2)):
         return None
     edges, names = {}, {}
     for fact in facts:
-        a,b=fact[1].casefold(),fact[2].casefold()
-        names.setdefault(a,fact[1]); names.setdefault(b,fact[2])
+        a,b=_object_key(fact[1]),_object_key(fact[2])
+        names.setdefault(a,_object_name(fact[1])); names.setdefault(b,_object_name(fact[2]))
         edges.setdefault(a,set()).add(b)
     op="containment"
-    current=q[1].casefold()
+    current=_object_key(q[1])
     reachable=_reachable(edges,current)
     if current in reachable or any(node in _reachable(edges,node) for node in reachable):
         return _unknown(op,sentences,conflict=True)
@@ -799,6 +804,16 @@ def solve(question, preferred_routes=()):
             candidates.append(Deduction(result.operation,result.status,result.answer,frame.original))
     contextual = _contextual_paths(text, preferred_routes)
     candidates.extend(contextual)
+    # Birdsong-inspired segmentation and sequence ranking supply proposals,
+    # not answers. Every complete competing motif is independently checked.
+    from . import pattern_interpretation
+    for proposal in pattern_interpretation.proposals(text, preferred_routes):
+        result = (_solve_existing(proposal.canonical, preferred_routes)
+                  if proposal.route != "motif_analogy" else
+                  _context_transfer(tuple(p.strip() for p in re.split(r"[.;]+",proposal.canonical.strip(" .;")) if p.strip())))
+        if result is not None:
+            candidates.append(Deduction(result.operation,result.status,result.answer,
+                                        proposal.evidence,proposal.route))
     if not candidates:
         return None
     if len({(r.status,r.answer) for r in candidates}) != 1:
