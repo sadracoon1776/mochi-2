@@ -170,6 +170,47 @@ class TaskMemoryHTTPTests(unittest.TestCase):
         self.assertIn("not currently verified", self.say(f"Task recall {task_id}"))
         self.assertIn("Nothing saved", self.say(f"Task remember {task_id} {digest}"))
 
+    def test_failed_review_recovery_is_scope_bound_and_read_only(self):
+        task_id,planner,_=self.task(passed=False)
+        plan_id,step_id=task_id.split(":")
+        before=planner.get_plan(plan_id)
+        memory=self.records()
+        for prompt in (f"Task alternatives {task_id}","What alternatives are there for the task Review blue marker?",
+                       "Was the task Review blue marker verified?"):
+            reply=self.say(prompt)
+            self.assertIn("Marker matches",reply)
+            self.assertIn("new independent",reply.lower().replace("different independent","new independent"))
+            self.assertIn("Nothing changed",reply)
+        direct=self.post("/chat",{"prompt":f"Task alternatives {task_id}","session_id":"recovery-direct"})["text"]
+        self.assertIn("Marker matches",direct)
+        self.assertEqual(planner.get_plan(plan_id),before)
+        self.assertEqual(self.records(),memory)
+        with self.assertRaises(PermissionError):
+            TaskResultVerifier(planner).complete_task(plan_id,step_id)
+        plan=planner.get_plan(plan_id)
+        plan["steps"][0]["details"]="Scope changed"
+        planner._save(plan)
+        stale=self.say(f"Task alternatives {task_id}")
+        self.assertNotIn("Marker matches",stale)
+        self.assertIn("fresh independent review",stale)
+
+    def test_dependency_recovery_identifies_other_ready_work(self):
+        planner=AgentTaskPlanner(self.workspace)
+        plan=planner.create_plan("Print workshop",["Acquire paper","Check ink","Print draft"])
+        pid=plan["plan_id"]
+        paper,ink,printing=[row["step_id"] for row in plan["steps"]]
+        planner.set_dependencies(pid,{printing:[paper]})
+        before=planner.get_plan(pid)
+        reply=self.say("What alternatives are there for the task Print draft?")
+        self.assertIn("Resolve unmet prerequisites first: Acquire paper",reply)
+        self.assertIn("Check ink",reply)
+        self.assertEqual(planner.get_plan(pid),before)
+        self.assertEqual(self.records(),[])
+        direct=self.post("/chat",{"prompt":"Done 3 in Print workshop: printed","session_id":"recovery-unready"})["text"]
+        self.assertIn("couldn't update",direct)
+        self.assertIn("Acquire paper",direct)
+        self.assertEqual(planner.get_plan(pid),before)
+
     def test_failed_manual_foreign_and_permission_gates(self):
         failed, _, _ = self.task(passed=False)
         pending, _, _ = self.task(complete=False)

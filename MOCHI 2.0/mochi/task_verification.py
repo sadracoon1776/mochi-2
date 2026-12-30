@@ -221,7 +221,11 @@ class TaskResultVerifier:
         self.planner._save(plan)
         return json.loads(json.dumps(review, ensure_ascii=False))
 
-    def _review_evidence_is_valid(self, review: dict[str, Any]) -> bool:
+    def _review_evidence_is_valid(self, review: dict[str, Any], *, allow_unverified=False) -> bool:
+        """Validate registered evidence even for a failed review, for recovery only.
+
+        Completion callers retain the default strict all-criteria-passed check.
+        """
         try:
             store = EvidenceStore(self.planner._workspace)
             for group in ("criteria", "claims"):
@@ -234,9 +238,11 @@ class TaskResultVerifier:
                     refs = item.get("evidence_refs")
                     if not isinstance(refs, list) or not refs:
                         return False
-                    if group == "criteria" and item.get("status") not in {"verified", "not_applicable"}:
+                    if group == "criteria" and item.get("status") not in (
+                            {"verified","not_applicable","not_verified"} if allow_unverified else {"verified","not_applicable"}):
                         return False
-                    if group == "claims" and item.get("classification") != "verified":
+                    if group == "claims" and item.get("classification") not in (
+                            {"verified","unverified","contradicted"} if allow_unverified else {"verified"}):
                         return False
                     if not isinstance(item.get("evidence"), str) or not item["evidence"].strip():
                         return False

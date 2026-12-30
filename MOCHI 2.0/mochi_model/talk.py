@@ -16,7 +16,7 @@ from uuid import uuid4
 
 from mochi.emotions import EMOTIONS
 from mochi import consolidation, skills
-from mochi.personality import explicit_self_report, respond_to_self_report
+from mochi.personality import explicit_self_report, respond_to_self_report, guidance_signals
 from mochi.core import atomic_json_write, read_json
 
 from . import brain, collective, documents, intentions, knowledge, memory, neural_voice, notes, packs, rehab, voice
@@ -32,6 +32,7 @@ CANT = ("I can't do that. I can only talk here and keep the notes, lessons and p
         "I can't send messages, spend money or use your other apps. I can help you write it, though.")
 
 DRAFT = re.compile(r"(?:(?:can|could) you |please )?(?:help me plan(?: out)?|"
+                   r"help me figure out how to|help me work out how to|"
                    r"(?:make|draft|write|create)(?: me)? a plan (?:to|for))\s+(.+)", re.I)
 
 
@@ -63,16 +64,20 @@ def _draft_plan(application, agent_id, goal, session_id):
         listing = "\n".join(f"{n}. {step}" for n, step in enumerate(steps, 1))
         return {"session_id": session_id, "text": f"Offline draft plan for {goal}:\n{rationale}\n{listing}\n"
                 "Say 'save plan' to keep it, or 'discard plan'. Nothing has run."}
-    result = application.chat(
-        agent_id, f"Draft a plan for this goal: {goal}\nReply with only a numbered list of 3 to 7 steps, each under 12 words.",
-        session_id=session_id)
-    STATE["modelled"] = True
-    steps = _steps(result["text"])
+    # The selected local model is an expression/planning proposer, not a
+    # dispatch participant. Its returned text cannot submit lessons or actions.
+    STATE["private"] = True
+    proposed=brain.draft_with_selected_writer(application,agent_id,
+        f"Draft a plan for this user goal: {goal}. Reply with only a numbered list of 3 to 7 steps, each under 12 words.",
+        reference_context="\n".join(application._memory_context(application.runtime,agent_id,goal))
+        if agent_id=="mochi-local" and application.runtime.consent_ledger is None else "")
+    steps=[step for step in _steps(proposed or "") if _plain(step) not in {"save plan","discard plan","approve","execute"}]
     if len(steps) < 2:
-        return {**result, "text": "I couldn't draft a clear list of steps. Try saying the goal another way."}
-    STATE["draft"] = (goal, steps, "Drafted by the selected local model.")
+        return {"session_id":session_id,"text": "I couldn't draft a clear list of steps. Try saying the goal another way."}
+    steps=steps[:9]+["Define an observable result and independently check it before claiming completion."]
+    STATE["draft"] = (goal, steps, "Drafted by the selected local model; no verification or permission granted.")
     listing = "\n".join(f"{n}. {step}" for n, step in enumerate(steps, 1))
-    return {**result, "text": f"Draft plan for {goal}:\n{listing}\nSay 'save plan' to keep it, or 'discard plan'."}
+    return {"session_id":session_id, "text": f"Draft plan for {goal}:\n{listing}\nSay 'save plan' to keep it, or 'discard plan'. Nothing has run."}
 
 
 STATES = {}  # one per (agent, conversation), so games and questions never cross over
@@ -96,6 +101,7 @@ def cancel_recipe_source(agent_id, session_id):
             state.pop("recipe_source", None)
             state.pop("prior_proof", None)
             state.pop("prior_reviewed_demand", None)
+            state.pop("prior_writing", None)
 
 
 # Things MOCHI is curious about you: (question, start of the note it saves)
@@ -497,6 +503,7 @@ def respond(application, agent_id, prompt, session_id=None):
     _use(agent_id, session_id)
     prior_proof = STATE.pop("prior_proof", None)
     prior_reference = STATE.pop("prior_reviewed_demand", None)
+    prior_writing = STATE.pop("prior_writing", None)
     if decision := safety_decision(prompt):
         reply, why = decision
         for pending in ("held", "memory_conflict", "recipe_source", "recall_progress"):
@@ -504,6 +511,43 @@ def respond(application, agent_id, prompt, session_id=None):
         STATE["game"] = STATE["asked"] = STATE["missed"] = None
         STATE["private"] = True
         return {"text": reply, "session_id": session_id, "decision": why}
+    if agent_id=="mochi-local" and (interpret:=re.fullmatch(r"interpret:\s*(.+)",prompt.strip(),re.I|re.S)):
+        from .model.pathway_routing import intent_hint
+        STATE["private"]=True
+        STATE["asked"]=STATE["missed"]=None
+        for key in ("held","memory_conflict","recipe_source","recall_progress"):
+            STATE.pop(key,None)
+        proposed=intent_hint(interpret[1])
+        return {"text":("My inner comprehension path suggests "+proposed["intent"]+". This is a routing hint, not knowledge, permission or a command."
+                        if proposed else "The intended route is uncertain. I would ask you to clarify rather than choose one."),
+                "session_id":session_id,"intent_hint":proposed}
+    # The writing component proposes prose only. A written command cannot
+    # flow into memory, action, identity, or task handlers. The continuation
+    # retains one short same-session draft, never a durable memory.
+    writing = brain.writing_demand(prompt)
+    edit = brain.writing_followup(prompt)
+    if agent_id=="mochi-local" and (writing or edit):
+        STATE["private"] = True
+        STATE["asked"] = STATE["missed"] = None
+        for key in ("held","memory_conflict","recipe_source","recall_progress"):
+            STATE.pop(key,None)
+        if re.search(SAFETY,prompt.lower().replace("’","'")):
+            return {"text":SAFETY_REPLY,"session_id":session_id}
+        previous=(prior_writing["draft"] if prior_writing and prior_writing["application"]==id(application)
+                  and time.monotonic()<prior_writing["expires"] else None)
+        if edit and previous is None:
+            return {"text":"I need a current draft in this conversation before revising it. Ask me to write a story or draft text first.","session_id":session_id}
+        draft=brain.compose_draft(application,agent_id,writing,previous=previous if edit else None,revision=edit)
+        if draft is None:
+            return {"text":"I couldn't safely compose that draft locally. For a story, give me a short subject; for other free-form writing, select an installed local writer or supply text to shorten. Nothing was saved.","session_id":session_id,
+                    "decision":{"code":"writing_unavailable","reason":"No supported native composition or selected local writer.","action":"request_evidence"}}
+        if not consent.sensitive(prompt) and not consent.sensitive(draft["text"]):
+            STATE["prior_writing"]={"application":id(application),"expires":time.monotonic()+180,"draft":draft}
+        label=("Fictional draft" if draft["demand"]["kind"]=="fiction" else
+               "Excerpted draft (omissions marked; not a new fact)" if draft["source"]=="native_extractive_edit" else
+               "Writing draft (not verified or sent)")
+        return {"text":draft["text"]+"\n\n["+label+"; "+draft["source"].replace("_"," ")+". Nothing saved or executed.]",
+                "session_id":session_id,"writing":{"source":draft["source"],"kind":draft["demand"]["kind"],"status":"draft_only"}}
     # Explicit owner feedback applies only once to a recent supported
     # deterministic proof in this exact conversation. No guessed answers,
     # provider messages or user facts enter the route counters.
@@ -627,7 +671,8 @@ def respond(application, agent_id, prompt, session_id=None):
     # Added after the turn is saved, so the model doesn't learn to write these lines itself
     refs = application.session_references(agent_id, session_id) or {}
     outside = bool(refs.get("documents") or refs.get("packs"))
-    notice = intentions.auto_approve(application, agent_id, waiting, outside)
+    notice = (None if STATE.pop("affect_guidance_used",False)
+              else intentions.auto_approve(application, agent_id, waiting, outside))
     if notice:
         result = {**result, "text": f"{result.get('text', '')}\n{notice}"}
     return result
@@ -804,7 +849,7 @@ def chat(application, agent_id, prompt, session_id=None):
     if consolidation.asks_for_progress(text) and (progress := STATE.get("recall_progress")):
         STATE["asked"] = STATE["missed"] = None
         return say(_recall_page(application, agent_id, progress["topic"], continuing=True))
-    if task_memory_panel.named_demand(text):
+    if task_memory_panel.named_demand(text) or re.fullmatch(rf"task alternatives {task_memory_panel.TASK_ID}",text.strip(),re.I):
         STATE["asked"] = STATE["missed"] = None
         STATE["private"] = True
         return say(task_memory_panel.handle(application, agent_id, text))
@@ -815,6 +860,12 @@ def chat(application, agent_id, prompt, session_id=None):
         STATE["prior_reviewed_demand"] = {"application": id(application), "expires": time.monotonic() + 180,
                                           "question": text, "supported": reviewed["reasoning"]["status"] == "supported"}
         return {**reviewed, "session_id": session_id}
+    if q in ("emotional guidance", "emotional guidance protocol"):
+        STATE["private"] = True
+        STATE["asked"] = STATE["missed"] = None
+        return say("I keep feelings, observations and conclusions separate. First I acknowledge what you explicitly tell me; "
+                   "then I check what is known, ask about uncertainty, offer a manageable next step or simply listen, "
+                   "and recheck before treating a result as verified. Emotion guides communication, not truth or permissions.")
     # In-house deterministic composition is independent of provider selection.
     # It uses only explicit premises in this turn; never silently promotes data.
     detail_request = re.fullmatch(r"reason in detail:\s*(.+)", text, re.I | re.S)
@@ -864,14 +915,15 @@ def chat(application, agent_id, prompt, session_id=None):
     if (agent_id == "mochi-local" and explicit_self_report(text)
             and not brain.model(application, agent_id)
             and (affect := respond_to_self_report(text, redact_context=consent.sensitive(text))) is not None):
-        # This bounded conversational path never creates memories, provider
-        # tasks, mood records or training examples from personal self-reports.
+        # Native affect expression never creates memories, provider tasks,
+        # mood records or training examples from personal self-reports.
         STATE["asked"] = STATE["missed"] = None
         STATE["private"] = True
         STATE["previous"] = None  # private affect text must not leak through immediate recall
         return {**say(affect["text"]), "decision": {
             "code": "explicit_self_report", "reason": "The user's stated feeling guides local expression, not evidence or permission.",
-            "action": affect["intent"], "expression": affect["expression"]}}
+            "action": affect["intent"], "expression": affect["expression"],
+            "guidance_protocol": affect["protocol"]}}
     command = (collective.handle(application, text) or rehab.handle(application, text)
                or _game(q) or _start(q))
     if command:
@@ -950,8 +1002,14 @@ def chat(application, agent_id, prompt, session_id=None):
     reply = _save_statement(application, agent_id, text) or collective.learned(application, text)
     if reply:
         return say(reply)
-    result = application.chat(agent_id, prompt, session_id=session_id)
+    expression_context=guidance_signals(text) if agent_id=="mochi-local" else None
+    result = application.chat(agent_id, prompt, session_id=session_id, expression_context=expression_context)
     STATE["modelled"] = True
+    if expression_context is not None:
+        # Existing selected local model expresses the host's explicit protocol;
+        # no automatically approved lesson follows from emotional reflection.
+        STATE["private"] = True
+        STATE["affect_guidance_used"] = True
     if result.get("text") != UNKNOWN:
         if not brain.model(application, agent_id) and str(result.get("text", "")).startswith("Did you mean:"):
             related = _recall_page(application, agent_id, text)
@@ -972,6 +1030,17 @@ def chat(application, agent_id, prompt, session_id=None):
             _missed(application, agent_id, text)
             STATE["missed"] = text
         reply = f"{UNKNOWN} If you know, reply:\nThe answer is ..."
+        from .model.pathway_routing import intent_hint
+        hint=intent_hint(text)
+        # Only the unknown exit can use a learned intent to ask for clarity.
+        # It cannot run a task, save a lesson or replace the existing answer.
+        hints={"writing":"Are you asking me to draft a story or another piece of writing?",
+               "planning":"Are you asking for a draft plan? Tell me the goal.",
+               "recovery":"Are you asking for alternatives to an existing task? Give me its exact title.",
+               "affect":"Would you like to talk about how you are feeling, or focus on a practical next step?"}
+        if hint and hint["intent"] in hints:
+            reply += "\n"+hints[hint["intent"]]
+            result={**result,"intent_hint":hint}
         return {**result, "text": reply, "decision": {"code": "information_gap",
                 "reason": "No supported local answer was identified for this wording.",
                 "action": "request_evidence"}}

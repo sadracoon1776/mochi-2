@@ -217,6 +217,29 @@ your objective, mood, unfinished plan and anything waiting for a decision.
 Say `help me plan a vegetable garden` and MOCHI drafts a local scaffold (or uses an approved skill). With explicitly selected local Ollama the draft can be more domain-specific. Nothing is kept until
 you say `save plan`. Then `done 1`, `blocked 2: reason`, `next step`, `drop plan` and `resume plan` keep track. Commands act on the newest plan; add `in` and part of its name to pick another, as in `done 1 in herb`, or `drop plan herb`.
 
+### Inner comprehension, writing and recovery
+
+MOCHI's core still owns intent routing, reviewed knowledge, memory, task
+verification, identity and permissions. Her small trained intent hint proposes
+a conversational route; `Interpret: request` shows its suggestion or uncertainty.
+It never authorizes an action or a memory write.
+
+Try `Write a story about a lantern in a storm`, then `Make it shorter` or
+`Write the opposite`. The bundled native composer generates bounded fictional
+scenes in-house; it is not an unrestricted language model. For an exact
+message draft, try `Draft an email to Ana: your supplied text`. An explicitly
+selected installed local writer can compose more general drafts on request.
+Its output is a proposal, not executed, sent, or factual verification.
+The strict offline lock never connects to the optional writer.
+
+When a recorded task is blocked or a result lacks current independent
+verification, `Task alternatives PLAN:STEP` (or
+`What alternatives are there for the task TITLE?`) proposes bounded recovery
+routes using existing prerequisites and current reviewer classifications.
+It does not mark a task complete, execute a retry, or manufacture evidence.
+Say `Emotional guidance protocol` to see how explicit feeling reports guide
+communication without changing reasoning, identity, or permissions.
+
 ### Talking out loud
 
 **Speaking (default Piper voice).** MOCHI Refined Clear Voice uses Piper Amy

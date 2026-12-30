@@ -350,3 +350,44 @@ supported all 15; both withheld conclusions on 12 guard cases. No wrong
 supported answers occurred. These are narrow reference-route results, not a
 general conversation or native-generation benchmark. Reproduce with
 `python tools/wording_contrast_probe.py --output /tmp/wording-probe.json`.
+
+
+## Core as coordinator: inner comprehension, expression and recovery
+
+The existing pathway selector now fits a tiny smoothed unigram/bigram intent
+hint from 48 authored non-personal examples on first use. The 29-case
+separate synthetic wording check yields 27 matched intents, two abstentions
+and zero wrong hints. This is route classification only, not a claim of
+general language comprehension. Hints can ask for clarification on the
+unknown exit, never run a command or authorize a memory write.
+`Interpret: ...` displays the bounded advisory route.
+
+The existing brain adapter accepts explicit prose-draft requests. The
+in-house native composer generates fictional scenes from a supplied motif,
+coherent obstacle/choice/outcome arcs and controlled variations; it can
+shorten or invert the outcome of its current session-local story, format a
+literal user-supplied message or mark an extractive omission. It is not
+unrestricted neural generation. A separately selected installed local model
+can propose free-form prose and plans; the coordinator checks bounds, rejects
+proposal markup, and does not dispatch its output as instructions. No provider
+is contacted under the offline lock. The draft is marked as fictional or
+unverified and never sent, saved to memory, or treated as factual proof.
+One recent non-sensitive draft is transient and does not cross sessions.
+
+Task recovery uses the actual current plan, dependencies and independent
+review history, not model guesses. It suggests alternatives when a task is
+blocked or a completion cannot be verified: check missing prerequisites,
+gather different registered evidence for unmet criteria, reconsider
+contradicted claims, or inspect another dependency-ready step. Failed-review
+evidence is validated with a dedicated recovery-only flag; completion still
+requires a passed independent review. No automatic execution, status
+promotion or retry occurs.
+
+Emotional guidance extends the existing AffectRegulator with the protocol
+observe/acknowledge, separate feeling from evidence, choose a safe next
+step or listen, and recheck. Mixed explicit self-reports are acknowledged
+without inferring mood. The selected local expression component receives host-derived
+guidance and explicit emotional reflections cannot submit lesson proposals.
+Neither emotional state nor a learned intent
+hint can establish knowledge, change identity, bypass verification or
+grant permission.

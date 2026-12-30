@@ -38,7 +38,18 @@ class AffectRegulator:
             emotion, tone = "calm_curiosity", "friendly, thoughtful, balanced"
             guidance = "Remain attentive, clear, and open to correction."
 
-        return {"expressive_state": emotion, "tone": tone, "guidance": guidance,
+        # Inner reviewer protocol: explicit signals select communication
+        # priorities only. Every mode retains observation/evidence separation
+        # and owner autonomy, including high emotion or urgency.
+        protocol = {
+            "composed_firmness": ("pause escalation","separate claims from observations","state the disagreement and ask for a check"),
+            "supportive_concern": ("acknowledge the reported difficulty","ask whether listening or a next step is wanted","offer one manageable reversible step"),
+            "careful_curiosity": ("name what is uncertain","distinguish feeling, inference and observation","ask for a direct check or alternative"),
+            "focused_urgency": ("identify the immediate concern","prioritize safe relevant facts","do not bypass verification or authority"),
+            "warm_enthusiasm": ("recognize reported progress","keep praise proportionate","separate effort from verified outcomes"),
+            "calm_curiosity": ("listen to the user's stated intent","keep facts and interpretations distinct","invite correction without pressure"),
+        }[emotion]
+        return {"expressive_state": emotion, "tone": tone, "guidance": guidance, "protocol": list(protocol),
                 "reasoning_mode": "evidence_first", "reasoning_policy_changed": False,
                 "permissions_changed": False, "identity_changed": False,
                 "sentiment_score_used": False}
@@ -151,6 +162,22 @@ def explicit_self_report(prompt):
     return label, _SELF_REPORT_LABELS[label], tail
 
 
+def guidance_signals(prompt):
+    """Project an explicit self-report into host guidance, never diagnosis."""
+    report=explicit_self_report(prompt)
+    if report is None:
+        return None
+    import re
+    _,group,tail=report
+    groups={group}
+    mixed=re.match(r"^,?\s*and\s+(?:(?:i feel|i am|i'm) )?("+ "|".join(sorted(_SELF_REPORT_LABELS,key=len,reverse=True))+r")\b",tail,re.I)
+    if mixed:
+        groups.add(_SELF_REPORT_LABELS[mixed[1].casefold()])
+    return {"conflict_present":False,"user_needs_support":bool(groups & {"difficulty","anxiety","sadness","anger"}),
+            "urgent":False,"uncertainty_high":bool(groups & {"certainty","uncertainty","anxiety"}),
+            "positive_milestone":False}
+
+
 def respond_to_self_report(prompt, *, redact_context=False):
     """Compose a bounded conversational response without using affect as evidence.
 
@@ -184,15 +211,27 @@ def respond_to_self_report(prompt, *, redact_context=False):
                          r"\s+(?:that\s+)?([^.!?;]{1,120})(?=[.!?;]|$)", tail, re.I)
     # Host-provided expression guidance continues to be isolated from
     # permissions, identity, conclusions and source confidence.
-    expression = AffectRegulator().regulate({
+    regulation = AffectRegulator().regulate({
         "conflict_present": False,
         "user_needs_support": group in {"difficulty", "anxiety", "sadness", "anger"},
         "urgent": False,
         "uncertainty_high": group in {"certainty", "uncertainty"} or uncertainty or outcome_question,
         "positive_milestone": group == "positive" and completion,
-    })["expressive_state"]
-
-    if group == "certainty" and evidence:
+    })
+    expression=regulation["expressive_state"]
+    mixed=re.match(r"^,?\s*and\s+(?:(?:i feel|i am|i'm) )?("+ "|".join(sorted(_SELF_REPORT_LABELS,key=len,reverse=True))+r")\b",
+                  tail,re.I)
+    second=mixed[1].casefold() if mixed else None
+    if second and _SELF_REPORT_LABELS[second]!=group:
+        # Both labels were stated by the user, not inferred from sentiment.
+        # Mixed affect never changes what counts as evidence.
+        text=(f"You can feel {label} and {second} at the same time. Neither feeling decides what will happen. "
+              "Would you rather talk it through, or identify one thing you can check or do next?")
+        intent="acknowledge_mixed_self_report"
+        regulation=AffectRegulator().regulate({"conflict_present":False,"user_needs_support":True,
+            "urgent":False,"uncertainty_high":True,"positive_milestone":False})
+        expression=regulation["expressive_state"]
+    elif group == "certainty" and evidence:
         claim = re.split(r"[.!?;]", tail, maxsplit=1)[0].strip()
         claim = re.sub(r"^that\s+", "", claim, flags=re.I)
         observed = evidence[1].strip()
@@ -255,4 +294,5 @@ def respond_to_self_report(prompt, *, redact_context=False):
         text = (f"I'm sorry you're feeling {label}. Would it help to talk through what happened, "
                 "or focus on a small next step?")
         intent = "acknowledge_and_offer_choice"
-    return {"text": text, "intent": intent, "expression": expression}
+    return {"text": text, "intent": intent, "expression": expression,
+            "protocol": regulation["protocol"]}

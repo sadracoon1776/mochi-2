@@ -24,6 +24,7 @@ HELP = (
     "Task review PLAN:STEP — check the current evidence-bound independent review.\n"
     "Task remember PLAN:STEP HASH — save only a reference to that exact review.\n"
     "Task recall PLAN:STEP — recheck the saved reference against current evidence.\n"
+    "Task alternatives PLAN:STEP / What alternatives are there for the task TITLE? — read-only recovery routes.\n"
     "Was the task TITLE verified? / What do you remember about the task TITLE? — exact title lookup.\n"
     "Operator-reported completion is not independent verification. No claims are copied into memory."
 )
@@ -114,7 +115,9 @@ def named_demand(text):
     command = " ".join(text.strip().split()).rstrip("?")
     for action, pattern in (("review", r"(?:was|is) (?:the )?task (.+?) (?:independently )?verified"),
                             ("review", r"did you verify (?:the )?task (.+)"),
-                            ("recall", r"what do you remember about (?:the )?task (.+)")):
+                            ("recall", r"what do you remember about (?:the )?task (.+)"),
+                            ("alternatives", r"(?:what alternatives are there for|how can we recover|what else can we try for) (?:the )?task (.+)"),
+                            ("alternatives", r"(?:i can't verify|we can't verify) (?:the )?task (.+)")):
         match = re.fullmatch(pattern, command, re.I)
         if match:
             title = match[1].strip().strip('"').casefold()
@@ -154,10 +157,88 @@ def _resolve_named(workspace, demand):
     return matches[0], None
 
 
+def _alternatives(workspace, task_id):
+    """Demand-driven recovery, from current task scope and actual dependencies.
+
+    Candidate routes are advice only. Never change status, invoke an action,
+    fabricate proof, or blindly repeat a failed model invocation.
+    """
+    from mochi.orchestration import DAGTaskOrchestrator
+    from mochi.task_verification import TaskResultVerifier
+    planner=AgentTaskPlanner(workspace)
+    try:
+        pid,sid=task_id.split(":")
+        plan=planner.get_plan(pid)
+        step=next(item for item in plan["steps"] if item["step_id"]==sid)
+        provenance=plan.get("objective_provenance")
+        if provenance is not None and (not isinstance(provenance,dict) or provenance.get("agent_id")!=workspace.agent_id):
+            raise PermissionError
+        title=" ".join(step["title"].split())[:160]
+        schedule=DAGTaskOrchestrator.schedule(plan)
+        by_id={row["step_id"]:row for row in plan["steps"]}
+        try:
+            _current(workspace,task_id)
+            return "This task already has a current independent passed completion review. No recovery required."
+        except (KeyError,TypeError,AttributeError,ValueError,PermissionError):
+            pass
+        routes=[]
+        if schedule["waiting_on"][sid]:
+            pending=[by_id[i]["title"][:120] for i in schedule["waiting_on"][sid][:3]]
+            routes.append("Resolve unmet prerequisites first: "+"; ".join(pending)+". Do not skip their checks.")
+        review=step.get("result_verification")
+        # An unsuccessful review is a recorded classification, not proof
+        # about the world. Only point to criteria/claims for current scope,
+        # and never trust a stale producer result.
+        current_failed=(isinstance(review,dict) and review.get("status")=="not_passed"
+                        and review.get("independent_review") is True
+                        and step.get("model_execution_ids")
+                        and review.get("execution_id")==step["model_execution_ids"][-1]
+                        and review.get("task_scope_sha256")==task_scope_sha256(plan,step)
+                        and isinstance(step.get("verification_history"),list) and step["verification_history"]
+                        and step["verification_history"][-1]==review
+                        and TaskResultVerifier(planner)._reviewer_is_valid(review)
+                        and TaskResultVerifier(planner)._review_evidence_is_valid(review,allow_unverified=True)
+                        and TaskResultVerifier(planner)._review_execution_is_valid(pid,sid,review))
+        if current_failed:
+            unmet=[str(i.get("criterion",""))[:120] for i in review.get("criteria",[])
+                   if isinstance(i,dict) and i.get("status")=="not_verified"]
+            contradictions=[str(i.get("claim",""))[:120] for i in review.get("claims",[])
+                            if isinstance(i,dict) and i.get("classification")=="contradicted"]
+            uncertain=[str(i.get("claim",""))[:120] for i in review.get("claims",[])
+                        if isinstance(i,dict) and i.get("classification")=="unverified"]
+            if contradictions:
+                routes.append("Reconsider the method or assumption behind reviewer-flagged contradictory claims: "+"; ".join(contradictions[:2])+". Obtain new independent evidence.")
+            if unmet or uncertain:
+                routes.append("Gather a different independent observation or test for the unmet criteria/uncertain claims: "+"; ".join((unmet+uncertain)[:3])+". Re-review before completion.")
+        elif step.get("model_execution_ids"):
+            routes.append("Use a fresh independent review of the latest execution and register evidence for the original criteria; old or missing reviews cannot verify its result.")
+        elif step.get("status")=="completed":
+            routes.append("Completion was operator-reported only. Establish an independent observable check rather than treating the report as proof.")
+        else:
+            reason=" ".join(str(step.get("note","")).split())[:180]
+            if step.get("status")=="blocked" and reason:
+                routes.append("Resolve the recorded blocker: "+reason+". Change one prerequisite or resource, then document why a new attempt differs.")
+            else:
+                routes.append("Define an observable test for this step: "+title+". Record the expected result and a separate observation before claiming success.")
+        ready=[by_id[i]["title"][:100] for i in schedule["ready"] if i!=sid][:3] if DAGTaskOrchestrator.dependency_controlled(plan) else []
+        if ready:
+            routes.append("Another dependency-ready route is available: "+"; ".join(ready)+". Check suitability before explicitly starting it.")
+        if len(routes)<3:
+            routes.append("If the evidence is unavailable, keep the step unverified. Revise its scope or ask the owner for a reliable source, rather than repeating the same attempt.")
+        # Re-read the exact plan before returning a recommendation. No stale
+        # proposal is represented as successful completion or permission.
+        if planner.get_plan(pid)!=plan:
+            return "The task changed during the check. Ask again; no alternative was selected."
+        label="Task recovery for "+title+" (recorded status: "+str(step.get("status"))+")."
+        return label+"\n"+"\n".join(f"{n}. {route}" for n,route in enumerate(routes[:3],1))+"\nThese are alternatives to review, not executed actions or verified outcomes. Nothing changed."
+    except (KeyError,StopIteration,ValueError,TypeError,AttributeError,PermissionError,OSError):
+        return "I couldn't safely check the task and its prerequisites. Use the exact local task ID; nothing changed."
+
+
 def handle(application, owner, text):
     command = " ".join(text.strip().split()).lower()
     demand = named_demand(text)
-    if not demand and not re.match(r"^task (?:reviews|review|remember|recall)(?:\s|$)", command):
+    if not demand and not re.match(r"^task (?:reviews|review|remember|recall|alternatives)(?:\s|$)", command):
         return None
     if owner != "mochi-local":
         raise PermissionError("Only the local owner panel may access task-review references.")
@@ -196,6 +277,17 @@ def handle(application, owner, text):
             if len(lines) >= 20:
                 break
         return ("\n".join(lines) or "No local tasks recorded.") + "\n" + HELP
+    alternative = re.fullmatch(rf"task alternatives ({TASK_ID})",command)
+    if alternative:
+        result=_alternatives(workspace,alternative[1])
+        if demand:
+            try:
+                current,error=_resolve_named(workspace,demand)
+                if error or current!=alternative[1]:
+                    raise ValueError
+            except (KeyError,TypeError,ValueError,AttributeError,PermissionError,OSError):
+                return "The task title changed during my check. Ask again; nothing changed."
+        return result
     parsed = re.fullmatch(rf"task (review|recall) ({TASK_ID})", command)
     save = re.fullmatch(rf"task remember ({TASK_ID}) ({SHA})", command)
     if not (parsed or save):
@@ -204,7 +296,8 @@ def handle(application, owner, text):
     try:
         reference, review = _current(workspace, task_id)
     except (KeyError, TypeError, AttributeError, ValueError, PermissionError):
-        return _status(workspace, task_id)
+        status=_status(workspace, task_id)
+        return status + ("\n"+_alternatives(workspace,task_id) if not save and parsed[1]=="review" else "")
     if demand:
         # A task may be renamed, duplicated, or re-reviewed while selecting
         # it. Recheck the exact owner-visible demand before publishing.

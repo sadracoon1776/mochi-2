@@ -508,3 +508,69 @@ if __name__=="__main__":
         json.dump({"schema":1,"labels":list(LABELS),"train_count":sum(map(len,EXAMPLES.values())),
                    "holdout":report,"weights":model},stream,separators=(",",":"))
         stream.write("\n")
+
+# A separate small intent *hint* learned from authored, non-personal examples.
+# This is the inner comprehension proposal; it cannot dispatch an action,
+# authorize a write, infer a feeling or turn a model draft into a fact.
+INTENT_EXAMPLES = {
+    "writing": ("write a little story about a fox", "draft an email to a friend",
+                "compose a short poem", "create a fictional scene", "tell me a tale",
+                "rewrite this paragraph", "make the draft shorter", "write a letter"),
+    "planning": ("help me plan a vegetable bed", "make a plan for the trip",
+                 "break this goal into steps", "how should i organize this project",
+                 "help me figure out how to finish the task", "draft a schedule",
+                 "what are the steps to prepare", "create a checklist"),
+    "recovery": ("what alternatives can i try when the task is blocked",
+                 "i cannot verify the result", "which prerequisite is missing",
+                 "what if the test failed", "the task is stuck and evidence is missing",
+                 "how can we recover the failed task", "verify the current result",
+                 "what should i recheck"),
+    "affect": ("i feel anxious", "i am frustrated", "i am proud of my work",
+               "i feel sad and worried", "i am angry", "i am confused",
+               "i am excited", "i feel discouraged"),
+    "recall": ("what did i tell you", "where do i keep my notebook",
+               "what is my favorite color", "remember that i like coffee",
+               "what did you learn from me", "who is my sister",
+               "recall our lesson", "what is the name of my cat"),
+    "general": ("what is the capital of canada", "how many days are in a week",
+                "what is fifteen percent of eighty", "what is the weather",
+                "who was the first person", "can you explain gravity",
+                "is the door open", "the answer is not known"),
+}
+
+
+@lru_cache(maxsize=1)
+def _intent_weights():
+    """Fit smoothed unigram/bigram counts locally once, with a tiny fixed set."""
+    from collections import Counter
+    def tokens(text):
+        words=re.findall(r"[a-z]+",text.casefold())[:80]
+        return set(words+[a+"_"+b for a,b in zip(words,words[1:])])
+    counts={}
+    vocabulary=set()
+    for label,examples in INTENT_EXAMPLES.items():
+        counts[label]=Counter(w for text in examples for w in tokens(text))
+        vocabulary.update(counts[label])
+    return counts,frozenset(vocabulary)
+
+
+def intent_hint(text):
+    """A learned advisory rank, not calibrated confidence or a semantic match."""
+    if not isinstance(text,str) or not 0<len(text)<=2400:
+        return None
+    counts,vocabulary=_intent_weights()
+    words=re.findall(r"[a-z]+",text.casefold())[:80]
+    tokens=sorted(set(words+[a+"_"+b for a,b in zip(words,words[1:])]) & vocabulary)
+    if len(tokens)<2:
+        return None
+    # Bernoulli-style presence votes: each distinct word or pair contributes
+    # once, so repeating a word does not artificially amplify the path.
+    scores={}
+    for label,row in counts.items():
+        scores[label]=sum(math.log((row[w]+1)/(sum(row.values())+len(vocabulary))) for w in tokens)
+    top=sorted(scores,key=lambda name:(-scores[name],name))
+    peak=scores[top[0]]
+    prob=1/sum(math.exp(v-peak) for v in scores.values())
+    if prob<.67 or peak-scores[top[1]]<.8:
+        return None
+    return {"intent":top[0],"score":round(prob,4),"source":"local_intent_hint","authority":"none"}

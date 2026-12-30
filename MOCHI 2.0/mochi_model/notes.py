@@ -173,6 +173,16 @@ def _plans(application, agent_id, text, command):
     indexed = {step["step_id"]: number for number, step in enumerate(current["steps"], 1)}
     by_id = {step["step_id"]: step for step in current["steps"]}
     dag = DAGTaskOrchestrator.dependency_controlled(current)
+    def recovery(step_id):
+        if agent_id!="mochi-local" or application.runtime.consent_ledger is not None:
+            return ""
+        from .task_memory_panel import handle
+        try:
+            result=handle(application,agent_id,f"Task alternatives {plan_id}:{step_id}")
+            return "\n"+result if result else ""
+        except (ValueError,KeyError,PermissionError,OSError):
+            return "\nI couldn't safely inspect alternatives. The existing verification gate remains in place."
+
     try:
         if aside:
             planner.set_plan_status(plan_id, "paused")
@@ -239,12 +249,12 @@ def _plans(application, agent_id, text, command):
                     planner.block_task(plan_id, key, reason=reason)
                 else:
                     planner.update_step(plan_id, key, "blocked", note=reason)
-                return f"Step {number} of {title} is marked as stuck." + (f" Reason: {reason}" if reason else "")
+                return f"Step {number} of {title} is marked as stuck." + (f" Reason: {reason}" if reason else "") + recovery(key)
             if done:
                 evidence = (done[3] or "").strip()
                 if dag:
                     if not evidence:
-                        return f"Dependency-controlled completion requires your observed result: Done {number} in {title}: evidence"
+                        return f"Dependency-controlled completion requires your observed result: Done {number} in {title}: evidence" + recovery(key)
                     updated = planner.complete_task(plan_id, key, evidence=evidence)
                 else:
                     updated = planner.update_step(plan_id, key, "completed", note=evidence)
@@ -290,7 +300,7 @@ def _plans(application, agent_id, text, command):
             lines.append(f"Commands use the top plan. To pick another: done 1 in {open_plans[1]['title']}")
         return "\n".join(lines)
     except (PermissionError, ValueError, KeyError) as error:
-        return f"I couldn't update or schedule that plan: {error}"
+        return f"I couldn't update or schedule that plan: {error}" + (recovery(key) if done and "key" in locals() else "")
 
 
 def _web(application, text, command):
@@ -529,6 +539,8 @@ def handle(application, agent_id, prompt):
         return ("Remember that ...\nWhat do you remember?\nForget that\nForget note 1\nCorrect note 1: ...\nWhat did we talk about?\nSuggestions\nApprove suggestion 1\nReject suggestion 1\nApproved suggestions\nFrom now on, ...\nPreferences\nForget preference 1\nIdentity\nChange personality: ...\nIdentity history\nAuto approve on\nUndo lesson\nForget our conversation\n"
                 "Teach: question = answer\nCheck lesson: question = proposed answer\nWhat did I teach you?\nForget lesson: question\n"
                 "Reasoning feedback: useful / wrong (after a local proof)\nReasoning feedback status\n"
+                "Interpret: request (advisory intent only)\nWrite a story about ...\nMake it shorter / Write the opposite\n"
+                "Draft an email to NAME: your supplied text\nTask alternatives PLAN:STEP\nEmotional guidance protocol\n"
                 "Show my routines\nRecall on yesterday\nRecall last 7 days\nRecall between 2026-01-01 and 2026-01-31: topic\n"
                 "Plan: title = step; step\nShow plans\nDone 1\nNext step\nBlocked 2: reason\n"
                 "Dependencies in plan: 2 <- 1; 3 <- 1,2\nReady steps\nStart step 1\nDone 1: evidence\nRetry step 1: review\nRevise step 1: title\n"
