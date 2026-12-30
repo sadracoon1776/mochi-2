@@ -130,9 +130,12 @@ def select(application, agent_id, name=None):
         if not chosen:
             raise ValueError(why)
         adapter.choice = ("local", name)
+        adapter.pending_cloud = None
+        adapter.pending_reference = None
     else:
         adapter.choice = ("tiny", None)
         adapter.pending_cloud = None
+        adapter.pending_reference = None
     adapter.history = []
     return status(application, agent_id)
 
@@ -177,6 +180,7 @@ def configure_api_key(application, owner, enabled, key=None):
     else:
         adapter._api_key = None
     adapter.pending_cloud = None  # a preview cannot survive a changed connector
+    adapter.pending_reference = None
     return connector_status(application, owner)
 
 
@@ -426,6 +430,7 @@ class BrainAdapter:
         self.history = []  # MOCHI's application fills this in before each turn
         self.choice = None  # explicit owner selection applies only to this process
         self.pending_cloud = None
+        self.pending_reference = None
         self._api_key = None  # process memory only; never returned or serialized
 
     def generate(self, *, system_prompt, message):

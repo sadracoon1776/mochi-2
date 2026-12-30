@@ -192,10 +192,28 @@ chat, local identity, memories, documents, history and credentials are not attac
 `Brain cancel` discards the pending request. External replies are marked as
 untrusted reference, never automatically learned or executed.
 
-MOCHI communicates with the fixed loopback Ollama address. Ollama may relay a
-cloud consultation externally only when requested. It does not automatically
-route normal chat to cloud models or directly connect to a remote provider from
-the primary interface. API credentials stay in Ollama, outside MOCHI's browser.
+After reviewing a non-sensitive consultation, use the displayed single-use
+`Brain retain CODE` within five minutes to retain the exact question and reply
+locally, together with the model, connector, retention time and content digest.
+This separate compartment is bounded to 100 references; duplicates do not
+count as independent corroboration. It is not included in ordinary model
+context, memory facts, approved lessons or Infinity Chess proof. The reference
+can be retrieved offline after restarting:
+
+- `Brain references` lists the most recent retained reference IDs.
+- `Brain recall reference: topic` finds related saved references.
+- `Brain reference ID` shows the whole record and provenance.
+- `Brain forget reference ID` removes it from local recall.
+
+Use the existing source-review or owner teaching workflow to verify an actual
+claim before using it as knowledge. Retained text is unencrypted in ordinary
+local mode; strict governed mode disables this retention route. No API key,
+private memory, model weights or unreviewed reference is added to training.
+
+MOCHI communicates with the fixed loopback Ollama address for local models and
+the desktop cloud relay; the explicitly enabled direct connector uses the fixed
+Ollama HTTPS API. Neither route automatically sends ordinary chat to cloud models,
+and direct connector credentials stay in process memory, outside browser storage.
 The local-model classification uses model tags/metadata; use Ollama local-only
 server mode to independently enforce the provider's network boundary.
 

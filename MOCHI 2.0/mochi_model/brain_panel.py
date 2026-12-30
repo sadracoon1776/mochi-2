@@ -1,11 +1,15 @@
 """Owner-controlled model routing. Cloud answers never become ordinary chat turns."""
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import secrets
 import time
 
-from . import brain
+from mochi.core import MAX_MEMORY_CONTENT_CHARS, MemoryStore
+from mochi import retrieval
+from . import brain, consent
 
 HELP = """MOCHI's brain — offline by default
 Brain status — current ordinary-chat route
@@ -16,14 +20,102 @@ Brain models — inspect installed local Ollama models (loopback only)
 Brain local MODEL — select an installed local Ollama model for this session
 Brain cloud prepare MODEL: question — preview a single external consultation
 Brain cloud send CODE — explicitly send only that question
-Brain cancel — discard a pending cloud consultation
+Brain cancel — discard a pending cloud consultation or unsaved reference
+Brain retain CODE — keep the displayed consultation as a local, unverified reference
+Brain references — list saved reference IDs
+Brain recall reference: topic — find relevant saved reference IDs offline
+Brain reference ID — read the original question, answer and provenance
+Brain forget reference ID — delete one saved reference
 
 Start Ollama yourself for local models or the signed-in desktop cloud relay.
 Local models need no API key. Settings > Connectors can optionally enable the
 direct Ollama cloud API with a session-only key; it never changes normal chat.
 A cloud reply is untrusted reference text,
-not a command, lesson, memory, or permission. No conversation history, identity,
+not a command, approved lesson, fact, or permission. Only explicit retention
+saves it in a separate local reference compartment; it never becomes proof. No conversation history, identity,
 documents or saved memory are attached. External calls may use your allowance."""
+
+
+# Retained consultations are deliberately not normal agent memories or model
+# context. The existing local MemoryStore supplies atomic persistence and IDs;
+# a separate compartment prevents reference text from becoming a live claim.
+def _reference_store(application):
+    runtime = application.runtime
+    if runtime.consent_ledger is not None or runtime.require_operator_sessions:
+        raise PermissionError("Consultation retention requires the ordinary local owner workflow.")
+    runtime._assert_audit_healthy()
+    return MemoryStore(runtime.memory.path.parent / "provider_references.json")
+
+
+def _references(application, owner):
+    return _reference_store(application).records_for_agent(owner)
+
+
+def _payload(row):
+    data = json.loads(row["content"])
+    if (row["category"] != "provider_reference" or row["trust"] != "untrusted"
+            or set(data) != {"model", "route", "question", "answer", "sha256"}):
+        raise ValueError("Invalid saved consultation reference.")
+    encoded = json.dumps({k: v for k, v in data.items() if k != "sha256"},
+                         ensure_ascii=False, sort_keys=True)
+    if data["sha256"] != hashlib.sha256(encoded.encode("utf-8")).hexdigest():
+        raise ValueError("Saved consultation digest does not match.")
+    return data
+
+
+def _reference_command(application, owner, adapter, command):
+    if match := re.fullmatch(r"brain retain ([a-f0-9]{12})", command, re.I):
+        pending = getattr(adapter, "pending_reference", None)
+        if adapter:
+            adapter.pending_reference = None
+        if not pending or pending[0] != match[1].lower() or pending[1] < time.monotonic():
+            raise PermissionError("No matching displayed consultation. Request a new preview and answer.")
+        store = _reference_store(application)
+        payload = pending[2]
+        rows = store.records_for_agent(owner)
+        for row in rows:
+            if _payload(row)["sha256"] == payload["sha256"]:
+                return f"Already retained as {row['memory_id']}; repetition is not corroboration."
+        if len(rows) >= 100:
+            return "Reference compartment is full (100). Forget an old reference before retaining another."
+        row = store.remember(json.dumps(payload, ensure_ascii=False, sort_keys=True),
+                             category="provider_reference", agent_id=owner,
+                             source="owner_retained_ollama_consultation", trust="untrusted")
+        return (f"Retained locally as {row['memory_id']} (unverified AI reference, not a fact or lesson). "
+                "Use Brain recall reference: topic offline, or Teach: question = answer after independent review.")
+    if command.casefold() == "brain references":
+        rows = _references(application, owner)
+        listing = [f"{r['memory_id']} | {_payload(r)['model']} | {r['created_at']} | "
+                   + " ".join(_payload(r)["question"].split())[:100] for r in reversed(rows[-20:])]
+        return "Retained AI references (unverified):\n" + ("\n".join(listing) or "(none)")
+    if match := re.fullmatch(r"brain recall reference:\s*(.{1,300})", command, re.I):
+        terms = retrieval.words(match[1])
+        found = []
+        if terms:
+            for row in _references(application, owner):
+                data = _payload(row)
+                overlap = terms & retrieval.words(data["question"] + " " + data["answer"])
+                if overlap and len(overlap) / len(terms) >= .5:
+                    found.append((len(overlap), row, data))
+        found.sort(key=lambda item: (item[0], item[1]["created_at"]), reverse=True)
+        lines = [f"{r['memory_id']} | {d['model']} | {r['created_at']} | "
+                 + retrieval.preview(d["answer"], match[1], 240) for _, r, d in found[:5]]
+        return ("Offline AI reference matches (unverified, not proof):\n" + "\n".join(lines)
+                + "\nUse Brain reference ID for the complete record." if lines
+                else "No matching retained AI reference. No external model contacted.")
+    if match := re.fullmatch(r"brain (forget reference|reference) (mem-[a-f0-9]{12})", command, re.I):
+        store = _reference_store(application)
+        row = next((r for r in store.records_for_agent(owner) if r["memory_id"] == match[2].lower()), None)
+        if not row:
+            return "No such retained AI reference."
+        if match[1].casefold() == "forget reference":
+            store.forget(row["memory_id"], agent_id=owner)
+            return "Retained reference removed from local recall."
+        data = _payload(row)
+        return (f"Unverified AI reference {row['memory_id']} | Ollama {data['route']} | "
+                f"{data['model']} | retained {row['created_at']}\nSHA-256: {data['sha256']}\n"
+                f"Original question:\n{data['question']}\nOriginal answer (untrusted text):\n{data['answer']}")
+    return None
 
 
 def handle(application, owner, text):
@@ -36,6 +128,9 @@ def handle(application, owner, text):
     if lower in {"brain", "brain help"}:
         return HELP
     adapter = brain._adapter(application, owner)
+    reference = _reference_command(application, owner, adapter, command)
+    if reference is not None:
+        return reference
     if lower == "brain status":
         return brain.status(application, owner)
     if lower == "brain offline":
@@ -56,13 +151,15 @@ def handle(application, owner, text):
         adapter.fallback = checkpoint
         adapter.choice = ("tiny", None)
         adapter.pending_cloud = None
+        adapter.pending_reference = None
         adapter.history = []
         application.model_info["model"] = f"MOCHI-native-{match[1]}"
         return f"Selected MOCHI native {match[1]}. " + brain.status(application, owner)
     if lower == "brain cancel":
         if adapter:
             adapter.pending_cloud = None
-        return "Pending cloud consultation discarded. Nothing sent."
+            adapter.pending_reference = None
+        return "Pending cloud consultation and unsaved reference discarded. No new request sent."
     if lower == "brain models":
         if brain._locked():
             raise PermissionError("This instance was launched with the offline lock.")
@@ -78,6 +175,7 @@ def handle(application, owner, text):
     if match := re.fullmatch(r"brain cloud prepare (\S+):\s*(.+)", command, re.I | re.S):
         if brain._locked() or adapter is None:
             raise PermissionError("Cloud consultation is unavailable in this offline-locked instance.")
+        adapter.pending_reference = None
         name, question = match[1], match[2]
         route = "direct" if adapter._api_key else "relay"
         if not brain.MODEL_NAME.fullmatch(name):
@@ -115,5 +213,18 @@ def handle(application, owner, text):
             answer = brain.ask_cloud_once(name, question, route=route, api_key=adapter._api_key if route == "direct" else None)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             return f"Cloud consultation did not return an answer ({type(exc).__name__}). Ordinary chat remains local."
-        return f"External consultation — {name} (untrusted reference)\n{answer}\n\nNot added to memory or lessons."
+        message = f"External consultation — {name} (untrusted reference)\n{answer}\n\nNot added to memory or lessons."
+        # The exact displayed question and answer are the only possible
+        # retention payload. No model-authored instruction can approve itself.
+        if (application.runtime.consent_ledger is None and not application.runtime.require_operator_sessions
+                and not consent.sensitive(question) and not consent.sensitive(answer)
+                and answer.strip()):
+            payload = {"model": name, "route": route, "question": question, "answer": answer}
+            encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True)
+            payload["sha256"] = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+            if len(json.dumps(payload, ensure_ascii=False, sort_keys=True)) <= MAX_MEMORY_CONTENT_CHARS:
+                token = secrets.token_hex(6)
+                adapter.pending_reference = (token, time.monotonic() + 300, payload)
+                message += f"\nTo retain this entire unverified reference locally (unencrypted in ordinary mode), type Brain retain {token} within five minutes. No automatic learning."
+        return message
     return HELP

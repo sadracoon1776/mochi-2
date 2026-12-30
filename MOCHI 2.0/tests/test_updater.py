@@ -17,7 +17,7 @@ class UpdaterTests(unittest.TestCase):
                      "mochi/core.py", "mochi_model/launch.py", "packs/basic.zip"):
             with self.subTest(name=name):
                 self.assertTrue(update.wanted(name))
-        for name in ("data/memory.json", "mochi/data/private.json",
+        for name in ("data/memory.json", "data/provider_references.json", "mochi/data/private.json",
                      "mochi_model/build/model.pt", "../outside.py",
                      "mochi_model/../run.py", "secrets.env", update.PUBLIC_KEY_NAME):
             with self.subTest(name=name):

@@ -105,6 +105,37 @@ class ConnectorSettingsTests(unittest.TestCase):
                     self.command("Brain cloud send "+token)
             self.assertIsNone(brain.model(self.app))
 
+    def test_consultation_retention_through_html_panel_endpoint(self):
+        def post(prompt, origin=None):
+            request = urllib.request.Request(self.url + "/panel", json.dumps({"prompt":prompt}).encode(),
+                {"Content-Type":"application/json","Origin":origin or self.url})
+            try:
+                with self.opener.open(request,timeout=4) as reply:
+                    return reply.status, json.load(reply)
+            except urllib.error.HTTPError as reply:
+                return reply.code, json.load(reply)
+        key = "fake-test-key-not-real"
+        self.assertEqual(self.settings({"action":"enable_api_key","key":key})[0],200)
+        with patch.object(brain,"_direct_cloud_call",return_value={"message":{"content":"Basalt is volcanic rock."}}):
+            status, preview = post("Brain cloud prepare gemma4:31b: Explain basalt.")
+            self.assertEqual(status,200)
+            token = re.search(r"Brain cloud send ([a-f0-9]{12})",preview["text"]).group(1)
+            status, reference = post("Brain cloud send "+token)
+        self.assertEqual(status,200)
+        retain = re.search(r"Brain retain ([a-f0-9]{12})",reference["text"]).group(1)
+        self.assertEqual(post("Brain retain "+retain,"https://elsewhere.invalid")[0],403)
+        status, kept = post("Brain retain "+retain)
+        self.assertEqual(status,200)
+        identity = re.search(r"mem-[a-f0-9]{12}",kept["text"]).group(0)
+        self.assertEqual(self.settings({"action":"disable_api_key"})[0],200)
+        with patch.dict(os.environ,{"MOCHI_OFFLINE_LOCK":"1"}), patch.object(brain,"_call",side_effect=AssertionError("network")):
+            status, recalled = post("Brain recall reference: basalt")
+            self.assertEqual(status,200)
+            self.assertIn(identity,recalled["text"])
+            self.assertIn("unverified",recalled["text"])
+            self.assertIn("Basalt is volcanic rock.",recalled["text"])
+            self.assertEqual(post("Brain forget reference "+identity)[0],200)
+
     def test_direct_http_is_fixed_tls_and_uses_bearer(self):
         key="fake-test-key-not-real"
         with patch.object(brain._opener,"open",return_value=io.BytesIO(b'{"message":{"content":"test"}}')) as send:
