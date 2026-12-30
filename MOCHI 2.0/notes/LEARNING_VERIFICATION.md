@@ -64,3 +64,17 @@ A future routing experiment could prioritize independently verified outcomes
 while preserving alternate routes, with bounded exploration and measured
 cost. It would not infer meaning from biological resemblance, silently prune
 owner lessons, or alter deployed weights without a reviewed evaluation.
+
+### Owner teaching feedback
+
+Explicit teachings and answers to a missed question are retained as
+owner lessons, not independently verified facts. The existing lesson
+handling cross-checks an exact Academy reference and deterministically
+related owner notes; differing wording prompts review rather than a
+claim of contradiction. Recall repeats this check against current
+records. The primary interface defers direct Academy answers to the
+lesson route when a matching teaching exists, so disagreement cannot
+be silently hidden by the reference lookup. `Check lesson: question =
+proposed answer` shows the read-only comparison. Deliberate reteaching
+preserves superseded versions in history. No check changes model weights
+or grants additional source authority.

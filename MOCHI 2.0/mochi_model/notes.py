@@ -467,9 +467,10 @@ def handle(application, agent_id, prompt):
         if not lesson or not (result := memory.save_lesson(application, agent_id, lesson[1], lesson[2])):
             return "A lesson needs both parts: Teach: question = answer"
         if result["status"] == "duplicate":
-            return "I already have that lesson."
+            return "I already have that lesson." + result["review"]
         if result["status"] == "updated":
-            return "I updated that lesson. Before, the answer was: " + "; ".join(result["previous"])
-        return "Thanks, I learned that."
+            return "I updated that lesson. Before, the answer was: " + "; ".join(result["previous"]) + result["review"]
+        return "Thanks, I learned that." + result["review"]
     return (memory.lesson_answer(application, agent_id, text)
-            or memory.stored_location(application, agent_id, text) or _from_notes(store, agent_id, text))
+            or memory.stored_location(application, agent_id, text)
+            or memory.pastimes(application, agent_id, text) or _from_notes(store, agent_id, text))

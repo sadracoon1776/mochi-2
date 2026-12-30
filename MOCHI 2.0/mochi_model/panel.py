@@ -150,6 +150,11 @@ def handle(application, owner, text):
             return None
         result = reference(text)
         if result is not None:
+            # A direct Academy answer must not silently hide a taught answer.
+            # Explicit book commands stay on the Academy path.
+            if (reference is academy.handle and "\n[Local Academy reference:" in result
+                    and memory.matching_lessons(application, owner, text)):
+                return None
             return result
     result = brain_panel.handle(application, owner, text)
     if result is not None:

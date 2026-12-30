@@ -81,6 +81,43 @@ class HouseholdLearningTests(unittest.TestCase):
         self.assertIn("Local Academy reference", self.say("Check lesson: What is DataOps? = A pipeline"))
         self.assertNotIn("A small light", self.say("Check lesson: Define glim = A bright lamp", owner="other"))
 
+    def test_teaching_review_routes_through_actual_panel_and_rechecks_on_recall(self):
+        from mochi_model import academy
+        question = "What is DataOps?"
+        reference = academy.direct_question(question)
+        self.assertIsNotNone(reference)
+        reply = self.say("Teach: " + question + " = A fictional lunar garden")
+        self.assertIn("learned", reply)
+        self.assertIn("review needed", reply)
+        self.assertIn("not verified fact", reply)
+        self.assertIsNone(panel.handle(self.app, self.owner, question))
+        self.start()
+        reply = self.say(question)
+        self.assertIn("You taught me: A fictional lunar garden", reply)
+        self.assertIn("review needed", reply)
+        actual, _, _ = reference.partition("\n[Local Academy reference:")
+        corrected = self.say("Teach: " + question + " = " + actual)
+        self.assertIn("updated", corrected)
+        self.assertIn("Exact Academy wording matches", corrected)
+        self.assertIn("not independent proof", self.say(question))
+        self.assertEqual(len(memory.lessons(self.app, self.owner)), 1)
+
+    def test_teaching_review_includes_only_related_owner_notes(self):
+        self.say("Remember I store my gloves on the shelf")
+        self.say("Remember I store my mittens in the drawer")
+        self.say("Remember I store my gloves in the garage", owner="other")
+        question = "Where do I keep my gloves?"
+        reply = self.say("Teach: " + question + " = In the box")
+        self.assertIn("on the shelf", reply)
+        self.assertNotIn("garage", reply)
+        self.assertNotIn("mittens", reply)
+        self.assertIn("Check their meaning", reply)
+        before = self.app.runtime.memory.records_for_agent(self.owner)
+        checked = self.say("Check lesson: " + question + " = In the box")
+        self.assertIn("Related owner note", checked)
+        self.assertIn("on the shelf", checked)
+        self.assertEqual(before, self.app.runtime.memory.records_for_agent(self.owner))
+
     def test_legacy_conflicting_lessons_not_silently_resolved(self):
         for content in ("Define glim = first", "What does glim mean = second"):
             self.app.remember(self.owner, content, category="lesson", source="legacy")
@@ -109,6 +146,64 @@ class HouseholdLearningTests(unittest.TestCase):
         self.assertIn("bedside table", both)
         self.assertIn("drawer", both)
         self.assertNotIn("bedside table", self.say("Where do I keep my glasses?", owner="other"))
+
+    def test_named_weekend_routine_remembers_exact_period_and_can_correct_it(self):
+        reply = self.say("My weekend routine is to visit the pond.")
+        self.assertIn("remember", reply.lower())
+        self.say("My weekday routine is to check the weekend forecast.")
+        self.start()
+        result = self.say("What do you know about my weekend routine?")
+        self.assertIn("visit the pond", result)
+        self.assertNotIn("forecast", result)
+        self.assertIn("forecast", self.say("What do you remember about my weekday routine?"))
+        self.say("Actually, my weekend routine is to visit the library.")
+        result = self.say("Tell me about my weekend routine")
+        self.assertIn("visit the library", result)
+        self.assertNotIn("visit the pond", result)
+        self.assertIsNone(memory.natural_note("My weekend routine is not hiking."))
+        self.assertIsNone(memory.routines(self.app, self.owner, "What did I do last weekend?"))
+        self.assertIn("authorized", memory.routines(self.app, "other", "What do you know about my weekend routine?"))
+        # A legacy unresolved competing description stays visible as a conflict.
+        self.app.remember(self.owner, "My weekend routine is maybe hiking", category="note", source="legacy")
+        result = self.say("What do you know about my weekend routine?")
+        self.assertIn("maybe hiking", result)
+        self.assertIn("differing saved descriptions", result)
+
+    def test_habitual_storage_wording_never_claims_current_location(self):
+        self.say("Remember I keep my sketchbook on the window seat.")
+        self.start()
+        self.assertIn("window seat", self.say("Where is my sketchbook usually stored?"))
+        self.assertIn("window seat", self.say("Where do I normally keep my sketchbook?"))
+        for question in ("Where is my sketchbook now?", "Where is my sketchbook currently stored?",
+                         "Where is my sketchbook not stored?", "Where is my sketchbook sometimes stored?"):
+            with self.subTest(question=question):
+                self.assertIsNone(memory.stored_location(self.app, self.owner, question))
+        self.say("Remember I keep my sketchbook in the drawer.")
+        result = self.say("Where is my sketchbook usually stored?")
+        self.assertIn("more than one", result)
+        self.assertIn("window seat", result)
+        self.assertIn("drawer", result)
+        self.assertIn("authorized", memory.stored_location(self.app, "other", "Where is my sketchbook usually stored?"))
+
+    def test_pastime_recall_distinguishes_likes_from_hobbies_and_conflicts(self):
+        self.say("I like woodcarving.")
+        self.say("I like coffee.")
+        self.start()
+        result = self.say("Which pastime do I enjoy?")
+        self.assertIn("woodcarving", result)
+        self.assertIn("not confirmed pastimes", result)
+        self.assertIn("I like coffee", result)  # original preference, not categorized as a hobby
+        self.assertIsNone(memory.pastimes(self.app, self.owner, "Which profession do I enjoy?"))
+        self.assertIsNone(memory.natural_note("My hobbies are not hiking."))
+        self.assertIn("authorized", memory.pastimes(self.app, "other", "Which pastime do I enjoy?"))
+        self.app.remember(self.owner, "I dislike woodcarving", category="note", source="legacy")
+        result = self.say("Which pastime do I enjoy?")
+        self.assertIn("conflicting saved preferences about woodcarving", result)
+        self.assertNotIn("- I like woodcarving", result)
+        self.say("My hobby is painting.")
+        result = self.say("What is my hobby?")
+        self.assertIn("My hobby is painting", result)
+        self.assertIn("your original wording", result)
 
     def test_explicit_routines_no_casual_chat_inference(self):
         for _ in range(3):

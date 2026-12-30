@@ -308,6 +308,13 @@ class LocalPiper:
         for asset in ASSETS[2:]:
             if not _verified(directory / asset.file, asset):
                 raise ValueError(f"Piper asset missing or invalid: {asset.file}")
+        # Official ORT builds can initialize native telemetry before its
+        # Python disable_telemetry_events() API is callable. Opt out of
+        # startup telemetry before loading the runtime, even on an online
+        # machine. See ONNX Runtime docs/Privacy.md (Disabling Telemetry).
+        if "onnxruntime" in sys.modules and os.environ.get("ORT_DISABLE_TELEMETRY") != "1":
+            raise ValueError("Restart MOCHI before loading Piper; ONNX Runtime was already initialized without the startup privacy opt-out.")
+        os.environ["ORT_DISABLE_TELEMETRY"] = "1"
         import numpy as np
         import onnxruntime as ort
         from piper_tts import PiperConfig, PiperVoice, SynthesisConfig

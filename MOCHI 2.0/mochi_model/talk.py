@@ -302,8 +302,10 @@ def _forget_missed(application, agent_id, question):
 
 
 def _learn(application, agent_id, question, answer):
-    if memory.save_lesson(application, agent_id, question.rstrip("?. "), answer) is not None:
+    result = memory.save_lesson(application, agent_id, question.rstrip("?. "), answer)
+    if result is not None:
         _forget_missed(application, agent_id, question)
+    return result["review"] if result else ""
 
 
 def _ask(application, agent_id):
@@ -333,8 +335,8 @@ def _take_answer(application, agent_id, text, q):
     kind, about = asked
     answer = text.rstrip(".! ")
     if kind == "lesson":
-        _learn(application, agent_id, about, answer)
-        return f"Thank you, I learned that. (To undo: forget lesson: {about.rstrip('?. ')})"
+        review = _learn(application, agent_id, about, answer)
+        return f"Thank you, I learned that. (To undo: forget lesson: {about.rstrip('?. ')})" + review
     answer = re.sub(rf"^({re.escape(about)}|it'?s|it is|call me|i am|i'm) ", "", answer, flags=re.I)
     application.remember(agent_id, f"{about} {answer}", category="note", source="chat_command")
     return f"Noted: {about} {answer}. (To undo: forget that)"
@@ -641,8 +643,8 @@ def chat(application, agent_id, prompt, session_id=None):
     taught = re.fullmatch(r"the answer is:?\s+(.+)", text, re.I | re.S)
     if taught and STATE["missed"]:
         question, STATE["missed"], STATE["asked"] = STATE["missed"], None, None
-        _learn(application, agent_id, question, taught.group(1).rstrip(".! "))
-        return say(f"Got it. Next time you ask \"{question}\", I'll know.")
+        review = _learn(application, agent_id, question, taught.group(1).rstrip(".! "))
+        return say(f'Got it. I saved your teaching for "{question}".' + review)
     reply = _take_answer(application, agent_id, text, q)
     if reply:
         return say(reply)

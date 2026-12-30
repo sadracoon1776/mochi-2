@@ -85,9 +85,15 @@ def question_signature(text):
                     r"what is (.+)'s capital", r"what's the capital of (.+)"):
         if (found := re.fullmatch(pattern, s)) and _plain_object(found[1]):
             return ("capital-of", found[1])
-    for pattern in (r"where do i (?:keep|store) ((?:my|the) .+)",
-                    r"where (?:is|are) ((?:my|the) .+?) (?:kept|stored)"):
-        if (found := re.fullmatch(pattern, s)) and _plain_object(found[1]):
+    # These are durable storage questions, not requests for a live location.
+    # "Usually"/"normally" qualify the question; the saved answer is always
+    # returned with its original assertion and any qualifiers intact.
+    for pattern in (r"where do i (?:(?:usually|normally) )?(?:keep|store) ((?:my|the) .+)",
+                    r"where (?:is|are) ((?:my|the) .+?) (?:(?:usually|normally) )?(?:kept|stored)"):
+        if (found := re.fullmatch(pattern, s)) and _plain_object(found[1]) and not re.search(
+            r"\b(?:currently|now|today|yesterday|tomorrow|always|sometimes|usually|normally|recently)\b",
+            found[1],
+        ):
             return ("stored-at", found[1])
     return ("literal", normalized(text))
 

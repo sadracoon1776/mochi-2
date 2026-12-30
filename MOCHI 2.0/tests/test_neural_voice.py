@@ -1,11 +1,15 @@
 """Offline neural speech boundaries; no optional assets required for CI."""
+import builtins
 import hashlib
 import io
+import json
 import os
+import sys
+import types
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from mochi_model import neural_voice as nv
 
@@ -79,6 +83,36 @@ class NeuralVoiceTests(unittest.TestCase):
                          "ML systems, version v2kg, 4 GL, kg, 6 miles.")
         self.assertEqual(nv.pronunciation_text("Measure 2cm, 3 mm and 4km."),
                          "Measure 2 centimeters, 3 millimeters and 4 kilometers.")
+
+    def test_piper_opts_out_before_importing_native_runtime(self):
+        ort = types.SimpleNamespace(disable_telemetry_events=Mock(), SessionOptions=Mock(),
+                                    InferenceSession=Mock())
+        piper = types.SimpleNamespace(PiperConfig=Mock(), PiperVoice=Mock(), SynthesisConfig=Mock())
+        original_import = builtins.__import__
+
+        def checked_import(name, *args, **kwargs):
+            if name in {"numpy", "onnxruntime", "piper_tts"}:
+                self.assertEqual(os.environ.get("ORT_DISABLE_TELEMETRY"), "1")
+                return {"numpy": object(), "onnxruntime": ort, "piper_tts": piper}[name]
+            return original_import(name, *args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"ORT_DISABLE_TELEMETRY": "0"}), \
+                patch.dict(sys.modules), patch.object(nv, "_verified", return_value=True), \
+                patch("builtins.__import__", side_effect=checked_import):
+            sys.modules.pop("onnxruntime", None)
+            directory = Path(tmp)
+            (directory / "en_US-amy-medium.onnx.json").write_text(json.dumps(
+                {"phoneme_type": "espeak", "audio": {"sample_rate": nv.SAMPLE_RATE}}), encoding="utf-8")
+            nv.LocalPiper(directory)
+            self.assertEqual(os.environ.get("ORT_DISABLE_TELEMETRY"), "1")
+            ort.disable_telemetry_events.assert_called_once()
+            self.assertEqual(ort.InferenceSession.call_args.kwargs["providers"], ["CPUExecutionProvider"])
+
+    def test_piper_refuses_runtime_already_loaded_without_startup_opt_out(self):
+        with patch.dict(os.environ, {"ORT_DISABLE_TELEMETRY": "0"}), \
+                patch.dict(sys.modules, {"onnxruntime": object()}), patch.object(nv, "_verified", return_value=True):
+            with self.assertRaisesRegex(ValueError, "Restart MOCHI"):
+                nv.LocalPiper(Path("unused"))
 
     def test_explicit_renderers_are_distinct(self):
         with patch.object(nv, "_engine") as converter, patch.object(nv, "_piper_engine") as base:

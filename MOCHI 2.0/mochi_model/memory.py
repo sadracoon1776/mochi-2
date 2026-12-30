@@ -5,12 +5,17 @@ from collections import Counter
 from . import documents
 from mochi import consolidation, retrieval
 
+# Named household periods stay distinct; a weekday routine is not the daily routine.
+ROUTINE_PERIOD = r"(?:morning|afternoon|evening|nightly|daily|weekly|weekday|weekend)"
+ROUTINE_SLOT = re.compile(r"my (" + ROUTINE_PERIOD + r") routine is (.+)", re.I)
+
 # Things a person has one of, so a new value replaces the old one. Pets and friends can be several.
-ONE_ONLY = re.compile(r"(my (?:name|birthday|job|car|favou?rite \w+|(?:morning|evening|daily|weekly) routine|preferred time for [\w -]{1,40}?)) is |(call me) |(i live) (in|at|on|near) ", re.I)
+ONE_ONLY = re.compile(r"(my (?:name|birthday|job|car|favou?rite \w+|" + ROUTINE_PERIOD + r" routine|preferred time for [\w -]{1,40}?)) is |(call me) |(i live) (in|at|on|near) ", re.I)
 NAMED = re.compile(r"(?:my name is|call me) ([a-zA-Z][a-zA-Z' -]{0,30})[.!]*", re.I)
 NATURAL = re.compile(
-    r"(my (?:name|birthday|job|hobby|car|favou?rite \w+|(?:dog|cat|pet|friend)(?:'s name)?"
-    r"|(?:morning|evening|daily|weekly) routine|preferred time for [\w -]{1,40}?) is [^?]{1,60}"
+    r"(my (?:name|birthday|job|hobby|pastime|car|favou?rite \w+|(?:dog|cat|pet|friend)(?:'s name)?"
+    r"|" + ROUTINE_PERIOD + r" routine|preferred time for [\w -]{1,40}?) is [^?]{1,60}"
+    r"|my (?:hobbies|pastimes) are [^?]{1,60}"
     r"|i (?:usually|normally) [^?]{1,60}"
     r"|i (?:like|love|enjoy) (?!you\b|it\b|that\b|this\b)[^?]{1,40}"
     r"|i live (?:in|at|on|near) [^?]{1,60})", re.I)
@@ -69,7 +74,7 @@ def natural_note(text):
     if name := natural_name(text):
         return f"my name is {name}"
     clean = re.sub(r"^actually,? ", "", text.strip(), flags=re.I).rstrip(".! ")
-    if not clean or re.search(r"\b(is not|is no longer|isn't)\b", clean, re.I):
+    if not clean or re.search(r"\b(is not|is no longer|isn't|are not|are no longer|aren't)\b", clean, re.I):
         return None
     signature = consolidation.note_signature(clean)
     if signature[0] in {"liking", "not-liking"}:
@@ -138,6 +143,42 @@ def matching_lessons(application, agent_id, question):
             if consolidation.question_signature(taught) == signature]
 
 
+def _lesson_reference(question):
+    from . import academy
+    try:
+        return academy.direct_question(question)
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+
+
+def _related_lesson_notes(application, agent_id, question):
+    # Only deterministic question/statement frames, never fuzzy resemblance.
+    return [r["content"] for r in notes(application, agent_id)
+            if consolidation.meaning_match(question, r)]
+
+
+def lesson_review_notice(application, agent_id, question, answer):
+    """Cross-check a local teaching without making a truth or equivalence claim."""
+    if agent_id != "mochi-local" or application.runtime.consent_ledger is not None:
+        return ""
+    reference = _lesson_reference(question)
+    lines = []
+    if reference:
+        content, _, _ = reference.partition("\n[Local Academy reference:")
+        if consolidation.statement_normalized(content) == consolidation.statement_normalized(answer):
+            lines.append("Exact Academy wording matches; this is not independent proof.")
+        else:
+            lines.append("Academy uses different wording or makes a different claim; review needed.")
+    related = _related_lesson_notes(application, agent_id, question)
+    if related:
+        lines.append("Related saved owner notes (review needed): " + "; ".join(
+            repr(r[:180]) for r in related[-3:]) + ". Check their meaning before treating them as equivalent.")
+    if not lines:
+        return ""
+    return "\nLocal teaching review: " + " ".join(lines) + (
+        " Saved as your teaching, not verified fact. Use Check lesson for the comparison.")
+
+
 def save_lesson(application, agent_id, question, answer):
     """Explicit reteaching repairs all recognized aliases, never a fuzzy guess.
 
@@ -156,7 +197,8 @@ def save_lesson(application, agent_id, question, answer):
                       if consolidation.normalized(taught) == consolidation.normalized(question)
                       and consolidation.statement_normalized(before) == value), None)
     if duplicate is not None and not old:
-        return {"status": "duplicate", "previous": []}
+        return {"status": "duplicate", "previous": [],
+                "review": lesson_review_notice(application, agent_id, question, answer)}
     # Reusing an existing record still modifies the owner's store; keep the
     # same consent guard as natural-note corrections.
     if duplicate is not None and application.runtime.consent_ledger is not None:
@@ -167,7 +209,8 @@ def save_lesson(application, agent_id, question, answer):
     )
     retrieval.supersede_many(application.runtime.memory, old, new)
     return {"status": "updated" if old else "learned",
-            "previous": list(dict.fromkeys(r["content"].partition(" = ")[2] for r in old))}
+            "previous": list(dict.fromkeys(r["content"].partition(" = ")[2] for r in old)),
+            "review": lesson_review_notice(application, agent_id, question, answer)}
 
 
 def lesson_answer(application, agent_id, question):
@@ -183,7 +226,13 @@ def lesson_answer(application, agent_id, question):
     if len(answers) > 1:
         return ("I have conflicting saved answers for that question. I won't choose one. "
                 "To correct them, use Teach: question = answer.")
-    return matches[-1][2]
+    answer = matches[-1][2]
+    review = lesson_review_notice(application, agent_id, question, answer)
+    if not review:
+        for _, taught, _ in matches[-3:]:
+            if taught != question and (review := lesson_review_notice(application, agent_id, taught, answer)):
+                break
+    return ("You taught me: " + answer + review) if review else answer
 
 
 def check_lesson(application, agent_id, question, proposed):
@@ -194,7 +243,6 @@ def check_lesson(application, agent_id, question, proposed):
     """
     if agent_id != "mochi-local" or application.runtime.consent_ledger is not None:
         return "Lesson cross-check requires authorized local owner memory access."
-    from . import academy
     question, proposed = question.strip(), proposed.strip()
     if not question or not proposed or len(question) > 500 or len(proposed) > 500:
         return "Use Check lesson: question = proposed answer (up to 500 characters each)."
@@ -209,10 +257,9 @@ def check_lesson(application, agent_id, question, proposed):
         lines.append("- No exact or recognized equivalent owner lesson.")
     if len(answers) > 5:
         lines.append(f"- {len(answers) - 5} additional stored wordings.")
-    try:
-        reference = academy.direct_question(question)
-    except (OSError, ValueError, TypeError, KeyError):
-        reference = None
+    for content in _related_lesson_notes(application, agent_id, question)[-3:]:
+        lines.append("- Related owner note: " + content[:180] + " (review meaning; not independent evidence)")
+    reference = _lesson_reference(question)
     if reference:
         content, _, attribution = reference.partition("\n[Local Academy reference:")
         label = "same normalized wording" if consolidation.statement_normalized(content) == value else "different wording or claim; review needed"
@@ -246,40 +293,105 @@ def stored_location(application, agent_id, question):
 
 
 def routines(application, agent_id, text):
-    """Recall only habits/routines explicitly described by the local owner."""
+    """Recall only explicitly described routines, with exact named periods."""
     q = consolidation.normalized(text)
-    query = re.fullmatch(r"(?:what are my (?:habits|routines)|what do i usually do|show (?:my )?(?:habits|routines))"
-                         r"(?: (?:in|during|on) (?:the )?(morning|evening|day|week))?"
+    named = re.fullmatch(r"(?:what is my|what's my|show my|tell me about my|"
+                         r"what do you (?:know|remember) about my) (" + ROUTINE_PERIOD + r") routine"
                          r"(?:\s*:\s*(.+))?", q)
-    if not query:
+    query = re.fullmatch(r"(?:what are my (?:habits|routines)|what do i usually do|show (?:my )?(?:habits|routines))"
+                         r"(?: (?:in|during|on) (?:the )?(morning|afternoon|evening|night|day|week|weekdays?|weekends?))?"
+                         r"(?:\s*:\s*(.+))?", q)
+    if not (named or query):
         return None
     if agent_id != "mochi-local" or application.runtime.consent_ledger is not None:
         return "Routine recall requires authorized local owner memory access."
+    period, topic = (named or query).groups()
+    period = {"day": "daily", "week": "weekly", "night": "nightly",
+              "weekdays": "weekday", "weekends": "weekend"}.get(period, period)
     rows = []
     for record in notes(application, agent_id):
         content = record["content"]
-        explicit = re.match(r"^i (?:usually|normally)\s+|^my (?:morning|evening|daily|weekly) routine is\s+",
-                            content, re.I)
-        if not explicit:
+        clean = consolidation.statement_normalized(content)
+        slot = ROUTINE_SLOT.fullmatch(clean)
+        habitual = re.match(r"^i (?:usually|normally)\s+", clean)
+        if not slot and not habitual:
             continue
-        if query[1]:
-            period = {"day": "daily", "week": "weekly"}.get(query[1], query[1])
-            if query[1] not in retrieval.words(content) and period not in retrieval.words(content):
-                continue
-        if query[2] and not retrieval.words(query[2]) <= retrieval.words(content):
+        if named and (not slot or slot[1] != period):
+            continue  # an exact named period is never inferred from incidental words
+        if query and period:
+            if slot:
+                if slot[1] != period:
+                    continue
+            else:
+                label = {"daily": "day", "weekly": "week", "nightly": "night"}.get(period, period)
+                temporal = rf"\b(?:in|during|on|every|each|at) (?:the )?{label}s?\b"
+                adverb = period in {"daily", "weekly", "nightly"} and re.search(rf"\b{period}\b", clean)
+                if not re.search(temporal, clean) and not adverb:
+                    continue
+        if topic and not retrieval.words(topic) <= retrieval.words(content):
             continue
         rows.append(record)
     if not rows:
         return "I don't have a matching routine you've explicitly told me about."
-    # Return only current original wording. Similar phrases are not evidence
-    # that a habit happened more often; we never infer from casual chat.
+    # Return only current original wording, including uncertainty and
+    # qualifiers. Multiple records are not proof a habit happened more often.
     from . import local_clock
     clock = local_clock.clock_for(application)
     shown = list(reversed(rows))[:8]
-    lines = [f"- {retrieval.preview(record['content'], query[2] or record['content'])} "
+    lines = [f"- {retrieval.preview(record['content'], topic or record['content'])} "
              f"(saved {clock.saved_date(record) or 'date unknown'})" for record in shown]
-    return ("Routines you've explicitly told me about (not observed habits):\n" +
-            "\n".join(lines) + (f"\n{len(rows)-8} more; narrow by topic." if len(rows) > 8 else ""))
+    lead = "Routines you've explicitly told me about (not observed habits):"
+    if named and len({slot_value(record["content"]) for record in rows}) > 1:
+        lead += " I have differing saved descriptions; I won't choose one."
+    return lead + "\n" + "\n".join(lines) + (f"\n{len(rows)-8} more; narrow by topic." if len(rows) > 8 else "")
+
+
+def pastimes(application, agent_id, text):
+    """Link pastime questions to explicit hobbies and stated preferences.
+
+    A liked subject need not be something the owner practices in leisure
+    time. Do not infer a confirmed hobby from liking or from chat frequency.
+    """
+    q = consolidation.normalized(text)
+    if not re.fullmatch(r"(?:what|which) (?:hobby|hobbies|pastime|pastimes|activities|activity) do i (?:like|enjoy)"
+                        r"|what (?:is|are) my (?:hobby|hobbies|pastime|pastimes)", q):
+        return None
+    if agent_id != "mochi-local" or application.runtime.consent_ledger is not None:
+        return "Pastime recall requires authorized local owner memory access."
+    declared = {}
+    likes, dislikes = {}, set()
+    from . import memory_conflicts
+    for record in notes(application, agent_id):
+        content = record["content"]
+        clean = consolidation.statement_normalized(content)
+        if re.fullmatch(r"my (?:(?:hobby|pastime) is|(?:hobbies|pastimes) are) .+", clean):
+            declared.setdefault(clean, content)
+        if pref := memory_conflicts.preference(content):
+            subject, positive = pref
+            if positive:
+                likes.setdefault(subject, content)
+            else:
+                dislikes.add(subject)
+    lines = []
+    if declared:
+        lines.append("You've described these hobbies or pastimes (your original wording):")
+        if len(declared) > 1:
+            lines.append("I have multiple descriptions, not a single confirmed pastime.")
+        lines.extend("- " + content for content in list(declared.values())[:8])
+        if len(declared) > 8:
+            lines.append(f"{len(declared)-8} more saved descriptions.")
+    else:
+        lines.append("You haven't explicitly told me which things are your pastimes.")
+    clear = [content for subject, content in likes.items() if subject not in dislikes]
+    if clear:
+        lines.append("You did tell me these preferences (not confirmed pastimes):")
+        lines.extend("- " + content for content in clear[:8])
+        if len(clear) > 8:
+            lines.append(f"{len(clear)-8} more saved preferences.")
+    contested = [subject for subject in likes if subject in dislikes]
+    if contested:
+        lines.append("I have conflicting saved preferences about " + ", ".join(contested[:8]) + "; I won't pick one.")
+    return "\n".join(lines)
 
 
 def take_back(application, agent_id, text):
