@@ -537,7 +537,10 @@ class IterativeRehabTests(unittest.TestCase):
         self.assertEqual(restarted.finish_disposal(receipt["receipt_id"],operator_authorized=True),receipt)
 
     def test_disposal_interrupted_cleanup_is_non_runnable_and_retryable(self):
+        import stat
         profile=self._prepare_disposable_profile()
+        source=self.root/"source"/"agent.py"
+        before_mode=source.stat().st_mode
         with patch("mochi.rehab_pipeline.shutil.rmtree",side_effect=OSError("fixture cleanup failure")):
             with self.assertRaises(OSError):
                 self.pipeline.dispose_verified(self.wid,expected_candidate_sha256=profile["candidate_tree_sha256"],
@@ -545,7 +548,10 @@ class IterativeRehabTests(unittest.TestCase):
         receipt=self.pipeline.manager.disposal_receipts()[0]
         self.assertFalse(receipt["cleanup_complete"])
         self.assertFalse((self.lab.root/self.wid).exists())
-        self.assertTrue((self.lab.root/".retired"/self.cid/self.wid).exists())
+        retired=self.lab.root/".retired"/self.cid/self.wid
+        self.assertTrue(retired.exists())
+        self.assertTrue((retired/"original"/"agent.py").stat().st_mode & stat.S_IWUSR)
+        self.assertEqual(source.stat().st_mode,before_mode)
         self.assertTrue(self.pipeline.manager.verify_audit()["valid"])
         with patch("mochi.rehab_workspace._bounded_process") as run:
             with self.assertRaises((ValueError,OSError)):
@@ -554,6 +560,24 @@ class IterativeRehabTests(unittest.TestCase):
         finished=self.pipeline.finish_disposal(receipt["receipt_id"],operator_authorized=True)
         self.assertTrue(finished["cleanup_complete"])
         self.assertFalse((self.lab.root/".retired"/self.cid).exists())
+
+    def test_disposal_rejects_hardlinked_external_file(self):
+        import os
+        profile=self._prepare_disposable_profile()
+        _,folder=self.lab._load(self.wid)
+        outside=self.root/"outside.txt"
+        outside.write_bytes(b"do not alter")
+        try:
+            os.link(outside,folder/"external-link.txt")
+        except OSError:
+            self.skipTest("Host does not allow hardlinks.")
+        before=outside.stat().st_mode
+        with self.assertRaisesRegex(ValueError,"hard-linked"):
+            self.pipeline.dispose_verified(self.wid,expected_candidate_sha256=profile["candidate_tree_sha256"],
+                                            handoff_confirmed=True,operator_authorized=True)
+        self.assertEqual(outside.read_bytes(),b"do not alter")
+        self.assertEqual(outside.stat().st_mode,before)
+        self.assertEqual(self.pipeline.manager.disposal_receipts(),[])
 
     def test_disposal_lock_blocks_before_deletion_and_receipt_tampering_fails_closed(self):
         import json

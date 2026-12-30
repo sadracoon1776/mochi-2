@@ -595,6 +595,39 @@ def respond(application, agent_id, prompt, session_id=None):
     return result
 
 
+def _memory_diagnostic(prompt):
+    """Interpret a reported failure as untrusted data, not an instruction to write."""
+    text=prompt.strip()
+    if text.lower().startswith("diagnose:"):
+        text=text[len("diagnose:"):].strip()
+    match=re.fullmatch(r"```(?:json)?\s*(.*?)\s*```",text,re.I|re.S)
+    if match:
+        text=match[1]
+    if not text.startswith("{") or len(text)>4000:
+        return None
+    try:
+        report=json.loads(text)
+    except (ValueError,RecursionError):
+        return None
+    if not isinstance(report,dict) or not isinstance(report.get("error"),dict):
+        return None
+    error=report["error"]
+    if report.get("status")!="failed" or error.get("code")!="MEMORY_WRITE_FAILED":
+        return None
+    if error.get("stage")!="memory.write" or error.get("reason") not in {"storage_unavailable","write_verification_unavailable"}:
+        return "The report names a memory-write failure, but its stage or cause is inconsistent. I won't guess the repair."
+    saved=error.get("saved")
+    retry=error.get("retryable")
+    if saved is False and retry is True and error["reason"]=="storage_unavailable":
+        return ("This report describes a failed memory write: local storage was unavailable and the note was not saved. "
+                "Check that the data folder is writable and has free space; restore storage first. Then retry the original note "
+                "once and read it back to verify. I have not verified or repaired your storage from this pasted report.")
+    if saved is None and retry is False and error["reason"]=="write_verification_unavailable":
+        return ("This report says the memory write could not be verified. It may already be saved. "
+                "Check the saved record before retrying, to avoid duplicates. I have not verified or repaired your storage.")
+    return "The memory-write report contains conflicting or incomplete status fields. Check the saved note before retrying; no automatic write was attempted."
+
+
 def _respond_turn(application, agent_id, prompt, session_id=None):
     """Memory commands first, then everything else."""
     if not isinstance(prompt, str):
@@ -632,6 +665,14 @@ def _respond_turn(application, agent_id, prompt, session_id=None):
         STATE["game"] = STATE["asked"] = STATE["missed"] = None
         STATE["private"] = True
         return {"text": reply, "session_id": session_id, "decision": why}
+    if agent_id=="mochi-local" and (diagnosis:=_memory_diagnostic(prompt)) is not None:
+        STATE["private"]=True
+        STATE["asked"]=STATE["missed"]=None
+        application.clear_claim_latch(agent_id,session_id)
+        for key in ("held","memory_conflict","recipe_source","recall_progress"):
+            STATE.pop(key,None)
+        return {"text":diagnosis,"session_id":session_id,
+                "diagnostic":{"stage":"memory.write","authority":"unverified_report","performed":False}}
     from . import claim_review
     if (claim_result := claim_review.handle(application,agent_id,session_id,prompt)) is not None:
         STATE["private"]=True

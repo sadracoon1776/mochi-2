@@ -10,6 +10,7 @@ import difflib
 import re
 import os
 import shutil
+import stat
 import hashlib
 import json
 from datetime import datetime, timezone
@@ -846,6 +847,23 @@ class RehabilitationPipeline:
                 path = Path(root) / name
                 if _linklike(path) or not (path.is_dir() or path.is_file()):
                     raise ValueError("Unexpected link or special file in disposal directory.")
+                if path.is_file() and path.stat().st_nlink != 1:
+                    raise ValueError("Unexpected hard-linked file in disposal directory.")
+
+    @staticmethod
+    def _make_retired_copies_removable(folder: Path) -> None:
+        # Windows prohibits unlinking read-only files. Original lab snapshots
+        # are copies made read-only on purpose. Relax only those retired copies,
+        # after the case and execution path have been removed.
+        RehabilitationPipeline._ordinary_tree(folder)
+        for root, _, files in os.walk(folder,followlinks=False):
+            for name in files:
+                path=Path(root)/name
+                info=path.lstat()
+                if _linklike(path) or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                    raise ValueError("Retired copy changed; no permission change performed.")
+                if not info.st_mode & stat.S_IWUSR:
+                    path.chmod(stat.S_IMODE(info.st_mode)|stat.S_IWUSR)
 
     def dispose_verified(self, workspace_id: str, *, expected_candidate_sha256: str,
                          operator_authorized: bool, handoff_confirmed: bool) -> dict[str, Any]:
@@ -930,15 +948,18 @@ class RehabilitationPipeline:
         receipt = next((r for r in self.manager.disposal_receipts() if r["receipt_id"]==receipt_id),None)
         if receipt is None:
             raise KeyError("Unknown disposal receipt.")
-        if receipt["cleanup_complete"]:
-            return receipt
         retired=self.workspace.root/".retired"
         destination=retired/receipt["case_id"]
         if _linklike(retired) or _linklike(destination):
             raise ValueError("Unsafe retirement path; cleanup stopped.")
         for wid in receipt["workspace_ids"]:
-            if self.workspace._manifest_path(wid).parent.exists():
+            normal = self.workspace._manifest_path(wid).parent
+            if normal.exists() or _linklike(normal):
                 raise PermissionError("A normal workspace reappeared; manual integrity review required.")
+        if receipt["cleanup_complete"]:
+            if destination.exists():
+                raise PermissionError("A completed retirement directory reappeared; manual integrity review required.")
+            return receipt
         if destination.exists():
             self._ordinary_tree(destination)
             if {p.name for p in destination.iterdir()}-set(receipt["workspace_ids"]):
@@ -946,7 +967,7 @@ class RehabilitationPipeline:
             for wid in receipt["workspace_ids"]:
                 folder=destination/wid
                 if folder.exists():
-                    self._ordinary_tree(folder)
+                    self._make_retired_copies_removable(folder)
                     shutil.rmtree(folder)
             destination.rmdir()
         # Remove only auto-generated case lessons, not other owner lessons or

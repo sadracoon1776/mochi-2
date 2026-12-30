@@ -2,6 +2,17 @@ const $ = (id) => document.getElementById(id);
 const SESSION_KEY = "mochi_local_session_id";
 let lastExchange = "";
 
+function apiError(data, status) {
+  const value = data && data.error;
+  if (value && typeof value === "object") {
+    const error = new Error(typeof value.message === "string" ? value.message : "Local request failed.");
+    error.code = value.code;
+    error.retryable = value.retryable === true;
+    return error;
+  }
+  return new Error(typeof value === "string" ? value : String(status));
+}
+
 async function getSessionId() {
   const stored = await chrome.storage.local.get(SESSION_KEY);
   return stored[SESSION_KEY] || null;
@@ -14,6 +25,8 @@ $("go").addEventListener("click", async () => {
     return;
   }
   $("go").disabled = true;
+  $("remember").disabled = true;
+  lastExchange = "";
   $("out").textContent = "Thinking...";
   try {
     const sessionId = await getSessionId();
@@ -23,7 +36,7 @@ $("go").addEventListener("click", async () => {
       body: JSON.stringify({ prompt, session_id: sessionId }),
     });
     const data = await res.json();
-    if (!res.ok) throw new Error(data.error || String(res.status));
+    if (!res.ok) throw apiError(data, res.status);
     if (data.session_id) {
       await chrome.storage.local.set({ [SESSION_KEY]: data.session_id });
     }
@@ -33,8 +46,9 @@ $("go").addEventListener("click", async () => {
     $("remember").disabled = false;
     $("remember").textContent = "Save last exchange to memory";
     $("prompt").value = "";
-  } catch {
-    $("out").textContent = "Couldn't reach MOCHI. Start MOCHI.bat and check that the local model is trained.";
+  } catch (error) {
+    $("out").textContent = error.code === "MEMORY_WRITE_FAILED" ? error.message :
+      "Couldn't reach MOCHI or the request failed. Check the local window before retrying.";
   } finally {
     $("go").disabled = false;
   }
@@ -55,11 +69,15 @@ $("remember").addEventListener("click", async () => {
       }),
     });
     const data = await res.json();
-    if (!res.ok) throw new Error(data.error || String(res.status));
+    if (!res.ok) throw apiError(data, res.status);
     $("remember").textContent = "Saved to MOCHI memory";
   } catch (error) {
-    $("remember").disabled = false;
-    $("remember").textContent = "Save last exchange to memory";
-    $("out").textContent += "\n(Not saved: " + error.message + ")";
+    // Only a confirmed absent write may be retried blindly. If the response
+    // is missing or verification failed, a copy may already exist.
+    const retry = error.code === "MEMORY_WRITE_FAILED" && error.retryable === true;
+    $("remember").disabled = !retry;
+    $("remember").textContent = retry ? "Retry saving exchange" : "Save not confirmed";
+    $("out").textContent += "\n" + (error.code === "MEMORY_WRITE_FAILED" ? error.message :
+      "Save not confirmed. Check stored memory before retrying.");
   }
 });

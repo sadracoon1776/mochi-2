@@ -204,6 +204,8 @@ class InterfaceHandler(Base):
                 reply = panel.handle(self.application, server.AGENT_ID, prompt)
             if reply is not None:
                 talk.cancel_recipe_source(server.AGENT_ID, session_id, self.application)
+        except server.MemoryWriteFailure as error:
+            return self._send_json(503,server.memory_failure_payload(error,body))
         except (ValueError, KeyError, PermissionError) as error:
             return self._send_json(400, {"error": str(error)})
         except Exception:  # includes a copy that failed, such as a full disk

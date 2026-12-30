@@ -4,12 +4,13 @@ import json, os, re, socket, sys, time, webbrowser
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
+from uuid import uuid4
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 from run import build_runtime
-from mochi.core import DATA_DIR
+from mochi.core import DATA_DIR, MemoryWriteFailure
 from mochi.application import MochiApplication
 from mochi import policy
 from mochi.emotions import EmotionStore
@@ -25,6 +26,19 @@ MAX_JSON_DEPTH = 32
 MAX_AUDIO_BYTES = 2_500_000  # a little over a minute of speech
 REJECT_DRAIN_SECONDS = .5  # fixed total budget, not per-read; never wait for a slow upload
 AGENT_ID = "mochi-local"
+
+def memory_failure_payload(error: MemoryWriteFailure, body: dict) -> dict:
+    """Public, privacy-minimized error envelope, never raw exception text."""
+    session_id = body.get("session_id") if isinstance(body,dict) else None
+    if not isinstance(session_id,str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}",session_id):
+        session_id = None
+    message = ("I couldn't save that note, so I won't remember it. Please try again when storage is available."
+               if error.saved is False else
+               "I couldn't verify whether that note was saved. Check your saved notes before trying again.")
+    return {"status":"failed","error":{"code":"MEMORY_WRITE_FAILED","message":message,
+             "stage":"memory.write","reason":error.reason,"saved":error.saved,
+             "retryable":error.retryable,"request_id":"req-"+uuid4().hex[:12]},"session_id":session_id}
+
 
 def speech_script():
     # The player's controls and validation share Python's canonical profile.
@@ -340,6 +354,7 @@ class MochiHandler(BaseHTTPRequestHandler):
                 required = {"action_type", "summary", "rationale", "requested_permissions"}
                 if not required.issubset(body) or not set(body).issubset(required | {"payload"}): return self._send_json(400, {"error": "invalid_action_proposal_fields"})
                 result = self.application.propose_action(AGENT_ID, action_type=body["action_type"], summary=body["summary"], rationale=body["rationale"], requested_permissions=body["requested_permissions"], payload=body.get("payload", {}))
+        except MemoryWriteFailure as exc: return self._send_json(503, memory_failure_payload(exc,body))
         except (ValueError, PermissionError, TypeError) as exc: return self._send_json(400, {"error": str(exc)})
         except Exception: return self._send_json(503, {"error": "application_request_failed"})
         return self._send_json(200, result)

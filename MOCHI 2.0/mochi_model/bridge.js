@@ -75,7 +75,16 @@
       method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body),
     });
     const data = await response.json();
-    if (!response.ok) throw new Error(data.error || response.status);
+    if (!response.ok) {
+      if (data.error && typeof data.error === 'object') {
+        const detail = data.error;
+        const error = new Error(typeof detail.message === 'string' ? detail.message : 'Local request failed.');
+        error.code = typeof detail.code === 'string' ? detail.code : '';
+        error.requestId = typeof detail.request_id === 'string' ? detail.request_id : '';
+        throw error;
+      }
+      throw new Error(data.error || response.status);
+    }
     return data;
   }
   // Extend the existing appearance settings with local connector controls.
@@ -305,14 +314,9 @@
       const command = await post('/panel', {prompt, session_id: session});
       if (typeof command.text === 'string') return {text: command.text, command: true, labActions: command.lab_actions};
     }
-    let reply;
-    try {
-      reply = await post('/chat', {prompt, session_id: session});
-    } catch (error) {
-      if (!session) throw error;
-      session = null;  // an old conversation may no longer be open
-      reply = await post('/chat', {prompt, session_id: session});
-    }
+    // The backend accepts an old valid session ID or rejects invalid/foreign
+    // IDs. Never repeat a failed write in a new session: it may already exist.
+    const reply = await post('/chat', {prompt, session_id: session});
     session = reply.session_id || session;
     try { if (session) localStorage.setItem('mochi-session', session); } catch (e) {}
     const extra = /^help[.!?]?$/i.test(prompt) ? NEW_COMMANDS : '';
@@ -436,7 +440,9 @@
       // A slow or disconnected mood request may never block ordinary chat.
       void showMood(thisTurn);
     } catch (error) {
-      waiting.textContent = "I couldn't answer (" + error.message + '). Is the MOCHI window still open?';
+      waiting.textContent = error.code === 'MEMORY_WRITE_FAILED'
+        ? error.message + (error.requestId ? ' Reference: ' + error.requestId : '')
+        : "I couldn't answer (" + error.message + '). Is the MOCHI window still open?';
       mood('worried');
     }
     // open a long reply at its first line

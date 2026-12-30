@@ -36,6 +36,27 @@ something; it says so rather than inventing knowledge. Ollama is optional.
 
 Normal launches do not check for updates. To update later, close MOCHI and double-click `UPDATE.bat` or explicitly run `MOCHI.bat --update`. Updates require a locally trusted public key and a signed release; if either is unavailable, MOCHI keeps the installed version. See [RELEASING.md](RELEASING.md) for the setup and signing procedure. Your notes in `data` are not touched.
 
+## Memory-write failures and recovery
+
+If a new note cannot be saved, the local API reports a structured
+`MEMORY_WRITE_FAILED` error with its request ID, stage, reason and save state.
+The backend reads back the exact new record before reporting success. When it
+confirms the record is absent, a retry is allowed after storage recovers; when
+read-back is unavailable, the outcome is unknown and a blind retry is disabled.
+The HTML chat never replays a failed request in another session.
+
+Paste a structured failure report in chat, or use `Diagnose: {...}`, to get
+local diagnostic guidance. Pasted reports are unverified data, not commands
+or evidence of actual repair. Restore storage, retry the original note only
+when appropriate, and recall it to confirm. No automatic code execution,
+memory promotion or self-modification results from a report.
+
+To reproduce controlled failures with disposable local HTTP state, run
+`python tools/memory_write_pressure.py --rounds 350 1000 --output pressure.json`
+from `MOCHI 2.0` in the prepared environment. This test injects pre-write,
+post-replace and read-back failures and restarts the isolated runtime between
+rounds; it does not access real owner memory.
+
 ## Agent Rehabilitation Lab
 
 The primary HTML interface has a **Rehabilitation Lab** button. Start by welcoming

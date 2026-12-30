@@ -452,6 +452,15 @@ class LessonLedger:
         return removed
 
 
+class MemoryWriteFailure(OSError):
+    """A memory append could not be verified; never echo the underlying path."""
+    def __init__(self, saved: bool | None):
+        self.saved = saved
+        self.retryable = saved is False
+        self.reason = "storage_unavailable" if saved is False else "write_verification_unavailable"
+        super().__init__("Memory write could not be verified.")
+
+
 class MemoryStore:
     """Explicit local memory with attribution, organization, and bounded access."""
 
@@ -500,7 +509,11 @@ class MemoryStore:
                 raise ValueError(f"Memory {field} must contain 1–{maximum} characters.")
         if trust not in {"local", "untrusted"}:
             raise ValueError("Memory trust must be 'local' or 'untrusted'.")
-        records = self._records(self.path)
+        try:
+            records = self._records(self.path)
+        except OSError:
+            # No append has been attempted.
+            raise MemoryWriteFailure(False) from None
         item = {
             "memory_id": f"mem-{uuid4().hex[:12]}",
             "content": content.strip(),
@@ -513,8 +526,24 @@ class MemoryStore:
             "trust": trust,
         }
         records.append(item)
-        atomic_json_write(self.path, records)
-        return json.loads(json.dumps(item, ensure_ascii=False))
+        try:
+            atomic_json_write(self.path, records)
+        except OSError:
+            # A replace operation can succeed before a later error; check the
+            # record ID and value before claiming a failure or reattempting.
+            pass
+        try:
+            # Avoid Path.exists() masking a permission error as a missing file.
+            self.path.stat()
+            observed = self._records(self.path)
+        except FileNotFoundError:
+            raise MemoryWriteFailure(False) from None
+        except (OSError,ValueError):
+            raise MemoryWriteFailure(None) from None
+        matches=[row for row in observed if row.get("memory_id")==item["memory_id"]]
+        if matches == [item]:
+            return json.loads(json.dumps(item, ensure_ascii=False))
+        raise MemoryWriteFailure(False if not matches else None)
 
     def records_for_agent(self, agent_id: str) -> list[dict[str, Any]]:
         """Return a detached view of all memories owned by one agent for local retrieval.

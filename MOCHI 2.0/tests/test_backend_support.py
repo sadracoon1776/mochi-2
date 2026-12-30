@@ -127,6 +127,102 @@ class BackendSupportTests(unittest.TestCase):
                              (503, {"error": "application_request_failed"}))
         self.assertEqual(self.request("/plans", method="GET")[0], 200)
 
+    def test_memory_write_failure_is_reported_and_manual_retry_verified(self):
+        from mochi import core
+        from mochi_model import talk
+        talk.STATES.clear()
+        store = self.app.runtime.memory
+        real = core.atomic_json_write
+        session = "session-memory-recovery"
+        def chat(text):
+            return self.request("/chat",json.dumps({"prompt":text,"session_id":session}).encode())
+        self.assertEqual(chat("Remember my red compass is in the drawer.")[0],200)
+        before=store.records_for_agent(server.AGENT_ID)
+        attempts=[]
+        def fault(path,data):
+            if Path(path)==store.path:
+                attempts.append(path)
+                raise OSError("private path and failure details")
+            return real(path,data)
+        with patch("mochi.core.atomic_json_write",side_effect=fault):
+            status, result=chat("Remember my blue pencil is on the shelf.")
+        self.assertEqual(status,503)
+        self.assertEqual(result["status"],"failed")
+        self.assertEqual(result["session_id"],session)
+        error=result["error"]
+        self.assertEqual({k:error[k] for k in ("code","stage","reason","saved","retryable")},
+                         {"code":"MEMORY_WRITE_FAILED","stage":"memory.write","reason":"storage_unavailable",
+                          "saved":False,"retryable":True})
+        self.assertRegex(error["request_id"],r"^req-[a-f0-9]{12}$")
+        self.assertNotIn("private path",json.dumps(result))
+        self.assertEqual(len(attempts),1)
+        self.assertEqual(store.records_for_agent(server.AGENT_ID),before)
+        self.assertEqual(chat("Remember my blue pencil is on the shelf.")[0],200)
+        records=store.records_for_agent(server.AGENT_ID)
+        self.assertEqual(sum("blue pencil" in r["content"] for r in records),1)
+        status, recall=chat("Where is my blue pencil?")
+        self.assertEqual(status,200)
+        self.assertIn("shelf",recall["text"])
+
+    def test_write_error_after_commit_reads_back_without_duplicate(self):
+        from mochi import core
+        store=self.app.runtime.memory
+        real=core.atomic_json_write
+        def after_write(path,value):
+            real(path,value)
+            if Path(path)==store.path:
+                raise OSError("failure after atomic replace")
+        body=json.dumps({"content":"A unique fixture memory","category":"general"}).encode()
+        with patch("mochi.core.atomic_json_write",side_effect=after_write):
+            status,result=self.request("/memory",body)
+        self.assertEqual(status,200)
+        self.assertEqual(result["content"],"A unique fixture memory")
+        self.assertEqual(len(store.records_for_agent(server.AGENT_ID)),1)
+
+    def test_unknown_readback_is_not_reported_as_saved_or_safe_to_retry(self):
+        from mochi import core
+        store=self.app.runtime.memory
+        real=core.atomic_json_write
+        read=store._records
+        committed=False
+        def writer(path,value):
+            nonlocal committed
+            real(path,value)
+            if Path(path)==store.path:
+                committed=True
+        def reader(path):
+            if committed and Path(path)==store.path:
+                raise OSError("verification blocked")
+            return read(path)
+        body=json.dumps({"content":"A committed but unverified fixture","category":"general"}).encode()
+        with patch("mochi.core.atomic_json_write",side_effect=writer),patch.object(store,"_records",side_effect=reader):
+            status,result=self.request("/memory",body)
+        self.assertEqual(status,503)
+        self.assertIsNone(result["error"]["saved"])
+        self.assertFalse(result["error"]["retryable"])
+        self.assertEqual(result["error"]["reason"],"write_verification_unavailable")
+        self.assertIn("verify",result["error"]["message"])
+        self.assertEqual(len(store.records_for_agent(server.AGENT_ID)),1)
+
+    def test_supplied_memory_diagnostic_is_inert_and_does_not_claim_repair(self):
+        report={"status":"failed","error":{"code":"MEMORY_WRITE_FAILED",
+                 "message":"I couldn't save that note, so I won't remember it. Please try again.",
+                 "stage":"memory.write","reason":"storage_unavailable","saved":False,"retryable":True,
+                 "request_id":"req-example-001"},"session_id":"example-session-001"}
+        before=self.app.runtime.memory.records_for_agent(server.AGENT_ID)
+        status,result=self.request("/chat",json.dumps({"prompt":json.dumps(report),"session_id":"session-diagnostic"}).encode())
+        self.assertEqual(status,200)
+        self.assertIn("read it back",result["text"])
+        self.assertIn("not verified or repaired",result["text"])
+        self.assertEqual(result["diagnostic"]["authority"],"unverified_report")
+        self.assertFalse(result["diagnostic"]["performed"])
+        self.assertEqual(result["session_id"],"session-diagnostic")
+        self.assertEqual(self.app.runtime.memory.records_for_agent(server.AGENT_ID),before)
+        report["error"]["saved"]=True
+        status,result=self.request("/chat",json.dumps({"prompt":"Diagnose: "+json.dumps(report)}).encode())
+        self.assertEqual(status,200)
+        self.assertIn("conflicting or incomplete",result["text"])
+
     def test_running_installation_refuses_second_backend_and_updater(self):
         with installation_lease(self.data):
             with patch.object(server, "REPO_ROOT", self.data), patch.object(server, "build_application") as build:
