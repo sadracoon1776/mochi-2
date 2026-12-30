@@ -24,6 +24,7 @@ HELP = (
     "Task review PLAN:STEP — check the current evidence-bound independent review.\n"
     "Task remember PLAN:STEP HASH — save only a reference to that exact review.\n"
     "Task recall PLAN:STEP — recheck the saved reference against current evidence.\n"
+    "Was the task TITLE verified? / What do you remember about the task TITLE? — exact title lookup.\n"
     "Operator-reported completion is not independent verification. No claims are copied into memory."
 )
 
@@ -97,15 +98,66 @@ def _show(reference, review):
     ]
     for claim in claims[:5]:
         statement = " ".join(claim["claim"].split())[:300]
-        lines.append(f"- Reviewed finding: {statement}")
+        classification = claim.get("classification")
+        label = {"verified": "Verified reviewer finding", "unverified": "Unverified claim",
+                 "contradicted": "Contradicted claim"}.get(classification, "Unclassified claim")
+        lines.append(f"- {label}: {statement}")
     if len(claims) > 5:
         lines.append("Showing first 5; the digest binds the complete review.")
     return "\n".join(lines)
 
 
+def named_demand(text):
+    """Recognize explicit natural task-review/recall questions, never actions."""
+    if not isinstance(text, str) or not 0 < len(text) <= 250:
+        return None
+    command = " ".join(text.strip().split()).rstrip("?")
+    for action, pattern in (("review", r"(?:was|is) (?:the )?task (.+?) (?:independently )?verified"),
+                            ("review", r"did you verify (?:the )?task (.+)"),
+                            ("recall", r"what do you remember about (?:the )?task (.+)")):
+        match = re.fullmatch(pattern, command, re.I)
+        if match:
+            title = match[1].strip().strip('"').casefold()
+            if not 0 < len(title) <= 200 or any(c in title for c in '\n\r'):
+                return None
+            return action, title
+    return None
+
+
+def _resolve_named(workspace, demand):
+    """Resolve exact title within a bounded owner workspace or report ambiguity."""
+    _, title = demand
+    planner = AgentTaskPlanner(workspace)
+    paths = [row.get("path", "") for row in workspace.list_files()]
+    plan_ids = [path[6:-5] for path in paths if re.fullmatch(r"plans/[a-f0-9]{32}\.json", path)]
+    if len(plan_ids) > 100:
+        return None, "Too many local plans to check safely by name. Use Task review with the exact task ID."
+    matches = []
+    seen = 0
+    for pid in plan_ids:
+        plan = planner.get_plan(pid)
+        provenance = plan.get("objective_provenance")
+        if provenance is not None and (not isinstance(provenance, dict) or provenance.get("agent_id") != workspace.agent_id):
+            continue
+        for step in plan["steps"]:
+            seen += 1
+            if seen > 500:
+                return None, "Too many local tasks to check safely by name. Use Task review with the exact task ID."
+            candidate = " ".join(str(step.get("title", "")).split()).casefold()
+            task_id = f"{pid}:{step['step_id']}"
+            if candidate == title and re.fullmatch(TASK_ID, task_id):
+                matches.append(task_id)
+    if not matches:
+        return None, "I don't have an exact local task with that title. Use Task reviews to find its ID."
+    if len(matches) != 1:
+        return None, "More than one local task has that title. I won't choose between them. Use Task reviews to select its exact ID."
+    return matches[0], None
+
+
 def handle(application, owner, text):
     command = " ".join(text.strip().split()).lower()
-    if not re.match(r"^task (?:reviews|review|remember|recall)(?:\s|$)", command):
+    demand = named_demand(text)
+    if not demand and not re.match(r"^task (?:reviews|review|remember|recall)(?:\s|$)", command):
         return None
     if owner != "mochi-local":
         raise PermissionError("Only the local owner panel may access task-review references.")
@@ -115,6 +167,16 @@ def handle(application, owner, text):
     if runtime.consent_ledger is not None:
         raise PermissionError("Strict consent requires an authorized host workflow; task references are unavailable from chat.")
     workspace = AgentWorkspace(runtime.workspace, owner)
+    if demand:
+        try:
+            task_id, error = _resolve_named(workspace, demand)
+        except (KeyError, TypeError, AttributeError, ValueError, PermissionError, OSError):
+            return "I couldn't safely resolve that local task. Use its exact ID; no review claimed."
+        if error:
+            return error
+        # The existing ID-bound handler independently validates the latest
+        # review and saved-reference digest. No title match grants authority.
+        command = f"task {demand[0]} {task_id}"
     if command == "task reviews":
         lines = []
         for plan in AgentTaskPlanner(workspace).list_plans():
@@ -143,6 +205,16 @@ def handle(application, owner, text):
         reference, review = _current(workspace, task_id)
     except (KeyError, TypeError, AttributeError, ValueError, PermissionError):
         return _status(workspace, task_id)
+    if demand:
+        # A task may be renamed, duplicated, or re-reviewed while selecting
+        # it. Recheck the exact owner-visible demand before publishing.
+        try:
+            resolved, error = _resolve_named(workspace, demand)
+            current, _ = _current(workspace, task_id)
+            if error or resolved != task_id or current != reference:
+                raise ValueError("Task changed during title lookup")
+        except (KeyError, TypeError, AttributeError, ValueError, PermissionError, OSError):
+            return "The task title or review changed during my check. Please ask again; no review claimed."
     content = _canonical(reference)
     # Exact references only; imported/untrusted or forged-source notes are not
     # authoritative. The current review must independently revalidate above.

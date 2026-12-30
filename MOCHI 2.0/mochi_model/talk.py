@@ -20,7 +20,7 @@ from mochi.personality import explicit_self_report, respond_to_self_report
 from mochi.core import atomic_json_write, read_json
 
 from . import brain, collective, documents, intentions, knowledge, memory, neural_voice, notes, packs, rehab, voice
-from . import academy, consent, dictionary, kitchen, memory_conflicts, offline_reasoning, preferences, selfhood
+from . import academy, consent, dictionary, kitchen, memory_conflicts, offline_reasoning, preferences, selfhood, task_memory_panel
 
 UNKNOWN = "I don't know that yet."
 # Things MOCHI has no way to do. Answered here so no model can suggest otherwise.
@@ -735,6 +735,10 @@ def chat(application, agent_id, prompt, session_id=None):
     if consolidation.asks_for_progress(text) and (progress := STATE.get("recall_progress")):
         STATE["asked"] = STATE["missed"] = None
         return say(_recall_page(application, agent_id, progress["topic"], continuing=True))
+    if task_memory_panel.named_demand(text):
+        STATE["asked"] = STATE["missed"] = None
+        STATE["private"] = True
+        return say(task_memory_panel.handle(application, agent_id, text))
     if (reviewed := offline_reasoning.reviewed_answer(application, agent_id, text)) is not None:
         STATE["asked"] = STATE["missed"] = None
         STATE["private"] = True

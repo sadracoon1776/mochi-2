@@ -195,6 +195,60 @@ class TaskMemoryHTTPTests(unittest.TestCase):
             self.post("/panel", {"prompt": f"Task review {failed}"}, {"Origin": "http://evil.example"})
         self.assertEqual(caught.exception.code, 403)
 
+    def test_named_task_queries_resolve_review_and_memory_without_implicit_save(self):
+        task_id, planner, _ = self.task()
+        before = self.records()
+        question = "Was the task Review blue marker verified?"
+        for prompt in (question, 'Did you verify the task "Review blue marker"?'):
+            displayed = self.say(prompt)
+            self.assertIn(task_id, displayed)
+            self.assertIn("Verified reviewer finding", displayed)
+        direct = self.post("/chat", {"prompt": question, "session_id": "task-title-direct"})["text"]
+        self.assertIn(task_id, direct)
+        self.assertEqual(self.records(), before)
+        recall = "What do you remember about the task Review blue marker?"
+        self.assertIn("No saved reference", self.say(recall))
+        digest = re.search(r"Reference SHA-256: ([a-f0-9]{64})", displayed)[1]
+        self.say(f"Task remember {task_id} {digest}")
+        self.assertIn("Saved reference revalidated", self.say(recall))
+        self.assertIn("Saved reference revalidated", self.post("/chat", {"prompt": recall, "session_id": "task-title-recall"})["text"])
+        # A changed task scope invalidates both title-based read paths.
+        plan = planner.get_plan(task_id.split(":")[0])
+        plan["steps"][0]["details"] = "New unreviewed requirement."
+        planner._save(plan)
+        self.assertIn("not currently verified", self.say(question))
+        self.assertIn("not currently verified", self.say(recall))
+
+    def test_named_task_never_guesses_ambiguous_missing_or_foreign_titles(self):
+        self.task()
+        self.task()
+        self.assertIn("More than one", self.say("Was the task Review blue marker verified?"))
+        self.assertIn("don't have an exact", self.say("Did you verify the task Review red marker?"))
+        self.assertEqual(self.records(), [])
+        with self.assertRaises(PermissionError):
+            task_memory_panel.handle(self.application, "other-agent", "Was the task Review blue marker verified?")
+        with patch.object(self.application.runtime, "consent_ledger", object()):
+            with self.assertRaisesRegex(PermissionError, "Strict consent"):
+                task_memory_panel.handle(self.application, "mochi-local", "Was the task Review blue marker verified?")
+
+    def test_title_or_review_change_mid_lookup_prevents_display(self):
+        task_id, _, _ = self.task()
+        with patch.object(task_memory_panel, "_resolve_named", side_effect=[(task_id, None), (None, "ambiguous")]):
+            result = self.say("Was the task Review blue marker verified?")
+        self.assertIn("changed during my check", result)
+        self.assertNotIn("Fixture contains a blue marker", result)
+        self.assertEqual(self.records(), [])
+
+    def test_named_manual_completion_is_not_independent_verification(self):
+        planner = AgentTaskPlanner(self.workspace)
+        manual = planner.create_plan("Basic checklist", ["Mark complete"])
+        pid, sid = manual["plan_id"], manual["steps"][0]["step_id"]
+        planner.set_plan_status(pid, "active")
+        planner.start_task(pid, sid)
+        planner.complete_task(pid, sid, evidence="Operator reports completion.")
+        self.assertIn("Operator-reported completion only", self.say("Was the task Mark complete independently verified?"))
+        self.assertEqual(self.records(), [])
+
 
 if __name__ == "__main__":
     unittest.main()
