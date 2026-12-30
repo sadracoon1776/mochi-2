@@ -121,6 +121,21 @@ class WritingCoordinatorTests(unittest.TestCase):
         self.assertEqual(self.app.list_plans("mochi-local"),[])
         self.assertEqual(self.app.list_action_proposals("mochi-local"),[])
 
+    def test_explicit_sentence_budget_and_two_subjects(self):
+        import re
+        draft=self.ask("Tell me a two-sentence original story about a clock and a raven.")
+        text=draft["text"].split("\n\n[")[0]
+        self.assertEqual(len(re.findall(r"[.!?](?:\s|$)",text)),2)
+        self.assertIn("a clock and a raven",text)
+        self.assertIn("native compositional fiction",draft["text"])
+        other=self.ask("Write the opposite")
+        self.assertNotEqual(other["text"],draft["text"])
+        text2=other["text"].split("\n\n[")[0]
+        self.assertEqual(len(re.findall(r"[.!?](?:\s|$)",text2)),2)
+        for count in (1,3,4):
+            result=self.ask(f"Write a {count}-sentence original story about a paper boat.")
+            self.assertEqual(len(re.findall(r"[.!?](?:\s|$)",result["text"].split("\n\n[")[0])),count)
+
     def test_native_literal_message_preserves_supplied_content(self):
         before=self.records()
         body="I can meet at 2 PM. I cannot meet on Friday."

@@ -224,7 +224,7 @@ verification, identity and permissions. Her small trained intent hint proposes
 a conversational route; `Interpret: request` shows its suggestion or uncertainty.
 It never authorizes an action or a memory write.
 
-Try `Write a story about a lantern in a storm`, then `Make it shorter` or
+Try `Write a two-sentence original story about a lantern in a storm`, then `Make it shorter` or
 `Write the opposite`. The bundled native composer generates bounded fictional
 scenes in-house; it is not an unrestricted language model. For an exact
 message draft, try `Draft an email to Ana: your supplied text`. An explicitly

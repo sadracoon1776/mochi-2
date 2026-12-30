@@ -465,10 +465,14 @@ def writing_demand(text):
     if not isinstance(text, str) or not 0 < len(text) <= 2400:
         return None
     stripped = text.strip()
-    story = re.fullmatch(r"(?:(?:could|can|would) you |please )?(?:write|tell|create)(?: me)? (?:a )?(?:(short|brief) )?story(?: about (.+?))?[.!? ]*", stripped, re.I | re.S)
+    story = re.fullmatch(r"(?:(?:could|can|would) you |please )?(?:write|tell|create)(?: me)? (?:a |an )?"
+                         r"(?:(one|two|three|four|[1-4])[- ]sentence )?(?:(short|brief) )?(?:original )?"
+                         r"story(?: about (.+?))?[.!? ]*", stripped, re.I | re.S)
     if story:
-        motif = story[2] or "a lost lantern"
-        return {"kind":"fiction", "topic":motif, "short":bool(story[1]), "tone":"hopeful"}
+        motif = story[3] or "a lost lantern"
+        count = ({"one":1,"two":2,"three":3,"four":4}.get(story[1].lower(),int(story[1]) if story[1].isdigit() else None)
+                 if story[1] else None)
+        return {"kind":"fiction", "topic":motif, "short":bool(story[2]), "tone":"hopeful","sentences":count}
     edit = re.fullmatch(r"(?:shorten|make shorter)(?: this)?\s*:\s*(.+)", stripped, re.I | re.S)
     if edit:
         return {"kind":"shorten", "topic":edit[1]}
@@ -534,6 +538,31 @@ def _story(demand, variant=0):
     )
     obstacle,good,good_end,bad,bad_end=arcs[seed[2]%len(arcs)]
     choice,outcome=(bad,bad_end) if demand["tone"]=="dark" else (good,good_end)
+    # Sentence-count requests are a structural constraint, not a guessed
+    # model preference. Join related clauses with explicit semicolons while
+    # retaining motif, obstacle, action and outcome.
+    def join_clauses(*clauses):
+        pieces=[]
+        for clause in clauses:
+            pieces.extend(re.split(r"(?<=[.!?])\s+",clause.strip()))
+        result=pieces[0].rstrip(".!?")
+        for piece in pieces[1:]:
+            # Names remain capitalized. Ordinary subject/pronoun beginnings
+            # lower-case correctly after a semicolon.
+            value=piece.rstrip(".!?")
+            if not value.startswith(person+" "):
+                value=value[:1].lower()+value[1:]
+            result+="; "+value
+        return result+"."
+    count=demand.get("sentences")
+    if count==1:
+        return join_clauses(beginning,obstacle,choice,outcome)
+    if count==2:
+        return join_clauses(beginning,obstacle)+" "+join_clauses(choice,outcome)
+    if count==3:
+        return " ".join((join_clauses(beginning),join_clauses(obstacle,choice),join_clauses(outcome)))
+    if count==4:
+        return " ".join(join_clauses(part) for part in (beginning,obstacle,choice,outcome))
     if int(demand.get("short",0))>=2:
         return " ".join((beginning,choice,re.split(r"(?<=[.!?])\s+",outcome)[0]))
     return " ".join((beginning,choice,outcome) if demand.get("short") else (beginning,obstacle,choice,outcome))
@@ -595,20 +624,27 @@ def compose_draft(application, owner, demand, *, previous=None, revision=None):
         variant=0
     if demand["kind"]=="fiction":
         if revision=="shorter":
-            demand["short"]=min(2,int(demand.get("short",0))+1)
+            if demand.get("sentences"):
+                demand["sentences"]=max(1,demand["sentences"]-1)
+            else:
+                demand["short"]=min(2,int(demand.get("short",0))+1)
         elif revision=="opposite":
             demand["tone"]="dark" if demand["tone"]=="hopeful" else "hopeful"
         elif revision in {"hopeful","dark"}:
             demand["tone"]=revision
         if previous and previous.get("source")=="selected_local_writer":
             result=draft_with_selected_writer(application,owner,
-                f"Revise this fictional story: {revision}. Keep its motif {demand['topic']}.",
+                f"Revise this fictional story: {revision}. Keep its motif {demand['topic']}."
+                + (f" Use exactly {demand['sentences']} sentences." if demand.get("sentences") else ""),
                 context=previous["text"])
         else:
             result=None
         if not previous:
             result=draft_with_selected_writer(application,owner,
-                f"Write an original {'brief ' if demand['short'] else ''}fictional story about {demand['topic']}.")
+                f"Write an original {'brief ' if demand['short'] else ''}fictional story about {demand['topic']}."
+                + (f" Use exactly {demand['sentences']} sentences." if demand.get("sentences") else ""))
+        if result and demand.get("sentences") and len(re.findall(r"[.!?](?:\s|$)",result))!=demand["sentences"]:
+            result=None
         source="selected_local_writer" if result else "native_compositional_fiction"
         if not result:
             result=_story(demand,variant)

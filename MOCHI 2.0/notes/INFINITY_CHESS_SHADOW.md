@@ -364,7 +364,8 @@ unknown exit, never run a command or authorize a memory write.
 
 The existing brain adapter accepts explicit prose-draft requests. The
 in-house native composer generates fictional scenes from a supplied motif,
-coherent obstacle/choice/outcome arcs and controlled variations; it can
+coherent obstacle/choice/outcome arcs and controlled variations; explicit one
+through four-sentence budgets are enforced by the native composer. It can
 shorten or invert the outcome of its current session-local story, format a
 literal user-supplied message or mark an extractive omission. It is not
 unrestricted neural generation. A separately selected installed local model
