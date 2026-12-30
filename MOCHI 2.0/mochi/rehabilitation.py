@@ -19,6 +19,7 @@ from uuid import uuid4
 from .core import atomic_json_write, read_json
 
 DEFAULT_DATA = Path(__file__).resolve().parents[1] / "data" / "rehabilitation.json"
+MAX_FAILED_REPAIR_RUNS = 3
 STATES = {
     "discovered", "observing", "at_risk", "quarantined",
     "rehabilitation", "validation", "reintegrated",
@@ -301,6 +302,40 @@ class RehabilitationManager:
     def list_cases(self) -> list[dict[str, Any]]:
         return json.loads(json.dumps(self._load()["cases"]))
 
+    def repair_attempt_status(self, case_id: str) -> dict[str, Any]:
+        """Derive a case-wide stop gate from verified, persistent evidence."""
+        if not self.verify_audit().get("valid"):
+            raise ValueError("Case audit integrity failed; repair is blocked.")
+        data = self._load()
+        case = self._case(data, case_id)
+        failed = [e["details"] for e in data["events"]
+                  if e.get("case_id") == case_id and e.get("kind") == "validation_recorded"
+                  and e.get("details", {}).get("passed") is False]
+        rejected = {a["payload"]["candidate_tree_sha256"] for a in case.get("artifacts", [])
+                    if a["artifact_type"] == "candidate_static_rejection"}
+        failed_hashes = {e["candidate_sha256"] for e in failed}
+        failures = len(failed) + len(rejected - failed_hashes)
+        # Cleanup failures and candidate drift are not safe retry conditions.
+        stop = next((a["payload"] for a in reversed(case.get("artifacts", []))
+                     if a["artifact_type"] == "restricted_test_evidence"
+                     and (a["payload"].get("cleanup_status") == "unconfirmed_stop_required"
+                          or a["payload"].get("error") == "candidate_changed_during_test")), None)
+        reason = ("prior container cleanup is unconfirmed; operator must review isolation" if stop
+                  and stop.get("cleanup_status") == "unconfirmed_stop_required" else
+                  "candidate integrity changed during validation" if stop else
+                  "failed repair budget exhausted" if failures >= MAX_FAILED_REPAIR_RUNS else None)
+        return {"failed_runs": failures, "limit": MAX_FAILED_REPAIR_RUNS,
+                "remaining": max(0, MAX_FAILED_REPAIR_RUNS-failures),
+                "suspended": reason is not None, "reason": reason,
+                "failed_candidate_hashes": sorted(failed_hashes | rejected)}
+
+    def require_repair_open(self, case_id: str) -> dict[str, Any]:
+        status = self.repair_attempt_status(case_id)
+        if status["suspended"]:
+            raise PermissionError("Repair attempt suspended: " + status["reason"] +
+                                  ". Evidence retained; no new staging, repair, validation or reintegration.")
+        return status
+
     def open_case(self, agent_id: str, *, source: str, identity_snapshot: dict[str, Any] | None = None) -> dict[str, Any]:
         if not isinstance(agent_id, str) or not agent_id.strip() or not isinstance(source, str) or not source.strip():
             raise ValueError("Agent ID and source are required.")
@@ -403,6 +438,8 @@ class RehabilitationManager:
         data = self._load()
         case = self._case(data, case_id)
         current = case["state"]
+        if target in {"validation", "reintegrated"}:
+            self.require_repair_open(case_id)
         if target not in TRANSITIONS[current]:
             raise ValueError(f"Invalid rehabilitation transition: {current} -> {target}")
         if target == "quarantined" and isolation_attested is not True:
@@ -457,6 +494,7 @@ class RehabilitationManager:
         case = self._case(data, case_id)
         if case["state"] != "rehabilitation":
             raise ValueError("Repair proposals can only be added during rehabilitation.")
+        self.require_repair_open(case_id)
         repair = {
             "repair_id": f"fix-{uuid4().hex[:12]}", "description": description.strip(),
             "original_sha256": original_sha256.lower(), "patch_text": patch_text,

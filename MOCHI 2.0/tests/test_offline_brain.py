@@ -137,7 +137,7 @@ class OfflineBrainTests(unittest.TestCase):
         self.assertEqual(self.command("Brain references").count("mem-"), 1)
         response = self._consult("Other geology question.")
         token = re.search(r"Brain retain ([a-f0-9]{12})", response).group(1)
-        self.command("Brain cancel")
+        self.assertIn("No new request sent", self.command("Brain cancel"))
         with self.assertRaises(PermissionError):
             self.command("Brain retain " + token)
         self.assertNotIn("Brain retain", self._consult("A question about passwords."))
@@ -162,7 +162,7 @@ class OfflineBrainTests(unittest.TestCase):
     def test_cloud_cancel_and_offline_lock(self):
         preview = self.command("Brain cloud prepare cloud-model:cloud: hello")
         token = re.search(r"Brain cloud send ([a-f0-9]{12})", preview).group(1)
-        self.command("Brain cancel")
+        self.assertIn("Nothing sent",self.command("Brain cancel"))
         with self.assertRaises(PermissionError):
             self.command("Brain cloud send " + token)
         with patch.dict("os.environ", {"MOCHI_OFFLINE_LOCK":"1"}):

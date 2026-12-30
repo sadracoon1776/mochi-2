@@ -50,12 +50,32 @@ hash; type your reason and submit it yourself.
 - `Lab cases`, `Lab inspect LAB-ID`, `Lab identity LAB-ID` and `Lab status LAB-ID`
   show case-linked workspaces, static findings, repair plans and identity evidence.
 - Place a manually reviewed replacement in `data/rehab_patches`; use
-  `Lab propose LAB-ID path/to/file.py replacement.txt: reason`, then
-  `Lab diff LAB-ID EDIT-ID` and approve only its exact SHA-256.
+  `Lab propose LAB-ID path/to/file.py replacement.txt: reason`, or use
+  `Lab restore LAB-ID path/to/file.py replacement.txt SHA256: reason` with
+  a checksum from an independently trusted copy. The latter accepts exact,
+  syntax-checked Python bytes only, not proof of safety. Review
+  `Lab diff LAB-ID EDIT-ID` and approve only its exact candidate SHA-256.
+- `Lab candidate LAB-ID` compares static indicators from original and candidate.
+  New risky indicators and syntax errors block automatic execution. Static
+  signals can be false positives; revise and review rather than bypass the gate.
 - `Lab validation LAB-ID` explains the separate operator-only restricted Docker CLI.
   Candidate tests are untrusted smoke evidence, not a guarantee of safety.
   Use independently reviewed regression tests and authorized isolation before
-  accepting any restoration. The browser does not run or restore foreign code.
+  accepting any restoration. Identical failed candidates cannot be retried.
+  Three failed runs or distinct statically rejected candidates suspend the case;
+  unconfirmed cleanup or candidate integrity drift suspends it immediately.
+  New workspaces do not reset this budget. Candidate edits and approvals cannot
+  race an active runner. Preserve the closed attempt and its evidence for review.
+- `Lab profile LAB-ID` shows a reviewable collective profile only after the exact
+  candidate passes repeated restricted tests and the owner records reintegration.
+  It preserves the original identity baseline and grants **zero** capabilities.
+  This is a local evidence record, not live admission, agent execution or a
+  guarantee that the candidate is harmless.
+- `Lab exchange LAB-ID path/to/file.py SHA256: reason` queues one exact,
+  validated Python component for independent integration review. It does not
+  import the agent, execute its code, transfer a file, or grant permissions.
+  Preserve contributor attribution and review license and compatibility before
+  any production integration.
 
 Original source, visitor identity and attributed memories are never overwritten by
 this workflow. The original and candidate are ordinary local source files; use

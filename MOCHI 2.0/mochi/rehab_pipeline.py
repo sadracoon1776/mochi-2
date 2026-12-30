@@ -16,7 +16,7 @@ from typing import Any
 
 from .rehabilitation import RehabilitationManager, canonical, digest, matching_stability, restricted_report_binding
 from .core import AgentAdapter, LessonLedger
-from .rehab_workspace import RehabilitationWorkspace, _hash_file, _tree_digest, _safe_relative, _event, _validation_retry_blocked, _linklike
+from .rehab_workspace import CandidateStaticRejection, RehabilitationWorkspace, _hash_file, _tree_digest, _safe_relative, _event, _validation_retry_blocked, _linklike
 
 
 def _make_code_nudges(suggestions: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -324,6 +324,7 @@ class RehabilitationPipeline:
     
     def stage(self, source: Path, case_id: str, *, operator_authorized: bool) -> dict[str, Any]:
         case = self._case(case_id)
+        self.manager.require_repair_open(case_id)
         if case["state"] != "rehabilitation":
             raise ValueError("Move the case into rehabilitation before staging a workspace.")
         manifest = self.workspace.stage(
@@ -353,12 +354,23 @@ class RehabilitationPipeline:
         plan = self.build_repair_plan(workspace_id, operator_authorized=True)
         return {"report": report, "case_artifact": artifact, "repair_plan": plan["plan"]}
 
+    def inspect_candidate(self, workspace_id: str, *, operator_authorized: bool) -> dict[str, Any]:
+        if operator_authorized is not True:
+            raise PermissionError("Operator authorization is required to inspect the candidate.")
+        manifest, _ = self.workspace._load(workspace_id)
+        review = self.workspace.inspect_candidate(workspace_id)
+        payload = {"workspace_id": workspace_id, **review}
+        # Preserve a bounded full summary, rather than treating candidate text as a lesson.
+        artifact = self._attach(manifest["case_id"], "candidate_static_review", payload)
+        return {"review": review, "case_artifact": artifact}
+
     def propose_repair(
         self, workspace_id: str, relative_path: str, new_text: str, *,
         description: str, operator_authorized: bool, expected_previous_sha256: str | None = None,
     ) -> dict[str, Any]:
         manifest, folder = self.workspace._load(workspace_id)
         case = self._case(manifest["case_id"])
+        self.manager.require_repair_open(manifest["case_id"])
         if case["state"] != "rehabilitation":
             raise ValueError("Repair proposals are only permitted while the case is in rehabilitation.")
         if operator_authorized is not True:
@@ -395,6 +407,39 @@ class RehabilitationPipeline:
         })
         return {"workspace_repair": repair, "ledger_repair": ledger_repair, "case_artifact": artifact}
 
+    def propose_known_good(self, workspace_id: str, relative_path: str, reference: bytes, *,
+                           expected_sha256: str, description: str, operator_authorized: bool) -> dict[str, Any]:
+        """Stage only a hash-matched, independently supplied Python component.
+        A matching digest proves exact bytes, not safety or authorization to run.
+        """
+        if operator_authorized is not True:
+            raise PermissionError("Operator authorization is required for reference replacement.")
+        if (not isinstance(reference, bytes) or not 0 < len(reference) <= 2_000_000
+                or not re.fullmatch(r"[a-fA-F0-9]{64}", expected_sha256)
+                or hashlib.sha256(reference).hexdigest() != expected_sha256.lower()):
+            raise ValueError("Replacement bytes do not match the independently supplied reference SHA-256.")
+        if _safe_relative(relative_path).suffix.lower() != ".py":
+            raise ValueError("Known-good component recovery currently supports Python source only.")
+        text = reference.decode("utf-8")
+        try:
+            ast.parse(text, filename=relative_path)
+        except SyntaxError as exc:
+            raise ValueError("Reference replacement does not parse; no candidate staged.") from exc
+        result = self.propose_repair(workspace_id, relative_path, text,
+                                     description=description, operator_authorized=True)
+        repair = result["workspace_repair"]
+        if repair["candidate_sha256"] != expected_sha256.lower():
+            raise ValueError("Staged reference digest mismatch; approval blocked.")
+        manifest, _ = self.workspace._load(workspace_id)
+        artifact = self._attach(manifest["case_id"], "reference_component_replacement", {
+            "workspace_id": workspace_id, "repair_id": repair["repair_id"],
+            "path": relative_path, "reference_sha256": expected_sha256.lower(),
+            "original_sha256": repair["original_sha256"], "candidate_sha256": repair["candidate_sha256"],
+            "status": "hash_matched_operator_supplied_unverified_pending_review",
+            "execution": "not_executed", "authorization": "none",
+        })
+        return {**result, "reference_artifact": artifact}
+
     def suggest_missing_colon(self, workspace_id: str, relative_path: str, *,
                               operator_authorized: bool) -> dict[str, Any]:
         """Stage exactly one parser-confirmed header colon; never run source."""
@@ -402,6 +447,7 @@ class RehabilitationPipeline:
             raise PermissionError("Operator authorization is required to suggest a candidate.")
         manifest, folder = self.workspace._load(workspace_id)
         case = self._case(manifest["case_id"])
+        self.manager.require_repair_open(manifest["case_id"])
         if case["state"] != "rehabilitation":
             raise ValueError("Candidate suggestions are only permitted during rehabilitation.")
         if (_validation_retry_blocked(manifest) or (folder / "validation.lock").exists()
@@ -485,6 +531,7 @@ class RehabilitationPipeline:
             raise ValueError("A generator identifier is required for provenance.")
         manifest, folder = self.workspace._load(workspace_id)
         case = self._case(manifest["case_id"])
+        self.manager.require_repair_open(manifest["case_id"])
         if case["state"] != "rehabilitation":
             raise ValueError("Candidate generation is only permitted during rehabilitation.")
         relative = _safe_relative(relative_path)
@@ -534,6 +581,7 @@ class RehabilitationPipeline:
         operator_authorized: bool,
     ) -> dict[str, Any]:
         manifest, _ = self.workspace._load(workspace_id)
+        self.manager.require_repair_open(manifest["case_id"])
         repair = self.workspace.approve_repair(
             workspace_id, repair_id, operator_authorized=operator_authorized,
             approval_reason=approval_reason,
@@ -552,6 +600,7 @@ class RehabilitationPipeline:
         manifest, _ = self.workspace._load(workspace_id)
         case_id = manifest["case_id"]
         case = self._case(case_id)
+        self.manager.require_repair_open(case_id)
         if case["state"] != "rehabilitation":
             raise ValueError("Case must be in rehabilitation before entering validation.")
         if operator_authorized is not True:
@@ -560,6 +609,9 @@ class RehabilitationPipeline:
             raise ValueError("Test timeout must be between 1 and 600 seconds.")
         if any(item["status"] == "proposed" for item in manifest["repairs"]):
             raise PermissionError("Every current repair must be explicitly approved before validation.")
+        status = self.manager.require_repair_open(case_id)
+        if _tree_digest(manifest["files"]) in status["failed_candidate_hashes"]:
+            raise PermissionError("This exact candidate already failed validation; review and stage a different approved repair first.")
         self.manager.transition(
             case_id, "validation", operator_authorized=operator_authorized,
             evidence=f"Workspace {workspace_id} has approved candidate edits ready for restricted testing.",
@@ -576,6 +628,13 @@ class RehabilitationPipeline:
                 "workspace_id": workspace_id, "error_type": type(exc).__name__,
                 "candidate_tree_sha256": _tree_digest(manifest["files"]),
             })
+            if isinstance(exc, CandidateStaticRejection):
+                # Count distinct, actually rejected candidate revisions, not
+                # missing Docker images or repeated requests for the same hash.
+                self._attach(case_id, "candidate_static_rejection", {
+                    "workspace_id": workspace_id, "candidate_tree_sha256": exc.candidate_sha256,
+                    "reason": "syntax_or_new_risk_indicator", "executed": False,
+                })
             self.manager.transition(case_id, "rehabilitation", operator_authorized=True,
                                     evidence="Restricted validation preflight failed; no passing result recorded.")
             raise
@@ -596,6 +655,8 @@ class RehabilitationPipeline:
         # report in the case ledger even when the workspace is blocked.
         try:
             refreshed, refreshed_folder = self.workspace._load(workspace_id)
+            if refreshed.get("validation") != report:
+                raise ValueError("Current workspace report changed before evidence binding.")
             refreshed["validation"]["evidence_sha256"] = evidence_hash
             _event(refreshed, "validation_evidence_digest_recorded", {"evidence_sha256": evidence_hash})
             self.workspace._save(refreshed, refreshed_folder)
@@ -623,14 +684,17 @@ class RehabilitationPipeline:
             operator_authorized=True,
         )
         case_state = self._case(case_id)["state"]
+        status = self.manager.repair_attempt_status(case_id)
         if not report["passed"]:
+            disposition = ("repair suspended; no further candidate execution"
+                           if status["suspended"] else "returned for independent repair review; no automatic retry")
             self.manager.transition(
                 case_id, "rehabilitation", operator_authorized=True,
-                evidence=f"Candidate validation failed ({report.get('error') or 'regression tests failed'}); returned automatically for further repair.",
+                evidence=f"Candidate validation failed ({report.get('error') or 'regression tests failed'}); {disposition}.",
             )
             case_state = "rehabilitation"
         return {"report": report, "evidence_sha256": evidence_hash,
-                "case_artifact": artifact, "case_state": case_state}
+                "case_artifact": artifact, "case_state": case_state, "repair_attempt": status}
 
     def reintegrate(
         self, workspace_id: str, *, operator_authorized: bool, evidence: str,
@@ -640,6 +704,7 @@ class RehabilitationPipeline:
         if not evidence.strip():
             raise ValueError("A human-readable reintegration rationale is required.")
         manifest, folder = self.workspace._load(workspace_id)
+        self.manager.require_repair_open(manifest["case_id"])
         report = manifest.get("validation") or {}
         if not report.get("passed"):
             raise PermissionError("Reintegration requires a passing restricted test report.")
@@ -691,8 +756,82 @@ class RehabilitationPipeline:
             evidence=f"candidate_sha256={candidate_hash}; stability_rounds={stability['completed_rounds']}; "
                      f"validation_evidence_sha256={validation['evidence_sha256']}",
         )
+        profile = {
+            "workspace_id": workspace_id, "case_id": manifest["case_id"], "agent_id": case["agent_id"],
+            "identity_baseline_sha256": case.get("identity_snapshot_hash"),
+            "original_tree_sha256": _tree_digest(actual_records, "original_sha256"),
+            "candidate_tree_sha256": candidate_hash,
+            "stability_evidence_sha256": [run["evidence_sha256"] for run in stability["runs"]],
+            "reviewed_repair_ids": [r["repair_id"] for r in manifest["repairs"] if r["status"] == "approved"],
+            "status": "reviewable_collective_profile_not_live_admission",
+            "granted_capabilities": [], "runtime_connected": False,
+            "policy": "Identity and private memory remain separate. No network, host execution, secrets, writes or agent authority granted.",
+        }
+        profile_artifact = (self._attach(manifest["case_id"], "collective_admission_profile", profile)
+                            if profile["identity_baseline_sha256"] else None)
         return {"case": result, "case_artifact": artifact,
-                "lesson_candidate": lesson, "lesson_status": "pending_review"}
+                "lesson_candidate": lesson, "lesson_status": "pending_review",
+                "collective_profile": profile if profile_artifact else None, "profile_artifact": profile_artifact}
+
+
+    def collective_profile(self, workspace_id: str, *, operator_authorized: bool) -> dict[str, Any] | None:
+        if operator_authorized is not True:
+            raise PermissionError("Operator authorization is required to inspect a collective profile.")
+        manifest, _ = self.workspace._load(workspace_id)
+        case = self._case(manifest["case_id"])
+        if self.manager.repair_attempt_status(manifest["case_id"])["suspended"] or case["state"] != "reintegrated":
+            return None
+        artifacts = case.get("artifacts", [])
+        index = next((i for i in range(len(artifacts)-1,-1,-1)
+                      if artifacts[i]["artifact_type"] == "collective_admission_profile"), None)
+        if index is None:
+            return None
+        profile = artifacts[index]["payload"]
+        report = manifest.get("validation") or {}
+        if (profile["workspace_id"] != workspace_id
+                or profile["candidate_tree_sha256"] != _tree_digest(manifest["files"])
+                or report.get("passed") is not True
+                or profile["identity_baseline_sha256"] != case["identity_snapshot_hash"]
+                or profile["granted_capabilities"] != [] or profile["runtime_connected"] is not False
+                or report.get("evidence_sha256") != profile["stability_evidence_sha256"][-1]
+                or any(a["artifact_type"] in {"workspace_staged", "repair_proposed", "repair_approved",
+                         "restricted_test_evidence", "validation_preflight_failure", "stability_assessment"}
+                       for a in artifacts[index+1:])):
+            return None
+        return profile
+
+
+    def request_code_exchange(self, workspace_id: str, relative_path: str, *,
+                              expected_sha256: str, reason: str, operator_authorized: bool) -> dict[str, Any]:
+        """Queue a reviewed component, never import the visitor or execute its code."""
+        if operator_authorized is not True:
+            raise PermissionError("Owner authorization is required to queue a code exchange.")
+        if not isinstance(reason, str) or not 0 < len(reason.strip()) <= 1000:
+            raise ValueError("A bounded exchange rationale is required.")
+        profile = self.collective_profile(workspace_id, operator_authorized=True)
+        if profile is None:
+            raise PermissionError("Code exchange requires a current, operator-reviewed collective profile.")
+        manifest, _ = self.workspace._load(workspace_id)
+        relative = _safe_relative(relative_path).as_posix()
+        record = next((r for r in manifest["files"] if r["path"] == relative), None)
+        if (record is None or not relative.lower().endswith(".py")
+                or not re.fullmatch(r"[a-fA-F0-9]{64}", expected_sha256)
+                or record["candidate_sha256"] != expected_sha256.lower()
+                or _tree_digest(manifest["files"]) != profile["candidate_tree_sha256"]):
+            raise ValueError("Review and select one exact Python component from the validated candidate.")
+        key = {"workspace_id": workspace_id, "path": relative, "component_sha256": record["candidate_sha256"],
+               "profile_sha256": digest(canonical(profile))}
+        case = self._case(manifest["case_id"])
+        for artifact in case.get("artifacts", []):
+            if (artifact["artifact_type"] == "code_exchange_candidate"
+                    and all(artifact["payload"].get(k) == v for k,v in key.items())):
+                return artifact
+        return self._attach(manifest["case_id"], "code_exchange_candidate", {
+            **key, "contributor_id": case["agent_id"], "reason": reason.strip(),
+            "status": "pending_independent_integration_review",
+            "agent_imported": False, "code_imported": False, "permissions_granted": [],
+            "policy": "Candidate reference only. Review license, source, behavior and compatibility separately before any project integration.",
+        })
 
 
 def self_test() -> None:

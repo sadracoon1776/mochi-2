@@ -26,13 +26,20 @@ HELP = """Agent Rehabilitation Lab (local, non-executing)
 3. Lab inspect LAB-ID — static findings and repair plan, not a verdict.
    Lab cases — resume a case and its saved workspaces.
    Lab status LAB-ID — hashes, repairs and validation evidence.
+   Lab candidate LAB-ID — compare candidate and original static risk indicators.
+   Lab profile LAB-ID — read a verified repair's collective profile; no live admission.
+   Lab exchange LAB-ID path/to/file.py SHA256: reason — queue one reviewed code contribution.
    Lab identity LAB-ID — compare recorded identity to preserved baseline.
 4. Lab suggest LAB-ID path/to/file.py — only a parser-confirmed missing header colon; no other automatic fix.
    Or put a manually reviewed replacement file in data/rehab_patches.
    Lab propose LAB-ID path/to/file.py replacement.txt: reason
+   Lab restore LAB-ID path/to/file.py replacement.txt SHA256: reason
+   (The SHA-256 must come from an independently trusted reference.)
    Lab diff LAB-ID EDIT-ID — review the full diff and candidate SHA-256.
    Lab approve LAB-ID EDIT-ID SHA256: reason — only approves the exact edit.
 5. Lab validation LAB-ID — instructions for separate restricted testing.
+After three failed candidate runs, or an isolation/integrity failure, repairs stop.
+A failed identical candidate is not retried. Passing tests do not grant capabilities.
 Nothing runs here, and originals, identity and visitor memory stay separate."""
 
 
@@ -57,9 +64,12 @@ def _workspace_actions(wid):
     # text in a visitor's code, findings, model reply, or patch diff.
     return [_action("Inspect source", f"Lab inspect {wid}"),
             _action("Workspace status", f"Lab status {wid}"),
+            _action("Compare candidate", f"Lab candidate {wid}"),
+            _action("Collective profile", f"Lab profile {wid}"),
             _action("Check identity", f"Lab identity {wid}"),
             _action("Suggest missing colon", f"Lab suggest {wid} path/to/file.py", prefill=True),
             _action("Propose replacement", f"Lab propose {wid} path/to/file.py replacement.txt: ", prefill=True),
+            _action("Restore reviewed reference", f"Lab restore {wid} path/to/file.py replacement.txt SHA256: ", prefill=True),
             _action("Validation instructions", f"Lab validation {wid}"),
             _action("Show cases", "Lab cases")]
 
@@ -140,8 +150,28 @@ def handle_result(application, text):
                         f"{len(manifest['excluded_secret_files'])} secret-pattern files excluded. "
                         "Original and candidate are distinct. Nothing executed.\n"
                         f"Next: Lab inspect {wid}", _workspace_actions(wid))
-    if match := re.fullmatch(rf"lab (inspect|status|validation|identity) ({ID})", command, re.I):
+    if match := re.fullmatch(rf"lab (inspect|status|validation|identity|candidate|profile) ({ID})", command, re.I):
         verb, wid = match[1].lower(), match[2].lower()
+        if verb == "profile":
+            profile = pipeline.collective_profile(wid, operator_authorized=True)
+            if profile is None:
+                return LabReply("No current collective profile. Exact candidate stability and owner review are required, and repair must not be suspended.",
+                                [_action("Workspace status", f"Lab status {wid}")])
+            return LabReply(f"Collective profile (record only): {profile['agent_id']}\n"
+                            f"Candidate SHA-256: {profile['candidate_tree_sha256']}\n"
+                            f"Identity baseline: {profile['identity_baseline_sha256']}\n"
+                            f"Distinct passing rounds: {len(profile['stability_evidence_sha256'])}\n"
+                            "Granted capabilities: none. No live connection or permission change. " + profile["policy"],
+                            [_action("Workspace status", f"Lab status {wid}")])
+        if verb == "candidate":
+            review = pipeline.inspect_candidate(wid, operator_authorized=True)["review"]
+            lines = [f"Candidate SHA-256: {review['candidate_tree_sha256']}",
+                     f"Static findings: {review['original_findings']} original, {review['candidate_findings']} candidate.",
+                     f"New indicators: {len(review['added_signals'])}; removed indicators: {len(review['removed_signals'])}; syntax errors: {len(review['parse_errors'])}."]
+            for label, field in (("ADDED", "added_signals"), ("REMOVED", "removed_signals")):
+                lines.extend(f"{label} {item['path']}: {item['signal']} ({item['count']})" for item in review[field][:20])
+            lines.append(review["interpretation"])
+            return LabReply("\n".join(lines), _workspace_actions(wid))
         if verb == "inspect":
             result = pipeline.inspect(wid, operator_authorized=True)
             tasks = result["repair_plan"]["tasks"]
@@ -163,6 +193,11 @@ def handle_result(application, text):
             return LabReply("Recorded identity changes require separate review: " + ", ".join(
                 item["field"] for item in result["changed_fields"]), _workspace_actions(wid))
         if verb == "validation":
+            status = pipeline.manager.repair_attempt_status(manifest["case_id"])
+            if status["suspended"]:
+                return LabReply("Repair attempt suspended: " + status["reason"] +
+                                ". No more candidate testing; review the retained evidence.",
+                                [_action("Workspace status", f"Lab status {wid}")])
             return LabReply(f"No code runs from the interface. Review the candidate and independently "
                     "authored regression tests, use authorized disposable infrastructure, then run "
                     "the restricted CLI from MOCHI 2.0:\n"
@@ -171,9 +206,13 @@ def handle_result(application, text):
                     "Docker is required; a passing candidate suite is not proof of safety. "
                     "Never replace or execute the original agent from chat.", _workspace_actions(wid))
         staged = next(event["details"] for event in manifest["events"] if event["kind"] == "workspace_staged")
+        status = pipeline.manager.repair_attempt_status(manifest["case_id"])
         lines = [f"{wid}: case {manifest['case_id']}", f"Original tree SHA-256: {staged['original_tree_sha256']}",
                  f"Files: {len(manifest['files'])}; inspections: {len(manifest['inspections'])}",
-                 f"Execution policy: {manifest['execution_policy']}"]
+                 f"Execution policy: {manifest['execution_policy']}",
+                 f"Failed repair runs: {status['failed_runs']}/{status['limit']}; remaining: {status['remaining']}"]
+        if status["suspended"]:
+            lines.append("Repair suspended: " + status["reason"] + ". No new repair or execution.")
         lines.extend(f"{r['repair_id']} {r['status']}: {r['path']} SHA-256 {r['candidate_sha256']}" for r in manifest["repairs"])
         validation = manifest.get("validation")
         if validation:
@@ -181,7 +220,7 @@ def handle_result(application, text):
                          f"candidate SHA-256 {validation.get('candidate_tree_sha256')}")
         else:
             lines.append("No current passing validation evidence.")
-        actions = _workspace_actions(wid)
+        actions = ([_action("Show cases", "Lab cases")] if status["suspended"] else _workspace_actions(wid))
         for repair in manifest["repairs"][-12:]:
             if repair["status"] != "superseded":
                 actions.append(_action(f"Review {repair['repair_id']}", f"Lab diff {wid} {repair['repair_id']}"))
@@ -199,6 +238,26 @@ def handle_result(application, text):
         return LabReply(f"Suggested {eid}: one missing header colon. The complete file parses, "
                         "but behavior is unverified. Not executed, approved, or learned. "
                         f"Next: Lab diff {wid} {eid}",
+                        [_action("Review proposed diff", f"Lab diff {wid} {eid}"),
+                         _action("Workspace status", f"Lab status {wid}")])
+    if match := re.fullmatch(rf"lab exchange ({ID}) ([^\s:]+) ([a-f0-9]{{64}}):\s*(.+)", command, re.I | re.S):
+        wid = match[1].lower()
+        artifact = pipeline.request_code_exchange(wid, match[2], expected_sha256=match[3],
+                                                  reason=match[4], operator_authorized=True)
+        return LabReply(f"Code contribution {artifact['artifact_id']} queued for independent integration review. "
+                        "No agent imported, no source merged, no permission granted.",
+                        [_action("Collective profile", f"Lab profile {wid}")])
+    if match := re.fullmatch(rf"lab restore ({ID}) ([^\s:]+) ({NAME}) ([a-f0-9]{{64}}):\s*(.+)", command, re.I | re.S):
+        wid, relative, name, expected, description = match[1].lower(), match[2], match[3], match[4], match[5]
+        source = _inbox_item(application, "rehab_patches", name, folder=False)
+        with source.open("rb") as stream:
+            raw = stream.read(MAX_FILE_BYTES + 1)
+        result = pipeline.propose_known_good(wid, relative, raw, expected_sha256=expected,
+                                             description=description, operator_authorized=True)
+        edit = result["workspace_repair"]
+        eid = edit["repair_id"]
+        return LabReply(f"Hash-matched reference staged as {eid}; syntax parses, but safety and behavior are unverified. "
+                        f"No execution or approval. Next: Lab diff {wid} {eid}",
                         [_action("Review proposed diff", f"Lab diff {wid} {eid}"),
                          _action("Workspace status", f"Lab status {wid}")])
     if match := re.fullmatch(rf"lab propose ({ID}) ([^\s:]+) ({NAME}):\s*(.+)", command, re.I | re.S):

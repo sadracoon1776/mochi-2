@@ -313,7 +313,7 @@ class IterativeRehabTests(unittest.TestCase):
         self.assertFalse((folder / "validation.lock").exists())
         self.assertEqual(self.pipeline.manager.list_cases()[0]["state"], "rehabilitation")
 
-    def test_unconfirmed_cleanup_blocks_retry_even_after_repair_approval(self):
+    def test_unconfirmed_cleanup_blocks_retry_and_all_further_case_repairs(self):
         calls = []
         def docker(command, **kwargs):
             calls.append(command)
@@ -338,12 +338,166 @@ class IterativeRehabTests(unittest.TestCase):
         self.assertTrue((folder / "validation.lock").exists())
         self.assertEqual(report["container_name"], (folder / "validation.lock").read_text())
         self.assertEqual(self.pipeline.manager.list_cases()[0]["state"], "rehabilitation")
-        edit = self.pipeline.propose_repair(self.wid, "agent.py", "value = 2\n", description="review", operator_authorized=True)
-        self.pipeline.approve_repair(self.wid, edit["workspace_repair"]["repair_id"], approval_reason="review", operator_authorized=True)
+        with self.assertRaisesRegex(PermissionError, "cleanup is unconfirmed"):
+            self.pipeline.propose_repair(self.wid, "agent.py", "value = 2\n", description="review", operator_authorized=True)
+        with self.assertRaisesRegex(PermissionError, "cleanup is unconfirmed"):
+            self.pipeline.stage(self.root / "source", self.cid, operator_authorized=True)
+        self.assertTrue(self.pipeline.manager.repair_attempt_status(self.cid)["suspended"])
         with patch("mochi.rehab_workspace._bounded_process") as call:
             with self.assertRaisesRegex(PermissionError, "cleanup is unconfirmed"):
                 self.pipeline.validate(self.wid, operator_authorized=True)
             call.assert_not_called()
+
+    def test_case_failure_budget_persists_and_refuses_unchanged_candidate(self):
+        manager = self.pipeline.manager
+        calls = []
+        def docker(command, **kwargs):
+            calls.append(command)
+            if command[1:3] == ["image", "inspect"]:
+                return self._process(("sha256:" + "a"*64).encode())
+            if command[1] == "run":
+                return self._process(b"trusted synthetic failure", 1)
+            if command[1] == "ps":
+                return self._process()
+            self.fail("unexpected Docker call")
+        with patch("mochi.rehab_workspace._bounded_process", side_effect=docker):
+            for n in range(3):
+                result = self.pipeline.validate(self.wid, operator_authorized=True)
+                self.assertFalse(result["report"]["passed"])
+                self.assertEqual(result["repair_attempt"]["failed_runs"], n+1)
+                if n < 2:
+                    with self.assertRaisesRegex(PermissionError, "exact candidate already failed"):
+                        self.pipeline.validate(self.wid, operator_authorized=True)
+                    edit = self.pipeline.propose_repair(self.wid,"agent.py",f"value = {n+2}\n",
+                        description="independently reviewed revision",operator_authorized=True)
+                    self.pipeline.approve_repair(self.wid, edit["workspace_repair"]["repair_id"],
+                        approval_reason="reviewed fixture",operator_authorized=True)
+            self.assertEqual(sum(c[1]=="run" for c in calls),3)
+            self.assertTrue(result["repair_attempt"]["suspended"])
+        # No clean-looking new workspace or process restart can reset the case budget.
+        reopened = RehabilitationPipeline(RehabilitationManager(manager.path),RehabilitationWorkspace(self.lab.root),
+                                           LessonLedger(self.root / "lessons.json"))
+        with patch("mochi.rehab_workspace._bounded_process") as run:
+            for action in (lambda: reopened.stage(self.root / "source",self.cid,operator_authorized=True),
+                           lambda: reopened.validate(self.wid,operator_authorized=True),
+                           lambda: reopened.propose_repair(self.wid,"agent.py","value = 4\n",
+                                       description="another change",operator_authorized=True),
+                           lambda: reopened.reintegrate(self.wid,operator_authorized=True,evidence="No authority")):
+                with self.assertRaisesRegex(PermissionError,"budget exhausted"):
+                    action()
+            run.assert_not_called()
+        self.assertEqual((self.root / "source" / "agent.py").read_text(),"value = 1\n")
+        self.assertEqual(reopened.lessons.list(),[])
+        self.assertTrue(reopened.manager.verify_audit()["valid"])
+
+    def test_hash_matched_reference_is_exact_and_requires_review(self):
+        import hashlib
+        raw = b"value = 2\r\n"
+        digest_value = hashlib.sha256(raw).hexdigest()
+        before, folder = self.lab._load(self.wid)
+        for reference, expected in ((raw,"0"*64),(b"def (",hashlib.sha256(b"def (").hexdigest())):
+            with self.assertRaises(ValueError):
+                self.pipeline.propose_known_good(self.wid,"agent.py",reference,expected_sha256=expected,
+                    description="reference fixture",operator_authorized=True)
+        self.assertEqual(self.lab._load(self.wid)[0],before)
+        with self.assertRaises(PermissionError):
+            self.pipeline.propose_known_good(self.wid,"agent.py",raw,expected_sha256=digest_value,
+                description="reference fixture",operator_authorized=False)
+        result = self.pipeline.propose_known_good(self.wid,"agent.py",raw,expected_sha256=digest_value,
+                description="reference fixture",operator_authorized=True)
+        edit = result["workspace_repair"]
+        self.assertEqual(edit["candidate_sha256"],digest_value)
+        self.assertEqual(result["reference_artifact"]["payload"]["authorization"],"none")
+        self.assertEqual((folder / "candidate" / "agent.py").read_bytes(),raw)
+        self.assertEqual((folder / "original" / "agent.py").read_bytes(),b"value = 1\n")
+        with patch("mochi.rehab_workspace._bounded_process") as run:
+            with self.assertRaises(PermissionError):
+                self.pipeline.validate(self.wid,operator_authorized=True)
+            run.assert_not_called()
+        self.assertEqual(self.pipeline.lessons.list(),[])
+
+    def test_candidate_new_risk_or_syntax_is_withheld_before_container(self):
+        # Inert source strings are parsed only; no candidate code is executed.
+        for code, expected in (("import socket\nvalue = 2\n","network_access"),
+                               ("def broken(\n","static_parse_error")):
+            edit = self.pipeline.propose_repair(self.wid,"agent.py",code,
+                       description="fixture",operator_authorized=True)["workspace_repair"]
+            self.pipeline.approve_repair(self.wid,edit["repair_id"],approval_reason="fixture",
+                                        operator_authorized=True)
+            review = self.pipeline.inspect_candidate(self.wid,operator_authorized=True)["review"]
+            self.assertIn(expected,{r["signal"] for r in review["added_signals"]})
+            with patch("mochi.rehab_workspace._bounded_process",return_value=self._process(("sha256:"+"a"*64).encode())) as run:
+                with self.assertRaisesRegex(PermissionError,"static review withheld"):
+                    self.pipeline.validate(self.wid,operator_authorized=True)
+                self.assertTrue(all(c.args[0][1:3]==["image","inspect"] for c in run.call_args_list))
+                with self.assertRaisesRegex(PermissionError,"exact candidate already failed"):
+                    self.pipeline.validate(self.wid,operator_authorized=True)
+            self.assertEqual(self.pipeline.manager.list_cases()[0]["state"],"rehabilitation")
+        self.assertEqual(self.pipeline.manager.repair_attempt_status(self.cid)["failed_runs"],2)
+        self.assertFalse(self.pipeline.manager.repair_attempt_status(self.cid)["suspended"])
+        self.assertIsNone(self.pipeline.collective_profile(self.wid,operator_authorized=True))
+
+    def test_collective_profile_is_non_executable_and_binds_current_review(self):
+        import hashlib
+        raw=b"value = 42\n"
+        edit=self.pipeline.propose_known_good(self.wid,"agent.py",raw,expected_sha256=hashlib.sha256(raw).hexdigest(),
+            description="known good fixture",operator_authorized=True)["workspace_repair"]
+        self.pipeline.approve_repair(self.wid,edit["repair_id"],approval_reason="reviewed",operator_authorized=True)
+        self.assertIsNone(self.pipeline.collective_profile(self.wid,operator_authorized=True))
+        def docker(command, **kwargs):
+            if command[1:3] == ["image","inspect"]:
+                return self._process(("sha256:"+"a"*64).encode())
+            if command[1] == "run":
+                return self._process(b"synthetic test passed")
+            if command[1] == "ps":
+                return self._process()
+            self.fail("unexpected Docker operation")
+        with patch("mochi.rehab_workspace._bounded_process",side_effect=docker):
+            self.assertTrue(self.pipeline.validate_stability(self.wid,operator_authorized=True,rounds=2)["stability"]["stable"])
+        self.assertIsNone(self.pipeline.collective_profile(self.wid,operator_authorized=True))
+        result=self.pipeline.reintegrate(self.wid,operator_authorized=True,evidence="independent review fixture")
+        profile=result["collective_profile"]
+        self.assertEqual(profile["granted_capabilities"],[])
+        self.assertFalse(profile["runtime_connected"])
+        self.assertEqual(profile["reviewed_repair_ids"],[edit["repair_id"]])
+        self.assertEqual(len(profile["stability_evidence_sha256"]),2)
+        self.assertEqual(self.pipeline.collective_profile(self.wid,operator_authorized=True),profile)
+        with self.assertRaises(PermissionError):
+            self.pipeline.request_code_exchange(self.wid,"agent.py",expected_sha256=edit["candidate_sha256"],
+                                                reason="fixture",operator_authorized=False)
+        with self.assertRaises(ValueError):
+            self.pipeline.request_code_exchange(self.wid,"agent.py",expected_sha256="0"*64,
+                                                reason="fixture",operator_authorized=True)
+        exchange=self.pipeline.request_code_exchange(self.wid,"agent.py",expected_sha256=edit["candidate_sha256"],
+                                                     reason="reviewable fixture",operator_authorized=True)
+        self.assertFalse(exchange["payload"]["agent_imported"])
+        self.assertFalse(exchange["payload"]["code_imported"])
+        self.assertEqual(exchange["payload"]["permissions_granted"],[])
+        self.assertEqual(self.pipeline.request_code_exchange(self.wid,"agent.py",expected_sha256=edit["candidate_sha256"],
+            reason="repeat",operator_authorized=True)["artifact_id"],exchange["artifact_id"])
+        self.pipeline.manager.transition(self.cid,"rehabilitation",operator_authorized=True,evidence="new behavior needs review")
+        self.assertIsNone(self.pipeline.collective_profile(self.wid,operator_authorized=True))
+        with self.assertRaises(PermissionError):
+            self.pipeline.request_code_exchange(self.wid,"agent.py",expected_sha256=edit["candidate_sha256"],
+                                                reason="stale profile",operator_authorized=True)
+        self.assertEqual((self.root / "source" / "agent.py").read_text(),"value = 1\n")
+
+    def test_manual_edit_and_approval_cannot_cross_active_runner_lock(self):
+        edit = self.pipeline.propose_repair(self.wid,"agent.py","value = 2\n",
+                                            description="test edit",operator_authorized=True)["workspace_repair"]
+        manifest, folder = self.lab._load(self.wid)
+        lock = folder / "validation.lock"
+        lock.write_text("fixture container")
+        for action in (lambda: self.lab.replace_file(self.wid,"agent.py","value = 3\n",
+                                  description="racing edit",operator_authorized=True),
+                       lambda: self.lab.approve_repair(self.wid,edit["repair_id"],
+                                  approval_reason="racing approval",operator_authorized=True),
+                       lambda: self.lab.inspect(self.wid)):
+            with self.assertRaisesRegex(PermissionError,"locked"):
+                action()
+        self.assertEqual(self.lab._load(self.wid)[0],manifest)
+        self.assertEqual(lock.read_text(),"fixture container")
+        self.assertEqual((folder / "candidate" / "agent.py").read_text(),"value = 2\n")
 
     def test_interrupted_start_blocks_further_validation(self):
         manifest, folder = self.lab._load(self.wid)

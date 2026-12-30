@@ -156,10 +156,13 @@ def handle(application, owner, text):
         application.model_info["model"] = f"MOCHI-native-{match[1]}"
         return f"Selected MOCHI native {match[1]}. " + brain.status(application, owner)
     if lower == "brain cancel":
+        unsaved = bool(adapter and adapter.pending_reference)
         if adapter:
             adapter.pending_cloud = None
             adapter.pending_reference = None
-        return "Pending cloud consultation and unsaved reference discarded. No new request sent."
+        if unsaved:
+            return "Unsaved consultation reference discarded. No new request sent."
+        return "Pending cloud consultation discarded. Nothing sent."
     if lower == "brain models":
         if brain._locked():
             raise PermissionError("This instance was launched with the offline lock.")

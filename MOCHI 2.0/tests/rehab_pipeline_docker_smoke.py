@@ -7,6 +7,7 @@ evidence and leaves both the preserved original and the original source intact.
 from __future__ import annotations
 
 import sys
+import hashlib
 import tempfile
 from pathlib import Path
 
@@ -44,8 +45,10 @@ def main():
         before = failed["report"]
         assert not before["passed"] and failed["case_state"] == "rehabilitation", failed
         assert "Ran 1 test" in before["output"] and "FAILED" in before["output"], before
-        edit = pipeline.propose_repair(wid, "agent.py", fixed, description="Return the independently specified answer.",
-                                       operator_authorized=True)["workspace_repair"]
+        reference = fixed.encode("utf-8")
+        edit = pipeline.propose_known_good(wid, "agent.py", reference,
+                    expected_sha256=hashlib.sha256(reference).hexdigest(),
+                    description="Return the independently specified answer.",operator_authorized=True)["workspace_repair"]
         try:
             pipeline.validate(wid, operator_authorized=True)
         except PermissionError:
@@ -73,6 +76,10 @@ def main():
                                         evidence="Synthetic operator reviewed passing test evidence.")
         assert restored["case"]["state"] == "reintegrated"
         assert restored["lesson_status"] == "pending_review"
+        profile = restored["collective_profile"]
+        assert profile["granted_capabilities"] == [] and profile["runtime_connected"] is False
+        assert len(profile["stability_evidence_sha256"]) == 2
+        assert pipeline.collective_profile(wid,operator_authorized=True) == profile
         assert manager.verify_audit()["valid"]
         assert (source / "agent.py").read_text(encoding="utf-8") == original
         assert (folder / "original" / "agent.py").read_text(encoding="utf-8") == original

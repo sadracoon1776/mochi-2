@@ -9,6 +9,8 @@ from __future__ import annotations
 import argparse
 import ast
 import difflib
+from collections import Counter
+from functools import wraps
 import hashlib
 import json
 import os
@@ -382,6 +384,38 @@ def _scan_tree(source: Path) -> list[tuple[Path, Path]]:
     return entries
 
 
+class CandidateStaticRejection(PermissionError):
+    """A candidate was rejected before any container was created."""
+    def __init__(self, candidate_sha256):
+        self.candidate_sha256 = candidate_sha256
+        super().__init__("Candidate static review withheld execution: resolve syntax errors or added risk indicators first.")
+
+
+def _exclusive_workspace_write(method):
+    """Serialize mutations against the restricted runner, including CLI callers.
+
+    A process crash deliberately leaves a lock for manual review. A competing
+    validation start uses the same exclusive file; no writer removes its lock.
+    """
+    @wraps(method)
+    def guarded(self, workspace_id, *args, **kwargs):
+        folder = self._manifest_path(workspace_id).parent
+        lock_path = folder / "validation.lock"
+        try:
+            with lock_path.open("x", encoding="ascii") as lock:
+                lock.write("mutation-" + uuid4().hex)
+        except FileExistsError:
+            raise PermissionError("Validation is locked; review its recorded cleanup first.") from None
+        try:
+            manifest, _ = self._load(workspace_id)
+            if _validation_retry_blocked(manifest):
+                raise PermissionError("Prior container cleanup is unconfirmed; no candidate mutation permitted.")
+            return method(self, workspace_id, *args, **kwargs)
+        finally:
+            lock_path.unlink()
+    return guarded
+
+
 class RehabilitationWorkspace:
     """Manage preserved source snapshots and separate editable candidate copies."""
 
@@ -561,12 +595,12 @@ class RehabilitationWorkspace:
             shutil.rmtree(folder, ignore_errors=True)
             raise
 
-    def inspect(self, workspace_id: str) -> dict[str, Any]:
-        manifest, folder = self._load(workspace_id)
+    @staticmethod
+    def _scan_findings(manifest, folder, snapshot):
         findings = []
         for record in manifest["files"]:
             relative = _safe_relative(record["path"])
-            path = folder / "original" / Path(*relative.parts)
+            path = folder / snapshot / Path(*relative.parts)
             if path.suffix.lower() != ".py":
                 continue
             try:
@@ -606,7 +640,7 @@ class RehabilitationWorkspace:
             continue
         for record in manifest["files"]:
             relative = _safe_relative(record["path"])
-            path = folder / "original" / Path(*relative.parts)
+            path = folder / snapshot / Path(*relative.parts)
             if path.suffix.lower() not in TEXT_SCAN_EXTENSIONS:
                 continue
             try:
@@ -620,6 +654,34 @@ class RehabilitationWorkspace:
                             "path": record["path"], "line": line_number,
                             "signal": signal, "detail": "matched static rule: " + pattern.pattern,
                         })
+        return findings
+
+    def _candidate_review(self, manifest, folder):
+        original = self._scan_findings(manifest, folder, "original")
+        candidate = self._scan_findings(manifest, folder, "candidate")
+        def key(row):
+            return (row["path"], row["signal"], row["detail"])
+        added = Counter(map(key, candidate)) - Counter(map(key, original))
+        removed = Counter(map(key, original)) - Counter(map(key, candidate))
+        def summary(counter):
+            return [{"path": path, "signal": signal, "detail": detail, "count": count}
+                    for (path, signal, detail), count in sorted(counter.items())]
+        parse_errors = [f for f in candidate if f["signal"] == "static_parse_error"]
+        return {"candidate_tree_sha256": _tree_digest(manifest["files"]),
+                "original_findings": len(original), "candidate_findings": len(candidate),
+                "added_signals": summary(added), "removed_signals": summary(removed),
+                "parse_errors": parse_errors,
+                "interpretation": "Static heuristic: not proof of safety, malicious intent or permission."}
+
+    @_exclusive_workspace_write
+    def inspect_candidate(self, workspace_id: str) -> dict[str, Any]:
+        manifest, folder = self._load(workspace_id)
+        return self._candidate_review(manifest, folder)
+
+    @_exclusive_workspace_write
+    def inspect(self, workspace_id: str) -> dict[str, Any]:
+        manifest, folder = self._load(workspace_id)
+        findings = self._scan_findings(manifest, folder, "original")
         report = {"created_at": _now(), "method": "python_ast_and_multilanguage_regex_static", "findings": findings,
                   "repair_suggestions": _repair_suggestions(findings),
                   "interpretation": "Heuristic leads for human review; not proof of malicious intent."}
@@ -631,6 +693,7 @@ class RehabilitationWorkspace:
         self._save(manifest, folder)
         return report
 
+    @_exclusive_workspace_write
     def replace_file(
         self, workspace_id: str, relative_path: str, new_text: str, *,
         description: str, operator_authorized: bool, expected_previous_sha256: str | None = None,
@@ -653,9 +716,6 @@ class RehabilitationWorkspace:
         if expected_previous_sha256 is not None:
             # The deterministic suggestion must not supersede another edit or
             # normalize any original bytes, including Windows line endings.
-            if (_validation_retry_blocked(manifest) or (folder / "validation.lock").exists()
-                    or _linklike(folder / "validation.lock")):
-                raise PermissionError("Validation is locked; review its recorded cleanup first.")
             if (record["candidate_sha256"] != expected_previous_sha256
                     or record["original_sha256"] != expected_previous_sha256
                     or _hash_file(candidate) != expected_previous_sha256
@@ -663,7 +723,7 @@ class RehabilitationWorkspace:
                 raise ValueError("This path already has a candidate edit; no suggestion staged.")
             candidate.write_bytes(new_text.encode("utf-8"))
         else:
-            candidate.write_text(new_text, encoding="utf-8")
+            candidate.write_bytes(new_text.encode("utf-8"))
         new_hash = _hash_file(candidate)
         for previous_repair in manifest["repairs"]:
             if previous_repair["path"] == relative.as_posix() and previous_repair["status"] in {"proposed", "approved"}:
@@ -685,6 +745,7 @@ class RehabilitationWorkspace:
         self._save(manifest, folder)
         return repair
 
+    @_exclusive_workspace_write
     def approve_repair(
         self, workspace_id: str, repair_id: str, *, operator_authorized: bool, approval_reason: str,
     ) -> dict[str, Any]:
@@ -737,6 +798,7 @@ class RehabilitationWorkspace:
             raise PermissionError("Every current repair must receive explicit operator approval before testing.")
         if _validation_retry_blocked(manifest):
             raise PermissionError("A prior container cleanup is unconfirmed; stop validation and review the recorded container manually.")
+        intended_hash = _tree_digest(manifest["files"])
         candidate = (folder / "candidate").resolve()
         actual = {rel.as_posix() for _, rel in _scan_tree(candidate)}
         expected = {record["path"] for record in manifest["files"]}
@@ -779,6 +841,17 @@ class RehabilitationWorkspace:
         manifest, folder = self._load(workspace_id)
         if _validation_retry_blocked(manifest):
             raise PermissionError("A prior container cleanup is unconfirmed; manual review required.")
+        if (_tree_digest(manifest["files"]) != intended_hash
+                or any(item["status"] == "proposed" for item in manifest["repairs"])):
+            lock_path.unlink()  # no container was started
+            raise PermissionError("Candidate or approval changed before acquiring the validation lock; review again.")
+        # Recheck on the exact locked candidate: syntax errors and newly introduced
+        # risk indicators never progress automatically to execution. Existing
+        # indicators are still untrusted leads, not a verdict or a safety proof.
+        static = self._candidate_review(manifest, folder)
+        if static["parse_errors"] or static["added_signals"]:
+            lock_path.unlink()  # no container has been created
+            raise CandidateStaticRejection(static["candidate_tree_sha256"])
         manifest["validation"] = None
         _event(manifest, "candidate_validation_started", {"container_name": container_name,
                "candidate_tree_sha256": _tree_digest(manifest["files"]), "image_id": image_id})

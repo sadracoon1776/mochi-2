@@ -199,7 +199,7 @@ class InterfaceTests(unittest.TestCase):
         self.assertIn("went wrong before: write pages: the editor crashed", lines[0])
 
     def test_rehabilitation_lab_intake_review_and_hash_bound_approval(self):
-        import re
+        import re, hashlib
         help_result = self.post("/panel", {"prompt": "lab help"})
         self.assertIn("Nothing runs here", help_result["text"])
         self.assertIn({"label": "Show cases", "command": "Lab cases", "mode": "run"}, help_result["lab_actions"])
@@ -220,7 +220,14 @@ class InterfaceTests(unittest.TestCase):
         self.assertIn("matches the case-opening baseline", self.command(f"Lab identity {wid}"))
         replacement = data / "rehab_patches" / "candidate.txt"
         replacement.write_text("value = 1\n", encoding="utf-8")
-        result = self.command(f"Lab propose {wid} agent.py candidate.txt: remove unused import")
+        expected = hashlib.sha256(replacement.read_bytes()).hexdigest()
+        with self.assertRaises(urllib.error.HTTPError):
+            self.command(f"Lab restore {wid} agent.py candidate.txt {'0'*64}: invalid reference")
+        result = self.command(f"Lab restore {wid} agent.py candidate.txt {expected}: remove unused import")
+        self.assertIn("Hash-matched reference", result)
+        candidate_review = self.command(f"Lab candidate {wid}")
+        self.assertIn("REMOVED agent.py: process_control",candidate_review)
+        self.assertIn("No current collective profile",self.command(f"Lab profile {wid}"))
         edit = re.search(r"edit-[a-f0-9]{12}", result).group()
         diff_reply = self.post("/panel", {"prompt": f"Lab diff {wid} {edit}"})
         diff = diff_reply["text"]
