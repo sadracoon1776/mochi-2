@@ -5,7 +5,9 @@ external-agent control or automatically reintegrates a candidate.
 """
 from __future__ import annotations
 
+import ast
 import difflib
+import re
 import hashlib
 import json
 from datetime import datetime, timezone
@@ -14,7 +16,7 @@ from typing import Any
 
 from .rehabilitation import RehabilitationManager, canonical, digest, matching_stability, restricted_report_binding
 from .core import AgentAdapter, LessonLedger
-from .rehab_workspace import RehabilitationWorkspace, _hash_file, _tree_digest, _safe_relative, _event
+from .rehab_workspace import RehabilitationWorkspace, _hash_file, _tree_digest, _safe_relative, _event, _validation_retry_blocked, _linklike
 
 
 def _make_code_nudges(suggestions: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -353,7 +355,7 @@ class RehabilitationPipeline:
 
     def propose_repair(
         self, workspace_id: str, relative_path: str, new_text: str, *,
-        description: str, operator_authorized: bool,
+        description: str, operator_authorized: bool, expected_previous_sha256: str | None = None,
     ) -> dict[str, Any]:
         manifest, folder = self.workspace._load(workspace_id)
         case = self._case(manifest["case_id"])
@@ -377,6 +379,7 @@ class RehabilitationPipeline:
         repair = self.workspace.replace_file(
             workspace_id, relative_path, new_text,
             description=description, operator_authorized=operator_authorized,
+            expected_previous_sha256=expected_previous_sha256,
         )
         diff = self.workspace.compare(workspace_id, relative_path)
         original_hash = next(item["original_sha256"] for item in manifest["files"]
@@ -391,6 +394,85 @@ class RehabilitationPipeline:
             "diff_sha256": hashlib.sha256(diff.encode("utf-8")).hexdigest(),
         })
         return {"workspace_repair": repair, "ledger_repair": ledger_repair, "case_artifact": artifact}
+
+    def suggest_missing_colon(self, workspace_id: str, relative_path: str, *,
+                              operator_authorized: bool) -> dict[str, Any]:
+        """Stage exactly one parser-confirmed header colon; never run source."""
+        if operator_authorized is not True:
+            raise PermissionError("Operator authorization is required to suggest a candidate.")
+        manifest, folder = self.workspace._load(workspace_id)
+        case = self._case(manifest["case_id"])
+        if case["state"] != "rehabilitation":
+            raise ValueError("Candidate suggestions are only permitted during rehabilitation.")
+        if (_validation_retry_blocked(manifest) or (folder / "validation.lock").exists()
+                or _linklike(folder / "validation.lock")):
+            raise PermissionError("Validation is locked; review its recorded cleanup first.")
+        relative = _safe_relative(relative_path)
+        name = relative.as_posix()
+        record = next((item for item in manifest["files"] if item["path"] == name), None)
+        if record is None or relative.suffix.lower() != ".py":
+            raise ValueError("Select a staged Python file with a prior static parse finding.")
+        if (record["candidate_sha256"] != record["original_sha256"]
+                or any(item["path"] == name for item in manifest["repairs"])):
+            raise ValueError("This path already has a candidate edit; no suggestion staged.")
+        if self.manager.verify_audit().get("valid") is not True:
+            raise ValueError("Case audit integrity is not verified; no suggestion staged.")
+        inspection = next((a for a in reversed(case.get("artifacts", []))
+                           if a.get("artifact_type") == "static_inspection"
+                           and a.get("payload", {}).get("workspace_id") == workspace_id), None)
+        findings = [] if inspection is None else [
+            f for f in inspection["payload"].get("findings", [])
+            if f.get("path") == name and f.get("signal") == "static_parse_error"]
+        latest = manifest.get("inspections", [])[-1:]
+        recorded_findings = latest[0]["findings"] if latest else []
+        if len(findings) != 1 or findings[0] not in recorded_findings:
+            raise ValueError("Run Lab inspect and select a path with exactly one recorded static parse finding.")
+        path = folder / "original" / Path(*relative.parts)
+        raw = path.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != record["original_sha256"]:
+            raise ValueError("Original hash changed; no suggestion staged.")
+        try:
+            source = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            raise ValueError("Only UTF-8 Python source is supported; no suggestion staged.") from None
+        try:
+            ast.parse(source, filename=name)
+        except SyntaxError as error:
+            if error.msg != "expected ':'" or error.lineno != findings[0].get("line"):
+                raise ValueError("Only an exact missing header colon is supported; no suggestion staged.") from None
+            line_number, offset = error.lineno, error.offset
+        else:
+            raise ValueError("Source already parses; no suggestion staged.")
+        lines = source.splitlines(keepends=True)
+        line = lines[line_number - 1].rstrip("\r\n")
+        # Deliberately refuse comments, continuation lines, nested parentheses,
+        # unusual headers, trailing space, and incomplete suites.
+        header = (r"[ \t]*(?:(?:async[ \t]+)?def[ \t]+[A-Za-z_][A-Za-z0-9_]*"
+                  r"\([^()#\\\r\n]*\)(?:[ \t]*->[ \t]*[A-Za-z_][A-Za-z0-9_.]*)?"
+                  r"|class[ \t]+[A-Za-z_][A-Za-z0-9_]*(?:\([^()#\\\r\n]*\))?)")
+        if not line.isascii() or not re.fullmatch(header, line) or offset != len(line) + 1:
+            raise ValueError("Only an unambiguous single-line def, async def or class header is supported; no suggestion staged.")
+        position = sum(len(part) for part in lines[:line_number - 1]) + len(line)
+        candidate_text = source[:position] + ":" + source[position:]
+        try:
+            ast.parse(candidate_text, filename=name)
+        except SyntaxError:
+            raise ValueError("Adding the single colon does not make the entire file parse; no suggestion staged.") from None
+        proposal = self.propose_repair(
+            workspace_id, name, candidate_text,
+            description=f"One missing trailing colon at Python header line {line_number}; syntax check only.",
+            operator_authorized=True, expected_previous_sha256=record["original_sha256"],
+        )
+        provenance = {
+            "workspace_id": workspace_id, "path": name, "generator_id": "local_missing_header_colon_v1",
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "original_sha256": record["original_sha256"], "candidate_sha256": proposal["workspace_repair"]["candidate_sha256"],
+            "inspection_artifact_id": inspection["artifact_id"], "line": line_number,
+            "change": "insert_one_ascii_colon", "parse_check": "full_file_ast_parse_only",
+            "status": "untrusted_candidate_pending_review", "execution": "not_executed_by_generation",
+        }
+        artifact = self._attach(manifest["case_id"], "candidate_generation_provenance", provenance)
+        return {**proposal, "generation_provenance": provenance, "provenance_artifact": artifact}
 
     def generate_candidate_patch(
         self, workspace_id: str, relative_path: str, *, description: str,

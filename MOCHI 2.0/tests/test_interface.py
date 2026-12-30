@@ -245,6 +245,38 @@ class InterfaceTests(unittest.TestCase):
             self.post("/panel", {"prompt": f"Lab inspect {wid}"}, {"Origin": "http://evil.example"})
         self.assertEqual(caught.exception.code, 403)
 
+    def test_local_lab_suggest_one_colon_not_executed_or_approved(self):
+        import re
+        data = Path(self.application.runtime.registry_path).parent
+        self.command("Lab help")
+        source = data / "rehab_inbox" / "Broken"
+        source.mkdir()
+        raw = b"def answer()\r\n    return 42\r\n"
+        (source / "agent.py").write_bytes(raw)
+        (source / "unsupported.py").write_text("if True\n    pass\n", encoding="utf-8")
+        for text in ("Welcome Broken: local agent", "Open case Broken: syntax issue", "Start 1"):
+            self.post("/chat", {"prompt": text})
+        wid = re.search(r"lab-[a-f0-9]{12}", self.command("Lab stage 1 Broken")).group()
+        self.assertIn("Suggestion refused", self.command(f"Lab suggest {wid} agent.py"))
+        self.assertIn("static_parse_error", self.command(f"Lab inspect {wid}"))
+        self.assertIn("No connection or reintegration is authorized", self.command(f"Lab suggest {wid} unsupported.py"))
+        result = self.post("/panel", {"prompt": f"Lab suggest {wid} agent.py"})
+        self.assertIn("Not executed, approved, or learned", result["text"])
+        eid = re.search(r"edit-[a-f0-9]{12}", result["text"]).group()
+        self.assertIn(f"Lab diff {wid} {eid}", [a["command"] for a in result["lab_actions"]])
+        diff = self.post("/panel", {"prompt": f"Lab diff {wid} {eid}"})
+        self.assertIn("-def answer()", diff["text"])
+        self.assertIn("+def answer():", diff["text"])
+        self.assertIn("proposed", self.command(f"Lab status {wid}"))
+        folder = data / "rehab_workspaces" / wid
+        self.assertEqual((source / "agent.py").read_bytes(), raw)
+        self.assertEqual((folder / "original" / "agent.py").read_bytes(), raw)
+        self.assertEqual((folder / "candidate" / "agent.py").read_bytes(), raw.replace(b"()", b"():", 1))
+        self.assertEqual(self.application.runtime.lessons.list(), [])
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            self.post("/panel", {"prompt": f"Lab suggest {wid} agent.py"}, {"Origin": "http://evil.example"})
+        self.assertEqual(caught.exception.code, 403)
+
     def test_private_workspace_and_replica_are_local_and_separate(self):
         import re
         app = self.application

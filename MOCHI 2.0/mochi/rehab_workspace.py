@@ -633,7 +633,7 @@ class RehabilitationWorkspace:
 
     def replace_file(
         self, workspace_id: str, relative_path: str, new_text: str, *,
-        description: str, operator_authorized: bool,
+        description: str, operator_authorized: bool, expected_previous_sha256: str | None = None,
     ) -> dict[str, Any]:
         if operator_authorized is not True:
             raise PermissionError("Explicit operator authorization is required for candidate edits.")
@@ -650,7 +650,20 @@ class RehabilitationWorkspace:
         candidate = folder / "candidate" / Path(*relative.parts)
         if _hash_file(original) != record["original_sha256"]:
             raise ValueError("Preserved original hash mismatch; refusing candidate edit.")
-        candidate.write_text(new_text, encoding="utf-8")
+        if expected_previous_sha256 is not None:
+            # The deterministic suggestion must not supersede another edit or
+            # normalize any original bytes, including Windows line endings.
+            if (_validation_retry_blocked(manifest) or (folder / "validation.lock").exists()
+                    or _linklike(folder / "validation.lock")):
+                raise PermissionError("Validation is locked; review its recorded cleanup first.")
+            if (record["candidate_sha256"] != expected_previous_sha256
+                    or record["original_sha256"] != expected_previous_sha256
+                    or _hash_file(candidate) != expected_previous_sha256
+                    or any(item["path"] == relative.as_posix() for item in manifest["repairs"])):
+                raise ValueError("This path already has a candidate edit; no suggestion staged.")
+            candidate.write_bytes(new_text.encode("utf-8"))
+        else:
+            candidate.write_text(new_text, encoding="utf-8")
         new_hash = _hash_file(candidate)
         for previous_repair in manifest["repairs"]:
             if previous_repair["path"] == relative.as_posix() and previous_repair["status"] in {"proposed", "approved"}:

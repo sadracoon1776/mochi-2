@@ -27,7 +27,8 @@ HELP = """Agent Rehabilitation Lab (local, non-executing)
    Lab cases — resume a case and its saved workspaces.
    Lab status LAB-ID — hashes, repairs and validation evidence.
    Lab identity LAB-ID — compare recorded identity to preserved baseline.
-4. Put a manually reviewed replacement file in data/rehab_patches.
+4. Lab suggest LAB-ID path/to/file.py — only a parser-confirmed missing header colon; no other automatic fix.
+   Or put a manually reviewed replacement file in data/rehab_patches.
    Lab propose LAB-ID path/to/file.py replacement.txt: reason
    Lab diff LAB-ID EDIT-ID — review the full diff and candidate SHA-256.
    Lab approve LAB-ID EDIT-ID SHA256: reason — only approves the exact edit.
@@ -57,6 +58,7 @@ def _workspace_actions(wid):
     return [_action("Inspect source", f"Lab inspect {wid}"),
             _action("Workspace status", f"Lab status {wid}"),
             _action("Check identity", f"Lab identity {wid}"),
+            _action("Suggest missing colon", f"Lab suggest {wid} path/to/file.py", prefill=True),
             _action("Propose replacement", f"Lab propose {wid} path/to/file.py replacement.txt: ", prefill=True),
             _action("Validation instructions", f"Lab validation {wid}"),
             _action("Show cases", "Lab cases")]
@@ -184,6 +186,21 @@ def handle_result(application, text):
             if repair["status"] != "superseded":
                 actions.append(_action(f"Review {repair['repair_id']}", f"Lab diff {wid} {repair['repair_id']}"))
         return LabReply("\n".join(lines)[:MAX_PREVIEW], actions)
+    if match := re.fullmatch(rf"lab suggest ({ID}) ([^\s:]+)", command, re.I):
+        wid, relative = match[1].lower(), match[2]
+        try:
+            result = pipeline.suggest_missing_colon(wid, relative, operator_authorized=True)
+        except (ValueError, KeyError, PermissionError) as error:
+            return LabReply(f"Suggestion refused: {error} No connection or reintegration is authorized. "
+                            "An independently reviewed replacement may be proposed through the existing lab process.",
+                            _workspace_actions(wid))
+        edit = result["workspace_repair"]
+        eid = edit["repair_id"]
+        return LabReply(f"Suggested {eid}: one missing header colon. The complete file parses, "
+                        "but behavior is unverified. Not executed, approved, or learned. "
+                        f"Next: Lab diff {wid} {eid}",
+                        [_action("Review proposed diff", f"Lab diff {wid} {eid}"),
+                         _action("Workspace status", f"Lab status {wid}")])
     if match := re.fullmatch(rf"lab propose ({ID}) ([^\s:]+) ({NAME}):\s*(.+)", command, re.I | re.S):
         wid, relative, name, description = match[1].lower(), match[2], match[3], match[4]
         source = _inbox_item(application, "rehab_patches", name, folder=False)

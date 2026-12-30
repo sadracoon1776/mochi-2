@@ -103,6 +103,34 @@ def wire_avatar_frames(page: bytes) -> bytes:
                 "if(speechFrame.shape)speaking=face(reaction&&name===reaction.pose?reaction.type:(idle&&IDLE[idle.name].face||''),reaction?reaction.side:0,speechFrame.shape);")
         replace("requestAnimationFrame(draw);now=ms/1000;", "requestAnimationFrame(draw);if(ms/1000-last<1/30)return;now=ms/1000;")
         replace("function fall(now){\n const dt=", "function fall(now){\n if(now-last<1000/30){requestAnimationFrame(fall);return;}\n const dt=")
+        # A single visual contact clock coordinates the rendered pose, expression,
+        # ears and body. It never sends model messages or updates stored moods.
+        start = page.index(b"  function react(zone){")
+        end = page.index(b"  // ---- Body map:", start)
+        page = page[:start] + (PACKAGE / "portrait_reactions.js").read_bytes() + b"\n" + page[end:]
+        replace("if(reaction&&(now>reaction.end||logicalPose!==reaction.pose)){if(logicalPose===reaction.pose){showPose('resting');activeEmotion='neutral';}reaction=null;}",
+                "updateContact();")
+        replace("if(reaction&&name===reaction.pose)tex=face(reaction.type,reaction.side);",
+                "if(reaction&&reaction.start!==null&&name===reaction.pose)tex=face(reaction.type,reaction.side);")
+        replace("if(speechFrame.shape)speaking=face(reaction&&name===reaction.pose?reaction.type:(idle&&IDLE[idle.name].face||''),reaction?reaction.side:0,speechFrame.shape);",
+                "if(speechFrame.shape)speaking=face(reaction&&reaction.start!==null&&name===reaction.pose?reaction.type:(idle&&IDLE[idle.name].face||''),reaction?reaction.side:0,speechFrame.shape);")
+        replace("touchMap:MOCHI_TOUCH_MAP,touch:touchMochi,",
+                "touchMap:MOCHI_TOUCH_MAP,touch:(zone,options={})=>Object.keys(options).length?touchMochi(zone,options):(window.MochiReact?.(zone)||touchMochi(zone,options)),")
+        replace("if(now>nextTwitch){twitchAt[Math.random()<.5?0:1]=now;",
+                "if(!reaction&&!reducedMotion.matches&&now>nextTwitch){twitchAt[Math.random()<.5?0:1]=now;")
+        replace("const target=now<foldUntil[i]?1:0;",
+                "const target=!reducedMotion.matches&&now<foldUntil[i]?1:0;")
+        replace("twitch[i]=k<.45&&!fold[i]?",
+                "twitch[i]=!reducedMotion.matches&&k<.45&&!fold[i]?")
+        replace("const move=reaction?BODY[REACT[reaction.type].body](now-reaction.start):act?",
+                "const move=reaction?contactMove():!reducedMotion.matches&&act?")
+        replace("if(!on){reaction=null;canvas.style.transform='';",
+                "if(!on){if(reaction){clearContact();activeEmotion='neutral';showPose('resting');}canvas.style.transform='';")
+        replace("gl.uniform1f(U.folding,name==='resting'?1:0);",
+                "gl.uniform1f(U.folding,!reducedMotion.matches&&name==='resting'&&document.getElementById('mochiOutfit')?.value!=='cozy'&&document.getElementById('mochiOutfit')?.value!=='elegant'?1:0);")
+        # Do not carry an ear fold or a painted reaction into a new external pose.
+        replace("window.MochiReact=react;",
+                "window.MochiReact=react;reducedMotion.addEventListener('change',()=>{if(reducedMotion.matches){foldUntil.fill(0);twitchAt.fill(-9);fold.fill(0);speed.fill(0);}});")
         # The native body map deliberately ignores transient cels: no incorrect hitboxes.
         # Give the two repaired endpoint poses their own geometry.
         maps={

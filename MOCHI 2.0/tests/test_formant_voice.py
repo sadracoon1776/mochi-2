@@ -1,9 +1,12 @@
 """Original voice: offline pronunciation, waveform and the real loopback API."""
 import io
+import http.client
 import json
 import math
 import struct
+import socket
 import threading
+import time
 import tempfile
 from pathlib import Path
 import unittest
@@ -13,7 +16,7 @@ import wave
 from http.server import HTTPServer
 from unittest.mock import patch
 
-from mochi_model import formant, interface, neural_voice, voice, voice_identity as identity
+from mochi_model import formant, interface, neural_voice, server, voice, voice_identity as identity
 
 
 def read_wav(raw):
@@ -321,6 +324,47 @@ class LocalSpeechEndpointTests(unittest.TestCase):
             self.assertEqual(response.status, 415)
         with self.request({"text": "hello"}, Host="elsewhere.invalid") as response:
             self.assertEqual(response.status, 403)
+
+    def test_early_rejection_returns_http_error_for_split_post_delivery(self):
+        body = b'{"text":"hello"}'
+        port = self.server.server_port
+        cases = (
+            ("/speak", {"Host": "elsewhere.invalid"}, 403, "invalid_host"),
+            ("/speak", {"Origin": "https://elsewhere.invalid"}, 403, "origin_not_allowed"),
+            ("/speak", {"Content-Type": "text/plain"}, 415, "content_type_must_be_application_json"),
+            ("/panel", {"Origin": "https://elsewhere.invalid"}, 403, "origin_not_allowed"),
+        )
+        with patch.object(formant, "synthesize", side_effect=AssertionError("rejected request rendered")):
+            for path, headers, status, error in cases:
+                with self.subTest(path=path, headers=headers):
+                    headers = {"Host": f"127.0.0.1:{port}", "Content-Type": "application/json",
+                               "Content-Length": str(len(body)), **headers}
+                    head = f"POST {path} HTTP/1.1\r\n" + "".join(
+                        f"{name}: {value}\r\n" for name, value in headers.items()) + "\r\n"
+                    with socket.create_connection(("127.0.0.1", port), timeout=3) as client:
+                        client.sendall(head.encode("ascii"))
+                        time.sleep(.03)  # force the header/body split seen by real clients
+                        client.sendall(body)
+                        response = http.client.HTTPResponse(client)
+                        response.begin()
+                        self.assertEqual(response.status, status)
+                        self.assertEqual(response.headers.get("Connection"), "close")
+                        self.assertEqual(json.loads(response.read()), {"error": error})
+                        response.close()
+
+    def test_early_rejection_does_not_wait_for_an_unbounded_or_trickled_body(self):
+        port = self.server.server_port
+        for length in ("20", str(server.MAX_BODY_BYTES + 100)):
+            with self.subTest(length=length), socket.create_connection(("127.0.0.1", port), timeout=3) as client:
+                start = time.monotonic()
+                client.sendall(f"POST /speak HTTP/1.1\r\nHost: elsewhere.invalid\r\nContent-Length: {length}\r\n\r\n".encode("ascii"))
+                # Deliberately never send the declared body.
+                response = http.client.HTTPResponse(client)
+                response.begin()
+                self.assertEqual(response.status, 403)
+                self.assertEqual(json.loads(response.read()), {"error": "invalid_host"})
+                self.assertLess(time.monotonic() - start, 2.0)
+                response.close()
 
     def test_neural_routes_are_explicit_and_local(self):
         audio = formant.synthesize("Hello.")

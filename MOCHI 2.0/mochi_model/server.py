@@ -1,6 +1,6 @@
 """Loopback-only backend API serving the primary Mochi-2 Interface.html chat UI."""
 from __future__ import annotations
-import json, os, re, sys, webbrowser
+import json, os, re, sys, time, webbrowser
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -19,6 +19,7 @@ from . import consent, voice_identity, neural_voice
 
 HOST, DEFAULT_PORT, MAX_BODY_BYTES = "127.0.0.1", 8000, 24_000
 MAX_AUDIO_BYTES = 2_500_000  # a little over a minute of speech
+REJECT_DRAIN_SECONDS = .5  # fixed total budget, not per-read; never wait for a slow upload
 AGENT_ID = "mochi-local"
 
 def speech_script():
@@ -80,22 +81,61 @@ class MochiHandler(BaseHTTPRequestHandler):
         # No extension gets in unless you named it: any of them could otherwise speak as you
         if not match or match.group(1) != self.extension_id: return ""
         return origin
-    def _send_json(self, status, value):
+    def _send_json(self, status, value, *, close=False):
         encoded = json.dumps(value, ensure_ascii=False).encode("utf-8")
         self.send_response(status); self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(encoded))); self.send_header("Cache-Control", "no-store")
+        if close:
+            self.close_connection = True
+            self.send_header("Connection", "close")
         origin = self._origin()
         if origin: self.send_header("Access-Control-Allow-Origin", origin); self.send_header("Vary", "Origin")
         try:
             self.end_headers(); self.wfile.write(encoded)
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             pass  # browser closed or cancelled an optional visual request
+    def _reject_unread(self, status, value):
+        """Reject before dispatch; discard only a small, precisely framed body.
+
+        An HTTP header can arrive before the client's POST body. Closing a
+        TCP socket with unread input can reset the response (notably on
+        Windows). Drain bounded normal POST bytes without parsing or acting
+        on them. Ambiguous, oversized or incomplete requests still fail
+        closed; never let a slow sender hold this single-threaded server.
+        """
+        self.close_connection = True
+        lengths = self.headers.get_all("Content-Length", [])
+        if (self.command == "POST" and len(lengths) == 1
+                and not self.headers.get_all("Transfer-Encoding")
+                and re.fullmatch(r"[0-9]{1,8}", lengths[0])):
+            remaining = int(lengths[0])
+            if 0 < remaining <= MAX_BODY_BYTES:
+                previous_timeout = self.connection.gettimeout()
+                deadline = time.monotonic() + REJECT_DRAIN_SECONDS
+                try:
+                    while remaining:
+                        available = deadline - time.monotonic()
+                        if available <= 0:
+                            break
+                        self.connection.settimeout(available)
+                        # read1 performs at most one underlying read, so
+                        # receiving trickled bytes cannot reset the deadline.
+                        chunk = self.rfile.read1(min(4096, remaining))
+                        if not chunk:
+                            break
+                        remaining -= len(chunk)
+                except OSError:
+                    pass
+                finally:
+                    self.connection.settimeout(previous_timeout)
+        return self._send_json(status, value, close=True)
+
     def _request_allowed(self):
         host = self.headers.get("Host", "")
         if host not in {f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}"}:
-            self._send_json(403, {"error": "invalid_host"}); return False
+            self._reject_unread(403, {"error": "invalid_host"}); return False
         if self._origin() == "":
-            self._send_json(403, {"error": "origin_not_allowed"}); return False
+            self._reject_unread(403, {"error": "origin_not_allowed"}); return False
         return True
     def _send_page(self):
         page = (Path(__file__).resolve().parent / "chat.html").read_bytes()
@@ -140,12 +180,12 @@ class MochiHandler(BaseHTTPRequestHandler):
         if not self._request_allowed(): return
         path = urlsplit(self.path).path
         if path in {"/listen", "/document"}: return self._receive_file(path)
-        if path not in {"/chat", "/memory", "/plans", "/objectives", "/actions", "/speak"}: return self._send_json(404, {"error": "not_found"})
+        if path not in {"/chat", "/memory", "/plans", "/objectives", "/actions", "/speak"}: return self._reject_unread(404, {"error": "not_found"})
         if self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/json":
-            return self._send_json(415, {"error": "content_type_must_be_application_json"})
+            return self._reject_unread(415, {"error": "content_type_must_be_application_json"})
         try: size = int(self.headers.get("Content-Length", "0"))
         except ValueError: return self._send_json(400, {"error": "invalid_content_length"})
-        if size < 1 or size > MAX_BODY_BYTES: return self._send_json(413, {"error": "request_too_large_or_empty"})
+        if size < 1 or size > MAX_BODY_BYTES: return self._reject_unread(413, {"error": "request_too_large_or_empty"})
         try: body = json.loads(self.rfile.read(size).decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError): return self._send_json(400, {"error": "invalid_json"})
         if not isinstance(body, dict): return self._send_json(400, {"error": "json_object_required"})
@@ -212,11 +252,11 @@ class MochiHandler(BaseHTTPRequestHandler):
         """A voice recording or a document, sent as raw bytes by the chat page."""
         expected = "audio/wav" if path == "/listen" else "application/octet-stream"
         if self.headers.get("Content-Type", "").strip().lower() != expected:
-            return self._send_json(415, {"error": "content_type_must_be_" + expected})
+            return self._reject_unread(415, {"error": "content_type_must_be_" + expected})
         limit = MAX_AUDIO_BYTES if path == "/listen" else documents.MAX_FILE_BYTES
         try: size = int(self.headers.get("Content-Length", "0"))
         except ValueError: return self._send_json(400, {"error": "invalid_content_length"})
-        if size < 1 or size > limit: return self._send_json(413, {"error": "That is too large or empty."})
+        if size < 1 or size > limit: return self._reject_unread(413, {"error": "That is too large or empty."})
         raw = self.rfile.read(size)
         try:
             if path == "/listen":

@@ -193,3 +193,30 @@ audit-chain, permission and rehabilitation gates. On an uncertain or failed
 integrity check, stop the affected operation and preserve bounded evidence for
 owner review. An internal reflective reviewer may propose a trusted recovery,
 but may neither retaliate against an attacker nor override owner authority.
+
+## Follow-up: contact synchronization and bounded repair
+
+A shared visual contact clock waits for the destination cel before starting
+the ear, expression and body movement. It distinguishes left/right contact,
+uses the existing measured crease only with the original outfit, and returns
+to the neutral resting sequence while respecting reduced motion. These are
+visual reactions, not factual observations, learned emotions or chat text.
+The underlying artwork, outfits and lip-sync pipeline are unchanged.
+Deterministic Node tests and all-outfit script checks exercise the clock;
+real browser smoke further checks the left/right reaction and return to rest.
+
+The rehabilitation follow-up adds `Lab suggest LAB-ID path/to/file.py` for
+a narrowly scoped parser-confirmed, one-character missing header colon.
+It checks the existing case inspection and exact source hashes, parses the
+entire candidate without executing it, and stages an unapproved diff with
+provenance. Unsupported or ambiguous syntax, unrelated paths, and uncertain
+cleanup refuse additional repair and grant no connection or reintegration.
+The separate validation and lesson review requirements remain unchanged.
+
+The inner rehabilitation reviewer and outward personality are distinct roles
+within the local application, not automatically connected external agents or
+separate trained models. The existing authenticated encrypted agent message
+transport is intended for actual separate trust boundaries; encryption inside
+one process is not a substitute for a protected execution boundary. The
+in-process roles should exchange bounded, typed review records, not instructions
+that bypass evidence, identity or permission gates.

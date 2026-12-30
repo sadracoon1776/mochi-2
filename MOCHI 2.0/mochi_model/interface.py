@@ -111,7 +111,7 @@ class InterfaceHandler(Base):
         try:
             size = int(self.headers.get("Content-Length", "0"))
             if not 0 < size <= 2048:
-                return self._send_json(413, {"error": "connector_request_too_large_or_empty"})
+                return self._reject_unread(413, {"error": "connector_request_too_large_or_empty"})
             body = json.loads(self.rfile.read(size).decode("utf-8"))
             if not isinstance(body, dict):
                 raise ValueError("Expected a connector settings object.")
@@ -145,19 +145,19 @@ class InterfaceHandler(Base):
         if not self._request_allowed():
             return
         if self._origin():  # an extension may chat, but only this page records decisions
-            return self._send_json(403, {"error": "origin_not_allowed"})
+            return self._reject_unread(403, {"error": "origin_not_allowed"})
         if self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/json":
-            return self._send_json(415, {"error": "content_type_must_be_application_json"})
+            return self._reject_unread(415, {"error": "content_type_must_be_application_json"})
         if path in ("/connectors", "/temperament", "/clock"):
             # Credential configuration is available only to the served primary
             # page. No extension, foreign origin, or Origin-less caller may set it.
             if self.headers.get("Origin") != f"http://{self.headers.get('Host', '')}":
-                return self._send_json(403, {"error": "same_origin_settings_required"})
+                return self._reject_unread(403, {"error": "same_origin_settings_required"})
             if path == "/clock":
                 try:
                     size = int(self.headers.get("Content-Length","0"))
                     if not 0<size<=512:
-                        return self._send_json(413,{"error":"invalid_clock_request"})
+                        return self._reject_unread(413,{"error":"invalid_clock_request"})
                     body=json.loads(self.rfile.read(size).decode("utf-8"))
                     if not isinstance(body,dict) or set(body)!={"zone"}:
                         raise ValueError("Expected a time zone.")
@@ -170,7 +170,7 @@ class InterfaceHandler(Base):
                 try:
                     size = int(self.headers.get("Content-Length", "0"))
                     if not 0 < size <= 4096:
-                        return self._send_json(413, {"error": "invalid_profile_size"})
+                        return self._reject_unread(413, {"error": "invalid_profile_size"})
                     body = json.loads(self.rfile.read(size).decode("utf-8"))
                     return self._send_json(200, self.application.temperament.save(body))
                 except (ValueError, TypeError, UnicodeDecodeError):
@@ -181,7 +181,7 @@ class InterfaceHandler(Base):
         try:
             size = int(self.headers.get("Content-Length", "0"))
             if not 0 < size <= server.MAX_BODY_BYTES:
-                return self._send_json(413, {"error": "request_too_large_or_empty"})
+                return self._reject_unread(413, {"error": "request_too_large_or_empty"})
             body = json.loads(self.rfile.read(size).decode("utf-8"))
             allowed = {"zone"} if path == "/pat" else {"prompt", "session_id"}
             if not isinstance(body, dict) or not set(body).issubset(allowed):

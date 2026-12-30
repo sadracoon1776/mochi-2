@@ -32,3 +32,16 @@ container name, Docker state, and evidence manually; do not delete the lock
 or audit history to bypass the gate. Use a reviewed fresh workspace only after
 the prior container's absence is established. This is defense in depth and
 does not imply complete process isolation or genuine candidate correctness.
+
+### Local deterministic candidate suggestion
+
+After staging and inspecting a workspace, the owner may request
+`Lab suggest LAB-ID path/to/file.py`. The local parser supports only a missing
+trailing colon on an unambiguous single-line Python `def`, `async def`, or
+`class` header, with a matching recorded parse finding. The precise edit is
+one ASCII colon and the entire candidate must then parse; original bytes and
+unrelated repairs remain untouched. A candidate is staged with provenance,
+not approved, executed, learned, or integrated. The owner must inspect the
+full diff, approve its exact hash, and separately run restricted validation.
+Unsupported or ambiguous faults stage nothing and authorize no connection or
+reintegration; the case remains available for an independently reviewed repair.

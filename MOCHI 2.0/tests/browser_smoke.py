@@ -120,6 +120,13 @@ def main():
                     assert result == {"touched":True,"preserved":True}, result
                     page.evaluate("MochiPortrait.setPose('resting')")
                     page.wait_for_function("MochiPortrait.getCurrentCel() === 'resting'")
+                    # A touch gesture starts on its destination cel and records the
+                    # actual touched ear. The new contact clock must restore rest.
+                    assert page.evaluate("MochiReact('ear-left')") is True
+                    page.wait_for_function("document.querySelector('#character').dataset.mochiTouchSide === '0' && document.querySelector('#character').dataset.mochiTouchPhase === 'gesture'")
+                    assert page.evaluate("MochiReact('ear-right')") is True
+                    page.wait_for_function("document.querySelector('#character').dataset.mochiTouchSide === '1' && document.querySelector('#character').dataset.mochiTouchPhase === 'gesture'")
+                    page.wait_for_function("!document.querySelector('#character').dataset.mochiTouch && MochiPortrait.getCurrentCel() === 'resting'")
                     # Disable WebGL motion for deterministic cel sampling; the same
                     # stack still drives the WebGL renderer when enabled.
                     page.evaluate("document.querySelector('#liveToggle').click()")
