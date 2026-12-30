@@ -111,9 +111,9 @@ def wire_avatar_frames(page: bytes) -> bytes:
         replace("if(reaction&&(now>reaction.end||logicalPose!==reaction.pose)){if(logicalPose===reaction.pose){showPose('resting');activeEmotion='neutral';}reaction=null;}",
                 "updateContact();")
         replace("if(reaction&&name===reaction.pose)tex=face(reaction.type,reaction.side);",
-                "if(reaction&&reaction.start!==null&&name===reaction.pose)tex=face(reaction.type,reaction.side);")
+                "if(reaction&&reaction.start!==null&&name===reaction.pose)tex=face(contactExpression(),reaction.side);")
         replace("if(speechFrame.shape)speaking=face(reaction&&name===reaction.pose?reaction.type:(idle&&IDLE[idle.name].face||''),reaction?reaction.side:0,speechFrame.shape);",
-                "if(speechFrame.shape)speaking=face(reaction&&reaction.start!==null&&name===reaction.pose?reaction.type:(idle&&IDLE[idle.name].face||''),reaction?reaction.side:0,speechFrame.shape);")
+                "if(speechFrame.shape)speaking=face(reaction&&reaction.start!==null&&name===reaction.pose?contactExpression():(idle&&IDLE[idle.name].face||''),reaction?reaction.side:0,speechFrame.shape);")
         replace("touchMap:MOCHI_TOUCH_MAP,touch:touchMochi,",
                 "touchMap:MOCHI_TOUCH_MAP,touch:(zone,options={})=>Object.keys(options).length?touchMochi(zone,options):(window.MochiReact?.(zone)||touchMochi(zone,options)),")
         replace("if(now>nextTwitch){twitchAt[Math.random()<.5?0:1]=now;",
@@ -128,9 +128,41 @@ def wire_avatar_frames(page: bytes) -> bytes:
                 "if(!on){if(reaction){clearContact();activeEmotion='neutral';showPose('resting');}canvas.style.transform='';")
         replace("gl.uniform1f(U.folding,name==='resting'?1:0);",
                 "gl.uniform1f(U.folding,!reducedMotion.matches&&name==='resting'&&document.getElementById('mochiOutfit')?.value!=='cozy'&&document.getElementById('mochiOutfit')?.value!=='elegant'?1:0);")
+        # Only the actual touched eye squints, then receives a small water glint.
+        # Use the original closed-eye art and measured rig; no replacement raster.
+        start = page.index(b"  if(face==='poke'){")
+        end = page.index(b"  if(face==='annoyed')", start)
+        page = page[:start] + (PACKAGE / "portrait_poke.js").read_bytes() + page[end:]
+        replace("reaction=null,eyeSafeAt=0,shown=null", "reaction=null,shown=null")
         # Do not carry an ear fold or a painted reaction into a new external pose.
         replace("window.MochiReact=react;",
                 "window.MochiReact=react;reducedMotion.addEventListener('change',()=>{if(reducedMotion.matches){foldUntil.fill(0);twitchAt.fill(-9);fold.fill(0);speed.fill(0);}});")
+        # Respect reduced motion throughout the rendered scene, not just cel transitions.
+        # Keep speech mouth frames alive; a static portrait should still lip-sync.
+        replace("</head>", """<style>
+@media(prefers-reduced-motion:reduce){
+ .stage,.character-wrap,.character-wrap[class*="motion-"]{animation:none!important}
+ .pose{transition:none!important}
+ .reaction-mark.active{animation:none!important;opacity:1;transform:none}
+ .petals-layer{display:none!important}
+}
+</style></head>""")
+        replace("if(!motion||motion==='still')return;",
+                "if(reducedMotion.matches||!motion||motion==='still')return;")
+        replace("if(shake&&SHAKE_CLASSES.includes(shake))",
+                "if(!reducedMotion.matches&&shake&&SHAKE_CLASSES.includes(shake))")
+        replace("function animate(){px+=(tx-px)*.055;py+=(ty-py)*.055;",
+                "function animate(){if(reducedMotion.matches){px=py=0;}else{px+=(tx-px)*.055;py+=(ty-py)*.055;}")
+        replace("if(now-last<1000/30){requestAnimationFrame(fall);return;}\n const dt=",
+                "if(reducedMotion.matches){last=now;requestAnimationFrame(fall);return;}\n if(now-last<1000/30){requestAnimationFrame(fall);return;}\n const dt=")
+        replace("if(reaction||name!=='resting'){idle=null;nextIdle=now+6;}",
+                "if(reducedMotion.matches||reaction||name!=='resting'){idle=null;nextIdle=now+6;}")
+        replace("lookAt[i]+=((turn?turn[i]:act?act[3+i]:goal[i])-lookAt[i])*(turn?.14:.06);",
+                "if(reducedMotion.matches)lookAt[i]=0;else lookAt[i]+=((turn?turn[i]:act?act[3+i]:goal[i])-lookAt[i])*(turn?.14:.06);")
+        replace("const o=old||shown,shut=!reaction&&!idle&&!speaking&&now-blinkAt<.13&&f.shut;",
+                "const o=old||shown,shut=!reducedMotion.matches&&!reaction&&!idle&&!speaking&&now-blinkAt<.13&&f.shut;")
+        replace("gl.uniform1f(U.t,now);gl.uniform1f(U.mixF,speaking?1:",
+                "gl.uniform1f(U.t,reducedMotion.matches?0:now);gl.uniform1f(U.mixF,speaking||reducedMotion.matches?1:")
         # The native body map deliberately ignores transient cels: no incorrect hitboxes.
         # Give the two repaired endpoint poses their own geometry.
         maps={

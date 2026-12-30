@@ -2,8 +2,8 @@
 // The painted expression, head/body motion and ear action share one contact clock.
 const TOUCH_FEEL = Object.freeze({
   poke: ['surprised', 1.9], annoyed: ['pouty', 1.5], ear: ['surprised', 1.65],
-  blush: ['shy', 2.8], flick: ['surprised', .95], pat: ['comfortable', 3.75],
-  chomp: ['angry', 1.1], hmph: ['pouty', 3.7], scold: ['angry', 1.4]
+  blush: ['shy', 2.8], flick: ['surprised', .95], pat: ['comfortable', 4.6],
+  chomp: ['angry', 1.1], hmph: ['pouty', 4.25], scold: ['angry', 1.4]
 });
 function clearContact(){
   reaction=null;
@@ -15,12 +15,9 @@ function clearContact(){
 function react(zone){
   let type=ZONES[zone];if(!type||!on)return false;
   const side=zone.endsWith('right')?1:0;
-  if(type==='poke'){
-    if(now<eyeSafeAt){
-      if(reaction&&reaction.type==='poke')return true;
-      type='annoyed';
-    }else eyeSafeAt=now+POSE_HOLD/1000;
-  }
+  // Repeated taps on the already-squinting eye do not restart the animation.
+  // A tap on the other eye switches sides immediately; never paint the wrong eye.
+  if(type==='poke'&&reaction&&reaction.type==='poke'&&reaction.side===side)return true;
   const r=REACT[type], [emotion,duration]=TOUCH_FEEL[type];
   clearContact();clearMotion();showPose(r.pose);idle=null;
   reaction={type,side,zone,pose:r.pose,start:null,duration};
@@ -51,6 +48,11 @@ function updateContact(){
   if(now-reaction.start>=reaction.duration){
     clearContact();activeEmotion='neutral';showPose('resting');
   }
+}
+function contactExpression(){
+  if(!reaction||reaction.start===null)return '';
+  if(reaction.type==='poke'&&(reducedMotion.matches||now-reaction.start>=.24))return 'pokeWater';
+  return reaction.type;
 }
 function contactMove(){
   if(reducedMotion.matches||!reaction||reaction.start===null)return [0,0,0,0,0];

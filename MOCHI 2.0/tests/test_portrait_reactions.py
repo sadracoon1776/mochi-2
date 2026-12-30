@@ -46,7 +46,7 @@ assert(!wrap.dataset.mochiTouch);
 assert(react('head')); celPhase='enter'; now=12.5; updateContact(); assert.equal(reaction.start,null);
 assert.deepEqual(contactMove(),[0,0,0,0,0]);
 cel='serene';celPhase='hold'; now=12.7;updateContact();assert.equal(reaction.start,12.7);assert.equal(activeEmotion,'comfortable');
-now=16.5;updateContact();assert.equal(logicalPose,'resting');
+now=17.31;updateContact();assert.equal(logicalPose,'resting');
 cel='resting';celPhase='rest';outfit='elegant'; now=20;
 assert(react('ear-left'));updateContact();assert.equal(twitchAt[0],20);assert.deepEqual(foldUntil,[0,0]);
 reducedMotion.matches=true;now=21;let before=marks;

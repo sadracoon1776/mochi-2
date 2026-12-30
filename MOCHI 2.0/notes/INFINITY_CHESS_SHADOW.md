@@ -220,3 +220,27 @@ transport is intended for actual separate trust boundaries; encryption inside
 one process is not a substitute for a protected execution boundary. The
 in-process roles should exchange bounded, typed review records, not instructions
 that bypass evidence, identity or permission gates.
+
+
+## Reviewed-source demand adapter
+
+The operator-only `Reason shadow list` panel lists the recent curated claim
+IDs. `Reason shadow: claim-ID, claim-ID` projects only those explicitly
+selected references (eight in the panel, 32 in the underlying adapter).
+Each root binds the active admission, exact approved proposal, latest source
+observation, content digest and accepted review. It recomputes the digest of
+source bytes, excludes stale, retired, superseded, mismatched or outdated
+records, and fails closed if the ledgers change during projection. Identical
+statement/content copies collapse to one root while retaining exact record
+lineage. A new source version invalidates the old reference until separately
+reviewed and admitted. Unselected claims remain dormant; they are not false.
+
+These are roots of **reference support**, not independently verified truth.
+The operator's admitted statement is not automatically proven by the reference.
+This adapter does not infer incompatible pairs, build semantic justifications,
+or activate a global answer route. It exposes reviewed roots for the existing
+shadow proof kernel and exact source inspection only. A later topic-limited
+shadow comparison must explicitly cover competing claims, dependency cycles,
+deduplication and revised source records before ordinary chat activation.
+No new model weights, memory, learning permissions or execution authority
+are produced.

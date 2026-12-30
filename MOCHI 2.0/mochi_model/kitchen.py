@@ -253,7 +253,8 @@ def handle(prompt):
 _CULINARY = {"rice", "bread", "pizza", "milk", "mayonnaise", "mayo", "stew",
              "soup", "pasta", "cake", "cookies", "pancakes", "sauce", "gravy",
              "dough", "porridge", "oatmeal", "salad", "meatballs", "chicken",
-             "beef", "pork", "fish", "eggs", "lentils", "beans"}
+             "beef", "pork", "fish", "eggs", "lentils", "beans", "pudding",
+             "pie", "tart", "muffins", "casserole", "dessert", "sandwich"}
 
 
 def recipe_subject(prompt):

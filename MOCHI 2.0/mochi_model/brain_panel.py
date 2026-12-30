@@ -10,7 +10,8 @@ from . import brain
 HELP = """MOCHI's brain — offline by default
 Brain status — current ordinary-chat route
 Brain offline — use MOCHI's own model; cancel a pending cloud request
-Brain native v1 / Brain native v2 — choose a native checkpoint (v2 is experimental)
+Brain native v1 — choose the validated bundled checkpoint
+Brain native v2 — experimental candidate withheld from ordinary chat until independently evaluated
 Brain models — inspect installed local Ollama models (loopback only)
 Brain local MODEL — select an installed local Ollama model for this session
 Brain cloud prepare MODEL: question — preview a single external consultation
@@ -39,7 +40,9 @@ def handle(application, owner, text):
         return brain.status(application, owner)
     if lower == "brain offline":
         return brain.select(application, owner)
-    if match := re.fullmatch(r"brain native (v[12])", lower):
+    if lower == "brain native v2":
+        return "Native v2 is an experimental checkpoint withheld from ordinary chat until a new candidate passes independent evaluation. Current brain unchanged."
+    if match := re.fullmatch(r"brain native (v1)", lower):
         if adapter is None:
             raise ValueError("This agent does not have MOCHI's native adapter.")
         from pathlib import Path

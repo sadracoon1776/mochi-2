@@ -156,6 +156,35 @@ def handle(application, owner, text):
                     and memory.matching_lessons(application, owner, text)):
                 return None
             return result
+    # Explicit read-only Infinity Chess projection. This is not an ordinary
+    # answer route: do not turn a raw chat question into reviewed evidence.
+    if re.match(r"^reason shadow(?:\s|:|$)", text.strip(), re.I):
+        if owner != "mochi-local" or application.runtime.consent_ledger is not None:
+            raise PermissionError("Reviewed focus requires the authorized local owner workflow.")
+        application.runtime._require_operator_session(None, "knowledge.review", legacy_authorized=True)
+        application.runtime._assert_audit_healthy()
+        if text.strip().casefold() in {"reason shadow", "reason shadow list"}:
+            selected = application.knowledge_reconciliation.list_claims()[-20:]
+            lines = [f"{c['claim_id']} — {c['lifecycle_status']}: " + " ".join(c["statement"].split())[:150]
+                     for c in selected]
+            return ("\n".join(lines) or "No curated knowledge claims.") + (
+                "\nUse Reason shadow: claim-ID, claim-ID to inspect exact reviewed roots. "
+                "No normal chat activation or inferred rules.")
+        found = re.fullmatch(r"reason shadow:\s*(claim-[a-f0-9]{12}(?:\s*,\s*claim-[a-f0-9]{12}){0,7})", text.strip(), re.I)
+        if not found:
+            return "Use Reason shadow list, then Reason shadow: claim-ID, claim-ID (up to 8)."
+        ids = tuple(x.strip().lower() for x in found[1].split(","))
+        scope = "shadow:" + hashlib.sha256("|".join(sorted(ids)).encode()).hexdigest()
+        view = application.knowledge_confidence.reviewed_focus(scope, ids, operator_authorized=True)
+        lines = ["Read-only reference projection, not verified factual truth or an ordinary chat answer.",
+                 f"Roots: {len(view.premises)}; reviewed source records: {len(view.lineage)}"]
+        for row in view.lineage:
+            lines.append(f"- {row.claim_id}: " + " ".join(row.statement.split())[:250]
+                         + f"\n  {row.source_url} | observation {row.observation_id} | revision {row.source_revision}"
+                         + f"\n  review {row.review_id} | proposal {row.proposal_id} | SHA-256 {row.content_hash}")
+        lines.extend(f"- Withheld {key}: {reason}" for key, reason in view.withheld)
+        lines.append("Semantic conflict detection, justifications and automatic answer routing are not activated by this command.")
+        return "\n".join(lines)
     result = brain_panel.handle(application, owner, text)
     if result is not None:
         return result

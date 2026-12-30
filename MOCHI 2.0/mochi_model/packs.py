@@ -187,6 +187,12 @@ def handle(application, agent_id, prompt, *, session_id=None):
     command = " ".join(prompt.strip().lower().split()).rstrip(".?! ")
     packs = saved(application)
     context = application.session_references(agent_id, session_id)
+    if re.fullmatch(r"(?:is|would) (?:this|that|the|my|the paleozoic|paleozoic) diet (?:healthy|safe)(?: for me)?", command):
+        if context is not None:
+            context.pop("packs", None)
+        return ("I cannot establish whether a diet is healthy or safe from a food list or an author's account alone. "
+                "The amounts, the whole dietary pattern, and individual nutritional needs matter. "
+                "I can summarize the local pack's contents, but a personalized assessment needs reliable evidence and qualified dietary or medical advice.")
     if command in ("where did that come from", "what is your source", "what's your source",
                    "source for that", "sources for that", "how do you know that"):
         used = context.get("packs") if context is not None else None

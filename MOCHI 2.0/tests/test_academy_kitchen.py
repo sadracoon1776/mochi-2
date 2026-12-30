@@ -81,6 +81,13 @@ class KitchenTests(unittest.TestCase):
         self.assertEqual(kitchen.UNIT["imperial fl oz"][2] * 160, kitchen.IMP_GAL)
 
 
+class RecipeWordingTests(unittest.TestCase):
+    def test_unlisted_culinary_request_is_recognized_without_invented_recipe(self):
+        self.assertEqual(kitchen.recipe_subject("How do I make blueberry casserole?"), "blueberry casserole")
+        self.assertIsNone(kitchen.recipe_subject("How do I make a wooden bookshelf?"))
+        self.assertIsNone(academy.handle("How do I make blueberry casserole?"))
+
+
 class AcademyTests(unittest.TestCase):
     def test_every_bundled_reference_verified_readable_and_bounded(self):
         books = academy.catalog()

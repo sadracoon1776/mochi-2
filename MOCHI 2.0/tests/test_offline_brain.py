@@ -52,6 +52,16 @@ class OfflineBrainTests(unittest.TestCase):
         self.assertIn("offline mode", self.command("Brain status"))
         self.assertEqual(self.calls, [])
 
+    def test_unvalidated_v2_is_withheld_from_ordinary_chat(self):
+        original = self.adapter.fallback
+        self.app.model_info = {"provider": "local", "model": "MOCHI-native-v1"}
+        with patch("mochi_model.model.provider.LocalModelAdapter") as loader:
+            reply = self.command("Brain native v2")
+        self.assertIn("withheld", reply.lower())
+        self.assertIs(self.adapter.fallback, original)
+        loader.assert_not_called()
+        self.assertEqual(self.calls, [])
+
     def test_explicit_local_and_disconnect(self):
         self.assertIn("local-model:latest", self.command("Brain local local-model"))
         self.assertEqual(self.ask("Why is the moon shiny?"), "Provider answer.")

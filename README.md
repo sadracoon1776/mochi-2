@@ -138,9 +138,10 @@ a clearly labeled editable planning scaffold. Nothing executes automatically.
 
 Click **Brain** or type `Brain help`:
 - `Brain native v1` selects the existing character-token checkpoint.
-- `Brain native v2` selects the separately trained experimental UTF-8 byte-token
-  transformer, if its checkpoint and matching corpus are present. v1 stays the
-  default. Both use the same persistent identity and local agent stores.
+- The experimental native v2 UTF-8 byte-token checkpoint is preserved for
+  developer evaluation, but its ordinary-chat selector is withheld until a
+  new candidate passes independent evaluation. v1 remains the default.
+  No checkpoint is deleted or retrained by this change.
 - `Brain offline` returns ordinary chat to MOCHI's native model and cancels a
   pending external request.
 - **Settings → Connectors** selects an installed local Ollama model or the native

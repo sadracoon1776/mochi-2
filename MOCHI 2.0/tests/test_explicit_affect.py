@@ -179,6 +179,53 @@ class ExplicitAffectTests(unittest.TestCase):
         self.assertIsNone(memory.preference_match("fish", "bass"))
         self.assertEqual(self.adapter.calls, 0)
 
+    def test_casual_household_teaching_and_reworded_recall(self):
+        self.assertIn("remember", self.ask("My sister Ana lives in Ottawa.")["text"].lower())
+        for q in ("Which city is my sister in?", "Where does Ana live?", "Where does my sister live?"):
+            self.assertIn("Ottawa", self.ask(q)["text"])
+        self.assertIn("remember", self.ask("I have two cats, Miso and Bean.")["text"].lower())
+        for q in ("What are my cats' names?", "What are my cats called?"):
+            reply = self.ask(q)["text"]
+            self.assertIn("Miso", reply)
+            self.assertIn("Bean", reply)
+        self.assertIn("2", self.ask("How many cats do I have?")["text"])
+        self.assertIn("remember", self.ask("My aunt's name is Rowan.")["text"].lower())
+        self.assertIn("Rowan", self.ask("What is the name of my aunt?")["text"])
+        self.assertIn("remember", self.ask("I have a rabbit called Juniper.")["text"].lower())
+        self.assertIn("Juniper", self.ask("What did I name my rabbit?")["text"])
+        before = self.app.runtime.memory.records_for_agent("mochi-local")
+        for utterance in ("I have a headache.", "I have no idea.", "I might have three dogs.",
+                          "I have two cats, only Miso.", "My sister Ana might live in Ottawa."):
+            self.assertIsNone(memory.natural_note(utterance))
+            self.ask(utterance)
+        self.assertEqual(self.app.runtime.memory.records_for_agent("mochi-local"), before)
+
+    def test_explicit_percentage_arithmetic(self):
+        for question, answer in (("15% of 80", "12"), ("What is 12.5 percent of 64?", "8"),
+                                 ("Calculate 33.3% of 100", "33.3"), ("0% of 52", "0")):
+            self.assertEqual(self.ask(question)["text"], answer)
+        reply = self.ask("What is 6.25% of 320?")
+        self.assertEqual(reply["reasoning"]["operation"], "percentage")
+        why = self.ask("Why?")
+        self.assertIn("÷ 100 = 20", why["text"])
+        self.assertEqual(why["reasoning"]["source"], "prior_local_deterministic")
+
+    def test_immediate_why_reuses_only_same_session_verified_proof(self):
+        session = "session-proof-followup"
+        proof = self.ask("Nia is taller than Leo. Leo is taller than Sam. Who is shortest?", session)
+        detail = proof["reasoning"]["explanation"]
+        other = self.ask("Why?", "session-other-proof")
+        self.assertNotEqual(other["text"], detail)
+        reply = self.ask("Why?", session)
+        self.assertEqual(reply["reasoning"]["source"], "prior_local_deterministic")
+        self.assertIn(detail, reply["text"])
+        self.assertNotEqual(self.ask("Why?", session).get("reasoning", {}).get("source"),
+                            "prior_local_deterministic")
+        self.ask("Nia is taller than Leo. Leo is taller than Sam. Who is shortest?", session)
+        self.ask("What is the date?", session)
+        self.assertNotEqual(self.ask("Show your work.", session).get("reasoning", {}).get("source"),
+                            "prior_local_deterministic")
+
     def test_proofs_and_explicit_memory_commands_retain_priority(self):
         proof = self.ask("Mira is taller than Jo. Jo is taller than Sol. Who is shortest?")
         self.assertIn("Sol", proof["text"])

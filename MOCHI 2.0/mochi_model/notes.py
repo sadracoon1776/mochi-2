@@ -1,6 +1,7 @@
 """Memory commands handled by plain Python, so the small model isn't needed."""
 import ast
 import operator
+from decimal import Decimal, localcontext
 import re
 from datetime import datetime
 
@@ -30,6 +31,25 @@ def _calculate(node):
     raise ValueError("not simple maths")
 
 
+def percentage_proof(command):
+    """One exact arithmetic operation; metadata is the evaluated expression."""
+    value_text = re.sub(r"^(what is|whats|calculate)\s+", "", command.strip().lower().rstrip(".?! "))
+    number = r"-?\d{1,12}(?:\.\d{1,8})?"
+    match = re.fullmatch(rf"({number})\s*(?:%|percent)\s+of\s+({number})", value_text)
+    if not match:
+        return None
+    with localcontext() as ctx:
+        ctx.prec = 50
+        value = Decimal(match[1]) * Decimal(match[2]) / Decimal(100)
+    rendered = format(value, "f") if value else "0"
+    if "." in rendered:
+        rendered = rendered.rstrip("0").rstrip(".")
+    return rendered, {"operation": "percentage", "status": "supported",
+                      "evidence": [value_text],
+                      "explanation": f"{match[1]} percent means {match[1]}/100. Multiply by {match[2]}: {match[1]} × {match[2]} ÷ 100 = {rendered}.",
+                      "source": "local_deterministic"}
+
+
 def _tools(command, clock=None):
     if command in ("what time is it", "what is the time", "whats the time"):
         return (clock.local() if clock else datetime.now()).strftime("It is %I:%M %p.")
@@ -40,6 +60,8 @@ def _tools(command, clock=None):
         try: return clock.day(relative[1]).strftime("%A, %B %d, %Y.")
         except ValueError: return "Please give a valid calendar date."
     sum_text = re.sub(r"^(what is|whats|calculate)\s+", "", command)
+    if percentage := percentage_proof(sum_text):
+        return percentage[0]
     for words, sign in (("plus", "+"), ("minus", "-"), ("times", "*"),
                         ("multiplied by", "*"), ("divided by", "/")):
         sum_text = re.sub(rf"(?<=\d)\s*\b{words}\b\s*(?=\d)", f" {sign} ", sum_text)
@@ -336,6 +358,51 @@ def _from_notes(store, agent_id, question):
              for item in reversed([r for r in retrieval.owned(store, agent_id)
                                    if r.get("category") == "note" and r.get("trust") == "local"])]
     q = _plain(question)
+    role = re.fullmatch(rf"(?:which city is my ({memory._FAMILY_ROLE}) in|where does my ({memory._FAMILY_ROLE}) live)", q)
+    named = re.fullmatch(r"where does ([a-z'-]{1,30}) live", q)
+    if role or named:
+        selected = []
+        for fact in facts:
+            if resident := memory.family_residence(fact):
+                r, name, city = resident
+                if (role and r == (role[1] or role[2])) or (named and name.casefold() == named[1]):
+                    if resident not in selected:
+                        selected.append(resident)
+        if selected:
+            if len(selected) == 1:
+                r, name, city = selected[0]
+                return f"You told me your {r} {name} lives in {city}."
+            return "I have multiple relevant residence notes: " + "; ".join(
+                f"{r} {name} lives in {city}" for r, name, city in selected[:8]) + ". Which one is current?"
+        # Fall through to existing retrieval for exact other owner notes.
+    family_question = re.fullmatch(rf"(?:what is my ({memory._FAMILY_ROLE})'s name|what is the name of my ({memory._FAMILY_ROLE})|what is my ({memory._FAMILY_ROLE}) called)", q)
+    if family_question:
+        role_name = next(v for v in family_question.groups() if v)
+        names = list(dict.fromkeys(row[1] for fact in facts if (row := memory.family_name(fact)) and row[0] == role_name))
+        names += [row[1] for fact in facts if (row := memory.family_residence(fact)) and row[0] == role_name and row[1] not in names]
+        if names:
+            return "You told me your " + role_name + (" is named " if len(names) == 1 else " names include ") + " and ".join(names[:8]) + "."
+    pet_names = re.fullmatch(rf"what are my ({memory._PET_KIND})s(?:' names| names| called)", q)
+    if not pet_names:
+        pet_names = re.fullmatch(rf"(?:what did i name my ({memory._PET_KIND})|what is my ({memory._PET_KIND})'s name|what is my ({memory._PET_KIND}) called)", q)
+    pet_count = re.fullmatch(rf"how many ({memory._PET_KIND})s do i have", q)
+    if pet_names or pet_count:
+        kind = next(v for v in (pet_names or pet_count).groups() if v)
+        groups = [row for fact in facts if (row := memory.pet_group(fact)) and row[0] == kind]
+        if groups:
+            counts = {row[1] for row in groups}
+            if len(counts) != 1:
+                return f"I have conflicting saved counts for your {kind}s. Which is current?"
+            count = next(iter(counts))
+            if pet_count:
+                return f"You told me you have {count} {kind}{'s' if count != 1 else ''}."
+            named_groups = {row[2] for row in groups if row[2]}
+            if len(named_groups) > 1:
+                return f"I have conflicting saved name lists for your {kind}s. Which list is current?"
+            if named_groups:
+                names = next(iter(named_groups))
+                return f"You told me your {kind}{'s' if count != 1 else ''} {'are' if count != 1 else 'is'} named " + " and ".join(names) + "."
+            return f"You told me you have {count} {kind}{'s' if count != 1 else ''}, but haven't saved their names."
     if re.fullmatch(r"(?:do you know )?where (?:do i live|i live)", q):
         for fact in facts:
             found = re.fullmatch(r"i live (in|at|on|near) (.+)", fact, re.I)

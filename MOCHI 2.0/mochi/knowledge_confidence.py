@@ -6,6 +6,7 @@ It does not assign truth, infer publisher reputation, or change stored knowledge
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 from datetime import datetime, timedelta, timezone
 from itertools import product
 from typing import Any
@@ -102,6 +103,114 @@ class KnowledgeConfidence:
     def assess_all(self) -> list[dict[str, Any]]:
         claims = self.reconciliation.list_claims()
         return [self._assess_claim(claim, claims) for claim in claims]
+
+    def reviewed_focus(self, scope: str, claim_ids: tuple[str, ...], *,
+                       operator_authorized: bool) -> ReviewedRootProjection:
+        """Project a small explicit demand into the shadow proof kernel.
+
+        Accepted-reference/admitted records are roots of *reference support*,
+        not proof of factual truth. No user wording, guessed relationships,
+        persisted memory, rules, execution or chat routing is accepted here.
+        """
+        if operator_authorized is not True:
+            raise PermissionError("Explicit operator authorization is required for a reviewed focus.")
+        if (not isinstance(scope, str) or not 0 < len(scope) <= 128 or not scope.strip()
+                or not isinstance(claim_ids, tuple) or not 1 <= len(claim_ids) <= 32
+                or not all(isinstance(x, str) and 0 < len(x) <= 128 for x in claim_ids)
+                or len(set(claim_ids)) != len(claim_ids)):
+            raise ValueError("Select 1–32 distinct explicit curated claim IDs in a bounded scope.")
+        proposals = self.reconciliation.proposals
+        paths = (self.reconciliation.path, self.ledger.path, self.reviews.path, proposals.path)
+
+        def fingerprint():
+            digests = []
+            for path in paths:
+                if not path.exists():
+                    digests.append(None)
+                    continue
+                # A read-only projection must not load indefinitely growing archives.
+                with path.open("rb") as handle:
+                    data = handle.read(16 * 1024 * 1024 + 1)
+                if len(data) > 16 * 1024 * 1024:
+                    raise ValueError("Reviewed focus archive exceeds the read-only limit.")
+                digests.append(hashlib.sha256(data).hexdigest())
+            return tuple(digests)
+
+        before = fingerprint()
+        claims = {row["claim_id"]: row for row in self.reconciliation.list_claims()}
+        observations = self.ledger.list_observations()
+        by_observation = {row["observation_id"]: row for row in observations}
+        if len(by_observation) != len(observations):
+            raise ValueError("Observation IDs are ambiguous; no roots projected.")
+        latest = {row["source_url"]: row for row in observations}
+        accepted = {row["observation_id"]: row for row in self.reviews.list_queue(status="accept_for_reference")}
+        approved = {row["proposal_id"]: row for row in proposals.list_proposals(status="approved_for_manual_use")}
+        clock = self.clock()
+        if clock.tzinfo is None:
+            raise ValueError("Reviewed focus requires a timezone-aware clock.")
+        lineage = []
+        withheld = []
+        premises = set()
+        revisions = {}
+        wanted = []
+        for claim_id in claim_ids:
+            if claim_id not in claims:
+                raise KeyError(f"Unknown curated claim: {claim_id}")
+            claim = claims[claim_id]
+            statement = claim["statement"]
+            if not isinstance(statement, str) or not statement.strip() or len(statement) > 4000:
+                raise ValueError("Curated statement is invalid or exceeds the projection limit.")
+            # Exact statement equivalence only; case and spelling remain distinct.
+            claim_key = "reference:" + hashlib.sha256(statement.encode("utf-8")).hexdigest()
+            wanted.append(claim_key)
+            observation_id = claim.get("observation_id")
+            observation = by_observation.get(observation_id)
+            evidence = observation or {}
+            url = claim.get("source_url")
+            content_hash = claim.get("content_hash")
+            review = accepted.get(observation_id, {})
+            proposal = approved.get(claim.get("proposal_id"), {})
+            fetched = _parse_time(evidence.get("fetched_at"))
+            reason = None
+            if claim.get("lifecycle_status") != "active":
+                reason = "claim_not_active"
+            elif not observation:
+                reason = "source_observation_missing"
+            elif not isinstance(url, str) or not _source_origin(url) or evidence.get("source_url") != url:
+                reason = "source_url_mismatch"
+            elif latest.get(url, {}).get("observation_id") != observation_id:
+                reason = "source_revision_superseded"
+            elif (not isinstance(evidence.get("content"), str) or evidence.get("content_hash") != content_hash
+                  or hashlib.sha256(evidence["content"].encode("utf-8")).hexdigest() != content_hash):
+                reason = "source_content_hash_invalid"
+            elif evidence.get("trust") != "untrusted" or type(evidence.get("revision")) is not int or evidence["revision"] < 1:
+                reason = "source_metadata_invalid"
+            elif (not review or review.get("review_id") != claim.get("review_id")
+                  or review.get("source_url") != url or review.get("content_hash") != content_hash):
+                reason = "no_current_accepted_review"
+            elif (not proposal or proposal.get("proposed_knowledge") != statement
+                  or any(proposal.get(k) != claim.get(k) for k in ("source_url", "content_hash", "observation_id", "review_id"))
+                  or claim.get("admitted_by") != "authorized_operator"):
+                reason = "proposal_or_admission_mismatch"
+            elif fetched is None or fetched > clock or clock - fetched > timedelta(days=self.max_age_days):
+                reason = "source_outdated"
+            if reason:
+                withheld.append((claim_id, reason))
+                continue
+            # Identical content copies collapse to one root, even if stored
+            # under different URLs. The separate lineage retains every record.
+            # This deliberately makes no inference of independent corroboration.
+            origin = "content:" + content_hash
+            revisions[origin] = content_hash
+            premise = ReviewedPremise(scope, claim_key, origin, content_hash, True)
+            premises.add(premise)
+            lineage.append(ReferenceLineage(claim_id, claim_key, statement, url,
+                observation_id, evidence["revision"], content_hash,
+                claim["review_id"], claim["proposal_id"]))
+        if fingerprint() != before:
+            raise ValueError("Reviewed source state changed during projection; retry without using these results.")
+        return ReviewedRootProjection(scope, tuple(sorted(premises, key=lambda row: (row.claim, row.origin))),
+            tuple(sorted(revisions.items())), tuple(lineage), tuple(withheld), tuple(dict.fromkeys(wanted)))
 
     def _assess_claim(
         self, claim: dict[str, Any], claims: list[dict[str, Any]],
@@ -207,6 +316,34 @@ class ReviewedPremise:
     origin: str
     revision: str
     reviewed: bool
+
+
+@dataclass(frozen=True)
+class ReferenceLineage:
+    """Exact curated record identity; never automatic proof or authority."""
+    claim_id: str
+    claim_key: str
+    statement: str
+    source_url: str
+    observation_id: str
+    source_revision: int
+    content_hash: str
+    review_id: str
+    proposal_id: str
+
+
+@dataclass(frozen=True)
+class ReviewedRootProjection:
+    scope: str
+    premises: tuple[ReviewedPremise, ...]
+    revisions: tuple[tuple[str, str], ...]
+    lineage: tuple[ReferenceLineage, ...]
+    withheld: tuple[tuple[str, str], ...]
+    focus: tuple[str, ...]
+
+    @property
+    def current_revisions(self) -> dict[str, str]:
+        return dict(self.revisions)
 
 
 @dataclass(frozen=True)

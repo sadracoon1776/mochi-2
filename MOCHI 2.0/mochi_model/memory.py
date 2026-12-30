@@ -21,6 +21,51 @@ NATURAL = re.compile(
     r"|i live (?:in|at|on|near) [^?]{1,60})", re.I)
 
 
+_FAMILY_ROLE = r"sister|brother|mother|father|aunt|uncle|cousin"
+_PET_KIND = r"cat|dog|rabbit|hamster|bird"
+_COUNT = {"a": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+          "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10}
+_PROPER = r"[A-Z][A-Za-z'-]{0,29}"
+
+
+def family_residence(text):
+    """Explicit named-relative residence; not a claim about current whereabouts."""
+    clean = text.strip().rstrip(".! ")
+    match = re.fullmatch(rf"my ({_FAMILY_ROLE}) ([A-Za-z'-]{{1,30}}) lives in (.+)", clean, re.I)
+    if not match:
+        return None
+    role, name, city = match.groups()
+    if not re.fullmatch(_PROPER, name) or not re.fullmatch(rf"{_PROPER}(?: {_PROPER}){{0,3}}", city):
+        return None
+    return role.casefold(), name, city
+
+
+def family_name(text):
+    clean = text.strip().replace("’", "'").rstrip(".! ")
+    match = re.fullmatch(rf"my ({_FAMILY_ROLE})'s name is ([A-Za-z'-]{{1,30}})", clean, re.I)
+    if not match or not re.fullmatch(_PROPER, match[2]):
+        return None
+    return match[1].casefold(), match[2]
+
+
+def pet_group(text):
+    """Recognize only explicit pet counts and optionally a complete named list."""
+    clean = text.strip().rstrip(".! ")
+    match = re.fullmatch(rf"i have (a|one|two|three|four|five|six|seven|eight|nine|ten|[1-9]|10) ({_PET_KIND})(s?)(?:(?:,| named | called )\s*(.+))?", clean, re.I)
+    if not match:
+        return None
+    raw, kind, plural, listing = match.groups()
+    count = _COUNT.get(raw.casefold(), int(raw) if raw.isdigit() else 0)
+    if bool(plural) != (count != 1):
+        return None
+    names = ()
+    if listing is not None:
+        names = tuple(n.strip() for n in re.split(r",\s*(?:and\s+)?|\s+and\s+", listing, flags=re.I))
+        if len(names) != count or len({n.casefold() for n in names}) != count or not all(re.fullmatch(_PROPER, n) for n in names):
+            return None
+    return kind.casefold(), count, names
+
+
 def _same(a, b):
     tidy = lambda text: " ".join(text.lower().replace("’", "'").split()).rstrip(".! ")
     return tidy(a) == tidy(b)
@@ -32,6 +77,11 @@ def slot_value(content):
     Only known slot spelling aliases are canonicalized; values are compared
     separately. Same-value phrasings may coexist, changed values supersede.
     """
+    if resident := family_residence(content):
+        role, name, city = resident
+        return (f"my {role} {name.casefold()} residence", city.casefold())
+    if pets := pet_group(content):
+        return (f"my {pets[0]} count", str(pets[1]))
     signature = consolidation.note_signature(content)
     if signature[0] == "favorite":
         if re.search(r"\b(?:not|never|no longer|maybe|probably|possibly|might)\b", signature[2]):
@@ -70,7 +120,7 @@ def likes_query(text):
     q = " ".join(text.casefold().strip().rstrip(".?! ").split())
     q = re.sub(r"^(?:anyway|so|well),? ", "", q)
     return bool(re.fullmatch(
-        r"(?:do you (?:know|remember) )?what (?:do i like|i like|did i say i liked|did i tell you i liked|did i say i like)", q))
+        r"(?:do you (?:know|remember) )?what (?:do i (?:like|enjoy)|i (?:like|enjoy)|did i say i liked|did i tell you i liked|did i say i like)", q))
 
 
 def preference_topic(text):
@@ -132,6 +182,8 @@ def natural_note(text):
     clean = re.sub(r"^actually,? ", "", text.strip(), flags=re.I).rstrip(".! ")
     if not clean or re.search(r"\b(is not|is no longer|isn't|are not|are no longer|aren't)\b", clean, re.I):
         return None
+    if family_residence(clean) or family_name(clean) or pet_group(clean):
+        return clean
     signature = consolidation.note_signature(clean)
     if signature[0] in {"liking", "not-liking"}:
         # Preserve the user's wording (including safe reversed aliases), but

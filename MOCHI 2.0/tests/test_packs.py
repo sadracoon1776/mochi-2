@@ -74,6 +74,14 @@ class PackTests(unittest.TestCase):
         self.assertIn("never present it as proven", lines)
         self.assertIn("cure every", self.say("pack review"))
 
+    def test_diet_health_question_does_not_treat_food_list_as_proof(self):
+        packs.install(self.app, pack(manifest={**MANIFEST, "title": "Paleozoic Diet"},
+            knowledge=[entry("This diet contains eggs and wild plants.", keywords=["diet", "healthy"])]))
+        reply = self.say("Is this diet healthy?")
+        self.assertIn("food list", reply.lower())
+        self.assertIn("cannot establish", reply.lower())
+        self.assertNotIn("contains eggs", reply.lower())
+
     def test_unrelated_talk_does_not_pull_in_the_pack(self):
         packs.install(self.app, pack())
         self.assertEqual(packs.search(self.app, "what time is the meeting"), [])

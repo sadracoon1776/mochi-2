@@ -1,0 +1,162 @@
+"""Create a reproducible, clean MOCHI runtime source ZIP from a Git commit.
+
+This is NOT the signed updater archive, and it does not install dependencies
+or redistribute optional model assets. It never reads the working tree or
+local run-time data.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+import subprocess
+import zipfile
+from pathlib import Path, PurePosixPath
+
+ROOT = Path(__file__).resolve().parents[1]
+APP = "MOCHI 2.0/"
+ROOT_FILES = {"Mochi-2 Interface.html", "README.md", "RELEASING.md",
+              "MOCHI Voice Sample 1.mp4", "MOCHI Voice Sample 2.mp4", "OpenVoice-main/LICENSE"}
+APP_FILES = {"MOCHI.bat", "UPDATE.bat", "bootstrap.py", "run.py", "update.py",
+             "requirements.txt", "sources.txt"}
+VENDOR_MODULES = {"__init__.py", "models.py", "commons.py", "attentions.py", "modules.py", "transforms.py"}
+MODEL_EXCLUSIONS = {"tiny_llm.py", "train.py", "model/evaluate.py", "model/evaluate_app.py",
+                    "model/latent_training.py", "build/mochi_tiny_v2.pt", "build/mochi_tiny_v2.json"}
+DENIED_COMPONENTS = {"data", ".data", ".venv", "venv", "__pycache__", "backups", ".git"}
+MAX_FILE = 64 * 1024 * 1024
+FIXED_TIME = (2020, 1, 1, 0, 0, 0)
+
+
+def git(*args: str) -> bytes:
+    return subprocess.check_output(["git", *args], cwd=ROOT)
+
+
+def included(path: str) -> bool:
+    p = PurePosixPath(path)
+    if p.is_absolute() or ".." in p.parts or any(c in DENIED_COMPONENTS for c in p.parts):
+        return False
+    if path in ROOT_FILES:
+        return True
+    if path.startswith("OpenVoice-main/openvoice/"):
+        return path.removeprefix("OpenVoice-main/openvoice/") in VENDOR_MODULES
+    if not path.startswith(APP):
+        return False
+    rest = path.removeprefix(APP)
+    if rest in APP_FILES:
+        return True
+    if rest.startswith("mochi/"):
+        return rest.endswith(".py")
+    if rest.startswith("mochi_model/"):
+        name = rest.removeprefix("mochi_model/")
+        return (name not in MODEL_EXCLUSIONS and not name.startswith(("model/evaluation/", "extension/"))
+                and not any(part in DENIED_COMPONENTS for part in PurePosixPath(name).parts))
+    if rest.startswith("packs/"):
+        return rest.count("/") == 1 and rest.endswith(".zip")
+    return False
+
+
+def add(archive: zipfile.ZipFile, path: str, content: bytes) -> None:
+    meta = zipfile.ZipInfo("MOCHI-export/" + path, FIXED_TIME)
+    meta.compress_type = zipfile.ZIP_DEFLATED
+    meta.external_attr = 0o100644 << 16
+    archive.writestr(meta, content)
+
+
+def export(ref: str, output: Path, source_sha: str | None) -> dict:
+    commit = git("rev-parse", "--verify", ref + "^{commit}").decode().strip()
+    tree = git("rev-parse", commit + "^{tree}").decode().strip()
+    if source_sha and not re.fullmatch(r"[a-f0-9]{40}", source_sha):
+        raise ValueError("Source commit must be a complete Git SHA.")
+    if output.exists():
+        raise FileExistsError(output)
+    files = []
+    for item in git("ls-tree", "-r", "-z", commit).split(b"\0"):
+        if not item:
+            continue
+        info, raw_path = item.split(b"\t", 1)
+        path = raw_path.decode("utf-8")
+        if not included(path):
+            continue
+        mode, kind, sha = info.decode().split()
+        if kind != "blob" or mode not in {"100644", "100755"}:
+            raise ValueError("Nonregular export entry: " + path)
+        size = int(git("cat-file", "-s", sha).decode())
+        if not 0 <= size <= MAX_FILE:
+            raise ValueError("Export asset exceeds bound: " + path)
+        files.append((path, sha, size))
+    files.sort()
+    required = {APP+"MOCHI.bat", APP+"UPDATE.bat", "Mochi-2 Interface.html",
+                APP+"mochi_model/build/mochi_tiny_v1.pt", APP+"mochi_model/build/corpus.txt",
+                APP+"mochi_model/speech.js", APP+"mochi_model/portrait_poke.js"}
+    if not required <= {path for path, _, _ in files}:
+        raise ValueError("Selected commit lacks required runtime assets.")
+    records = []
+    temporary = output.with_name(output.name + ".partial")
+    if temporary.exists():
+        raise FileExistsError(temporary)
+    try:
+        with zipfile.ZipFile(temporary, "x", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+            for path, sha, size in files:
+                content = git("cat-file", "blob", sha)
+                if len(content) != size:
+                    raise ValueError("Git object changed: " + path)
+                add(archive, path, content)
+                records.append({"path": path, "bytes": size, "sha256": hashlib.sha256(content).hexdigest()})
+            instructions = f"""MOCHI 2.0 — clean runtime export
+Source commit: {source_sha or commit}
+Verified content-tree identifier: {tree}
+
+Extract this ZIP. On Windows, open MOCHI 2.0/MOCHI.bat (the canonical HTML
+interface is served by the launcher). UPDATE.bat is for signed updates only.
+This is a fresh runtime source package, not a signed update archive, and is
+not a standalone compiled EXE. It contains native v1 and the local language
+and artwork assets; personal data, keys, dev tests, v2 experimental weights
+and extension/dev entrypoints are excluded.
+
+On a prepared machine, run MOCHI.bat --offline. Python and compatible
+installed dependencies/wheels are required. For the approved Piper voice,
+an explicit one-time MOCHI.bat --setup-piper downloads only its pinned
+dependencies and model assets; the model and optional Vosk recognition
+assets are not redistributed in this ZIP. Preserve those verified local
+assets under data/voice and follow RELEASING.md for offline preparation.
+No saved memory, API key or private runtime files are included. Keep a
+backup of an existing installation before migrating. The original
+synthesizer remains an explicit alternative; it is not a silent fallback.
+
+No signed release or clean Windows installation is implied by this ZIP.
+"""
+            instruction_data = instructions.encode("utf-8")
+            add(archive, "START-HERE.txt", instruction_data)
+            records.append({"path":"START-HERE.txt", "bytes":len(instruction_data),
+                            "sha256": hashlib.sha256(instruction_data).hexdigest()})
+            manifest = {"format":"mochi-runtime-source-export/1", "source_commit":source_sha or commit,
+                        "git_tree":tree, "signed_update":False, "contains_owner_data":False,
+                        "requires_prepared_dependencies":True, "optional_piper_assets_bundled":False,
+                        "files":records}
+            add(archive, "EXPORT-MANIFEST.json", (json.dumps(manifest,indent=2)+"\n").encode())
+        with zipfile.ZipFile(temporary) as check:
+            if check.testzip() is not None:
+                raise ValueError("Export ZIP failed integrity validation.")
+            for row in records:
+                if hashlib.sha256(check.read("MOCHI-export/" + row["path"])).hexdigest() != row["sha256"]:
+                    raise ValueError("Export manifest mismatch: " + row["path"])
+        temporary.replace(output)
+    finally:
+        if temporary.exists():
+            temporary.unlink()
+    return {"archive": str(output), "files": len(records), "bytes":output.stat().st_size,
+            "sha256":hashlib.sha256(output.read_bytes()).hexdigest(), "source_commit":source_sha or commit, "tree":tree}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--ref", default="HEAD")
+    parser.add_argument("--source-sha", help="Exact published commit SHA, if the verified local tree is a mirror.")
+    parser.add_argument("--output", required=True, type=Path)
+    args = parser.parse_args()
+    print(json.dumps(export(args.ref,args.output,args.source_sha), indent=2))
+
+
+if __name__ == "__main__":
+    main()

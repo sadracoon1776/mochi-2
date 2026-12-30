@@ -107,6 +107,74 @@ class KnowledgeConfidenceTests(unittest.TestCase):
         self.assertEqual(result["confidence_status"], "never_verified")
         self.assertEqual(result["reason"], "source_revision_superseded")
 
+    def test_reviewed_focus_projects_only_explicit_current_claims(self):
+        a = self._admit("The garden valve is open.", "https://one.example.org/valve")
+        duplicate = self._admit("The garden valve is open.", "https://two.example.org/copy")
+        unrelated = self._admit("The pipe is copper.", "https://three.example.org/pipe")
+        from mochi.knowledge_confidence import reason_snapshot
+        before = {p: p.read_bytes() for p in (self.ledger.path, self.reviews.path,
+                 self.proposals.path, self.reconciliation.path)}
+        view = self.assessor.reviewed_focus("garden", (a["claim_id"], duplicate["claim_id"]), operator_authorized=True)
+        self.assertEqual(len(view.lineage), 2)
+        self.assertEqual(len(view.premises), 1)  # identical content digest, exact statement
+        self.assertEqual(len(view.focus), 1)
+        self.assertNotIn(unrelated["claim_id"], {row.claim_id for row in view.lineage})
+        root = view.lineage[0]
+        self.assertEqual(root.review_id, a["review_id"])
+        self.assertEqual(root.observation_id, a["observation_id"])
+        self.assertEqual(root.content_hash, a["content_hash"])
+        self.assertEqual(root.statement, a["statement"])
+        result = reason_snapshot(view.scope, view.premises, view.current_revisions, (), focus=view.focus)
+        self.assertEqual(result.status(root.claim_key), "supported")
+        self.assertEqual({p: p.read_bytes() for p in before}, before)
+        with self.assertRaises(PermissionError):
+            self.assessor.reviewed_focus("garden", (a["claim_id"],), operator_authorized=False)
+
+    def test_reviewed_focus_invalidates_old_or_retired_records(self):
+        a = self._admit("The garden valve is open.", "https://one.example.org/valve")
+        old = self._admit("The old pipe is copper.", "https://two.example.org/pipe",
+                          fetched_at=(self.now - timedelta(days=500)).isoformat())
+        self.ledger.ingest(source_url=a["source_url"], content="Revised valve report.", fetched_at=self.now.isoformat())
+        view = self.assessor.reviewed_focus("garden", (a["claim_id"], old["claim_id"]), operator_authorized=True)
+        self.assertEqual(view.premises, ())
+        self.assertEqual(dict(view.withheld)[a["claim_id"]], "source_revision_superseded")
+        self.assertEqual(dict(view.withheld)[old["claim_id"]], "source_outdated")
+        active = self._admit("The fresh pipe is copper.", "https://three.example.org/fresh")
+        self.reconciliation.decide_lifecycle(active["claim_id"], "retire", reason="Correction",
+                                             operator_authorized=True, ledger=self.ledger)
+        self.assertEqual(dict(self.assessor.reviewed_focus("garden", (active["claim_id"],), operator_authorized=True).withheld)[active["claim_id"]], "claim_not_active")
+
+    def test_reviewed_focus_rejects_corrupted_source_bytes(self):
+        import json
+        a = self._admit("The valve is open.", "https://one.example.org/valve")
+        data = json.loads(self.ledger.path.read_text())
+        data["observations"][0]["content"] = "Changed without a new hash"
+        self.ledger.path.write_text(json.dumps(data))
+        view = self.assessor.reviewed_focus("garden", (a["claim_id"],), operator_authorized=True)
+        self.assertEqual(view.premises, ())
+        self.assertEqual(dict(view.withheld)[a["claim_id"]], "source_content_hash_invalid")
+        with self.assertRaises(KeyError):
+            self.assessor.reviewed_focus("garden", ("claim-absent",), operator_authorized=True)
+
+    def test_owner_shadow_panel_shows_only_explicit_review_lineage(self):
+        from mochi.application import MochiApplication
+        from mochi_model import panel
+        from run import build_runtime
+        a = self._admit("The garden valve is open.", "https://one.example.org/valve")
+        other = self._admit("The pipe is copper.", "https://two.example.org/pipe")
+        app = MochiApplication(build_runtime(Path(self.temp.name) / "panel-state"))
+        app.knowledge_reconciliation = self.reconciliation
+        app.knowledge_confidence = self.assessor
+        before = app.runtime.memory.records_for_agent("mochi-local")
+        reply = panel.handle(app, "mochi-local", "Reason shadow: " + a["claim_id"])
+        self.assertIn(a["review_id"], reply)
+        self.assertIn(a["content_hash"], reply)
+        self.assertIn("not verified factual truth", reply)
+        self.assertNotIn(other["claim_id"], reply)
+        self.assertEqual(app.runtime.memory.records_for_agent("mochi-local"), before)
+        with self.assertRaises(PermissionError):
+            panel.handle(app, "visitor-agent", "Reason shadow: " + a["claim_id"])
+
     def test_unknown_claim_is_rejected(self):
         with self.assertRaises(KeyError):
             self.assessor.assess("claim-does-not-exist")

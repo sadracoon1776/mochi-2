@@ -8,6 +8,7 @@ import json
 import random
 import re
 import subprocess
+import time
 import zipfile
 from datetime import datetime
 from pathlib import Path
@@ -88,6 +89,7 @@ def cancel_recipe_source(agent_id, session_id):
         state = STATES.get((agent_id, session_id))
         if state is not None:
             state.pop("recipe_source", None)
+            state.pop("prior_proof", None)
 
 
 # Things MOCHI is curious about you: (question, start of the note it saves)
@@ -487,6 +489,7 @@ def respond(application, agent_id, prompt, session_id=None):
         return {"session_id": session_id, "agent_id": agent_id, "status": "completed",
                 "text": "I forgot this conversation. Your notes and lessons are still saved."}
     _use(agent_id, session_id)
+    prior_proof = STATE.pop("prior_proof", None)
     if decision := safety_decision(prompt):
         reply, why = decision
         for pending in ("held", "memory_conflict", "recipe_source", "recall_progress"):
@@ -494,6 +497,16 @@ def respond(application, agent_id, prompt, session_id=None):
         STATE["game"] = STATE["asked"] = STATE["missed"] = None
         STATE["private"] = True
         return {"text": reply, "session_id": session_id, "decision": why}
+    # Purely ephemeral, single-use same-session proof follow-up. No inferred
+    # premise, memory write, model call or cross-session reuse is allowed.
+    if (prior_proof and prior_proof["application"] == id(application)
+            and time.monotonic() < prior_proof["expires"]
+            and _plain(prompt) in {"why", "why is that", "show your work", "what did you base that on", "explain that"}):
+        STATE["private"] = True
+        STATE["asked"] = STATE["missed"] = None
+        proof = prior_proof["reasoning"]
+        return {"text": proof["explanation"], "session_id": session_id,
+                "reasoning": {**proof, "source": "prior_local_deterministic"}}
     if not consolidation.asks_for_progress(prompt):
         STATE.pop("recall_progress", None)
     STATE["modelled"] = False
@@ -504,6 +517,18 @@ def respond(application, agent_id, prompt, session_id=None):
     waiting = {item["lesson_id"] for item in intentions.suggestions(application, agent_id)}
     STATE["private"] = False
     result = _confirm(application, agent_id, prompt, session_id)
+    proof = result.get("reasoning")
+    if proof is None and agent_id == "mochi-local":
+        percentage = notes.percentage_proof(prompt)
+        if percentage and result.get("text") == percentage[0]:
+            proof = percentage[1]
+            result = {**result, "reasoning": proof}
+    if (isinstance(proof, dict) and proof.get("source") == "local_deterministic"
+            and proof.get("status") == "supported" and isinstance(proof.get("explanation"), str)
+            and 0 < len(proof["explanation"]) <= 3000 and len(json.dumps(proof)) <= 6000 and not consent.sensitive(prompt)
+            and not consent.sensitive(proof["explanation"])):
+        STATE["prior_proof"] = {"application": id(application), "expires": time.monotonic() + 180,
+                                "reasoning": dict(proof)}
     # A greeting is a good moment to pick up where things were left
     if _plain(prompt) in ("hi", "hello", "hey", "good morning", "good afternoon", "good evening"):
         unfinished = application.next_step(agent_id)
