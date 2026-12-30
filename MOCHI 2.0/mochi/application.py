@@ -325,16 +325,64 @@ class MochiApplication:
                 ):
                     continue
                 safe_messages.append({"role": role, "content": content})
-            if not safe_messages:
+            # Optional typed claim journal is separate from model-visible text.
+            # On restart retain reports, but never restore an implicit correction latch.
+            journal = None
+            if agent_id == "mochi-local" and "claim_exchange" in item:
+                from . import claim_exchange
+                try:
+                    journal = claim_exchange.checked(item["claim_exchange"])
+                    journal["current"] = None
+                except (ValueError, KeyError, TypeError, RecursionError):
+                    journal = {"invalid": True}
+            if not safe_messages and journal is None:
                 continue
             sessions[key] = {
                 "agent_id": agent_id.strip(),
                 "messages": safe_messages,
                 # Legacy or malformed records cannot assert that their last
                 # saved turn was still the most recent visible public turn.
-                "recallable_tail": item.get("recallable_tail") is True,
+                "recallable_tail": item.get("recallable_tail") is True and bool(safe_messages),
             }
+            if journal is not None:
+                sessions[key]["claim_exchange"] = journal
         return sessions
+
+    def claim_exchange_state(self, agent_id, session_id):
+        """Local-owner typed statements only, never model context or shared memory."""
+        from . import claim_exchange
+        if agent_id != "mochi-local" or self.runtime.consent_ledger is not None:
+            raise PermissionError("Local owner claim review is unavailable.")
+        _, record = self._session(agent_id, session_id)
+        return record.get("claim_exchange", claim_exchange.empty())
+
+    def save_claim_exchange(self, agent_id, session_id, journal):
+        from . import claim_exchange
+        self.claim_exchange_state(agent_id, session_id)
+        claim_exchange.checked(journal)
+        self.runtime._require_operator_session(None, "knowledge.review", legacy_authorized=True)
+        self.runtime._assert_audit_healthy()
+        _, record = self._session(agent_id, session_id)
+        old = record.get("claim_exchange")
+        record["claim_exchange"] = journal
+        try:
+            atomic_json_write(self._session_path, self._sessions)
+        except (OSError, ValueError, TypeError):
+            if old is None:
+                record.pop("claim_exchange", None)
+            else:
+                record["claim_exchange"] = old
+            raise
+
+    def clear_claim_latch(self, agent_id, session_id):
+        """An unrelated turn or panel action ends implicit correction scope."""
+        record = self._sessions.get(session_id)
+        if not record or record["agent_id"] != agent_id:
+            return
+        journal = record.get("claim_exchange")
+        if isinstance(journal, dict) and journal.get("current") is not None:
+            journal["current"] = None
+            self._save_sessions()
 
     def _save_sessions(self) -> None:
         try:

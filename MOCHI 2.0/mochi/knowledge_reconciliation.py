@@ -48,6 +48,9 @@ def state_subject(value):
 
 def reviewed_relation(statement):
     from .consolidation import note_signature, statement_normalized, _qualified
+    from .claim_exchange import color_relation
+    if color := color_relation(statement):
+        return color
     signature = note_signature(statement)
     if signature[0] == "capital-of" and not _qualified(statement):
         return signature
@@ -63,7 +66,7 @@ def reviewed_relation(statement):
 def incompatible_values(relation, a, b):
     if a == b:
         return False
-    return relation in {"capital-of", "report-kind"} or (relation == "open-closed" and {a,b} in (
+    return relation in {"capital-of", "report-kind", "reported-color"} or (relation == "open-closed" and {a,b} in (
         {"open", "closed"}, {"open", "not open"}, {"closed", "not closed"}))
 
 

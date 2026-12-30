@@ -102,6 +102,7 @@ def cancel_recipe_source(agent_id, session_id, application=None):
     if isinstance(session_id, str) and len(session_id) <= 128:
         if application is not None:
             application.close_public_exchange(agent_id, session_id)
+            application.clear_claim_latch(agent_id, session_id)
         state = STATES.get((agent_id, session_id))
         if state is not None:
             state.pop("recipe_source", None)
@@ -522,6 +523,8 @@ def _memory_talk(application, agent_id, q, session_id=None):
 def respond(application, agent_id, prompt, session_id=None):
     """One chat turn, with a bounded same-session public exchange for recall."""
     result = _respond_turn(application, agent_id, prompt, session_id=session_id)
+    from . import claim_review
+    result = claim_review.annotate(result)
     state = STATES.get((agent_id, result.get("session_id")))
     if state is not None:
         if (state.get("private") or not isinstance(prompt, str) or consent.sensitive(prompt)
@@ -564,12 +567,20 @@ def _respond_turn(application, agent_id, prompt, session_id=None):
     prior_writing = STATE.pop("prior_writing", None)
     prior_distinction = STATE.pop("prior_distinction", None)
     if decision := safety_decision(prompt):
+        application.clear_claim_latch(agent_id, session_id)
         reply, why = decision
         for pending in ("held", "memory_conflict", "recipe_source", "recall_progress"):
             STATE.pop(pending, None)
         STATE["game"] = STATE["asked"] = STATE["missed"] = None
         STATE["private"] = True
         return {"text": reply, "session_id": session_id, "decision": why}
+    from . import claim_review
+    if (claim_result := claim_review.handle(application,agent_id,session_id,prompt)) is not None:
+        STATE["private"]=True
+        STATE["asked"]=STATE["missed"]=None
+        for key in ("held","memory_conflict","recipe_source","recall_progress"):
+            STATE.pop(key,None)
+        return {**claim_result,"session_id":session_id}
     if agent_id=="mochi-local":
         from . import distinction
         from .model import pathway_routing as rewards

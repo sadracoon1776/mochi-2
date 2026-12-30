@@ -993,6 +993,9 @@ def reviewed_demand(text):
     bare = re.sub(r"^(?:(?:could|can|would) you tell me|please tell me|do you know) ", "", q)
     if signature[0] == "capital-of" and not consolidation._qualified(bare):
         return signature, None, explicit
+    from mochi.claim_exchange import color_demand
+    if color := color_demand(bare):
+        return (*color, explicit)
     # Grammar-word spelling and question inversion are bounded to complete
     # state frames. Never correct a subject or remove a negation/time qualifier.
     wrapped = bare != q

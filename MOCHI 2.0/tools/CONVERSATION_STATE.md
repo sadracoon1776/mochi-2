@@ -84,3 +84,38 @@ prompt, answer, evidence text or credential is placed in the reward ledger.
 Bounded reward averages influence reasoning path salience alongside the
 existing reinforcement counts, never evidence, action permissions,
 truth, or model weights. All competing checks still run.
+
+### Claim exchange and rejection routes
+
+A local owner's exact claim exchange is a bounded session journal, not memory,
+a training corpus, a source claim, a reward or a permission. Natural plural
+color assertions are recognized conservatively; explicit `Claim: the orchard
+valve is open` and `Claim: ripe bananas are yellow` also use the known typed
+frames. `I was lying, ripe bananas are actually green` retracts only the
+immediately preceding matching assertion and adds a new unverified report.
+`I lied again` retracts that new report, never reviving the first. Repeating
+one assertion does not add evidence. Use `Retract claim: ripe bananas are
+green` to withdraw a named active report and `Review claim: ripe bananas
+are yellow` or a matching typed question to inspect the topic. Distinct
+contexts (ripe/unripe), negation, hypotheticals, quotes and unrelated topics
+cannot silently merge. Unsupported forms ask for clarification; all such
+reports remain unverified.
+
+Only the current reviewed source ledger feeds Infinity Chess, independently
+of the exchange. Different reported colors can reflect different situations;
+competing exact source reports trigger conservative context/evidence review
+rather than choosing by recency or frequency. A source revision invalidates
+its earlier support. Session storage retains typed history (12 topics, 24
+events each) across refresh; an implicit retraction target never survives a
+process restart, an unrelated turn, safety turn or panel action. Explicit
+review/retraction remains available in the exact conversation. Forgetting a
+conversation removes the journal. Capacity failure preserves existing events;
+nothing is promoted to the knowledge ledger or model weights.
+
+Structured decisions carry advisory `review_route` metadata: missing
+information → wait for relevant evidence; ambiguity → exact clarification;
+disagreement → compare current evidence; budget → narrow; failed check →
+rehabilitate and recheck after a meaningful change; harm → support and stop;
+unauthorized → stop until authorized. No classification itself schedules
+a retry, permits an action, or reopens a dormant path. Existing deferred
+recall and task recovery remain authoritative for their own state transitions.
