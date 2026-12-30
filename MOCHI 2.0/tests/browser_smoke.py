@@ -397,6 +397,10 @@ def main():
                                    for r in app.runtime.memory.records_for_agent("mochi-local"))
                     say(note_prompt,"remember")
                     assert sum("golden button" in r["content"] for r in app.runtime.memory.records_for_agent("mochi-local")) == 1
+                    # Keep the following independent compiler fixture's record
+                    # count unchanged; exercise ordinary user-facing removal.
+                    say("Forget that", "I forgot: I keep my golden button in the box.")
+                    assert not any("golden button" in r["content"] for r in app.runtime.memory.records_for_agent("mochi-local"))
                     page.get_by_role("button", name="Dictionary", exact=True).click()
                     reply("147,306 words/phrases")
                     say("Define: bank", "financial institution")
