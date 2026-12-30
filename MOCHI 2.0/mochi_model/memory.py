@@ -42,7 +42,7 @@ def family_residence(text):
 
 def family_name(text):
     clean = text.strip().replace("’", "'").rstrip(".! ")
-    match = re.fullmatch(rf"my ({_FAMILY_ROLE})'s name is ([A-Za-z'-]{{1,30}})", clean, re.I)
+    match = re.fullmatch(rf"my ({_FAMILY_ROLE})(?:'s name is| is (?:called|named)) ([A-Za-z'-]{{1,30}})", clean, re.I)
     if not match or not re.fullmatch(_PROPER, match[2]):
         return None
     return match[1].casefold(), match[2]
@@ -510,6 +510,20 @@ def pastimes(application, agent_id, text):
     return "\n".join(lines)
 
 
+def _name_identity(text, *, explicit_only=False):
+    """Exact person/pet name role, distinct from descriptive values."""
+    value=text.strip().replace("’","'").rstrip(".! ")
+    roles=rf"(?:{_FAMILY_ROLE}|{_PET_KIND}|pet|friend)"
+    explicit=re.fullmatch(rf"my ({roles})(?:'s name is| is (?:called|named)) ([A-Za-z'-]{{1,30}})",value,re.I)
+    if explicit:
+        return explicit[1].casefold(),explicit[2].casefold()
+    if not explicit_only:
+        plain=re.fullmatch(rf"my ({roles}) is ([A-Za-z'-]{{1,30}})",value,re.I)
+        if plain and re.fullmatch(_PROPER,plain[2]):
+            return plain[1].casefold(),plain[2].casefold()
+    return None
+
+
 def take_back(application, agent_id, text):
     """'My dog is not Max' or 'I no longer like tea' removes the note that says so, and only that."""
     said = text.strip().rstrip(".! ").replace("’", "'")
@@ -524,6 +538,14 @@ def take_back(application, agent_id, text):
     def matches(content, claim):
         if _same(content, claim):
             return True
+        # Explicit names and proper-name statements may describe the same
+        # owner's role. A lowercase descriptor such as brown is not a name.
+        name_target=_name_identity(claim)
+        named_record=_name_identity(content,explicit_only=True)
+        if name_target is not None and named_record==name_target:
+            return True
+        if _name_identity(claim,explicit_only=True) and _name_identity(content)==name_target:
+            return True
         left, right = consolidation.note_signature(content), consolidation.note_signature(claim)
         if left[0] == right[0] == "liking" and left == right:
             return True
@@ -532,6 +554,13 @@ def take_back(application, agent_id, text):
 
     gone = [item for item in notes(application, agent_id)
             if any(matches(item["content"], claim) for claim in claims)]
+    # When an implicit proper-name retraction also matches a bare descriptor
+    # and the explicitly named record, the owner must select the intended fact.
+    if len(claims)==1 and _name_identity(claims[0]) and not _name_identity(claims[0],explicit_only=True):
+        explicit=[item for item in gone if _name_identity(item["content"],explicit_only=True)]
+        bare=[item for item in gone if _same(item["content"],claims[0])]
+        if explicit and bare:
+            return "I found both a named record and a bare description. Do you mean the name? Say my pet's name is not that value using the actual pet and name, or correct the exact note. I haven't changed either."
     for item in gone:
         retrieval.erase(application.runtime.memory, item["memory_id"], agent_id)
     return "Okay, I no longer remember: " + "; ".join(i["content"] for i in gone) if gone else None

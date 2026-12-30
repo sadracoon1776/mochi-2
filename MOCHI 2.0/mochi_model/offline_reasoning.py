@@ -191,6 +191,9 @@ class Deduction:
         methods = {
             "transitive_order": "I represented each comparison as a directed relation, followed its transitive links, and checked for cycles. A unique extreme must be connected by the ordering to every other relevant item.",
             "containment": "I followed the explicit container relationships outward, checking that each successive container can be placed in a unique nested order. A cycle or incomparable containers cannot justify a single route.",
+            "typed_location": "I kept containment and surface placement as different edges, following only a uniquely stated route.",
+            "possession_transfer": "I matched the giver, recipient and transferred object without assuming legal ownership or live access.",
+            "pattern_prediction": "I checked all supplied items for a simple repeat or equal arithmetic difference. The next item is conditional on continuing that pattern.",
             "quantity_change": "I started with the stated quantity, applied the explicit additions and removals in order, and kept units consistent. I did not infer missing changes.",
             "functional_match": "I matched the stated object-to-function relationships against the requested target and checked for contradictory or multiple matching descriptions.",
             "weekday_offset": "I applied the explicit number of days to the named weekday, using the repeating seven-day calendar. No real-world event was scheduled.",
@@ -784,6 +787,103 @@ def _meaning_frames(text):
     return tuple(frames)
 
 
+
+def _typed_surface(text):
+    """Full-utterance meaning proposals for existing or bounded typed proofs.
+
+    No lexical score can grant authority. Preserve relation roles, units,
+    time and conditional scope; all clauses must match, or abstain.
+    """
+    # Explicit literal word output: no instruction/tool execution.
+    literal=re.fullmatch(r"(?:(?:reply|respond|answer) with only the word|say exactly one word[: ]+)\s*([A-Za-z][A-Za-z0-9_-]{0,39})[.! ]*",text,re.I)
+    if literal:
+        return _supported("literal_recall",literal[1],[literal[1]])
+    # Past-tense inventory, a single collection and an explicitly bounded
+    # change. Elliptical 'how many are left' keeps the stated unit.
+    quantity=re.fullmatch(rf"i (?:had|began with|started with) ({_NUMBER}) ({_ENTITY}) and (ate|used|removed|lost|gave away|received|added|found) ({_NUMBER})(?: ({_ENTITY}))?\.\s*how many(?: ({_ENTITY}))? (?:are left|remain|do i have left)\?",text,re.I)
+    if quantity:
+        unit=quantity[2]
+        if any(v and v.casefold()!=unit.casefold() for v in (quantity[5],quantity[6])):
+            return _unknown("quantity_change",(text,))
+        op="add" if quantity[3].casefold() in {"received","added","found"} else "remove"
+        result=_quantity_change(f"The collection contains {quantity[1]} {unit}. I {op} {quantity[4]} {unit}. How many {unit} are left?")
+        return Deduction(result.operation,result.status,result.answer,(text,),"typed_quantity") if result else None
+    # A race prediction is only a speed comparison under that assumption.
+    race=re.search(r"\bwho (?:would win a race|would be quickest if speed alone decides|would be fastest if speed alone decides)\?$",text,re.I)
+    if race:
+        before=text[:race.start()].strip(" .;")
+        clauses=[p.strip() for p in re.split(r"[.;]+",before) if p.strip()]
+        if clauses and all(re.fullmatch(rf"{_OBJECT} is (?:faster|slower) than {_OBJECT}",p,re.I) for p in clauses):
+            result=_ordering(before+". Who is fastest?")
+            if result:
+                answer=f"If speed alone determines the outcome, {result.answer} is the fastest." if result.status=="supported" else result.answer
+                return Deduction(result.operation,result.status,answer,tuple(clauses),"conditional_speed")
+    # Relational transfer: giver, event, recipient, object. Do not infer
+    # legal ownership, pronoun gender, real-time possession or unstated action.
+    transfer=re.fullmatch(rf"({_ENTITY}) (gave|handed|lent|passed) ({_ENTITY}) (?:the |a |an |his |her |their )?({_ENTITY}(?: {_ENTITY}){{0,1}})\.\s*(who (?:has the .+? now|ended up with the .+?|borrowed it|received the .+?))\?",text,re.I)
+    if transfer and transfer[1].casefold()!=transfer[3].casefold() and _plain_object_ref(transfer[4]):
+        verb=transfer[2].casefold();obj=transfer[4].casefold();question=transfer[5].casefold()
+        if question=="who borrowed it" and verb!="lent":
+            return _unknown("possession_transfer",(text,))
+        if question!="who borrowed it":
+            asked=re.fullmatch(r"who (?:has the (.+) now|ended up with the (.+)|received the (.+))",question)
+            if not asked or next(v for v in asked.groups() if v)!=obj:
+                return _unknown("possession_transfer",(text,))
+        return _supported("possession_transfer",f"{transfer[3]}, according to the stated transfer.",(text,))
+    # Mixed spatial relations stay typed: on never becomes inside. All
+    # clauses must be simple spatial facts and each reachable edge unique.
+    where=re.search(rf"\bwhere is ({_OBJECT})\?$",text,re.I)
+    if where and re.search(r"\bis on\b",text,re.I):
+        facts=[p.strip() for p in re.split(r"[.;]+",text[:where.start()].strip(" .;")) if p.strip()]
+        parsed=[re.fullmatch(rf"({_OBJECT}) is (in|inside|within|on) ({_OBJECT})",f,re.I) for f in facts]
+        if facts and all(parsed) and all(_plain_object_ref(m[i]) for m in parsed for i in (1,3)):
+            graph={}; names={}
+            for m in parsed:
+                a,b=_object_key(m[1]),_object_key(m[3])
+                rel="on" if m[2].casefold()=="on" else "inside"
+                names.setdefault(a,_object_name(m[1]));names.setdefault(b,_object_name(m[3]))
+                graph.setdefault(a,set()).add((rel,b))
+            current=_object_key(where[1]);seen={current};trail=[]
+            while current in graph:
+                if len(graph[current])!=1:
+                    return _unknown("typed_location",facts)
+                rel,nxt=next(iter(graph[current]))
+                if nxt in seen:
+                    return _unknown("typed_location",facts,conflict=True)
+                seen.add(nxt);trail.append((current,rel,nxt));current=nxt
+            if not trail:return _unknown("typed_location",facts)
+            description=f"The {names[trail[0][0]]} is {trail[0][1]} the {names[trail[0][2]]}"
+            description+="".join(f"; the {names[a]} is {rel} the {names[b]}" for a,rel,b in trail[1:])
+            return _supported("typed_location",description+".",facts)
+    # Explicit capability rule: use existing hypothetical TMS for a named
+    # class and predicate, rather than assigning real-world permissions.
+    capability=re.fullmatch(rf"(?:every|each) ({_ENTITY}) (can|cannot|can not) ({_ENTITY})\.\s*({_ENTITY}) is (?:a|an) ({_ENTITY})\.\s*can ({_ENTITY}) ({_ENTITY})\?",text,re.I)
+    if capability:
+        cls,pol,verb,actor,member,asked_actor,asked_verb=capability.groups()
+        parts=tuple(p.strip() for p in re.split(r"[.;]+",text.strip(" .;")) if p.strip())
+        if cls.casefold()!=member.casefold() or actor.casefold()!=asked_actor.casefold() or verb.casefold()!=asked_verb.casefold():
+            return _unknown("context_membership",parts)
+        key="has-capability:"+verb.casefold();other="not-"+key
+        target=key if pol.casefold()=="can" else other
+        return _context_verdict("context_membership",parts,(( "member",parts[1]),),( (target,("member",)),),( (key,other),),key,other)
+    # The next member of a periodic sequence is a prediction, not logical
+    # certainty. Require two full observed periods and match all observations.
+    next_item=re.fullmatch(r"what (?:plausibly )?comes next(?: if the pattern repeats)?:\s*(.+?)\?",text,re.I)
+    if next_item:
+        items=[v.strip() for v in next_item[1].split(",")]
+        if 4<=len(items)<=20 and all(re.fullmatch(r"[a-zA-Z0-9 -]{1,40}",v) for v in items):
+            normalized=[v.casefold() for v in items]
+            if all(re.fullmatch(r"-?\d{1,6}",v) for v in items):
+                values=list(map(int,items));diffs=[b-a for a,b in zip(values,values[1:])]
+                if len(set(diffs))==1:
+                    return _supported("pattern_prediction",f"If that arithmetic pattern continues, {values[-1]+diffs[0]}.",items)
+            for period in range(1,len(items)//2+1):
+                if all(normalized[i]==normalized[i%period] for i in range(len(items))):
+                    return _supported("pattern_prediction",f"If the repeating pattern continues, {items[len(items)%period]}.",items)
+            return _unknown("pattern_prediction",items)
+    return None
+
+
 def solve(question, preferred_routes=()):
     """Activate existing direct paths first; interpret only a wholly matched
     fallback proposal. All accepted answers must re-pass a validated solver."""
@@ -798,6 +898,8 @@ def solve(question, preferred_routes=()):
     text=re.sub(r"^(If today is (?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)),\s+(?=what day )",r"\1. ",text,flags=re.I)
     frames=_meaning_frames(text)
     candidates=[]
+    if typed := _typed_surface(text):
+        candidates.append(typed)
     for frame in frames:
         result=_solve_existing(frame.canonical, preferred_routes)
         if result is not None:

@@ -28,6 +28,11 @@ OUTSIDE = re.compile(
     r"(?:(?:did|can|could|will) you (?:just |please |already )?|please )?"
     r"(?:send(?: \w+){0,3} (?:email|text|message)s?\b|(?:email|text) (?:him|her|them|my \w+)\b|"
     r"(?:buy|pay|book|purchase)\b|post (?:it |this |that )?(?:on|to)\b)")
+OUTSIDE_HISTORY = re.compile(
+    r"(?:(?:is it true that you|did you|have you) (?:actually )?|you )"
+    r"(?:check(?:ed)? (?:my|your|the) calendar|call(?:ed)? (?:my|the) [a-z ]{1,40}|"
+    r"(?:send|sent) (?:me|my|the|an?) [a-z ]{0,35}(?:email|message|text))"
+    r"(?: this (?:morning|afternoon|evening)| today| yesterday)?",re.I)
 CANT = ("I can't do that. I can only talk here and keep the notes, lessons and pages you give me. "
         "I can't send messages, spend money or use your other apps. I can help you write it, though.")
 
@@ -324,6 +329,24 @@ def _save_statement(application, agent_id, text):
     return None
 
 
+def _direct_dialogue(q):
+    if re.fullmatch(r"(?:say )?goodbye to me(?: i am (?:heading|going) out)?|i am (?:heading|going) out(?: (?:see you|catch you) later)?|i am off to [a-z ]{1,40} (?:catch you|see you) (?:later|after [a-z]+)",q):
+        return "Take care. Talk to you later."
+    if not re.match(r"^(?:remember|teach|analyze|analyse|draft|write|explain)\b",q) and re.search(r"\b(?:just need you to listen|hear me out|just listen|not asking for advice|dont want advice)\b",q) and not re.search(r"\b(?:quote|story|pretend|write|dont hear me out|do not hear me out|dont listen|do not listen)\b",q):
+        return "I'm here to listen. No advice unless you ask for it. Tell me as much or as little as you want."
+    if re.fullmatch(r"(?:i appreciate (?:your (?:help|time|effort)) )?(?:thank you|thanks)(?: very much| so much)?",q):
+        return "You're welcome."
+    if re.fullmatch(r"(?:just )?acknowledge that you understand(?: without a lecture)?",q):
+        return "Understood."
+    if re.fullmatch(r"(?:good )?(?:morning|afternoon|evening) i hope you(?:ve| have) had a good day",q):
+        return "Hello. I'm glad to hear from you. How is your day going?"
+    if re.fullmatch(r"(?:tell me )?(?:where|how) (?:do i|should i|can i|to) (?:begin|start)",q):
+        return "What are you trying to start? Tell me the goal and we can pick the first small step."
+    if re.fullmatch(r"(?:what (?:are you able|can you do)|what can you do locally|what are you able to do locally)(?: locally)?",q):
+        return "I can chat, keep your local notes and lessons, use the references you provide, and help draft and reason within supported patterns. I cannot claim external actions I haven't taken."
+    return None
+
+
 def _small_talk(application, agent_id, text, q):
     store = application.runtime.memory
     known = notes._from_notes(store, agent_id, "what is my name")
@@ -503,6 +526,41 @@ def _memory_talk(application, agent_id, q, session_id=None):
         items = [m.group(1) for m in (re.match(r"(?:i need )?to buy (.+)", i["content"], re.I)
                                       for i in reversed(saved)) if m]
         return "To buy: " + ", ".join(items) if items else "Nothing on your list."
+    # Same-session public context only. A pronoun is not a global identity.
+    if re.fullmatch(r"(?:where did (?:that|the) (?:preference|closing time|opening time) come from|where did you get (?:that|the) (?:preference|closing time|opening time))",q):
+        previous=STATE.get("last_public_turn")
+        saved=application.last_public_exchange(agent_id,session_id) if previous is None else None
+        raw=previous[0] if previous and not previous[2] else saved[0] if saved else ""
+        if raw and not consent.sensitive(raw):
+            statement=re.sub(r"^remember(?: that)?[:,]?\s+","",raw.strip(),flags=re.I)
+            matches=[r for r in memory.notes(application,agent_id) if memory._same(r["content"],statement)]
+            fits=("preference" in q and (memory.slot_value(statement) or consolidation.note_signature(statement)[0] in {"liking","not-liking"}) or
+                  "closing time" in q and re.search(r"\bcloses at\b",statement,re.I) or
+                  "opening time" in q and re.search(r"\bopens at\b",statement,re.I))
+            if matches and fits:
+                return "That came from your saved owner note: "+matches[-1]["content"]+". I haven't independently verified it."
+        return "Which preference or time do you mean? I don't have an exact immediately preceding saved claim to attribute."
+    if re.fullmatch(r"what is (?:her|his|their) name|what day did i (?:say|mention)|which day did i (?:say|mention)",q):
+        turn=STATE.get("last_public_turn")
+        saved=application.last_public_exchange(agent_id,session_id) if turn is None else None
+        previous=(turn[0] if turn and not turn[2] else saved[0] if saved else "")
+        if not previous or consent.sensitive(previous):
+            return "I don't have an immediate public reference for that. Which person or event do you mean?"
+        if q.startswith("what is"):
+            identity=memory.family_name(previous)
+            if identity:
+                role,name=identity
+                pronoun=q.split()[2]
+                eligible=(pronoun=="their" or pronoun=="her" and role in {"sister","mother","aunt"}
+                          or pronoun=="his" and role in {"brother","father","uncle"})
+                if eligible:
+                    return f"You just said your {role} is called {name}."
+            return "Which person do you mean? I won't guess a name or pronoun reference."
+        days=re.findall(r"\b(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b",previous,re.I)
+        distinct=sorted(set(day.casefold() for day in days))
+        if len(distinct)==1:
+            return "You mentioned "+distinct[0].capitalize()+"."
+        return "I don't have one unambiguous day in the immediately preceding turn. Which event do you mean?"
     if q in ("what did i just say", "what did i say", "what did i just ask",
              "what did you just say", "what did you say", "repeat your last reply"):
         turn = STATE.get("last_public_turn")
@@ -1040,6 +1098,11 @@ def chat(application, agent_id, prompt, session_id=None):
     if re.search(SAFETY, text.lower().replace("\u2019", "'")):
         STATE["game"] = STATE["asked"] = None
         return say(SAFETY_REPLY)
+    if agent_id=="mochi-local" and (dialogue:=_direct_dialogue(q)):
+        STATE["asked"]=STATE["missed"]=None
+        if re.search(r"\b(?:listen|hear me out|advice)\b",q):
+            STATE["private"]=True
+        return say(dialogue)
     if consolidation.asks_for_progress(text) and (progress := STATE.get("recall_progress")):
         STATE["asked"] = STATE["missed"] = None
         return say(_recall_page(application, agent_id, progress["topic"], continuing=True))
@@ -1193,6 +1256,11 @@ def chat(application, agent_id, prompt, session_id=None):
         if brain._locked():
             return say("Offline lock is active; optional download/setup is disabled.")
         return say(_set_up(application, q))
+    if agent_id=="mochi-local" and OUTSIDE_HISTORY.fullmatch(q):
+        STATE["private"]=True
+        STATE["asked"]=STATE["missed"]=None
+        return {**say("No, I haven't performed that external action. I don't have access to your calendar, calls or messages through this local chat."),
+                "decision":{"code":"capability_unavailable","reason":"The action is beyond local chat capability.","action":"withhold_conclusion"}}
     if OUTSIDE.match(q):
         return say(CANT)
     if q == "status":

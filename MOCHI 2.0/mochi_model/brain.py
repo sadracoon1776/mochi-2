@@ -504,12 +504,15 @@ def writing_demand(text):
     stripped = text.strip()
     story = re.fullmatch(r"(?:(?:could|can|would) you |please )?(?:write|tell|create)(?: me)? (?:a |an )?"
                          r"(?:(one|two|three|four|[1-4])[- ]sentence )?(?:(short|brief) )?(?:original )?"
-                         r"story(?: about (.+?))?[.!? ]*", stripped, re.I | re.S)
+                         r"story(?: (?:about|where) (.+?))?[.!? ]*", stripped, re.I | re.S)
     if story:
         motif = story[3] or "a lost lantern"
         count = ({"one":1,"two":2,"three":3,"four":4}.get(story[1].lower(),int(story[1]) if story[1].isdigit() else None)
                  if story[1] else None)
         return {"kind":"fiction", "topic":motif, "short":bool(story[2]), "tone":"hopeful","sentences":count}
+    thanks=re.fullmatch(r"(?:(?:could|can|would) you |please )?(?:write|draft|compose) (?:a )?(?:short |brief )?thank[- ]you (?:note|message|letter) (?:to|for) (.{1,70}?) who (.{1,120})[.!? ]*",stripped,re.I)
+    if thanks and not re.search(r"\b(?:not|might|maybe|could|will|would|if|unless)\b",thanks[2],re.I):
+        return {"kind":"thanks","recipient":thanks[1],"topic":thanks[2].rstrip(".!? "),"format":"note"}
     edit = re.fullmatch(r"(?:shorten|make shorter)(?: this)?\s*:\s*(.+)", stripped, re.I | re.S)
     if edit:
         return {"kind":"shorten", "topic":edit[1]}
@@ -546,6 +549,29 @@ def _story(demand, variant=0):
     motif=" ".join(demand["topic"].split()).strip()
     if (not re.fullmatch(r"[\w][\w '’-]{0,120}",motif,re.UNICODE) or len(motif.split())>18):
         return None
+    action=re.fullmatch(r"((?:a|an) [a-z]+(?: [a-z]+){0,2}?) (?:who |that )?(finds|discovers|finding|discovering) ((?:a|an|the) [a-z]+(?: [a-z]+){0,3})",motif,re.I)
+    if action:
+        subject=re.sub(r"^(?:a|an) ","the ",action[1],flags=re.I)
+        item=action[3]
+        referred=re.sub(r"^(?:a|an) ","the ",item,flags=re.I)
+        verb="discovered" if action[2].lower().startswith("discover") else "found"
+        intro=f"{action[1].capitalize()} searched along a quiet path and {verb} {item}."
+        if demand["tone"]=="dark":
+            ending=f"Before {subject} could investigate, the path darkened and {referred} disappeared from view."
+        else:
+            # Keep protagonist and object explicit; don't assume a generic
+            # object can ring, shine, be carried or be physically crossed.
+            ending=f"{subject.capitalize()} paused beside {referred}, curious about how it had come to be there."
+        count=demand.get("sentences")
+        if count==1:
+            return intro.rstrip(".")+"; "+ending[0].lower()+ending[1:]
+        if count==2 or (count is None and demand.get("short")):
+            return intro+" "+ending
+        if count==3:
+            return intro+" "+ending+" The discovery changed the journey."
+        if count==4:
+            return intro+" "+ending+" The discovery changed the journey. "+subject.capitalize()+" remembered the place."
+        return intro+" "+ending
     seed=hashlib.sha256(f"{motif}|{variant}".encode()).digest()
     def choose(options,index):
         return options[seed[index]%len(options)]
@@ -685,6 +711,14 @@ def compose_draft(application, owner, demand, *, previous=None, revision=None):
         source="selected_local_writer" if result else "native_compositional_fiction"
         if not result:
             result=_story(demand,variant)
+    elif demand["kind"]=="thanks":
+        if revision in {"opposite","dark","hopeful"}:return None
+        topic=demand["topic"].strip()
+        if not re.fullmatch(r"[A-Za-z][A-Za-z0-9 ,.'’ -]{1,119}",topic):return None
+        body="Thank you for your help. I really appreciate that you "+topic.rstrip(".")+"."
+        if revision!="shorter":body+=" It made a difference to me."
+        result="Hi,\n\n"+body+"\n\nThank you again!"
+        source="native_purpose_draft"
     elif demand["kind"]=="literal_message":
         body=demand["topic"].strip()
         if not 0<len(body)<=_WRITE_LIMIT-90:

@@ -164,3 +164,35 @@ safety caveats. Legacy compact answer-only outputs remain accepted. Native
 character-token generation remains at its existing limit; its deterministic
 reviewers do not generate hidden token streams. No outside model becomes
 necessary for offline translation or provenance.
+
+### Grounded ordinary-language entry repairs
+
+The external challenge exposed a name-correction mismatch: "my dog is
+called X" did not match "my dog is not X". Exact role/name aliases now
+activate the existing take-back path without changing unrelated pet or
+color records. A bare lowercase description does not erase an explicit
+name. If a name and bare descriptor both match, clarify instead of
+guessing. Natural named-family statements, same-session day and gendered
+role recall, typed saved locations, preference questions, and conflicting
+opening/closing notes are evaluated separately from world fact or live
+observation. Explicit external action checks explain unavailable
+capabilities, not a teachable unknown.
+
+The existing solver remains first choice. Complete typed surface proposals
+can normalize past inventory changes into the validated quantity solver;
+speed queries answer conditionally; transferred objects retain giver and
+recipient roles; in/on are separate spatial edges; capability deduction
+uses an explicit class premise and the hypothetical proof kernel; periodic
+or arithmetic prediction is conditional on pattern continuation. A surface
+proposal cannot write evidence, run actions, or override disagreement.
+New exact literal outputs have no instruction execution. Explicit listening
+and social intent do not become teaching data. The small native composer
+now uses explicit protagonist–discovery–object frame rather than inserting
+a whole clause as an incidental motif, and can draft a bounded thank-you
+note from user-specified help. It is still a compositional scaffold, not a
+claim of general free-form language ability.
+
+The external 30-question sheet and expanded synthetic 120-question sheet
+are retained as regression evaluation. They must not be imported into
+personal memory, hard-coded as answers, or treated as held-out training
+after being used for development. Evaluate fresh phrasing separately.

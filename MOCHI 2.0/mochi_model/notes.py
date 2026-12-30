@@ -349,6 +349,9 @@ def _asked(question):
     q = re.sub(r"^(do you (know|remember)|tell me)( again)? ", "", q)
     if q in ("who am i", "what am i called", "what do you call me", "my name"):
         return "name", False
+    favorite = re.fullmatch(r"(?:what|which) ([a-z]{2,30}) (?:do i (?:like|enjoy) (?:best|most)|is my favorite)",q)
+    if favorite:
+        return "favorite "+favorite[1],False
     for pattern, wants_name in (
         (r"(?:what|who) is the name of my (.+)", True),
         (r"(?:what|who) is my (.+?)(?:'s name| called| named)", True),
@@ -365,6 +368,56 @@ def _asked(question):
     return None
 
 
+def _location_recall(facts, question):
+    """Exact saved object location; separate stored context from observation."""
+    from mochi import consolidation
+    q=consolidation.normalized(question)
+    q=re.sub(r"^(?:could|can|would) you (?:tell me|remind me) ", "",q)
+    asked=re.fullmatch(r"where (?:did i (?:put|leave|store|keep)|do i (?:keep|store)|is|are) (?:my |the )?([a-z][a-z -]{1,58})",q)
+    # An explicit locked-out goal and key question can nominate a spare key.
+    # Never infer a location from an unrelated note or claim access was granted.
+    key_goal=re.fullmatch(r"i(?:'ve| have) locked myself out[.!] (?:any idea where a key might be|where (?:is|might be) (?:a|the|my) (?:spare )?key)",q)
+    if not asked and not key_goal:
+        return None
+    wanted=asked[1] if asked else "spare key"
+    patt=re.compile(r"(?:my |the )?([a-z][a-z -]{0,58}) (?:is|are|lives|live|is kept|are kept|is stored|are stored) (inside|in|under|on|by|near|at) ([a-z][a-z0-9 -]{0,76})",re.I)
+    hits=[]
+    for fact in facts:
+        match=patt.fullmatch(consolidation.statement_normalized(fact))
+        if (match and match[1].casefold()==wanted and consolidation._plain_object(match[3])
+                and not consolidation._qualified(match[3])):
+            value=(match[2].casefold(),match[3])
+            if value not in hits: hits.append(value)
+    if len(hits)>1:
+        return "I have conflicting saved locations for that object: "+"; ".join(a+" "+b for a,b in hits)+". Which is current?"
+    if hits:
+        return f"Your saved note puts the {wanted} {hits[0][0]} {hits[0][1]}. I haven't checked its current location."
+    return None
+
+
+def _opening_recall(facts,question):
+    """Exact opening/closing relation; no date or timezone inference."""
+    q=_plain(question)
+    asked=re.fullmatch(r"when does (?:the |my )?([a-z][a-z -]{1,50}) (open|close)",q)
+    if not asked: return None
+    found={}
+    numbers=dict(zip("one two three four five six seven eight nine ten eleven twelve".split(),range(1,13)))
+    for fact in facts:
+        m=re.fullmatch(r"(?:the |my )?([a-z][a-z -]{1,50}) (opens|closes) at (\d{1,2}(?::\d{2})?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)(?: ?(am|pm))?",fact,re.I)
+        if not m or m[1].casefold()!=asked[1] or m[2].casefold()!=asked[2]+"s": continue
+        raw=m[3].casefold()
+        clock=(str(numbers[raw]) if raw in numbers else raw).split(":")
+        if not 0<=int(clock[0])<=23 or len(clock)>1 and not 0<=int(clock[1])<=59:continue
+        if m[4] and not 1<=int(clock[0])<=12:continue
+        key=(int(clock[0]),int(clock[1]) if len(clock)>1 else 0,(m[4] or "").casefold())
+        found.setdefault(key,fact)
+    if len(found)>1:
+        return "I have conflicting or differently scoped saved times: "+"; ".join(found.values())+". Which is current? I haven't checked the actual schedule."
+    if found:
+        return "Your saved note says "+next(iter(found.values()))+". I haven't checked the actual schedule."
+    return None
+
+
 def _from_notes(store, agent_id, question):
     """Answer a question about the user from saved notes. The newest note wins."""
     facts = [item["content"].strip().rstrip(".! ")
@@ -372,6 +425,25 @@ def _from_notes(store, agent_id, question):
                                    if r.get("category") == "note" and r.get("trust") == "local"])]
     q = _plain(question)
     personal_q = re.sub(r"^(?:(?:can|could|would) you (?:tell me|remind me)|please tell me|do you remember) ", "", q)
+    if location := _location_recall(facts,question):
+        return location
+    if schedule := _opening_recall(facts,question):
+        return schedule
+    # Name and descriptive color are separate roles; a pet named Orange is
+    # not evidence for an orange coat.
+    from mochi.claim_exchange import COLORS
+    color_q=re.fullmatch(r"what color (?:is|are) my ([a-z][a-z -]{1,40})",personal_q)
+    if color_q:
+        pattern=re.compile(rf"my {re.escape(color_q[1])} (?:is|are) ({COLORS})",re.I)
+        values=set()
+        for fact in facts:
+            match=pattern.fullmatch(fact)
+            if match and match[1]==match[1].casefold():
+                values.add("gray" if match[1]=="grey" else match[1])
+        if len(values)>1:
+            return "Your saved color descriptions differ: "+", ".join(sorted(values))+". Which is current?"
+        if values:
+            return f"You told me your {color_q[1]} is {next(iter(values))}."
     role = re.fullmatch(rf"(?:(?:which|what) city is my ({memory._FAMILY_ROLE}) in|where does my ({memory._FAMILY_ROLE}) live|(?:which|what) city does my ({memory._FAMILY_ROLE}) live in|where my ({memory._FAMILY_ROLE}) lives)", personal_q)
     named = re.fullmatch(r"(?:where does ([a-z'-]{1,30}) live|(?:which|what) city does ([a-z'-]{1,30}) live in)", personal_q)
     if role or named:
@@ -474,6 +546,10 @@ def _from_notes(store, agent_id, question):
     if not asked:
         return None
     thing, wants_name = asked
+    if thing.startswith("favorite "):
+        values={slot[1] for fact in facts if (slot:=memory.slot_value(fact)) and slot[0]=="my "+thing}
+        if len(values)>1:
+            return "Your saved preferences disagree: "+", ".join(sorted(values))+". Which is current?"
     unnamed = None  # "my dog is Rex" may or may not be giving a name
     for fact in facts:
         if thing.startswith("favorite ") and not fact.casefold().startswith("my fav"):

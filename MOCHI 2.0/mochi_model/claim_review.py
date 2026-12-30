@@ -25,6 +25,7 @@ _ROUTES = {
     "evidence_budget": ("bounded_stop", "review_or_narrow", "smaller evidence set"),
     "reference_check_failed": ("verification_failure", "rehabilitate_or_recheck", "repaired source state"),
     "writing_unavailable": ("capability_gap", "offer_supported_alternative", "supported capability"),
+    "capability_unavailable": ("capability_gap", "stop_or_offer_supported_help", "actual authorized capability"),
     "conversation_pause": ("await_input", "pause", "new user input"),
     "explicit_self_report": ("affect", "acknowledge_not_evidence", "new user input"),
     "claim_unverified": ("unverified_assertion", "hold_for_review", "current reviewed evidence"),
