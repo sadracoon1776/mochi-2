@@ -97,10 +97,10 @@ def preview(content: str, message: str, size: int = PREVIEW) -> str:
     return ("…" if start else "") + text[start:start + size] + "…"
 
 
-def context(store: Any, owner: str, message: str) -> list[str]:
+def context(store: Any, owner: str, message: str, *, records=None) -> list[str]:
     from . import consolidation
     lines, used = [], 0
-    for number, (concept, record) in enumerate(consolidation.ranked(store, owner, message)[:LIMIT]):
+    for number, (concept, record) in enumerate(consolidation.ranked(store, owner, message, records=records)[:LIMIT]):
         content = str(record.get("content", ""))
         # only the best two are expanded in full
         text = " ".join(content.split()) if number < 2 and len(content) <= 1200 else preview(content, message)

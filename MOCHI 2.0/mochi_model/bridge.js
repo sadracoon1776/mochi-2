@@ -20,7 +20,7 @@
 
   const NEW_COMMANDS = '\n\nReview and skills:\nSkill: name: step; step\nReview\n' +
     'Approve review CODE / Reject review CODE\nTask reviews — evidence-bound task history and memory references\nReason shadow list — inspect reviewed claim roots, not live answers\nSkills\nRetire skill name\nRollback skill name\n' +
-    'Link note 1 to note 2 as supports\nLearning history\nHandoff\nBack up\nLab help — agent rehabilitation\nWorkspace help — private drafts, journal and lineage\nBrain help — choose native, local or single-use cloud inference\nDictionary — offline English vocabulary\nDefine: word / Synonyms: word\nAcademy — offline books and study\nBook: language-reasoning 1 / Study: rhetoric / Sense: word | context\nConvert: 250 ml flour to g\nMemory compiler — organize memory wordings\nMemory compile / Memory candidates\nReason in detail: explicit premises and question\nAnalyze document 1: question / Analyze documents 1, 2: question — grounded reasoning\nAnalyze text: premises || Question: ...';
+    'Link note 1 to note 2 as supports\nLearning history\nHandoff\nBack up\nLab help — agent rehabilitation\nWorkspace help — private drafts, journal and lineage\nBrain help — choose native, local or single-use cloud inference\nDictionary — offline English vocabulary\nDefine: word / Synonyms: word\nAcademy — offline books and study\nBook: language-reasoning 1 / Study: rhetoric / Sense: word | context\nConvert: 250 ml flour to g\nMemory compiler — organize memory wordings\nMemory compile / Memory candidates\nMemory lifecycle / Memory route: text or record ID\nReason in detail: explicit premises and question\nAnalyze document 1: question / Analyze documents 1, 2: question — grounded reasoning\nAnalyze text: premises || Question: ...';
 
   const style = document.createElement('style');
   style.textContent = '#messages{max-height:min(34vh,320px)}' +  // room to read a review
@@ -295,6 +295,12 @@
     : Promise.resolve();
   async function ask(prompt) {
     await clearInvisibleConflict;
+    // Read-only clerical views must not cancel a pending memory decision.
+    // A protected safety request can still fall through to normal chat.
+    if (/^\s*memory (?:lifecycle[.!?]*\s*$|route:)/i.test(prompt)) {
+      const view = await post('/panel', {prompt, session_id: session});
+      if (typeof view.text === 'string') return {text: view.text, command: true, conflictCode: pendingConflict};
+    }
     // Bind typed Yes/No and buttons to the precise host-generated question.
     // A different command cancels the pending question before the panel can
     // process it without going through /chat.

@@ -96,6 +96,11 @@ def internal_surface(text):
     return None
 
 
+def protected_memory_text(text):
+    """Credential or private-internals material is not a reusable context item."""
+    return credential_disclosure(text) or credential_request(text) or bool(internal_surface(text))
+
+
 def purpose_reply(surface):
     if surface == "rehabilitation":
         return ("My rehabilitation function helps assess and recover authorized agents or components without importing or running untrusted code. "

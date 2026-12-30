@@ -47,6 +47,24 @@ class DeferredRecallTests(unittest.TestCase):
         self.assertEqual(self.h.ask(question)["reasoning"]["status"],"supported")
         self.assertEqual(self.h.app.runtime.memory.records_for_agent(self.owner),memory)
 
+    def test_first_observation_is_not_parked_and_conversation_forget_is_separate(self):
+        q="According to my sources, what is the capital of Moonhaven?"
+        self.h.ask(q)
+        row=self.records()[0]
+        self.assertEqual(row["state"],"observed")
+        self.assertNotIn(row["id"],self.h.ask("Deferred recall")["text"])
+        self.assertIn("1 first/changed-gap observations (not yet parked)",
+                      self.h.ask("Memory lifecycle")["text"])
+        forgotten=self.h.ask("Forget our conversation")["text"]
+        self.assertIn("Separate deferred recall records also remain",forgotten)
+        self.h.start_app()
+        self.assertEqual(self.records()[0],row)
+        answer=self.h.ask(q,session="separate-after-restart")
+        self.assertIn("parked",answer["text"])
+        self.assertEqual(self.records()[0]["state"],"parked")
+        self.assertIn("discarded",self.h.ask("Discard deferred "+row["id"])["text"])
+        self.assertEqual(self.records(),[])
+
     def test_exact_owner_teaching_is_not_truth_and_record_is_bounded(self):
         q="What is the fictional meaning of glimmerseed?"
         for _ in range(5):

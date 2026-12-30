@@ -340,9 +340,9 @@ def ranked(store, owner, message, *, records=None):
     return [(concept, record) for _, concept, record in sorted(scored, key=lambda row: row[0], reverse=True)]
 
 
-def candidates(store, owner, *, limit=10):
+def candidates(store, owner, *, limit=10, records=None):
     """Bounded suggestions, never automatically compiled as equivalents."""
-    concepts = compile_owned(store, owner)
+    concepts = compile_owned(store, owner, records=records)
     records = [r for c in concepts for r in c.records if eligible(r, owner)
                and len(" ".join(r["content"].split())) <= REVIEW_MAX]
     records.sort(key=lambda r: (str(r.get("created_at", "")), r["memory_id"]), reverse=True)

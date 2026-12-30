@@ -312,10 +312,26 @@ communication without changing reasoning, identity, or permissions.
 
 **Progressive recall:** after two unchanged unresolved checks, MOCHI can park
 a bounded non-sensitive question rather than repeat an unsupported answer.
+The first eligible observation is a bounded owner-wide demand record, not a
+parked question or established fact; it can survive a restart so a later
+matching demand can park it. Conversation eviction does not create one.
 `Deferred recall` shows parked/ready demands, `Deferred history` shows the
 recorded progress, and `Recheck deferred ID` checks current evidence.
 Exact new reviewed information can reopen the relevant demand. An owner
-teaching remains separate from established factual proof.
+teaching remains separate from established factual proof. `Discard deferred ID`
+or `Discard report ID` removes an independent deferred record; forgetting a
+conversation only releases its dialogue.
+
+**Memory lifecycle:** `Memory lifecycle` shows owner-scoped counts of active
+dialogue, reusable notes, reviewed references, dormant demands, rejected
+decisions, superseded history, protected legacy records and ownership-only
+receipts. `Memory route: TEXT` (or an exact memory, claim, deferred, report
+or review ID) explains the suggested category without saving the candidate,
+moving a record, opening a new session or calling a language model. Repeated
+wording does not create independent proof. Protected legacy records remain
+withheld by ID, and cannot crowd safe context out of retrieval; explicit
+owner discard is separate from inspection. Neither command changes the facts
+or authorizes a memory write.
 
 **Source scrutiny:** `Scrutinize source N: claim` checks the saved source's
 integrity, flags limited persuasive-language cues and compares the claim with

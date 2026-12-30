@@ -298,7 +298,7 @@ def select_review_context(application, question, history, budget):
         return "", ()
     ranked = []
     for f in knowledge.facts(application):
-        if f["confidence_status"] == "never_verified" or consent.credential_disclosure(f["statement"]):
+        if f["confidence_status"] == "never_verified" or consent.protected_memory_text(f["statement"]):
             continue
         terms = retrieval.words(f["statement"])
         overlap = terms & query

@@ -258,7 +258,7 @@ def relevant(store: Any, owner: str, message: str, *, application=None) -> list[
     return [i for i in matching(store, owner, message) if support_status(application, owner, i)[0]]
 
 
-def context(store: Any, owner: str, message: str, *, application=None) -> list[str]:
+def context(store: Any, owner: str, message: str, *, application=None, context_filter=None) -> list[str]:
     lines = []
     for item in matching(store, owner, message):
         ok, note = support_status(application, owner, item)
@@ -266,6 +266,10 @@ def context(store: Any, owner: str, message: str, *, application=None) -> list[s
             # Do not leak unsupported steps into a provider's context.
             continue
         data = item["data"]
+        # Classify complete values before rendering bounded excerpts.
+        if context_filter is not None and any(context_filter(value) for value in
+            [data["name"], *data["steps"], *data.get("failures", [])]):
+            continue
         line = f"- {data['name']} v{data['version']}: " + "; ".join(data["steps"])[:600]
         if "reference_bindings" in data:
             line += " (" + note + ")"

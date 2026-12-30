@@ -74,7 +74,7 @@ def _draft_plan(application, agent_id, goal, session_id):
     STATE["private"] = True
     proposed=brain.draft_with_selected_writer(application,agent_id,
         f"Draft a plan for this user goal: {goal}. Reply with only a numbered list of 3 to 7 steps, each under 12 words.",
-        reference_context="\n".join(application._memory_context(application.runtime,agent_id,goal))
+        reference_context="\n".join(application._memory_context(application.runtime,agent_id,goal,context_filter=consent.protected_memory_text))
         if agent_id=="mochi-local" and application.runtime.consent_ledger is None else "")
     steps=[step for step in _steps(proposed or "") if _plain(step) not in {"save plan","discard plan","approve","execute"}]
     if len(steps) < 2:
@@ -580,6 +580,11 @@ def _memory_talk(application, agent_id, q, session_id=None):
 
 def respond(application, agent_id, prompt, session_id=None):
     """One chat turn, with a bounded same-session public exchange for recall."""
+    from . import consolidation_panel
+    if consolidation_panel.lifecycle_command(prompt) and safety_decision(prompt) is None:
+        text=consolidation_panel.lifecycle_handle(application,agent_id,prompt,session_id)
+        return {"text":text,"session_id":session_id,"private_turn":True,"history_retained":False,
+                "decision":{"code":"memory_lifecycle_view","action":"read_only"}}
     result = _respond_turn(application, agent_id, prompt, session_id=session_id)
     from . import claim_review
     result = claim_review.annotate(result)
@@ -655,7 +660,7 @@ def _respond_turn(application, agent_id, prompt, session_id=None):
             # transient teaching/approval latches active.
             STATES.pop((agent_id, session_id), None)
         return {"session_id": session_id, "agent_id": agent_id, "status": "completed",
-                "text": "I forgot this conversation. Your notes and lessons are still saved."}
+                "text": "I forgot this conversation. Your notes and lessons are still saved. Separate deferred recall records also remain; use Deferred history or Report history to review them, and Discard deferred ID or Discard report ID to remove one."}
     session_id, _ = application._session(agent_id, session_id)
     _use(agent_id, session_id)
     # An evicted/recreated session or distinct in-process application must
@@ -1367,7 +1372,7 @@ def chat(application, agent_id, prompt, session_id=None):
     expression_context=guidance_signals(text) if agent_id=="mochi-local" else None
     result = application.chat(agent_id, prompt, session_id=session_id, expression_context=expression_context,
                               privacy_filter=consent.sensitive, credential_filter=consent.credential_disclosure,
-                              credential_output=consent.CREDENTIAL_OUTPUT)
+                              credential_output=consent.CREDENTIAL_OUTPUT, context_filter=consent.protected_memory_text)
     STATE["modelled"] = True
     if not result.get("history_retained",True):
         STATE["private"] = True

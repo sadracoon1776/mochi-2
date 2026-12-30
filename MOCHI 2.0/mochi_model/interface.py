@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from . import backup, brain, consent, face, local_clock, panel, pats, portrait, rehab_panel, server, talk, wardrobe
+from . import backup, brain, consent, consolidation_panel, face, local_clock, panel, pats, portrait, rehab_panel, server, talk, wardrobe
 
 PACKAGE = Path(__file__).resolve().parent
 NAME = "Mochi-2 Interface.html"
@@ -194,6 +194,13 @@ class InterfaceHandler(Base):
             # conversation identity before any panel command can mutate state.
             # A null first-turn session preserves the existing panel semantics.
             session_id = body.get("session_id")
+            if consolidation_panel.lifecycle_command(prompt) and talk.safety_decision(prompt):
+                return self._send_json(200, {"text":None})  # ordinary chat safety response takes precedence
+            if consolidation_panel.lifecycle_command(prompt):
+                # Inventory and route preview do not create a conversation,
+                # touch its latches, or save any candidate text.
+                reply=consolidation_panel.lifecycle_handle(self.application,server.AGENT_ID,prompt,session_id)
+                return self._send_json(200, {"text":reply})
             if session_id is not None:
                 session_id, _ = self.application._session(server.AGENT_ID, session_id)
             # Ordinary protected requests go through the same chat boundary

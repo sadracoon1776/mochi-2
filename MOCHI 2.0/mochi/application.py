@@ -1132,18 +1132,38 @@ class MochiApplication:
             self._session_epochs[key] = uuid4().hex
         return key, current
 
+    def validate_readonly_session(self, agent_id: str, session_id: str | None):
+        """Authorize a status view without creating, binding or touching a session."""
+        if session_id is None:
+            return None
+        owner=self._validate_text(agent_id,"agent_id",128)
+        key=self._validate_text(session_id,"session_id",MAX_SESSION_ID_CHARS)
+        if not re.fullmatch(r"[A-Za-z0-9_-]{8,80}",key):
+            raise ValueError("session_id contains unsupported characters.")
+        record=self._sessions.get(key)
+        receipt=self._session_owners.get(self._session_owner_key(key))
+        if (record is not None and record["agent_id"]!=owner) or (receipt is not None and receipt!=owner):
+            raise PermissionError("A conversation session belongs to a different agent.")
+        return key
+
     def session_epoch(self, agent_id: str, session_id: str) -> str | None:
         record = self._sessions.get(session_id)
         if record is None or record["agent_id"] != agent_id:
             return None
         return self._session_epochs.get(session_id)
 
-    def _memory_context(self, runtime: MochiRuntime, agent_id: str, message: str) -> list[str]:
-        """Use the shared offline retrieval pipeline for each conversational turn."""
-        memory_lines = retrieval.context(runtime.memory, agent_id, message)
+    def _memory_context(self, runtime: MochiRuntime, agent_id: str, message: str, *, context_filter=None) -> list[str]:
+        """Use the shared retrieval pipeline without allowing protected rows to fill its slots."""
+        records=None
+        if context_filter is not None:
+            records=[r for r in retrieval.owned(runtime.memory,agent_id)
+                     if not context_filter(r.get("content",""))]
+        memory_lines = retrieval.context(runtime.memory, agent_id, message, records=records)
         # Approved relationships add navigation context, never evidence or authority.
-        return (memory_lines + links.context(runtime.memory, agent_id, message)
-                + skills.context(runtime.memory, agent_id, message, application=self))
+        allowed_records={r["memory_id"] for r in records} if records is not None else None
+        lines=(memory_lines + links.context(runtime.memory, agent_id, message, allowed_records=allowed_records)
+                + skills.context(runtime.memory, agent_id, message, application=self,context_filter=context_filter))
+        return [line for line in lines if context_filter is None or not context_filter(line)]
 
     def chat(
         self,
@@ -1156,6 +1176,7 @@ class MochiApplication:
         privacy_filter=None,
         credential_filter=None,
         credential_output=None,
+        context_filter=None,
     ) -> dict[str, Any]:
         """Run one bounded turn with explicit affect context and memory consent."""
         owner = self._validate_text(agent_id, "agent_id", 128)
@@ -1197,7 +1218,7 @@ class MochiApplication:
             if not read_grant.get("one_time"):
                 memory_scopes.add("memory.read")
         memories = (
-            self._memory_context(self.runtime, owner, prompt)
+            self._memory_context(self.runtime, owner, prompt, context_filter=context_filter)
             if memory_access_authorized else []
         )
         self.temporary_state.observe(owner, prompt)
@@ -1258,8 +1279,9 @@ class MochiApplication:
             context_lines.append("UNFINISHED PLAN, relevant only if the message is about it: "
                                  + " ".join(f"{unfinished[0]}. Next step: {unfinished[1]}".split())[:400])
 
-        if credential_filter is not None:
-            context_lines = [line for line in context_lines if not credential_filter(line)]
+        context_guard=context_filter or credential_filter
+        if context_guard is not None:
+            context_lines = [line for line in context_lines if not context_guard(line)]
         bounded_context = "\n".join(context_lines)
         # The runtime enforces a 20k task limit. Preserve the current user
         # message first, then fit the newest context into the remaining budget.
@@ -1275,7 +1297,7 @@ class MochiApplication:
                 if len(review_text) > teaching_budget:
                     raise ValueError("Review context exceeded its turn budget.")
             taught = "\n".join(line for source in self.context_sources for line in source(owner, prompt)
-                               if credential_filter is None or not credential_filter(line))
+                               if context_guard is None or not context_guard(line))
         finally:
             self._context_session.reset(context_token)
         # Complete selected evidence comes first and isn't clipped; the

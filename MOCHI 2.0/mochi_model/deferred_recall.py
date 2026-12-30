@@ -39,8 +39,15 @@ def _path(application,owner):
     return Path(application.runtime.registry_path).parent/"deferred_by_owner"/(hashlib.sha256(owner.encode()).hexdigest()+".json")
 
 
-def _key(question):
-    if not isinstance(question,str) or not 0<len(question)<=200 or consent.sensitive(question):
+def _protected_text(text):
+    return (consent.sensitive(text) or consent.credential_request(text)
+            or bool(consent.internal_surface(text)))
+
+
+def _key(question, *, stored=False):
+    # Structural validation of a legacy row must not treat a newly protected
+    # question as archive corruption. New intake always enforces the boundary.
+    if not isinstance(question,str) or not 0<len(question)<=200 or (not stored and _protected_text(question)):
         return None
     if any(c in question for c in "\r\n") or re.match(
             r"^(?:analyze|teach|remember|interpret|draft|write|recall|deferred|recheck|discard)\b",question.strip(),re.I):
@@ -67,7 +74,7 @@ def _records(application,owner):
         raise ValueError("Invalid deferred recall archive.")
     seen=set()
     for row in value["records"]:
-        if (not isinstance(row,dict) or set(row)!={"id","key","question","attempts","fingerprint","history","state"} or row.get("key") is None or row.get("key")!=_key(row.get("question"))
+        if (not isinstance(row,dict) or set(row)!={"id","key","question","attempts","fingerprint","history","state"} or row.get("key") is None or row.get("key")!=_key(row.get("question"),stored=True)
                 or not isinstance(row.get("id"),str) or row["id"]!=_digest(row["key"])[:12]
                 or row["id"] in seen or row.get("state") not in STATES
                 or type(row.get("attempts")) is not int or not 1<=row["attempts"]<=3
@@ -79,6 +86,38 @@ def _records(application,owner):
             raise ValueError("Invalid deferred recall record.")
         seen.add(row["id"])
     return value
+
+def protected_question(row):
+    return _protected_text(row["question"]) or any(_protected_text(event["reason"]) for event in row["history"])
+
+
+def protected_report(row):
+    return (any(_protected_text(row[field]) for field in ("label","initial"))
+            or _protected_text(row["owner_classification"]["reason"])
+            or any(_protected_text(event["reason"]) or any(_protected_text(cid) for cid in event["claims"])
+                   for event in row["history"]))
+
+
+def _withheld(ident, kind):
+    return (f"{kind} {ident}: protected legacy record withheld. "
+            "It will not be recalled, indexed or rechecked. You may explicitly discard it by ID.")
+
+
+def lifecycle_counts(application,owner):
+    """Read-only, content-free inventory; keep valid protected rows distinct."""
+    if not _allowed(application,owner):
+        raise PermissionError("Deferred recall requires authorized local owner access.")
+    with _LOCK:
+        questions=_records(application,owner)["records"]
+        reports=_report_records(application,owner)["reports"]
+        counts={state:sum(r["state"]==state and not protected_question(r) for r in questions) for state in STATES}
+        counts["protected_questions"]=sum(protected_question(r) for r in questions)
+        counts["reports_unresolved"]=sum(r["history"][-1]["state"] in {"parked","owner_clarified","conflicting_reference","reference_missing"}
+                                        and not protected_report(r) for r in reports)
+        counts["reports_supported"]=sum(r["history"][-1]["state"]=="supported_reference" and not protected_report(r) for r in reports)
+        counts["protected_reports"]=sum(protected_report(r) for r in reports)
+        return counts
+
 
 def _write(application,owner,data):
     application.runtime._assert_audit_healthy()
@@ -170,6 +209,8 @@ def observe(application,owner,question,result):
             data=_records(application,owner)
             ident=_digest(key)[:12]
             row=next((r for r in data["records"] if r["id"]==ident),None)
+            if row and protected_question(row):
+                return ""  # Never silently reuse or overwrite a protected receipt.
             if supported:
                 if row and row["state"] not in {"resolved_reference","addressed_teaching"}:
                     _event(row,"resolved_reference","Current reviewed support rechecked successfully.")
@@ -181,7 +222,8 @@ def observe(application,owner,question,result):
                 # Keep parked and ready records preferentially; never silently
                 # evict an unresolved path to make room for a first observation.
                 if len(data["records"])>=LIMIT:
-                    expendable=next((r for r in data["records"] if r["state"] in {"observed","resolved_reference","addressed_teaching"}),None)
+                    expendable=next((r for r in data["records"] if r["state"] in {"observed","resolved_reference","addressed_teaching"}
+                                     and not protected_question(r)),None)
                     if expendable is None:
                         return ""
                     data["records"].remove(expendable)
@@ -217,7 +259,7 @@ def teaching_update(application,owner,question):
     try:
         with _LOCK:
             data=_records(application,owner)
-            matched=[r for r in data["records"] if r["state"]=="parked"
+            matched=[r for r in data["records"] if r["state"]=="parked" and not protected_question(r)
                      and (consolidation.question_signature(r["question"])==signature
                           or (demand and r["key"][0]=="reviewed" and r["key"][1:3]==list(demand[0])))]
             if not matched:
@@ -244,13 +286,13 @@ def source_update(application,owner,statement):
             with _LOCK:
                 data=_report_records(application,owner)
                 row=next((r for r in data["reports"] if r["id"]==sig[1]),None)
-                return "\n"+_recheck_report(application,owner,data,row) if row else ""
+                return "\n"+_recheck_report(application,owner,data,row) if row and not protected_report(row) else ""
         except (ValueError,KeyError,TypeError,OSError,PermissionError,AttributeError):
             return "\nDeferred report needs explicit recheck; no conclusion promoted."
     try:
         with _LOCK:
             data=_records(application,owner)
-            matched=[r for r in data["records"] if r["state"]=="parked"
+            matched=[r for r in data["records"] if r["state"]=="parked" and not protected_question(r)
                      and r["key"][0]=="reviewed" and r["key"][1:3]==list(sig[:2])]
             for row in matched:
                 _event(row,"ready","Relevant reviewed source admitted; current support must be rechecked.")
@@ -296,6 +338,8 @@ def _report_event(row,state,kind,reason,claims=()):
 
 
 def _report_summary(row):
+    if protected_report(row):
+        return _withheld(row["id"],"Deferred report")
     last=row["history"][-1]
     details=f"Report {row['id']} [{last['state']}; {last['kind']}]: {row['label']}. Initial unverified report: {row['initial']}."
     owner_kind=row["owner_classification"]["kind"]
@@ -317,6 +361,8 @@ def _report_summary(row):
 
 
 def _recheck_report(application,owner,data,row):
+    if protected_report(row):
+        return _withheld(row["id"],"Deferred report")
     from mochi.knowledge_reconciliation import reviewed_relation
     confidence=application.knowledge_confidence
     before=confidence.archive_fingerprint()
@@ -389,7 +435,8 @@ def _handle_report(application,owner,text):
             if list_command or ambiguous_correction:
                 matched_ids={item["id"] for item in report_candidates(application,owner,text)} if ambiguous_correction else None
                 selected=[row for row in rows if matched_ids is None or row["id"] in matched_ids]
-                listing="\n".join(f"- {row['id']} [last checked: {row['history'][-1]['state']}] {row['label']}" for row in selected[-10:])
+                listing="\n".join(f"- {row['id']} [protected; content withheld]" if protected_report(row)
+                                  else f"- {row['id']} [last checked: {row['history'][-1]['state']}] {row['label']}" for row in selected[-10:])
                 return (("Which parked report do you mean? I won't guess that it is the same incident.\n" if ambiguous_correction else "")+
                         (listing or ("No exact candidate; use Deferred reports." if ambiguous_correction else "No deferred reports."))+
                         "\nUse Update report ID: fictional (or real/unknown) because reason; Recheck report ID checks current reviewed references. A reviewed source can be linked by an exact curated claim: Report ID is fictional / Report ID is a real incident.")
@@ -401,7 +448,7 @@ def _handle_report(application,owner,text):
                     initial=f"An unnamed {subject} was reportedly struck by a {vehicle}; context and outcome are unknown"
                 else:
                     label,initial=park[1].strip(),park[2].strip()
-                if not label or not initial or consent.sensitive(label+" "+initial):
+                if not label or not initial or _protected_text(label+" "+initial):
                     return "Keep identifying or sensitive personal details out of parked reports. Nothing saved."
                 duplicate=next((r for r in rows if r["label"].casefold()==label.casefold()
                                 and r["initial"].casefold()==initial.casefold()),None)
@@ -424,10 +471,12 @@ def _handle_report(application,owner,text):
             row=next((r for r in rows if r["id"]==ident),None)
             if row is None:
                 return "No exact deferred report ID. Nothing changed."
+            if protected_report(row) and (update or review[1].casefold()!="discard"):
+                return _withheld(row["id"],"Deferred report")
             if update:
                 kind=update[2].casefold()
                 reason=(update[3] or "The owner supplied a classification.").strip()
-                if consent.sensitive(reason):
+                if _protected_text(reason):
                     return "Keep sensitive personal details out of parked reports. Nothing changed."
                 row["owner_classification"]={"kind":kind,"reason":reason,"at":utc_now()}
                 _report_event(row,"owner_clarified" if kind!="unknown" else "parked",kind,reason)
@@ -455,7 +504,7 @@ _REPORT_INDEX={}
 
 def report_candidates(application,owner,text):
     """Small independent wake-up gate; advisory only, no writes or model calls."""
-    if not _allowed(application,owner) or not isinstance(text,str) or len(text)>800 or consent.sensitive(text):
+    if not _allowed(application,owner) or not isinstance(text,str) or len(text)>800 or _protected_text(text):
         return []
     query=distinction.report_query(text)
     if not query[0]:
@@ -470,7 +519,7 @@ def report_candidates(application,owner,text):
             with _LOCK:
                 rows=_report_records(application,owner)["reports"]
                 index=tuple((r["id"],r["history"][-1]["state"],distinction.report_words(r["label"]+" "+r["initial"]),
-                             distinction.report_numbers(r["label"]),r["label"],r["initial"]) for r in rows)
+                             distinction.report_numbers(r["label"]),r["label"],r["initial"]) for r in rows if not protected_report(r))
             if len(_REPORT_INDEX)>=8:
                 _REPORT_INDEX.pop(next(iter(_REPORT_INDEX)))
             _REPORT_INDEX[key]=(stamp,index)
@@ -509,11 +558,15 @@ def handle(application,owner,text):
             data=_records(application,owner)
             if not matched:
                 rows=data["records"] if q=="deferred history" else [r for r in data["records"] if r["state"] in {"parked","ready"}]
-                lines=[f"- {r['id']} [{r['state']}; {r['attempts']} bounded check(s)] {r['question']}"
+                lines=[f"- {r['id']} [protected; content withheld]" if protected_question(r)
+                       else f"- {r['id']} [{r['state']}; {r['attempts']} bounded check(s)] {r['question']}"
                        for r in rows[-10:]]
                 if q=="deferred history":
                     lines=[]
                     for r in rows[-5:]:
+                        if protected_question(r):
+                            lines.append(f"- {r['id']} [protected; content withheld]")
+                            continue
                         lines.append(f"- {r['id']} [{r['state']}; {r['attempts']} bounded check(s)] {r['question']}")
                         lines.extend(f"  {event['state']}: {event['reason']}" for event in r["history"][-3:])
                 return ("\n".join(lines) if lines else "No deferred questions ready or parked.")+"\nUse Recheck deferred ID, Discard deferred ID, or Deferred history. These are unresolved demands, not facts."
@@ -523,6 +576,8 @@ def handle(application,owner,text):
             if matched[1]=="discard":
                 data["records"].remove(row);_write(application,owner,data)
                 return "Deferred record discarded. No knowledge or memory facts changed."
+            if protected_question(row):
+                return _withheld(row["id"],"Deferred record")
             question=row["question"]
             # Re-evaluate exact reviewed support before using any old record.
             result=offline_reasoning.reviewed_answer(application,owner,question)

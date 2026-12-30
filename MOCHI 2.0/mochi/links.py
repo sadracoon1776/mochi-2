@@ -76,9 +76,11 @@ def neighbours(store: Any, owner: str, start: str, depth: int = 2) -> list[tuple
     return found
 
 
-def context(store: Any, owner: str, message: str) -> list[str]:
+def context(store: Any, owner: str, message: str, *, allowed_records=None) -> list[str]:
     """Add a small, source-labelled map of approved links; never assert they prove a claim."""
     live = _live(store, owner)
+    if allowed_records is not None:
+        live = {key:record for key,record in live.items() if key in allowed_records}
     best = retrieval.rank(list(live.values()), message)[:3]
     if not best:
         return []
@@ -87,6 +89,8 @@ def context(store: Any, owner: str, message: str) -> list[str]:
     for item in active(store, owner):
         data = item["data"]
         a, b = data["a"], data["b"]
+        if a not in live or b not in live:
+            continue  # protected endpoints must not reappear through links
         if data["type"] == "equivalent_to":  # already folded into compiled memory context
             continue
         if a not in selected and b not in selected:
