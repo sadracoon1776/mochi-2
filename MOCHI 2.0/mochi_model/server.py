@@ -77,6 +77,7 @@ def build_application() -> MochiApplication:
     if provider_name == "remote":
         print("Direct remote model routing is disabled in the primary interface; use Brain help.")
     adapter = brain.BrainAdapter(LocalModelAdapter(checkpoint))
+    adapter.reference_expression = lambda question, selected: brain._reference_expression(application, AGENT_ID, question, selected)
     application.context_sources.append(
         lambda agent_id, message: [
             "HOST LOCAL CLOCK (computer clock, not external calendar): " + local_clock.clock_for(application).status()["local"]]

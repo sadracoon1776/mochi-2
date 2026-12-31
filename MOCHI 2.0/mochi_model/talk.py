@@ -605,6 +605,11 @@ def respond(application, agent_id, prompt, session_id=None):
                 f"review attempts: {r['review_attempts']}.\n"
                 f"Actual provider-reported tokens: {r['provider_input_tokens']} input, {r['provider_output_tokens']} output; "
                 f"usage reported {r['provider_usage_reported']} times, missing {r['provider_usage_missing']}.\n"
+                f"Checked reference routes (since boot): supported {r['reference_chain_supported']}; "
+                f"missing {r['reference_chain_missing']}; competing {r['reference_chain_conflict']}; "
+                f"withheld {r['reference_chain_withheld']}.\n"
+                f"Reference expression: local model accepted {r['reference_expression_accepted']}; "
+                f"host fallback {r['reference_expression_fallback']}; native {r['reference_expression_native']}.\n"
                 f"Backend process peak memory: {memory_value} (excludes other processes). "
                 "Counters are in RAM only, not accuracy evidence; nothing transmitted or saved.")
         return {"text": text, "session_id": session_id, "private_turn": True,
@@ -875,6 +880,15 @@ def _respond_turn(application, agent_id, prompt, session_id=None):
     # The writing component proposes prose only. A written command cannot
     # flow into memory, action, identity, or task handlers. The continuation
     # retains one short same-session draft, never a durable memory.
+    meter_check=re.fullmatch(r"(?i)check haiku:\s*(.{1,2400})",prompt.strip(),re.S)
+    if meter_check and agent_id=="mochi-local" and application.runtime.consent_ledger is None:
+        STATE["private"]=True
+        STATE["asked"]=STATE["missed"]=None
+        if consent.sensitive(meter_check[1]) or consent.protected_memory_text(meter_check[1]):
+            return {"text":"I can't check protected text here.","session_id":session_id}
+        ok,detail=brain.check_poetic_form(meter_check[1],("haiku",3))
+        return {"text":("Poetic form checked: " if ok is True else "Poetic form not met: " if ok is False else "Poetic form indeterminate: ")+detail,
+                "session_id":session_id,"writing":{"status":"read_only","form":{"status":"checked" if ok is True else "not_met" if ok is False else "indeterminate","detail":detail}}}
     writing = brain.writing_demand(prompt)
     edit = brain.writing_followup(prompt)
     if (agent_id == "mochi-local" and prior_writing and prior_writing["application"] == id(application)
@@ -905,8 +919,12 @@ def _respond_turn(application, agent_id, prompt, session_id=None):
         label=("Fictional draft" if draft["demand"]["kind"]=="fiction" else
                "Excerpted draft (omissions marked; not a new fact)" if draft["source"]=="native_extractive_edit" else
                "Writing draft (not verified or sent)")
+        form=draft.get("form")
+        if form:
+            label={"checked":"Poetic form checked: ","not_met":"Poetic form not met: ","indeterminate":"Poetic form indeterminate: "}[form["status"]]+form["detail"]
         return {"text":draft["text"]+"\n\n["+label+"; "+draft["source"].replace("_"," ")+". Nothing saved or executed.]",
-                "session_id":session_id,"writing":{"source":draft["source"],"kind":draft["demand"]["kind"],"status":"draft_only"}}
+                "session_id":session_id,"writing":{"source":draft["source"],"kind":draft["demand"]["kind"],"status":"draft_only",
+                                                 **({"form":form} if form else {})}}
     # Explicit owner feedback applies only once to a recent supported
     # deterministic proof in this exact conversation. No guessed answers,
     # provider messages or user facts enter the route counters.

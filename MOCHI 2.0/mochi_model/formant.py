@@ -94,9 +94,7 @@ ONES = "zero one two three four five six seven eight nine ten eleven twelve thir
 TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split()
 
 
-@lru_cache(maxsize=1)
-def lexicon():
-    entries = {}
+def _verified_pronunciation_bytes():
     parts = [DATA / f"cmudict-{index:02d}.xzpart" for index in range(2)]
     if not all(path.is_file() and 0 < path.stat().st_size <= 400000 for path in parts):
         raise ValueError("MOCHI's pronunciation data is missing or incomplete.")
@@ -107,13 +105,95 @@ def lexicon():
     raw = decoder.decompress(compressed, max_length=TEXT_SIZE + 1)
     if not decoder.eof or decoder.unused_data or len(raw) != TEXT_SIZE or hashlib.sha256(raw).hexdigest() != TEXT_SHA256:
         raise ValueError("MOCHI's pronunciation data failed its integrity check.")
+    return raw
+
+
+@lru_cache(maxsize=1)
+def lexicon():
+    entries = {}
+    raw=_verified_pronunciation_bytes()
     for line in raw.decode("utf-8").splitlines():
         fields = line.split("#", 1)[0].split()
         if len(fields) > 1 and not fields[0].endswith(")"):
             entries.setdefault(fields[0], tuple(sys.intern(phone) for phone in fields[1:]))
     if len(entries) < 100000:
         raise ValueError("MOCHI's pronunciation dictionary is incomplete.")
+    # The two representations are alternatives, not additive resident stores.
+    _pronunciation_index.cache_clear()
     return entries
+
+
+# Compact demand-scoped lookup for language checks: index dictionary offsets
+# rather than expand 126,000 Python objects. No user-specific keys or cached
+# dialogue are retained. The same integrity-checked offline asset is reused.
+from threading import RLock
+
+_PRONUNCIATION_LOCK=RLock()
+
+
+@lru_cache(maxsize=1)
+def _pronunciation_index():
+    raw=_verified_pronunciation_bytes()
+    offsets=[]
+    pos=0
+    for line in io.BytesIO(raw):
+        fields=line.split(None,1)
+        if len(fields)>1 and not fields[0].endswith(b")"):
+            offsets.append(pos)
+        pos+=len(line)
+    if len(offsets)<100000:
+        raise ValueError("MOCHI pronunciation index is incomplete.")
+    def key(offset):
+        end=raw.find(b" ",offset)
+        if end<0:
+            raise ValueError("Malformed pronunciation entry.")
+        return raw[offset:end]
+    # The verified CMU edition is almost, but not completely, sorted.
+    # Stable offset sorting keeps the earliest canonical duplicate.
+    offsets.sort(key=key)
+    return raw,array("I",offsets)
+
+
+def pronunciation_subset(words):
+    """Read exact first dictionary pronunciations from a compact offset index.
+
+    Reuse the expanded lexicon if the original voice path already has it;
+    otherwise keep only verified public dictionary bytes and sorted offsets.
+    No source writes, unknown words, or per-user cache keys are retained.
+    """
+    if not isinstance(words,(tuple,list,set,frozenset)) or len(words)>512:
+        raise ValueError("Pronunciation lookup needs at most 512 words.")
+    if any(not isinstance(w,str) or not re.fullmatch(r"[a-z]+(?:'[a-z]+)?",w) or len(w)>80 for w in words):
+        raise ValueError("Unsupported pronunciation word.")
+    words=set(words)
+    if not words:
+        return {}
+    with _PRONUNCIATION_LOCK:
+        if lexicon.cache_info().currsize:
+            # Do not retain both representations once the full speech lexicon exists.
+            _pronunciation_index.cache_clear()
+            known=lexicon()
+            return {w:known[w] for w in words if w in known}
+        raw,offsets=_pronunciation_index()
+    result={}
+    for word in words:
+        target=word.encode("ascii")
+        lo,hi=0,len(offsets)
+        while lo<hi:
+            mid=(lo+hi)//2
+            pos=offsets[mid]
+            end=raw.find(b" ",pos)
+            if raw[pos:end]<target:
+                lo=mid+1
+            else:
+                hi=mid
+        if lo<len(offsets):
+            pos=offsets[lo];end=raw.find(b" ",pos)
+            if raw[pos:end]==target:
+                endline=raw.find(b"\n",end)
+                if endline<0:endline=len(raw)
+                result[word]=tuple(sys.intern(phone) for phone in raw[end+1:endline].split(b"#",1)[0].decode("utf-8").split())
+    return result
 
 
 def integer_words(n):

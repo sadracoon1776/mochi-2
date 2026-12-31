@@ -28,18 +28,32 @@ DEFAULT_EVENT_LIMIT = 50
 _MAX_TOTAL = (1 << 63) - 1
 _CURRENT_TURN = ContextVar("mochi_operational_turn", default=None)
 _LANES = ("deterministic", "provider", "local_other", "failed")
+# Stable, bounded summary labels. No node IDs, receipt IDs, claims, words,
+# prompts or user sources are exposed; these counters never change trust.
+_REFERENCE_ROUTES = ("reference_chain_supported", "reference_chain_missing",
+                     "reference_chain_conflict", "reference_chain_withheld",
+                     "reference_expression_accepted", "reference_expression_fallback",
+                     "reference_expression_native")
 
 
 def _zero_turn():
     return {"provider_attempts": 0, "provider_transport_failures": 0,
             "provider_usage_reported": 0, "provider_usage_missing": 0,
             "provider_input_tokens": 0, "provider_output_tokens": 0,
-            "provider_wall_us": 0, "review_attempts": 0}
+            "provider_wall_us": 0, "review_attempts": 0,
+            **{route:0 for route in _REFERENCE_ROUTES}}
 
 
 def _add(record, key, n=1):
     if type(n) is int and 0 <= n <= _MAX_TOTAL:
         record[key] = min(_MAX_TOTAL, record[key] + n)
+
+
+def reference_route_observation(route):
+    """One in-memory outcome counter, scoped to the current included turn."""
+    record=_CURRENT_TURN.get()
+    if record is not None and isinstance(route,str) and route in _REFERENCE_ROUTES:
+        _add(record,route)
 
 
 def provider_observation(result, *, duration_us, failed=False, review=False):

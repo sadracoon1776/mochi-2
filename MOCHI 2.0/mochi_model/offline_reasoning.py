@@ -1619,3 +1619,151 @@ def recalled_analogy(application, owner, question):
                 "role":result.answer,"predicate":verbs[0]}}
     except (KeyError,ValueError,TypeError,AttributeError,OSError,PermissionError):
         return refuse("reference_check_failed","I couldn't safely check the current local analogy records. I won't guess.")
+
+
+# Conditional reviewed multi-premise path (no model/provider calls).
+# Bounded relation grammar; no automatic extraction from arbitrary prose.
+_CHAIN_ENTITY=r"[A-Za-z][A-Za-z-]{1,30}(?: [A-Za-z][A-Za-z-]{1,30}){0,4}"
+_CHAIN_BAD=set("not never no only unless if or and possible possibly maybe probably former formerly old previous previously historic historical before after current currently may might could should now except but when while because either both neither than sometimes usually often always yet as since until whether where near beside around would must perhaps purported apparently reportedly approximately temporary temporarily allegedly alleged".split())
+def _chain_entity(s):
+    s=" ".join(s.split()).casefold()
+    if set(s.split())&_CHAIN_BAD:return None
+    return s
+_CHAIN_FRAMES=(
+ ("storage",rf"(?:The )?({_CHAIN_ENTITY}) (?:are|is) stored (?:at|in) (?:the )?({_CHAIN_ENTITY})"),
+ ("district",rf"(?:The )?({_CHAIN_ENTITY}) (?:is located in|is in) (?:the )?({_CHAIN_ENTITY}) district"),
+ ("supplier",rf"(?:The )?({_CHAIN_ENTITY}) (?:are|is) supplied by (?:the )?({_CHAIN_ENTITY})"),
+ ("material",rf"(?:The )?({_CHAIN_ENTITY}) uses ({_CHAIN_ENTITY}) material"),
+)
+_CHAIN_DEMANDS=(
+ ("location",rf"which district contains the archive storing (?:the )?({_CHAIN_ENTITY})"),
+ ("location",rf"in which district is the archive that stores (?:the )?({_CHAIN_ENTITY})"),
+ ("location",rf"which district is home to the archive storing (?:the )?({_CHAIN_ENTITY})"),
+ ("composition",rf"which material does the supplier of (?:the )?({_CHAIN_ENTITY}) use"),
+ ("composition",rf"what material is used by the supplier of (?:the )?({_CHAIN_ENTITY})"),
+ ("composition",rf"what material does the supplier providing (?:the )?({_CHAIN_ENTITY}) use"),
+)
+_CHAIN_COMPOSE={"location":("storage","district","district"),"composition":("supplier","material","material")}
+
+def _chain_parse(statement):
+    for kind,pattern in _CHAIN_FRAMES:
+        m=re.fullmatch(pattern+r"[.]?",statement.strip(),re.I)
+        if m and (left:=_chain_entity(m[1])) and (right:=_chain_entity(m[2])):
+            return kind,left,right
+    return None
+
+def reviewed_chain_demand(question):
+    if not isinstance(question,str) or len(question)>240:return None
+    q=question.strip().rstrip("?").strip()
+    m=re.match(r"(?:according to|based on) (?:my|the|your) reviewed (?:sources|records),? ",q,re.I)
+    explicit=bool(m)
+    if m:q=q[m.end():]
+    for kind,pattern in _CHAIN_DEMANDS:
+        if (m:=re.fullmatch(pattern,q,re.I)) and (subject:=_chain_entity(m[1])):
+            return kind,subject,explicit
+    return None
+
+def _chain_key(*value):
+    return "typed:"+hashlib.sha256(repr(value).encode()).hexdigest()
+
+@dataclass(frozen=True)
+class ReviewedChain:
+    status:str
+    kind:str
+    subject:str
+    value:str=""
+    source_rows:tuple=()
+    fingerprint:tuple=()
+    graph_steps:int=0
+    basis_size:int=0
+
+def reviewed_chain(application,owner,question):
+    import os
+    from collections import defaultdict
+    from mochi.knowledge_confidence import Justification, reason_snapshot
+    from . import consent
+    if os.environ.get("MOCHI_REVIEWED_REASONING", "on").lower() != "on":return None
+    d=reviewed_chain_demand(question)
+    if not d or owner!="mochi-local" or application.runtime.consent_ledger is not None:return None
+    if consent.sensitive(question) or consent.protected_memory_text(question):return None
+    kind,subject,explicit=d
+    first,second,_=_CHAIN_COMPOSE[kind]
+    conf=application.knowledge_confidence
+    def stop(status,fp=(),steps=0):return ReviewedChain(status,kind,subject,fingerprint=fp,graph_steps=steps)
+    try:
+        application.runtime._require_operator_session(None,"knowledge.review",legacy_authorized=True)
+        application.runtime._assert_audit_healthy()
+        fp=conf.archive_fingerprint()
+        claims=conf.reconciliation.list_claims()
+        parsed={}
+        for row in claims:
+            if row.get("lifecycle_status")!="active" or consent.protected_memory_text(row["statement"]) or consent.sensitive(row["statement"]):continue
+            relation=_chain_parse(row["statement"])
+            if relation:parsed[row["claim_id"]]=relation
+        initial=tuple(cid for cid,(r,a,b) in parsed.items() if r==first and a==subject)
+        if not initial:return stop("missing",fp) if explicit else None
+        middle={parsed[cid][2] for cid in initial}
+        leaf=tuple(cid for cid,(r,a,b) in parsed.items() if r==second and a in middle)
+        ids=(*initial,*leaf)
+        if len(ids)>32:return stop("bounded",fp)
+        scope="private-proof:"+hashlib.sha256(repr((kind,subject)).encode()).hexdigest()
+        projection=conf.reviewed_focus(scope,ids,operator_authorized=True)
+        if conf.archive_fingerprint()!=fp:return stop("changed")
+        live={r.claim_id:r for r in projection.lineage}
+        # Do not ignore contradictions merely because their wording is
+        # outside this narrow positive grammar. Reuse the existing reviewed
+        # confidence assessment for all current roots; heuristic conflict
+        # blocks the path, never picks a winner or infers an opposite.
+        checks={r["claim_id"]:r for r in conf.assess_all()}
+        if conf.archive_fingerprint()!=fp:return stop("changed")
+        if any(cid not in checks for cid in live):return stop("changed")
+        if any(checks[cid].get("has_conflicts") or checks[cid]["confidence_status"]=="conflicting_sources"
+               for cid in live):
+            return stop("conflict",fp)
+        # Build explicit typed relation nodes from *each* current projected root.
+        by_edge=defaultdict(list);by_axis=defaultdict(set)
+        for cid,row in live.items():
+            edge=parsed[cid]
+            by_edge[edge].append(row)
+            by_axis[edge[:2]].add(edge[2])
+        rules=[]
+        for edge,rows in by_edge.items():
+            # Duplicate content cannot create a distinct premise basis.
+            for row in {r.claim_key:r for r in rows}.values():
+                rules.append(Justification(scope,_chain_key(*edge),(row.claim_key,)))
+        pairs=[]
+        for axis,values in by_axis.items():
+            for x,y in itertools.combinations(sorted(values),2):
+                pairs.append((_chain_key(*axis,x),_chain_key(*axis,y)))
+        possible={}
+        for (r,a,b) in by_edge:
+            if (r,a)!=(first,subject):continue
+            for (r2,b2,c) in by_edge:
+                if (r2,b2)!=(second,b):continue
+                out=_chain_key(kind,subject,c);possible[out]=c
+                rules.append(Justification(scope,out,(_chain_key(r,a,b),_chain_key(r2,b,c))))
+        if not possible:
+            # Still check whether the first relationship is disputed.
+            if len(by_axis.get((first,subject),()))>1:return stop("conflict",fp)
+            return stop("missing",fp)
+        snap=reason_snapshot(scope,projection.premises,dict(projection.revisions),tuple(rules),tuple(pairs),focus=tuple(possible))
+        if not snap.complete:return stop("bounded",fp,snap.evaluations)
+        # A disputed contributing route is not a license to choose another.
+        # Report a gap or disagreement; do not infer author's intent.
+        if snap.conflicts or len(by_axis.get((first,subject),()))>1:
+            return stop("conflict",fp,snap.evaluations)
+        supported=[(k,v) for k,v in possible.items() if snap.status(k)=="supported"]
+        if len(supported)!=1:return stop("conflict" if len(supported)>1 else "missing",fp,snap.evaluations)
+        target,value=supported[0]
+        # Select one complete minimal support set from the kernel's actual bases.
+        basis=sorted(snap.support[target],key=lambda b:(len(b),b))[0]
+        if len(basis)<2:return stop("missing",fp,snap.evaluations)
+        claims_at_root={p[2] for p in basis}
+        source_rows=tuple(sorted((r for r in live.values() if r.claim_key in claims_at_root),
+            key=lambda row:(_chain_parse(row.statement)[0] != first, row.source_url, row.claim_id)))
+        # Canonical value follows from two source records; source review is not truth.
+        # Keep exact full statements and revision receipts on the host.
+        if len(source_rows)<2:return stop("missing",fp,snap.evaluations)
+        return ReviewedChain("supported",kind,subject,value,source_rows,fp,snap.evaluations,len(basis))
+    except (ValueError,KeyError,TypeError,OSError,PermissionError):
+        return stop("failed")
