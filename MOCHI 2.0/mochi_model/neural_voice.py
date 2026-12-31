@@ -17,7 +17,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import threading
 import urllib.request
 import wave
@@ -181,14 +180,14 @@ def _download(directory, asset):
     target = directory / asset.file
     if _verified(target, asset):
         return
-    directory.mkdir(parents=True, exist_ok=True)
-    fd, name = tempfile.mkstemp(prefix=asset.file + ".", suffix=".part", dir=directory)
-    temp = Path(name)
-    try:
+    from mochi.core import atomic_binary_write
+    def before():
+        return True if _verified(target, asset) else None
+    def render(dest):
         digest = hashlib.sha256()
         length = 0
         print(f"Downloading {asset.file} ({asset.size // 1024:,} KiB)...", flush=True)
-        with os.fdopen(fd, "wb") as dest, urllib.request.urlopen(asset.url, timeout=90) as response:
+        with urllib.request.urlopen(asset.url, timeout=90) as response:
             while True:
                 block = response.read(1024 * 1024)
                 if not block:
@@ -200,9 +199,7 @@ def _download(directory, asset):
                 dest.write(block)
         if length != asset.size or digest.hexdigest() != asset.sha256:
             raise ValueError(f"Downloaded {asset.file} failed its published/pinned integrity check.")
-        os.replace(temp, target)
-    finally:
-        temp.unlink(missing_ok=True)
+    atomic_binary_write(target, render, before=before)
 
 
 def setup(directory: Path, *, piper_only: bool = False) -> dict:

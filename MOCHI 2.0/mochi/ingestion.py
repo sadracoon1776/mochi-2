@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Callable, Any
 from uuid import uuid4
 
-from .core import atomic_json_write, read_json
+from .core import atomic_json_write, read_json, state_write_transaction
 
 DEFAULT_LEDGER = Path(__file__).resolve().parents[1] / "data" / "knowledge.json"
 MAX_BYTES = 1_000_000
@@ -238,6 +238,7 @@ class KnowledgeLedger:
     def _save(self, data: dict[str, Any]) -> None:
         atomic_json_write(self.path, data)
 
+    @state_write_transaction
     def ingest(self, *, source_url: str, content: str, fetched_at: str | None = None, extractor: str = "plain-text-v1", case_id: str | None = None) -> dict[str, Any]:
         if not isinstance(source_url, str) or not source_url.strip():
             raise ValueError("Source URL is required.")

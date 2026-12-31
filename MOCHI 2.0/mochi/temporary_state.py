@@ -49,6 +49,7 @@ class TemporaryState:
         parameters = self.parameters(owner) if self.parameters else {"sensitivity": 80, "persistence": 65}
         gain = parameters["sensitivity"] / 160.0
         text = message.casefold().replace("’", "'")
+        observed = False
         for name, cue in CUES.items():
             for match in re.finditer(cue, text):
                 prefix = text[max(0, match.start() - 40):match.start()]
@@ -61,8 +62,12 @@ class TemporaryState:
                     strength = max(0.5, gain) if name in SERIOUS else gain
                     if strength:
                         values[name] = min(1.0, values.get(name, 0.0) + strength)
+                        observed = True
                     break
-        self._save(owner, values)
+        # The existing timestamp already encodes the passive decay. A neutral
+        # chat or negated cue needs no new record or disk write.
+        if observed:
+            self._save(owner, values)
         return values
 
     def clear(self, owner: str) -> None:

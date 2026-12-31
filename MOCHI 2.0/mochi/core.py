@@ -12,6 +12,10 @@ from functools import wraps
 import json
 import os
 import re
+import stat
+import time
+from contextlib import contextmanager
+from threading import local
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Protocol
@@ -63,6 +67,121 @@ def _json_state_cipher(path: Path) -> tuple[Fernet, Fernet | None] | None:
     return max(matches, key=lambda item: len(item[0]))[1]
 
 
+_ATOMIC_LOCK = ".mochi-atomic.lock"
+_ATOMIC_STAGE = ".mochi-atomic.stage"
+_ATOMIC_HELD = local()
+
+
+def _safe_atomic_file(info):
+    return (stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+            and not getattr(info, "st_file_attributes", 0) & 0x400
+            and (not hasattr(os, "getuid") or info.st_uid == os.getuid()))
+
+
+@contextmanager
+def atomic_write_lease(parent: Path):
+    """One cooperative writer per directory; lock is released on process exit."""
+    parent = Path(parent).resolve()
+    held = getattr(_ATOMIC_HELD, "directories", None)
+    if held is None:
+        held = _ATOMIC_HELD.directories = set()
+    if parent in held:
+        yield
+        return
+    parent.mkdir(parents=True, exist_ok=True)
+    lock = parent / _ATOMIC_LOCK
+    if lock.is_symlink():
+        raise OSError("Unsafe atomic write lock.")
+    descriptor = os.open(lock, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        if not _safe_atomic_file(os.fstat(descriptor)):
+            raise OSError("Unsafe atomic write lock.")
+        for attempt in range(80):
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    os.lseek(descriptor, 0, os.SEEK_SET)
+                    msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if attempt == 79:
+                    raise OSError("Atomic write directory is busy.") from None
+                time.sleep(.025)
+        held.add(parent)
+        try:
+            yield
+        finally:
+            held.remove(parent)
+    finally:
+        os.close(descriptor)
+
+
+def _atomic_write(path: Path, render, *, before=None, binary=False, exclusive=False):
+    """Stream a write to one private, never-canonical staging file per directory.
+
+    A crash before replace does not acknowledge or commit the candidate. The
+    next cooperative writer can reclaim only this reserved, regular stage;
+    unrelated files and the last completed target are never removed.
+    """
+    path = Path(path)
+    if path.name in {_ATOMIC_LOCK, _ATOMIC_STAGE}:
+        raise ValueError("Reserved atomic writer name.")
+    with atomic_write_lease(path.parent):
+        stage = path.parent / _ATOMIC_STAGE
+        try:
+            metadata = stage.lstat()
+        except FileNotFoundError:
+            pass
+        else:
+            if not _safe_atomic_file(metadata):
+                linked = (exclusive and stat.S_ISREG(metadata.st_mode)
+                          and metadata.st_nlink == 2
+                          and not getattr(metadata, "st_file_attributes", 0) & 0x400
+                          and (not hasattr(os, "getuid") or metadata.st_uid == os.getuid()))
+                if linked:
+                    linked = any(
+                        sibling != stage and not sibling.is_symlink() and sibling.is_file()
+                        and os.path.samestat(sibling.stat(), metadata)
+                        for sibling in path.parent.iterdir()
+                    )
+                if not linked:
+                    raise OSError("Unsafe atomic staging file.")
+            stage.unlink()
+        if before is not None:
+            result = before()
+            if result is not None:
+                return result
+        descriptor = os.open(stage, os.O_WRONLY | os.O_CREAT | os.O_EXCL
+                             | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        try:
+            options = {} if binary else {"encoding": "utf-8"}
+            with os.fdopen(descriptor, "wb" if binary else "w", **options) as handle:
+                descriptor = -1
+                render(handle)
+                handle.flush()
+                os.fsync(handle.fileno())
+            if exclusive:
+                os.link(stage, path)
+            else:
+                stage.replace(path)
+        finally:
+            if descriptor != -1:
+                os.close(descriptor)
+            if stage.exists():
+                stage.unlink()
+
+
+def atomic_text_write(path: Path, render, *, before=None):
+    return _atomic_write(path, render, before=before)
+
+
+def atomic_binary_write(path: Path, render, *, before=None, exclusive=False):
+    return _atomic_write(path, render, before=before, binary=True, exclusive=exclusive)
+
+
 def atomic_json_write(path: Path, value: Any) -> None:
     """Write JSON safely; secure runtime paths are encrypted before touching disk."""
     path = Path(path)
@@ -78,18 +197,10 @@ def atomic_json_write(path: Path, value: Any) -> None:
         if recovery is not None:
             envelope["recovery_ciphertext"] = recovery.encrypt(plaintext).decode("ascii")
         value = envelope
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f"{path.name}.{uuid4().hex}.tmp")
-    try:
-        with temporary.open("w", encoding="utf-8") as handle:
-            json.dump(value, handle, indent=2, ensure_ascii=False)
-            handle.write("\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        temporary.replace(path)
-    finally:
-        if temporary.exists():
-            temporary.unlink()
+    def render(handle):
+        json.dump(value, handle, indent=2, ensure_ascii=False)
+        handle.write("\n")
+    atomic_text_write(path, render)
 
 
 def read_json(path: Path, default: Any) -> Any:
@@ -461,6 +572,22 @@ class MemoryWriteFailure(OSError):
         super().__init__("Memory write could not be verified.")
 
 
+def state_write_transaction(method):
+    """Serialize the entire read/modify/verify operation, not just its rename."""
+    @wraps(method)
+    def guarded(self, *args, **kwargs):
+        entered = False
+        try:
+            with atomic_write_lease(Path(self.path).parent):
+                entered = True
+                return method(self, *args, **kwargs)
+        except OSError:
+            if not entered and method.__name__ == "remember":
+                raise MemoryWriteFailure(False) from None
+            raise
+    return guarded
+
+
 class MemoryStore:
     """Explicit local memory with attribution, organization, and bounded access."""
 
@@ -489,6 +616,7 @@ class MemoryStore:
                 cleaned.append(value)
         return cleaned
 
+    @state_write_transaction
     def remember(
         self,
         content: str,
@@ -570,6 +698,7 @@ class MemoryStore:
             raise ValueError(f"Archive exceeds the {MAX_ARCHIVE_BYTES}-byte export limit.")
         return exported
 
+    @state_write_transaction
     def import_archive(self, incoming: list[dict[str, Any]]) -> int:
         """Import bounded memories idempotently; imported content always remains untrusted."""
         if not isinstance(incoming, list):
@@ -683,6 +812,7 @@ class MemoryStore:
             records = [item for item in records if item.get("agent_id") == agent_id]
         return sorted({item.get("category", "general") for item in records})
 
+    @state_write_transaction
     def update(
         self, memory_id: str, *, agent_id: str, content: str | None = None,
         category: str | None = None, tags: list[str] | None = None,
@@ -709,6 +839,7 @@ class MemoryStore:
                 return json.loads(json.dumps(item, ensure_ascii=False))
         raise KeyError(f"Memory {memory_id!r} was not found for agent {agent_id!r}.")
 
+    @state_write_transaction
     def supersede_owned(self, agent_id: str, current_id: str, previous_ids: list[str]) -> None:
         """Retire an explicitly selected set of versions in a single local write.
 
@@ -742,6 +873,7 @@ class MemoryStore:
             owned[value].update(category="superseded",updated_at=updated)
         atomic_json_write(self.path,records)
 
+    @state_write_transaction
     def forget_lineage(self, memory_id: str, *, agent_id: str) -> int:
         """Remove an owner's selected record and every explicitly replaced version."""
         if not isinstance(agent_id,str) or not agent_id.strip():
@@ -762,6 +894,7 @@ class MemoryStore:
                 (row.get("agent_id")==agent_id and row.get("memory_id") in removed)])
         return len(removed)
 
+    @state_write_transaction
     def forget(self, memory_id: str, *, agent_id: str | None = None) -> bool:
         """Delete one memory; when agent_id is supplied, enforce exact ownership."""
         records = self._records(self.path)

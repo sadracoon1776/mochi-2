@@ -8,8 +8,8 @@ import os
 import re
 import shutil
 import subprocess
+import stat
 import sys
-import tempfile
 import threading
 import urllib.request
 import wave
@@ -50,28 +50,66 @@ def ready(data):
     return (Path(data) / NAME).is_dir()
 
 
+def _clean_setup_stage(folder, expected):
+    """Remove only a reserved private stage with manifest-listed paths."""
+    if not folder.exists() and not folder.is_symlink():
+        return
+    def ordinary(path, directory):
+        info = path.lstat()
+        if (not (stat.S_ISDIR(info.st_mode) if directory else stat.S_ISREG(info.st_mode))
+                or getattr(info, "st_file_attributes", 0) & 0x400
+                or (not directory and info.st_nlink != 1)
+                or (hasattr(os, "getuid") and info.st_uid != os.getuid())):
+            raise ValueError("Unsafe Vosk staging path; no automatic cleanup.")
+    ordinary(folder, True)
+    allowed_files = {Path("voice.zip"), *(Path(name) for name in expected)}
+    allowed_dirs = {parent for name in allowed_files for parent in name.parents if parent != Path(".")}
+    files, directories = [], []
+    for parent, names, filenames in os.walk(folder, followlinks=False):
+        for name in names:
+            child = Path(parent) / name
+            ordinary(child, True)
+            if child.relative_to(folder) not in allowed_dirs:
+                raise ValueError("Unexpected Vosk staging directory; no automatic cleanup.")
+            directories.append(child)
+        for name in filenames:
+            child = Path(parent) / name
+            ordinary(child, False)
+            if child.relative_to(folder) not in allowed_files:
+                raise ValueError("Unexpected Vosk staging file; no automatic cleanup.")
+            files.append(child)
+    for child in files:
+        child.unlink()
+    for child in sorted(directories, key=lambda path: len(path.parts), reverse=True):
+        child.rmdir()
+    folder.rmdir()
+
+
 def setup(data):
     """Install the recognizer and download its English model. Run only when asked."""
     if os.environ.get("MOCHI_OFFLINE_LOCK", "").strip() == "1":
         raise ValueError("Offline lock is active; Vosk setup downloads are disabled.")
-    # A working recognizer does not need another installation or download.
-    if ready(data):
-        return
-    subprocess.run([sys.executable, "-m", "pip", "install", "vosk==0.3.45"], check=True)
     target = Path(data)
-    if not (target / NAME).is_dir():
-        target.mkdir(parents=True, exist_ok=True)
-        # The same checked model assets that the offline kit already trusts.
-        # Extract only exact pinned filenames into a disposable directory;
-        # never execute or restore untrusted ZIP paths or replace personal data.
-        from . import offline_bundle
-        prefix = "assets/voice/" + NAME + "/"
-        expected = {row["file"].removeprefix("assets/voice/"): row
-                    for row in offline_bundle._manifest() if row["file"].startswith(prefix)}
-        if not expected:
-            raise ValueError("No pinned Vosk model files were found.")
-        with tempfile.TemporaryDirectory(prefix=".vosk-setup-", dir=target) as temp:
-            folder = Path(temp)
+    folder = target / ".mochi-vosk-stage"
+    installed = ready(data)
+    if installed and not (folder.exists() or folder.is_symlink()):
+        return
+    from . import offline_bundle
+    from mochi.core import atomic_write_lease
+    prefix = "assets/voice/" + NAME + "/"
+    expected = {row["file"].removeprefix("assets/voice/"): row
+                for row in offline_bundle._manifest() if row["file"].startswith(prefix)}
+    if not expected:
+        raise ValueError("No pinned Vosk model files were found.")
+    with atomic_write_lease(target):
+        _clean_setup_stage(folder, expected)
+        if installed or ready(data):
+            return
+        subprocess.run([sys.executable, "-m", "pip", "install", "vosk==0.3.45"], check=True)
+        if (target / NAME).is_dir():
+            return
+        folder.mkdir(mode=0o700)
+        try:
             archive = folder / "voice.zip"
             received = 0
             with urllib.request.urlopen(URL, timeout=60) as response, archive.open("wb") as out:
@@ -97,7 +135,8 @@ def setup(data):
             if (target / NAME).exists():
                 raise ValueError("The recognizer directory appeared during setup; not replacing it.")
             (folder / NAME).rename(target / NAME)
-
+        finally:
+            _clean_setup_stage(folder, expected)
 
 
 def transcribe(data, audio):

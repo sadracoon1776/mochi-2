@@ -56,7 +56,7 @@ class NeuralVoiceTests(unittest.TestCase):
             with patch.object(nv.urllib.request, "urlopen", return_value=io.BytesIO(b"bad!")):
                 with self.assertRaises(ValueError):
                     nv._download(directory, entry)
-            self.assertEqual(list(directory.iterdir()), [])
+            self.assertEqual(list(directory.iterdir()), [directory / ".mochi-atomic.lock"])
             with patch.object(nv.urllib.request, "urlopen", return_value=io.BytesIO(good)):
                 nv._download(directory, entry)
             self.assertTrue(nv._verified(directory / entry.file, entry))

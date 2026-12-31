@@ -11,7 +11,7 @@ def handle(application, text):
     data = Path(application.runtime.registry_path).resolve().parent
     target = data.parent / "backups" / datetime.now().strftime("data-%Y%m%d-%H%M%S-%f")
     # Voice models are large downloads, not your data
-    shutil.copytree(data, target, ignore=shutil.ignore_patterns("voice"))
+    shutil.copytree(data, target, ignore=shutil.ignore_patterns("voice", ".mochi-atomic.lock", ".mochi-atomic.stage"))
     return (f"Saved a copy of my data to: {target}\n"
             "To restore it, close MOCHI and put its contents back in the data folder.\n"
             "The copy isn't encrypted, and forgetting something later won't remove it from the copy.")

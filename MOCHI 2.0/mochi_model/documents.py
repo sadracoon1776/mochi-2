@@ -5,7 +5,6 @@ import os
 import re
 import subprocess
 import sys
-import tempfile
 import zipfile
 from pathlib import Path
 from xml.etree import ElementTree
@@ -27,7 +26,9 @@ def folder(application):
 
 def saved(application):
     try:
-        return sorted(folder(application).glob("*.txt"), key=lambda p: p.stat().st_mtime)
+        return sorted((p for p in folder(application).glob("*.txt")
+                       if p.is_file() and not p.is_symlink() and p.stat().st_size <= MAX_TEXT * 5),
+                      key=lambda p: p.stat().st_mtime)
     except OSError:
         return []
 
@@ -72,22 +73,27 @@ def add(application, name, raw):
     text = _extract(name, raw).strip()
     if not text:
         raise ValueError("I found no text in that file. Scanned pictures of pages don't work.")
-    folder(application).mkdir(parents=True, exist_ok=True)
+    original = text[:MAX_TEXT]
     destination = folder(application) / f"{name}.txt"
-    # A failed overwrite must leave the last complete document intact. The
-    # temporary file is not indexed and lives on the same filesystem.
-    temporary = None
-    try:
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=destination.parent,
-                                         suffix=".tmp", delete=False) as handle:
-            temporary = Path(handle.name)
-            handle.write(text[:MAX_TEXT])
-            handle.flush()
-            os.fsync(handle.fileno())
-        temporary.replace(destination)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
+    # Compare complete extracted content before writing. A truncated prefix
+    # cannot establish that two differently named sources are duplicates.
+    def match_existing():
+        for existing in [destination] + ([p for p in saved(application) if p != destination]
+                                          if len(text) <= MAX_TEXT else []):
+            try:
+                if (existing.is_symlink() or not existing.is_file()
+                        or existing.stat().st_size > MAX_TEXT * 5):
+                    continue
+                if existing.read_text(encoding="utf-8") == original:
+                    note = " Only the first part fit; I did not compare the remainder." if len(text) > MAX_TEXT else ""
+                    return f"I already have this document as {_title(existing)}. Nothing was rewritten.{note}"
+            except (OSError, UnicodeError):
+                continue
+        return None
+    from mochi.core import atomic_text_write
+    duplicate = atomic_text_write(destination, lambda handle: handle.write(original), before=match_existing)
+    if duplicate is not None:
+        return duplicate
     application.clear_session_references("documents")
     note = " Only the first part fit." if len(text) > MAX_TEXT else ""
     return f"I added {name}.{note} Ask me about it, or type 'documents' to see its number. For explicit reasoning, use Analyze document NUMBER: question."
@@ -141,12 +147,44 @@ def passages(application, message, limit=3):
     wanted = _words(message)
     if not wanted:
         return []
-    every = [(_title(f), p, _words(p)) for f in files for p in _parts(f.read_text(encoding="utf-8"))]
-    seen = {w: sum(w in words for _, _, words in every) for w in wanted}
-    scored = [(sum(math.log(1 + len(every) / seen[w]) for w in wanted & words), title, part)
-              for title, part, words in every if wanted & words]
-    scored.sort(key=lambda item: item[0], reverse=True)
-    return [(title, part) for _, title, part in scored[:limit]]
+    # Same ranking as the original formula, with bounded active data.
+    # Passages sharing exactly the same query-term intersection have equal
+    # score; keep only the first limit entries of each signature.
+    MAX_SIGNATURES = 512
+    if limit <= 0:
+        return []
+    seen = dict.fromkeys(wanted, 0)
+    groups = {}
+    total = 0
+    overflow = False
+    def rows():
+        for path in files:
+            for part in _parts(path.read_text(encoding="utf-8")):
+                yield _title(path), part, frozenset(wanted & _words(part))
+    for idx, (title, part, match) in enumerate(rows()):
+        total += 1
+        for word in match:
+            seen[word] += 1
+        if not match or overflow:
+            continue
+        if match not in groups and len(groups) >= MAX_SIGNATURES:
+            groups.clear()
+            overflow = True
+            continue
+        bucket = groups.setdefault(match, [])
+        if len(bucket) < limit:
+            bucket.append((idx, title, part))
+    from heapq import nlargest
+    def score(match):
+        return sum(math.log(1 + total / seen[w]) for w in match)
+    if overflow:
+        # Rare, many-term queries: recompute intersections, keep only top K.
+        candidates = ((score(match), -idx, title, part)
+                      for idx, (title, part, match) in enumerate(rows()) if match)
+    else:
+        candidates = ((score(match), -idx, title, part)
+                      for match, bucket in groups.items() for idx, title, part in bucket)
+    return [(title, part) for _, _, title, part in nlargest(limit, candidates)]
 
 
 def install_pdf():

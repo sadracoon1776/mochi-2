@@ -388,9 +388,8 @@ def install(application, raw, *, replace_existing=True):
         if target.is_file() and not target.is_symlink() and target.stat().st_size <= MAX_FILE_BYTES:
             if target.read_text(encoding="utf-8") == serialized:
                 return f"The local copy of {title} already matches. Nothing was rewritten."
-        temporary = target.with_suffix(".tmp")  # so a failed write can't damage the copy you have
-        temporary.write_text(serialized, encoding="utf-8")
-        temporary.replace(target)
+        from mochi.core import atomic_text_write
+        atomic_text_write(target, lambda handle: handle.write(serialized))
         application.clear_session_references("packs", "pack_narration")
     held = sum(k["review"] for k in knowledge)
     action = "I added" if before is None else f"I replaced version {before} with version {version} of"

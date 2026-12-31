@@ -11,10 +11,8 @@ import json
 import os
 import platform
 import re
-import shutil
 import subprocess
 import sys
-import tempfile
 from pathlib import Path, PurePosixPath
 
 MANIFEST = Path(__file__).with_name("offline_install_manifest.json")
@@ -112,26 +110,38 @@ def destinations(root, data, rows):
         if target.exists():
             if not target.is_file() or target.stat().st_size != row["bytes"] or _digest(target) != row["sha256"]:
                 raise ValueError(f"Existing personal asset differs; not replacing {target.relative_to(data)}")
-            continue
+            # If an interrupted exclusive publication left its reserved
+            # stage, revisit this already verified asset only for cleanup.
+            stage = target.parent / ".mochi-atomic.stage"
+            if not (stage.exists() or stage.is_symlink()):
+                continue
         result.append((source, target, row))
     return result
 
 
 def install_assets(pending):
+    from mochi.core import atomic_binary_write
     for source, target, row in pending:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        fd, name = tempfile.mkstemp(prefix=".mochi-kit-", dir=target.parent)
-        os.close(fd)
-        tmp = Path(name)
-        try:
-            shutil.copyfile(source, tmp)
-            if tmp.stat().st_size != row["bytes"] or _digest(tmp) != row["sha256"]:
+        def before():
+            if target.exists() or target.is_symlink():
+                if (target.is_symlink() or not target.is_file()
+                        or target.stat().st_size != row["bytes"] or _digest(target) != row["sha256"]):
+                    raise ValueError("Existing personal asset differs; not replacing it.")
+                return True
+            return None
+        def render(out):
+            length=0; digest=hashlib.sha256()
+            with source.open("rb") as stream:
+                while block := stream.read(1024 * 1024):
+                    length += len(block)
+                    if length > row["bytes"]:
+                        raise ValueError("Offline asset changed during copying")
+                    out.write(block)
+                    digest.update(block)
+            if length != row["bytes"] or digest.hexdigest() != row["sha256"]:
                 raise ValueError("Offline asset changed during copying")
-            # The exclusive link creates the destination atomically without
-            # ever replacing a concurrent/existing personal asset.
-            os.link(tmp, target)
-        finally:
-            tmp.unlink(missing_ok=True)
+        # Preserve exclusive no-overwrite publication.
+        atomic_binary_write(target, render, before=before, exclusive=True)
 
 
 def install(root, data, *, manifest=MANIFEST):

@@ -419,7 +419,7 @@ class BackendSupportTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 documents.add(self.app, "notes.txt", b"Replacement")
         self.assertEqual(path.read_bytes(), b"Original")
-        self.assertEqual(list(path.parent.iterdir()), [path])
+        self.assertEqual(set(path.parent.iterdir()), {path, path.parent / ".mochi-atomic.lock"})
         documents.add(self.app, "notes.txt", b"Replacement")
         self.assertEqual(path.read_bytes(), b"Replacement")
 

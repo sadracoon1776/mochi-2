@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
-import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -105,19 +103,5 @@ def write_wake_report(path: str | Path, report: dict[str, Any]) -> None:
     destination = Path(path)
     destination.parent.mkdir(parents=True, exist_ok=True)
     payload = (json.dumps(report, sort_keys=True, indent=2) + "\n").encode("utf-8")
-    temporary_path: str | None = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="wb", dir=destination.parent, prefix=f".{destination.name}.",
-            suffix=".tmp", delete=False,
-        ) as handle:
-            temporary_path = handle.name
-            handle.write(payload)
-            handle.flush()
-            os.fsync(handle.fileno())
-        if os.name == "posix":
-            os.chmod(temporary_path, 0o600)
-        os.replace(temporary_path, destination)
-    finally:
-        if temporary_path and os.path.exists(temporary_path):
-            os.unlink(temporary_path)
+    from .core import atomic_binary_write
+    atomic_binary_write(destination, lambda stream: stream.write(payload))

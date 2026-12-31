@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from .core import atomic_json_write, read_json
+from .core import atomic_json_write, read_json, atomic_write_lease
 
 DEFAULT_DATA = Path(__file__).resolve().parents[1] / "data" / "rehabilitation.json"
 MAX_FAILED_REPAIR_RUNS = 3
@@ -172,20 +172,18 @@ def matching_stability(case: dict[str, Any], workspace_id: str, candidate_sha256
 
 
 def _exclusive_ledger_write(method):
-    """Serialize case ledger mutations, especially destructive compaction."""
+    """Serialize whole case transactions; a process exit releases the new lease."""
     @wraps(method)
     def guarded(self, *args, **kwargs):
-        self.path.parent.mkdir(parents=True,exist_ok=True)
-        lock = self.path.with_name(self.path.name+".lock")
-        try:
-            with lock.open("x",encoding="ascii") as stream:
-                stream.write("rehabilitation-ledger-write")
-        except FileExistsError:
-            raise PermissionError("Rehabilitation ledger is locked; resolve the prior write before retrying.") from None
-        try:
-            return method(self,*args,**kwargs)
-        finally:
-            lock.unlink()
+        # A marker from an older installation requires deliberate recovery.
+        # Never erase it: an old writer could still hold it.
+        legacy = self.path.with_name(self.path.name + ".lock")
+        if legacy.exists() or legacy.is_symlink():
+            raise PermissionError("Rehabilitation ledger is locked; resolve the prior write before retrying.")
+        with atomic_write_lease(Path(self.path).parent):
+            if legacy.exists() or legacy.is_symlink():
+                raise PermissionError("Rehabilitation ledger is locked; resolve the prior write before retrying.")
+            return method(self, *args, **kwargs)
     return guarded
 
 

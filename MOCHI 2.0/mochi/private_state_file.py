@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import os
 import stat
-import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -27,32 +26,11 @@ def write_encrypted_snapshot(
         raise ValueError("Private-state target must not be a symbolic link.")
 
     encrypted = encrypt_state(snapshot, key=key, key_id=key_id)
-    descriptor, temporary_name = tempfile.mkstemp(
-        prefix=".mochi-state-", suffix=".tmp", dir=str(target.parent)
-    )
-    temporary = Path(temporary_name)
-    try:
-        if hasattr(os, "fchmod"):
-            os.fchmod(descriptor, 0o600)
-        with os.fdopen(descriptor, "wb") as stream:
-            stream.write(encrypted)
-            stream.flush()
-            os.fsync(stream.fileno())
+    from .core import atomic_binary_write
+    def check_target():
         if target.is_symlink():
             raise ValueError("Private-state target must not be a symbolic link.")
-        os.replace(temporary, target)
-        if hasattr(os, "chmod"):
-            os.chmod(target, 0o600)
-    except Exception:
-        try:
-            os.close(descriptor)
-        except OSError:
-            pass
-        try:
-            temporary.unlink()
-        except FileNotFoundError:
-            pass
-        raise
+    atomic_binary_write(target, lambda stream: stream.write(encrypted), before=check_target)
 
 
 def read_encrypted_snapshot(

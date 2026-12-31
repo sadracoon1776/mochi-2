@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from .core import atomic_json_write, read_json
+from .core import atomic_json_write, read_json, state_write_transaction
 from .ingestion import KnowledgeLedger
 
 DEFAULT_REVIEW_PATH = Path(__file__).resolve().parents[1] / "data" / "evidence_reviews.json"
@@ -109,6 +109,7 @@ class EvidenceReviewQueue:
                 result.append(item)
         return result
 
+    @state_write_transaction
     def review(
         self,
         observation_id: str,

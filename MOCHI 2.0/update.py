@@ -6,7 +6,6 @@ import hashlib
 import io
 import os
 import stat
-import tempfile
 import urllib.error
 import urllib.request
 import zipfile
@@ -258,19 +257,8 @@ def newer_files(data: bytes) -> dict[str, bytes]:
 
 
 def _atomic_write(target: Path, data: bytes) -> None:
-    target.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, temporary = tempfile.mkstemp(prefix=target.name + ".", suffix=".tmp", dir=target.parent)
-    try:
-        with os.fdopen(descriptor, "wb") as stream:
-            stream.write(data)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, target)
-    finally:
-        try:
-            os.unlink(temporary)
-        except FileNotFoundError:
-            pass
+    from mochi.core import atomic_binary_write
+    atomic_binary_write(target, lambda stream: stream.write(data))
 
 
 def install_files(changed: dict[str, bytes]) -> Path | None:
