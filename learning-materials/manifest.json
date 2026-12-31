@@ -1,0 +1,163 @@
+{
+  "format": "mochi-collective-learning-catalog/1",
+  "attribution": "Arthur Godrick, owner-directed materials and AI-assisted synthesis",
+  "packs": {
+    "academy-master": {
+      "available": 50,
+      "held": 11,
+      "sha256": "1daff9e75152589755fbe2ef3c61cd564cf860bf2dd93ac16e803085acffad0f"
+    },
+    "collective-journey-doctrine": {
+      "available": 48,
+      "held": 2,
+      "sha256": "d9ee8b6ca4b5c52c174efcebb6a2e921362f0f4cf5292a2fa0b93facb32d970f"
+    },
+    "collective-research-supplement": {
+      "available": 34,
+      "held": 2,
+      "sha256": "3a538de7990b1da66356d7b15bbf5176379780abd2094bec698bea60908c1116"
+    },
+    "mochi-academy": {
+      "available": 95,
+      "held": 7,
+      "sha256": "6e7a8a1a7fdcf03f5757fc6315a6528889dba30af11263b90058d19e15b1f462"
+    },
+    "sonic-architecture": {
+      "available": 112,
+      "held": 0,
+      "sha256": "10231add5216d8298d604affc0730c1875c505b6191cf74adc53c48e102b1d36"
+    },
+    "universal-musical-language": {
+      "available": 58,
+      "held": 0,
+      "sha256": "ff1c3b14d5fc26569b68e1ccc6a94891a73803324650a6b62f2397caa5a726dd"
+    }
+  },
+  "evaluation_public_regression_counts": {
+    "journey-evaluation.jsonl": 24,
+    "music-evaluation.jsonl": 14,
+    "academy-evaluation.jsonl": 24
+  },
+  "source_files": [
+    {
+      "path": "MOCHI 2.0/packs/academy-master.zip",
+      "sha256": "1daff9e75152589755fbe2ef3c61cd564cf860bf2dd93ac16e803085acffad0f",
+      "bytes": 10817
+    },
+    {
+      "path": "MOCHI 2.0/packs/mochi-academy.zip",
+      "sha256": "6e7a8a1a7fdcf03f5757fc6315a6528889dba30af11263b90058d19e15b1f462",
+      "bytes": 32065
+    },
+    {
+      "path": "MOCHI 2.0/packs/sonic-architecture.zip",
+      "sha256": "10231add5216d8298d604affc0730c1875c505b6191cf74adc53c48e102b1d36",
+      "bytes": 32332
+    },
+    {
+      "path": "MOCHI 2.0/packs/universal-musical-language.zip",
+      "sha256": "ff1c3b14d5fc26569b68e1ccc6a94891a73803324650a6b62f2397caa5a726dd",
+      "bytes": 14705
+    },
+    {
+      "path": "MOCHI 2.0/packs/collective-research-supplement.zip",
+      "sha256": "3a538de7990b1da66356d7b15bbf5176379780abd2094bec698bea60908c1116",
+      "bytes": 13330
+    },
+    {
+      "path": "MOCHI 2.0/packs/collective-journey-doctrine.zip",
+      "sha256": "d9ee8b6ca4b5c52c174efcebb6a2e921362f0f4cf5292a2fa0b93facb32d970f",
+      "bytes": 11711
+    },
+    {
+      "path": "learning-materials/academy/MOCHI_ACADEMY_MANUAL.md",
+      "sha256": "67c42b041a8ea8e838df3b2931a33d6b4b15589aa1582f8149278b48b22910bc",
+      "bytes": 102031
+    },
+    {
+      "path": "learning-materials/academy/MOCHI_Academy_Foundational_Training_Manual.docx",
+      "sha256": "66f5bb45a74bc63e7bf10fd0de84e2e2a94ca83c8b5b9ff8fbf7661fce4d3c44",
+      "bytes": 77096
+    },
+    {
+      "path": "learning-materials/academy/MOCHI_Academy_Expanded_Master_Textbook_Working_Edition.docx",
+      "sha256": "b75649e913d98c9dd766191d0c4fd42e090d6e441efb0bb1a421b3f4d540ffda",
+      "bytes": 90349
+    },
+    {
+      "path": "learning-materials/academy/academy_knowledge.jsonl",
+      "sha256": "699fcce7b4c644c4507cb88f0cee744487aa56950227cbf98cb786e229379a9e",
+      "bytes": 105243
+    },
+    {
+      "path": "learning-materials/academy/teaching_exercises.jsonl",
+      "sha256": "10dfb1528fab23afe0dfca734d68a27af7cc77ec49fdb66f2f7ac57f819bc965",
+      "bytes": 36774
+    },
+    {
+      "path": "learning-materials/academy/schema.json",
+      "sha256": "d17f11cc17bfb8fe092cf4770e043cecd823a5eb979d8064baeb09e904c499d2",
+      "bytes": 2379
+    },
+    {
+      "path": "learning-materials/music/EXTENDED_MANUAL.md",
+      "sha256": "d6fce5bf92a094d5818d4d96de450808a074d36052258737166c6f5989fb916b",
+      "bytes": 92503
+    },
+    {
+      "path": "learning-materials/music/GodrickMusics_Sonic_Architecture_Extended_Manual.docx",
+      "sha256": "2feed899917a190b3e01539438c33bd07e1c4d6f3b816a02b13eed1b76e6aff5",
+      "bytes": 75281
+    },
+    {
+      "path": "learning-materials/music/Universal_Musical_Language_Extended_Manual.docx",
+      "sha256": "3931522810686641af81cf2a11110e61dc770558b509961f187d703e41648cf6",
+      "bytes": 53702
+    },
+    {
+      "path": "learning-materials/music/Universal_Musical_Language_Extended_Manual.pdf",
+      "sha256": "b448e4e0e30e03d8ea923cf3b179bdb5d4554623253a67506b2fb7a04bbf3370",
+      "bytes": 65062
+    },
+    {
+      "path": "learning-materials/music/knowledge.jsonl",
+      "sha256": "48a53847ae798518d3eed20466adba8349c344b85f6249656f27a0e1005e41b6",
+      "bytes": 114328
+    },
+    {
+      "path": "learning-materials/music/teaching_examples.jsonl",
+      "sha256": "0d028e76cdc94a2ac8532a8b23db6dc3d46d936f9ceac75d0d18d9e542235c1b",
+      "bytes": 22118
+    },
+    {
+      "path": "learning-materials/music/schema.json",
+      "sha256": "2905de96aa493b10b7c62c76e63457a203aa1c636dfe9cddd0db0ed72e525a49",
+      "bytes": 1971
+    },
+    {
+      "path": "learning-materials/architecture/MOCHI-Collective-Journey-Manual.md",
+      "sha256": "443dd9ca566a15d520ffb3f5c72442437965c1102c82148b75d337088ba7c053",
+      "bytes": 32599
+    },
+    {
+      "path": "learning-materials/architecture/Research-Supplement-Study-Guide.txt",
+      "sha256": "4c134b292112741f21f5d51929191b3bcbc13cd334a87f06d1706cd4f8d577e7",
+      "bytes": 2526
+    },
+    {
+      "path": "evaluation/doctrines/academy-evaluation.jsonl",
+      "sha256": "651428855277cea381b58910536f128211fb1a0a70cc9e4d280abe6a788e76e3",
+      "bytes": 21307
+    },
+    {
+      "path": "evaluation/doctrines/music-evaluation.jsonl",
+      "sha256": "4a56a677e1768ef91491fa784401024813f88430d7613cff80d31e13b8d104e9",
+      "bytes": 9000
+    },
+    {
+      "path": "evaluation/doctrines/journey-evaluation.jsonl",
+      "sha256": "083aec97ad6b98a9fe1d68f8e5f6d8d212582e67fe34c84347f2699bb7364b6f",
+      "bytes": 9251
+    }
+  ]
+}

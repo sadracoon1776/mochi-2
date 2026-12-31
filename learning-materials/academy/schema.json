@@ -1,0 +1,138 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MOCHI Academy portable reference record",
+  "type": "object",
+  "required": [
+    "id",
+    "record_type",
+    "source",
+    "source_version",
+    "faculty",
+    "section_id",
+    "topic",
+    "category",
+    "review_state",
+    "access_scope",
+    "scope_note"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "record_type": {
+      "enum": [
+        "knowledge",
+        "teaching_example",
+        "evaluation"
+      ]
+    },
+    "source": {
+      "type": "string",
+      "minLength": 1
+    },
+    "source_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "faculty": {
+      "type": "string",
+      "minLength": 1
+    },
+    "section_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "topic": {
+      "type": "string",
+      "minLength": 1
+    },
+    "category": {
+      "enum": [
+        "FOUNDATION",
+        "PRACTICE",
+        "DOCTRINE",
+        "RESEARCH",
+        "EXAMPLE",
+        "WORKFLOW"
+      ]
+    },
+    "review_state": {
+      "enum": [
+        "draft_review_required"
+      ]
+    },
+    "access_scope": {
+      "enum": [
+        "proposed_shared_educational_reference"
+      ]
+    },
+    "scope_note": {
+      "type": "string",
+      "minLength": 1
+    },
+    "content": {
+      "type": "string",
+      "minLength": 1
+    },
+    "question": {
+      "type": "string",
+      "minLength": 1
+    },
+    "answer": {
+      "type": "string",
+      "minLength": 1
+    },
+    "reference_answer": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "record_type": {
+            "const": "knowledge"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "content"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "record_type": {
+            "const": "teaching_example"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "question",
+          "answer"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "record_type": {
+            "const": "evaluation"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "question",
+          "reference_answer"
+        ]
+      }
+    }
+  ],
+  "additionalProperties": false
+}

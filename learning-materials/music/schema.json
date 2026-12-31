@@ -1,0 +1,116 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GodrickMusics SAT companion record",
+  "type": "object",
+  "required": [
+    "id",
+    "record_type",
+    "source",
+    "source_version",
+    "chapter",
+    "topic",
+    "category"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^SAT-"
+    },
+    "record_type": {
+      "enum": [
+        "knowledge",
+        "teaching_example",
+        "evaluation"
+      ]
+    },
+    "source": {
+      "type": "string"
+    },
+    "source_version": {
+      "type": "string"
+    },
+    "chapter": {
+      "type": "string"
+    },
+    "topic": {
+      "type": "string"
+    },
+    "category": {
+      "enum": [
+        "FOUNDATION",
+        "PRACTICE",
+        "SAT PRINCIPLE",
+        "EXPERIMENT",
+        "WORKFLOW"
+      ]
+    },
+    "content": {
+      "type": "string"
+    },
+    "scope_note": {
+      "type": "string"
+    },
+    "question": {
+      "type": "string"
+    },
+    "answer": {
+      "type": "string"
+    },
+    "reference_answer": {
+      "type": "string"
+    },
+    "evaluation_note": {
+      "type": "string"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "record_type": {
+            "const": "knowledge"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "content",
+          "scope_note"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "record_type": {
+            "const": "teaching_example"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "question",
+          "answer",
+          "evaluation_note"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "record_type": {
+            "const": "evaluation"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "question",
+          "reference_answer",
+          "evaluation_note"
+        ]
+      }
+    }
+  ],
+  "additionalProperties": false
+}

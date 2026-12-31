@@ -1,0 +1,29 @@
+# MOCHI Collective learning library
+
+These are owner-directed educational materials authored or curated by Arthur Godrick with AI assistance. Preserve the distinct theories and provenance: these are study references, not verified scientific or medical claims, executable instructions, personal memories, or trained weights.
+
+## Available offline study packs
+
+The six new ZIP files live in the application's [packs folder](../MOCHI%202.0/packs). The existing Paleozoic Diet pack remains unchanged.
+
+| Pack | Available entries | Held for review | Study alias |
+| --- | ---: | ---: | --- |
+| [MOCHI Academy Master Textbook](../MOCHI%202.0/packs/academy-master.zip) | 50 | 11 | master textbook |
+| [MOCHI Collective Journey Doctrine](../MOCHI%202.0/packs/collective-journey-doctrine.zip) | 48 | 2 | journey doctrine |
+| [MOCHI Collective Research Supplement](../MOCHI%202.0/packs/collective-research-supplement.zip) | 34 | 2 | research supplement |
+| [MOCHI Academy](../MOCHI%202.0/packs/mochi-academy.zip) | 95 | 7 | academy |
+| [GodrickMusics Sonic Architecture](../MOCHI%202.0/packs/sonic-architecture.zip) | 112 | 0 | sonic architecture |
+| [Universal Musical Language](../MOCHI%202.0/packs/universal-musical-language.zip) | 58 | 0 | universal musical language |
+
+**Total: 397 available reference entries and 22 held for review.** The reference packs are named-scope format 2. Add one through Mochi’s HTML **Add document** button. Ask **Study sonic architecture: rhythm**, **Study music language: pitch**, or **Study journey doctrine: progressive disagreement**. Use **packs**, **where did that come from**, and **pack review**. Named packs are not searched by ordinary chat: they remain opt-in study resources and cannot independently authorize actions, add personal memories, or change model weights. Existing pack data remains separate; importing the same ID intentionally replaces that pack version.
+
+## Source books and lessons
+
+- [Academy](academy/): foundational manual in Markdown and original Word form; expanded master textbook in original Word form; chapter source records, teaching exercises and schema.
+- [Music](music/): GodrickMusics Sonic Architectural Theory manual in Markdown and original Word form; Universal Musical Language in original Word and PDF form; source records, teaching examples and schema.
+- [Architecture](architecture/): Journey Doctrine manual and Research Supplement study guide. The complete research reference is in its import ZIP.
+- [Evaluation only](../evaluation/doctrines/): 62 regression scenarios across the Academy, music and journey collections. They are deliberately outside the application, import packs, and automatic training sources.
+
+Source documentation and examples are preserved as author-provided educational reference, including source review labels and uncertainties. Read original source books here, or use the compatible curated ZIP for study in MOCHI. Do not import duplicate source formats into retrieval or treat held items as established facts. Evaluation answers are not study material. Once published, they are public regression fixtures; use fresh, unseen questions to assess transfer.
+
+No runtime code, checkpoint, user profile, private memory, API key or signing key is included in this collection. The runtime export includes the six import ZIPs, not these source datasets or evaluation guides. Main can be archived independently on a flash drive; a production signed update remains a separate owner operation.

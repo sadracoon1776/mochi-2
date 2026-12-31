@@ -181,6 +181,13 @@ weights, or saved as personal memory. Existing general packs retain their
 previous behavior. Older runtimes reject version 2 rather than searching
 a named pack accidentally. Held entries stay out of study answers.
 
+The complete owner-directed [Collective learning library](learning-materials/README.md) includes
+six named study packs (Academy, master textbook, both musical theories, research
+supplement and journey doctrine), original source books and separately stored
+[evaluation-only regression cases](evaluation/doctrines/README.md). In the app, import
+the individual ZIP from MOCHI 2.0/packs with Add document. Nothing is automatically
+trained or inserted into ordinary chat.
+
 
 Say `where did that come from` after an answer to see which entries were looked up, or `pack info 1`
 for a pack's author, version and checks. A manifest may give `author`, `source_document`, `date`,

@@ -1,0 +1,44 @@
+MOCHI Collective Research Supplement — private reference pack
+Version 1.0 • 36 cards; 34 available on explicit study, 2 held for review
+
+This is a supplement to the four existing private doctrine packs, not a replacement.
+In the running MOCHI HTML interface, click Add document and select the ZIP named
+collective-research-supplement.zip. Do not extract it first.
+
+Examples:
+  Study research supplement: biology ingression
+  Study research supplement: selective workload cleavage
+  Study research supplement: numeric twins
+  Study research supplement: truthful correction
+  Study research supplement: node comparator
+  Study research supplement: source provenance
+  Study research supplement: api budget
+  Study research supplement: continuity
+  Where did that come from?
+
+Owner architecture ideas are separately labeled as project statements or hypotheses.
+Scientific and technical reference summaries are original paraphrases and explicitly
+unverified by MOCHI. Citation is not independent proof or permission. No raw research
+excerpts, training transcripts, credentials, or visitor code are embedded. External
+works remain subject to their own copyright/licensing terms; no permission to copy
+or redistribute their full contents is implied. The supplement uses named retrieval
+so it is not automatically inserted into normal conversation or promoted into owner
+memory or core model weights. Held references do not appear in speech or ordinary
+study search.
+
+Covered: selective recall and workload cleavage analogies, continuity, reconstitution,
+number-word twins and exact arithmetic, truth maintenance, conceptual distinctions,
+transformation provenance, comparator paths, context limits, loop controls, optional
+API limits and measurement, task durability, local telemetry, contamination, and
+rehabilitation boundaries.
+
+Coverage is selective, not a claim that every link or random topic has been fully
+verified. The older Academy packs already cover general memory, source integrity,
+learning, collective knowledge and operating principles. This supplement adds
+specific operational distinctions and experimental ideas without replacing them.
+
+Verified in disposable local application state via the actual HTTP /document
+and /chat endpoints, with the four older named packs present. Import, named-only
+search, source attribution, holdback exclusion, restart survival and pack removal
+all passed. No provider calls or training runs were used. This does not install the
+pack on your live computer or modify core code.
