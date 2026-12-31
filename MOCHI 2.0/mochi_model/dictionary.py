@@ -298,6 +298,44 @@ def contextual_senses(term: str, sentence: str) -> dict:
             "senses": [{"score": score, "cues": cues, **row} for score, cues, row in plausible]}
 
 
+# Natural lexical intent is a full speech act, not keyword overlap.
+# Target and lexical operation are separately captured. No generic
+# "what is X", pronoun resolution, instruction inside quotes or world query.
+_LEX_WORD = r"[A-Za-z][A-Za-z'-]{0,39}"
+_LEX_PHRASE = _LEX_WORD + r"(?: " + _LEX_WORD + r"){0,3}"
+_LEX_TARGET = r'(?:the (?:word|phrase|term) )?(?P<term>(?:"' + _LEX_PHRASE + r'"|' + _LEX_PHRASE + r'))'
+_LEX_POLITE = r"(?:(?:(?:can|could|would|will) you )?(?:please )?)"
+_LEX_REQUEST = r"(?:give me|tell me|show me|provide|list)"
+_LEX_DEFINITION = r"(?:the |a )?(?:definition|meaning)"
+_LEX_SYNONYMS = r"(?:some |the |a )?(?:synonyms?|other words|words with the same meaning|alternative words)"
+_LEX_RULES = tuple((kind, re.compile(_LEX_POLITE + structure + r"(?: please)?[?.!]?", re.I))
+    for kind, structure in (
+        ("define", r"(?:define|give (?:me )?the definition of) " + _LEX_TARGET),
+        ("define", r"what does " + _LEX_TARGET + r" mean"),
+        ("define", r"(?:what is|what's) the (?:meaning|definition) of " + _LEX_TARGET),
+        ("define", _LEX_REQUEST + r" " + _LEX_DEFINITION + r" (?:of|for) " + _LEX_TARGET),
+        ("synonyms", r"(?:(?:" + _LEX_REQUEST + r"|what are|what is|what's) )?" + _LEX_SYNONYMS + r" (?:of|for) " + _LEX_TARGET),
+        ("synonyms", r"(?:what is|what's|give me|tell me) another word for " + _LEX_TARGET),
+    ))
+
+
+def lexical_intent(prompt):
+    """Return operation and exact term for a bounded ordinary dictionary ask."""
+    if not isinstance(prompt, str) or len(prompt) > 220:
+        return None
+    for kind, pattern in _LEX_RULES:
+        m = pattern.fullmatch(prompt.strip())
+        if m:
+            term = m["term"].strip('"')
+            if len(term) > 100 or term.split()[0].casefold() in {
+                "i", "you", "he", "she", "it", "we", "they", "this", "that", "these", "those",
+                "here", "there", "my", "your", "our", "his", "her", "their", "a", "an", "the",
+            }:
+                return None
+            return kind, term
+    return None
+
+
 def handle(prompt):
     if not isinstance(prompt, str):
         return None
@@ -339,28 +377,10 @@ def handle(prompt):
         # Ordinary dictionary phrasing without commandeering other chat actions.
         match = re.fullmatch(r"(define|synonyms (?:for|of))\s+([\w'-]{1,80})[?.!]?", prompt.strip(), re.I)
         if not match:
-            # Exact short lexical phrases only: no arbitrary "what is X"
-            # questions, world-event queries, or contextual pronoun resolution.
-            word = r"[A-Za-z][A-Za-z'-]{0,39}"
-            phrase = word + r"(?: " + word + r"){0,3}"
-            natural = re.fullmatch(
-                r"(?:what does (?:the (?:word|phrase) )?(" + phrase + r") mean"
-                r"|what is the (?:meaning|definition) of (?:the (?:word|phrase) )?(" + phrase + r")"
-                r"|(?:(?:could you|can you|would you|please) )?define (" + phrase + r")"
-                r"|(?:(?:could you|can you|would you|please) )?(?:(?:give me|tell me|list|what are) )?synonyms (?:for|of) (" + phrase + r")"
-                r"|(?:what is another word for|give me a synonym for) (" + phrase + r"))[?.!]?", prompt.strip(), re.I)
-            if not natural:
+            natural = lexical_intent(prompt)
+            if natural is None:
                 return None
-            term = next(v for v in natural.groups() if v is not None)
-            if len(term) > 100 or term.split()[0].casefold() in {
-                "i", "you", "he", "she", "it", "we", "they", "this", "that", "these", "those",
-                "here", "there", "my", "your", "our", "his", "her", "their", "a", "an", "the",
-            }:
-                return None
-            # A generic "What is a(n) X?" may be asking for a scientific,
-            # technical or historical fact rather than an old lexical gloss.
-            # Leave that request to the normal reviewed knowledge routes.
-            kind = "synonyms" if natural[4] is not None or natural[5] is not None else "define"
+            kind, term = natural
             implicit = True
         else:
             kind, term = match.groups()
