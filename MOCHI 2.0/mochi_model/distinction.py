@@ -111,6 +111,8 @@ def work_exchange(text):
     if not isinstance(text,str) or len(text)>120:
         return None
     q=_normalized(text)
+    if re.fullmatch(r"(?:how long have you worked(?: there| at .+| for .+)?|where did you work previously|when did you (?:last )?change jobs)",q):
+        return ("assistant","question","employment")
     if re.fullmatch(r"(?:what do you do for work|do you have a job|what is your job|what's your job)",q):
         return ("assistant","question","employment")
     if re.fullmatch(r"(?:do you work|you work|you working)(?: right now| now)",q):

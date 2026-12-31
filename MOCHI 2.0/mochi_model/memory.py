@@ -74,6 +74,8 @@ def _same(a, b):
 def work_note(text):
     """A user's explicitly reported work status or workplace; never AI facts."""
     q=consolidation.statement_normalized(text)
+    if transition:=consolidation.work_transition_note(text):
+        return transition
     if q=="i work":
         return ("status",True)
     if q in {"i don't work","i do not work"}:
@@ -84,19 +86,116 @@ def work_note(text):
     return None
 
 
-def work_answer(application, agent_id, question):
+def _work_duration(start, end, *, label=""):
+    """Year-only dates stay approximate; exact dates use elapsed local days."""
+    from datetime import date
+    left=date.fromisoformat(start if len(start)==10 else start+"-01-01")
+    right=date.fromisoformat(end if len(end)==10 else end+"-01-01")
+    if right<left:
+        return "That date range is inconsistent; I can't calculate a duration."
+    if len(start)==4 or len(end)==4:
+        years=right.year-left.year
+        return f"From {start} to {end}, about {years} year{'s' if years!=1 else ''}. The exact month and day are not both known."
+    years=right.year-left.year-((right.month,right.day)<(left.month,left.day))
+    return f"From {start} to {end}, {years} full year{'s' if years!=1 else ''} ({(right-left).days} days)."
+
+
+def work_question(question):
     q=consolidation.normalized(question)
     q=re.sub(r"^(?:do you remember |can you tell me |could you remind me |remind me )","",q)
-    location=q in {"where do i work","where i work","where did i say i work","where did i tell you i work"}
-    status=q in {"do i work","did i tell you i work","did i say i work","whether i work"}
-    candidate=re.fullmatch(r"do i work (at|in|for) (.+)",q)
-    if candidate and not consolidation._storage_plain(candidate[2]):
-        candidate=None
-    if not (location or status or candidate) or agent_id!="mochi-local" or application.runtime.consent_ledger is not None:
+    if re.fullmatch(r"where do i work(?: now)?[?,]? and (?:for how long|how long have i been there)",q):
+        return ("location_duration",None)
+    if q in {"where do i work","where i work","where did i say i work","where did i tell you i work","where do i work now","where do i currently work","where do i work currently"}:
+        return ("location",None)
+    if q in {"do i work","did i tell you i work","did i say i work","whether i work"}:
+        return ("status",None)
+    if q in {"when did i change jobs","when did i last change jobs","when did i start my current job","since when have i worked at my current job"}:
+        return ("change",None)
+    if q in {"where did i work before changing jobs","where did i work previously","where did i work before my current job","did i tell you my old workplace","what was my previous workplace"}:
+        return ("old",None)
+    if q in {"what was my first recorded workplace","where was my first recorded workplace"}:
+        return ("first",None)
+    if q in {"how long have i worked at my current job","how long have i been at my current job","how long have i been in my current job","how long have i worked at my job"}:
+        return ("duration",None)
+    if match:=re.fullmatch(r"how long did i work (at|in|for) (.+)",q):
+        if consolidation._storage_plain(match[2]):
+            return ("old_duration",tuple(match.groups()))
+    if match:=re.fullmatch(r"do i work (at|in|for) (.+?)(?: now| currently)?",q):
+        if consolidation._storage_plain(match[2]):
+            return ("candidate",tuple(match.groups()))
+    return None
+
+
+def _work_timeline(application, evidence, kind, target):
+    from . import local_clock
+    events=sorted({row for row,_ in evidence if row and row[0]=="work-transition"},key=lambda r:r[3])
+    if not events:
         return None
+    # Exact stable workplace identity and ordered, independently supplied
+    # transition dates. A year-only date cannot break a same-year tie.
+    today=local_clock.clock_for(application).local().date().isoformat()
+    if any(e[3]>today for e in events):
+        return "A saved job-change date is in the future relative to my local clock. I can't establish the current job."
+    for a,b in zip(events,events[1:]):
+        if a[3]>=b[3] or (a[3][:4]==b[3][:4] and (len(a[3])==4 or len(b[3])==4)) or a[4:]!=b[1:3]:
+            return "Your saved job-change reports do not establish one consistent timeline. Which change is current?"
+    last=events[-1]; current=last[4:]; old=last[1:3]
+    known={e[1:3] for e in events}|{e[4:] for e in events}
+    if any(row and row[0]=="status" and not row[1] for row,_ in evidence):
+        return "Your saved statements disagree about whether you currently work. Which is current?"
+    # An earlier explicitly reported workplace is part of the chain, not
+    # a second current workplace; an unrelated location remains unresolved.
+    # A direct location report after the latest transition is ambiguous.
+    latest_position=max(i for i,(r,_) in enumerate(evidence) if r==last)
+    if any(r and r[0]=="location" and (r[1:] not in known or (i>latest_position and r[1:]!=current)) for i,(r,_) in enumerate(evidence)):
+        return "I have an additional saved workplace that doesn't match the latest job change. Which workplace is current?"
+    describe=lambda place: " ".join(place)
+    if kind=="location":
+        return "You told me you now work "+describe(current)+"."
+    if kind=="location_duration":
+        return "You told me you now work "+describe(current)+". "+_work_duration(last[3],today)
+    if kind=="status":
+        return "Yes, you told me you now work "+describe(current)+"."
+    if kind=="change":
+        return "You told me your latest job change was in "+last[3]+"."
+    if kind=="old":
+        return "You told me you previously worked "+describe(old)+"."
+    if kind=="first":
+        return "The earliest workplace in your saved job-change timeline is "+describe(events[0][1:3])+". I don't know whether you had earlier jobs."
+    if kind=="duration":
+        return _work_duration(last[3],today)
+    if kind=="old_duration":
+        for i,e in enumerate(events):
+            if e[1:3]==target:
+                if i and events[i-1][4:]==target:
+                    return _work_duration(events[i-1][3],e[3])
+                return "You told me you left that workplace in "+e[3]+", but I don't know the start date."
+        return "I don't have both dates for that former workplace."
+    if kind=="candidate":
+        if target==current:
+            return "Yes, you told me you now work "+describe(current)+"."
+        if target in known:
+            return "You told me you previously worked "+describe(target)+", and now work "+describe(current)+"."
+        return "Your saved current workplace is "+describe(current)+". You haven't told me you work "+describe(target)+"."
+    return None
+
+
+def work_answer(application, agent_id, question):
+    request=work_question(question)
+    if not request or agent_id!="mochi-local" or application.runtime.consent_ledger is not None:
+        return None
+    kind,target=request
+    location=kind in {"location","location_duration"}
+    candidate=target if kind=="candidate" else None
     from . import consent
     evidence=[(work_note(r["content"]),r["content"]) for r in notes(application,agent_id)
               if not consent.protected_memory_text(r["content"])]
+    if timeline:=_work_timeline(application,evidence,kind,target):
+        return timeline
+    if kind in {"change","duration","old_duration"}:
+        return "I don't have a saved job-change or start date to calculate that."
+    if kind in {"old","first"}:
+        return "I don't have a saved previous workplace."
     states={row[1] if row[0]=="status" else True for row,_ in evidence if row}
     locations={row[1:]:wording for row,wording in evidence if row and row[0]=="location"}
     if len(states)>1:
@@ -106,10 +205,10 @@ def work_answer(application, agent_id, question):
     if states=={False}:
         return "You told me you don't work."
     if candidate:
-        if tuple(candidate.groups()) in locations:
-            return "Yes, you told me you work " + candidate[1] + " " + candidate[2] + "."
+        if candidate in locations:
+            return "Yes, you told me you work " + candidate[0] + " " + candidate[1] + "."
         if locations:
-            return "You told me: " + "; ".join(locations.values()) + ". You haven't told me you work " + candidate[1] + " " + candidate[2] + "."
+            return "You told me: " + "; ".join(locations.values()) + ". You haven't told me you work " + candidate[0] + " " + candidate[1] + "."
         return "You told me you work, but haven't told me where."
     if not location:
         return "Yes, you told me you work." + (" Where do you work?" if not locations else "")
@@ -118,7 +217,7 @@ def work_answer(application, agent_id, question):
     if len(locations)>1:
         return "You told me about multiple workplaces: "+"; ".join(locations.values())+". Which do you mean?"
     place=next(iter(locations))
-    return "You told me you work "+place[0]+" "+place[1]+"."
+    return "You told me you work "+place[0]+" "+place[1]+"." + (" I don't have a saved start date to calculate how long." if kind=="location_duration" else "")
 
 
 def slot_value(content):
@@ -650,6 +749,25 @@ def _name_identity(text, *, explicit_only=False):
         if plain and re.fullmatch(_PROPER,plain[2]):
             return plain[1].casefold(),plain[2].casefold()
     return None
+
+
+def assistant_recall(application, agent_id, session_id, question):
+    """Quote prior assistant wording, without elevating it into owner facts."""
+    from . import consent
+    q=consolidation.normalized(question)
+    match=re.fullmatch(r"what did you (?:say|tell me) about (.+?)",q)
+    if not match or agent_id!="mochi-local" or application.runtime.consent_ledger is not None:
+        return None
+    if not consolidation._plain_object(match[1]) or consent.sensitive(question):
+        return None
+    wanted=retrieval.words(match[1])
+    if not wanted:
+        return None
+    for reply in reversed(application.assistant_said(agent_id,session_id)):
+        if (len(reply)<=1200 and not consent.sensitive(reply) and not consent.protected_memory_text(reply)
+                and wanted <= retrieval.words(reply)):
+            return 'Earlier in this conversation I said: "'+reply+'" That is my saved earlier response, not new verification.'
+    return "I don't have a matching saved assistant reply in this conversation. I won't invent one."
 
 
 def take_back(application, agent_id, text):

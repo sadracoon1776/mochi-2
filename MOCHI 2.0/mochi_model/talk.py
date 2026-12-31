@@ -1258,6 +1258,19 @@ def _respond(application, agent_id, prompt, session_id):
         elif memory.likes_query(prompt) or memory.preference_topic(prompt):
             context = notes._from_notes(application.runtime.memory, agent_id, prompt)
         return memory_conflicts.response(proposal, session_id, context=context)
+    # A bare duration follow-up can reuse only the same conversation's
+    # immediately preceding question about the owner's current workplace.
+    if agent_id=="mochi-local" and re.fullmatch(r"(?:and )?for how long|and how long|how long", consolidation.normalized(prompt)):
+        prior=application.last_public_exchange(agent_id,session_id)
+        if prior and (bound:=memory.work_question(prior[0])) and bound[0] in {"location","location_duration"}:
+            STATE["asked"]=STATE["missed"]=None
+            answer=memory.work_answer(application,agent_id,"How long have I worked at my current job?")
+            if answer:
+                return {"text":answer,"session_id":session_id}
+    if own_reply:=memory.assistant_recall(application,agent_id,session_id,prompt):
+        STATE["asked"]=STATE["missed"]=None
+        STATE["private"]=True  # do not reintroduce a historical quote as fresh evidence
+        return {"text":own_reply,"session_id":session_id}
     extra = _memory_talk(application, agent_id, _plain(prompt), session_id)
     if extra:
         STATE["asked"] = STATE["missed"] = None

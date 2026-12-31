@@ -1029,6 +1029,16 @@ class MochiApplication:
         ]
         return messages[-limit:]
 
+    def assistant_said(self, agent_id: str, session_id: str | None, *, limit: int = 10) -> list[str]:
+        """Only saved assistant-role text in the authorized conversation."""
+        if isinstance(limit,bool) or not isinstance(limit,int) or not 0<=limit<=MAX_HISTORY_MESSAGES:
+            raise ValueError("limit must fit bounded conversation history")
+        key=self.validate_readonly_session(agent_id,session_id)
+        record=self._sessions.get(key)
+        if not record or record.get("agent_id")!=agent_id or not limit:
+            return []
+        return [row["content"] for row in record["messages"] if row["role"]=="assistant"][-limit:]
+
     def next_step(self, agent_id: str) -> tuple[str, str] | None:
         """(plan title, next candidate) using the shared dependency scheduler."""
         from .orchestration import DAGTaskOrchestrator

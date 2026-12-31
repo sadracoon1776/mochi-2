@@ -130,6 +130,32 @@ def scoped_storage_note(text):
     if re.search(r"\b"+_STORAGE_SCOPE+r"\b",m[2]) or re.search(r"\b"+_STORAGE_SCOPE+r"\b",m[4]):return None
     return ("stored-at-scope",_storage_scope(m[1]),m[2],m[3]+" "+m[4])
 
+def work_transition_note(text):
+    """Exact owner-reported old-to-current job change; preserve date precision."""
+    from datetime import date
+    q=statement_normalized(text)
+    if q.endswith("?") or len(q)>220:
+        return None
+    old=r"i (?:worked|used to work) (at|in|for) (.+?)"
+    when=r"(\d{4}(?:-\d{2}-\d{2})?)"
+    new=r"(at|in|for) (.+?)"
+    patterns=(
+        old+r",? but (?:i )?changed jobs (?:in|on) "+when+r" and now (?:i )?work "+new,
+        old+r",? but (?:in|on) "+when+r" i started working "+new+r" and (?:i )?still work there",
+    )
+    for pattern in patterns:
+        if match:=re.fullmatch(pattern,q):
+            op,old_name,at,np,new_name=match.groups()
+            if not all(_storage_plain(v) for v in (old_name,new_name)) or (op,old_name)==(np,new_name):
+                return None
+            try:
+                date.fromisoformat(at if len(at)==10 else at+"-01-01")
+            except ValueError:
+                return None
+            return ("work-transition",op,old_name,at,np,new_name)
+    return None
+
+
 def placement_note(text):
     """An explicit reported past placement, distinct from a standing habit."""
     q = statement_normalized(text)
@@ -217,6 +243,7 @@ def note_signature(text):
     s = statement_normalized(text)
     if scoped:=scoped_storage_note(text):return scoped
     if placed:=placement_note(text):return placed
+    if changed:=work_transition_note(text):return changed
     if s.endswith("?"):
         return ("literal", s)  # an open question is not an asserted fact
     for pattern in (r"i (?:like|enjoy) (.+)", r"(.+) is something i (?:like|enjoy)"):
@@ -387,7 +414,7 @@ def compatible(a, b):
         return False
     x, y = note_signature(left), note_signature(right)
     # Don't join known contradictory relation values even via a reviewed bridge.
-    if {"stored-at-scope", "reported-placement"} & {x[0],y[0]} and x!=y:
+    if {"stored-at-scope", "reported-placement", "work-transition"} & {x[0],y[0]} and x!=y:
         return False
     if x[0] == y[0] and x[0] in {"favorite", "named", "capital-of", "stored-at"} and x[1] == y[1] and x[2] != y[2]:
         return False

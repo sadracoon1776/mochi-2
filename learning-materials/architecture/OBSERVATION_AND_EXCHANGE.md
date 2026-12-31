@@ -174,3 +174,33 @@ must not silently complete a stored assertion. An assistant's status
 response may offer a local check, but cannot claim optimal performance
 without actually verifying the relevant function. Tests and scoring
 examples remain outside the runtime learning materials.
+
+## Temporal continuity and separate speaker histories
+
+A change can be reported long after it happens. Preserve the reported
+event date and the time the memory was saved as separate concepts:
+the bitemporal distinction between validity time and recording time.
+Do not infer the first from the second. A report with only a year has
+year-level precision; elapsed years are approximate until a complete
+date is known. A former workplace's end date alone does not establish
+the beginning of the next workplace.
+
+An event sequence is sufficient to derive a current value only if the
+recorded transitions connect, their dates can be ordered, and no
+unresolved report contradicts the result. Keep earlier workplaces as
+historical states rather than simultaneously claiming them as current.
+A missing start date, an ambiguous same-year sequence, future dates,
+and an unrelated new workplace require an explanation or clarification.
+Use the local clock for duration, without asserting facts about an
+external calendar. The owner can retain, correct or forget the original
+reports through the existing memory controls.
+
+The same reasoning is useful for revisions of preferences, plans, and
+retrieved claims; each expansion must be independently measured before
+reusing the rule. This draws on temporal databases, event sourcing and
+dependency-directed truth maintenance, not a newly imported engine.
+A bounded assistant-role transcript can recall what the assistant
+actually said in the authorized conversation. Its earlier wording is
+not a verified world fact, not the owner's statement, and not a new
+training entry. A follow-up referring to a previous question must remain
+bound to that conversation and be abandoned when the referent is missing.
