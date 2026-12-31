@@ -319,6 +319,8 @@ class Deduction:
     def detail(self):
         """Useful bounded natural-language elaboration, not a learned-token claim."""
         methods = {
+            "temporal_order": "I ordered only the explicitly named occurrences of the same event. I checked the directed relations for cycles and required a unique earliest or latest event.",
+            "categorical_logic": "I followed explicit class inclusions and exclusions, keeping each existential witness distinct. A universal premise alone does not establish existence.",
             "transitive_order": "I represented each comparison as a directed relation, followed its transitive links, and checked for cycles. A unique extreme must be connected by the ordering to every other relevant item.",
             "containment": "I followed the explicit container relationships outward, checking that each successive container can be placed in a unique nested order. A cycle or incomparable containers cannot justify a single route.",
             "typed_location": "I kept containment and surface placement as different edges, following only a uniquely stated route.",
@@ -1231,6 +1233,129 @@ def _embedded_query_frame(text):
     return MeaningFrame("embedded_question","explicit_premises",(inner,),parts,prefix+canonical+"?")
 
 
+# Temporal order, like physical comparisons, is a typed partial order.
+# The event must stay the same throughout; "arrived" is not "departed".
+_EVENT_FORMS = {"arrived": "arrive", "departed": "depart",
+                "started": "start", "finished": "finish",
+                "left": "leave", "returned": "return"}
+
+def _temporal_order(text):
+    if len(text) > 1000 or not re.search(r"\b(?:before|after)\b", text, re.I):
+        return None
+    parts = tuple(p.strip() for p in re.split(r"[.;]+", text.strip(" .;")) if p.strip())
+    if not 2 <= len(parts) <= 13:
+        return None
+    past = "|".join(_EVENT_FORMS)
+    present = "|".join(_EVENT_FORMS.values())
+    extreme = re.fullmatch(rf"(?:who|which person) ({past}) (?:the )?(first|last|earliest|latest)\?", parts[-1], re.I)
+    pair = re.fullmatch(rf"did ({_ENTITY}) ({present}) (before|after) ({_ENTITY})\?", parts[-1], re.I)
+    if not (extreme or pair):
+        return None
+    event = extreme[1].casefold() if extreme else next(k for k,v in _EVENT_FORMS.items() if v == pair[2].casefold())
+    facts = [re.fullmatch(rf"({_ENTITY}) ({past}) (before|after) ({_ENTITY})", p, re.I) for p in parts[:-1]]
+    if not all(facts) or any(m[2].casefold() != event for m in facts):
+        return None
+    if not all(_named_context_actor(m[j]) and m[j][0].isupper() for m in facts for j in (1,4)):
+        return None
+    if pair and not all(_named_context_actor(pair[j]) and pair[j][0].isupper() for j in (1,4)):
+        return None
+    edges, names = {}, {}
+    for m in facts:
+        a,b=m[1].casefold(),m[4].casefold()
+        names.setdefault(a,m[1]); names.setdefault(b,m[4])
+        earlier,later=(a,b) if m[3].casefold()=="before" else (b,a)
+        edges.setdefault(earlier,set()).add(later)
+        edges.setdefault(later,set())
+    closure={name:_reachable(edges,name) for name in names}
+    if any(name in reach for name,reach in closure.items()):
+        return _unknown("temporal_order",parts,conflict=True)
+    if pair:
+        a,b=pair[1].casefold(),pair[4].casefold()
+        earlier,later=(a,b) if pair[3].casefold()=="before" else (b,a)
+        if later in closure.get(earlier,()): return _supported("temporal_order","Yes.",parts)
+        if earlier in closure.get(later,()): return _supported("temporal_order","No.",parts)
+        return _unknown("temporal_order",parts)
+    first=extreme[2].casefold() in {"first","earliest"}
+    candidates=[n for n in names if (len(closure[n])==len(names)-1 if first else
+                                      all(n in closure[x] for x in names if x!=n))]
+    if len(names)>=2 and len(candidates)==1:
+        return _supported("temporal_order",names[candidates[0]],parts)
+    return _unknown("temporal_order",parts)
+
+
+def _categorical_logic(text):
+    """Explicit unary class inclusion, disjointness and existential witnesses.
+
+    Each 'some' premise introduces its own existential witness. Do not merge
+    separate witnesses or assert existence from 'all'. Never use world facts.
+    """
+    if len(text)>1200 or not re.search(r"\b(?:all|some|no|every)\b",text,re.I):
+        return None
+    parts=tuple(p.strip() for p in re.split(r"[.;]+",text.strip(" .;")) if p.strip())
+    if not 2<=len(parts)<=13:
+        return None
+    q=re.fullmatch(rf"are (all|some) ({_ENTITY}) ({_ENTITY})\?",parts[-1],re.I)
+    embedded=re.fullmatch(rf"does every (?:member of )?({_ENTITY}) belong to ({_ENTITY})\?",parts[-1],re.I)
+    if q:
+        quant,left,right=q.groups()
+    elif embedded:
+        quant,left,right="all",*embedded.groups()
+    else:
+        return None
+    # Exact class IDs only. Do not stem words, infer synonymy or carry facts
+    # across articles, negated adjectives, instructions or other sentences.
+    def cls(value):
+        return (_plain_object_ref(value) and value.casefold() not in
+                {"a","an","the","all","some","no","every","none","is","are","not","yes","true","false",
+                 "i","you","they","he","she","it","we","any","only","both","here","there","anything","everything","nothing"})
+    if not cls(left) or not cls(right):
+        return None
+    left,right=left.casefold(),right.casefold()
+    edges={}; exclusions=set(); witnesses=[]; classes={left,right}
+    for p in parts[:-1]:
+        m=re.fullmatch(rf"(all|no|some) ({_ENTITY}) are (not )?({_ENTITY})",p,re.I)
+        if not m or not cls(m[2]) or not cls(m[4]):
+            return None
+        kind,a,neg,b=m[1].casefold(),m[2].casefold(),bool(m[3]),m[4].casefold()
+        classes.update((a,b))
+        if kind=="all":
+            if neg: exclusions.add(frozenset((a,b)))
+            else:edges.setdefault(a,set()).add(b)
+        elif kind=="no":
+            if neg:return None
+            exclusions.add(frozenset((a,b)))
+        else:
+            witnesses.append(({a} if neg else {a,b},{b} if neg else set()))
+    closure={n:{n}|_reachable(edges,n) for n in classes}
+    def incompatible(positive):
+        return any(pair<=positive for pair in exclusions)
+    resolved=[]
+    for yes,no in witnesses:
+        positive=set().union(*(closure[n] for n in yes))
+        # Only a known exclusion can introduce a negative property. If a
+        # class implies a forbidden property, membership in it is impossible.
+        negative=set(no)
+        for candidate,reach in closure.items():
+            if incompatible(positive|reach) or reach & no:
+                negative.add(candidate)
+        if incompatible(positive) or positive & negative:
+            return _unknown("categorical_logic",parts,conflict=True)
+        resolved.append((positive,negative))
+    # Avoid asserting a universal by exploiting a known-empty class. Without
+    # a witnessed contradiction such cases can be logically vacuous.
+    if quant.casefold()=="all":
+        if right in closure[left] and not incompatible(closure[left]):
+            return _supported("categorical_logic","Yes, from the supplied premises.",parts)
+        if any(left in yes and right in no for yes,no in resolved):
+            return _supported("categorical_logic","No, from the supplied premises.",parts)
+    else:
+        if any({left,right}<=yes for yes,_ in resolved):
+            return _supported("categorical_logic","Yes, from the supplied premises.",parts)
+        if incompatible(closure[left]|closure[right]):
+            return _supported("categorical_logic","No, from the supplied premises.",parts)
+    return _unknown("categorical_logic",parts)
+
+
 def solve(question, preferred_routes=(), *, _allow_embedded=True):
     """Activate existing direct paths first; interpret only a wholly matched
     fallback proposal. All accepted answers must re-pass a validated solver.
@@ -1257,6 +1382,9 @@ def solve(question, preferred_routes=(), *, _allow_embedded=True):
         result=_solve_existing(frame.canonical, preferred_routes)
         if result is not None:
             candidates.append(Deduction(result.operation,result.status,result.answer,frame.original))
+    for verifier in (_temporal_order, _categorical_logic):
+        if (result := verifier(text)) is not None:
+            candidates.append(result)
     contextual = _contextual_paths(text, preferred_routes)
     candidates.extend(contextual)
     # Birdsong-inspired segmentation and sequence ranking supply proposals,
