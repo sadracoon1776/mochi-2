@@ -5,9 +5,11 @@ It is reference data only. Nothing in it changes MOCHI's identity or values, giv
 it instructions, or counts as proven: every entry keeps its source and status, and
 entries marked for review are never used in answers.
 """
+import hashlib
 import io
 import json
 import re
+import threading
 import zipfile
 from pathlib import Path
 
@@ -33,6 +35,82 @@ CONFIDENCE = ("low", "medium", "high")
 SCOPES = ("general", "named")
 _ALIAS = re.compile(r"[a-z0-9][a-z0-9 -]{0,59}")
 _STUDY = re.compile(r"study ([^:]{1,80}):\s*(.{1,300})")
+
+# Exact, shipped reference assets; no directory discovery of arbitrary ZIPs.
+# These digests match the public study catalog and existing Paleozoic pack.
+# Keep this catalog in executable runtime source so stripped/offline exports
+# retain the same verification data. Updating a bundle requires updating its
+# digest in the same reviewed release.
+BUNDLED_DIR = Path(__file__).resolve().parents[1] / "packs"
+BUNDLED_PACKS = {
+    "academy-master": ("MOCHI Academy Master Textbook", ("master textbook", "academy master"),
+        "1daff9e75152589755fbe2ef3c61cd564cf860bf2dd93ac16e803085acffad0f"),
+    "collective-journey-doctrine": ("MOCHI Collective Journey Doctrine", ("journey doctrine", "build journey", "collective lessons"),
+        "d9ee8b6ca4b5c52c174efcebb6a2e921362f0f4cf5292a2fa0b93facb32d970f"),
+    "collective-research-supplement": ("MOCHI Collective Research Supplement", ("research supplement", "collective research", "mochi research"),
+        "ac849b7ee6d5263b7398bc96a96ca89f731b15e9f95602e38ddb95e6a236252e"),
+    "mochi-academy": ("MOCHI Academy", ("academy", "mochi academy"),
+        "6e7a8a1a7fdcf03f5757fc6315a6528889dba30af11263b90058d19e15b1f462"),
+    "paleozoic-diet": ("Paleozoic Diet", (),
+        "01da2e91c96af6ac80f3a8a297b36826e4ac8d5e1ea0dac2a7fcc9b2cd1ae730"),
+    "sonic-architecture": ("GodrickMusics Sonic Architecture", ("sonic architecture", "sonic architectural theory", "godrickmusics"),
+        "10231add5216d8298d604affc0730c1875c505b6191cf74adc53c48e102b1d36"),
+    "universal-musical-language": ("Universal Musical Language", ("universal musical language", "music language", "northern resonance"),
+        "ff1c3b14d5fc26569b68e1ccc6a94891a73803324650a6b62f2397caa5a726dd"),
+}
+_INSTALL_LOCK = threading.RLock()
+
+
+class PrivateReference(str):
+    """Explicit named/held-reference display, never ordinary model history."""
+
+
+def _bundled_id(name):
+    """Only a catalog ID, exact title, or declared alias is accepted."""
+    matches = [pack_id for pack_id, (title, aliases, _) in BUNDLED_PACKS.items()
+               if name in (pack_id, title.casefold(), *aliases)]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _present_target(application, pack_id):
+    path = folder(application) / f"{pack_id}.json"
+    return path.exists() or path.is_symlink()
+
+
+def bundled_list(application):
+    rows = ["Bundled local reference packs (not automatically installed):"]
+    for pack_id, (title, _, _) in BUNDLED_PACKS.items():
+        state = "local copy present" if _present_target(application, pack_id) else "not installed"
+        rows.append(f"- {title} ({pack_id}): {state}")
+    rows.append("Install one using: Install bundled pack PACK-ID.")
+    rows.append("The six named study packs stay opt-in. The Paleozoic Diet pack is a general reference with personal author accounts, not medical proof.")
+    return "\n".join(rows)
+
+
+def install_bundled(application, name):
+    """Install an exact pinned local ZIP only on explicit request."""
+    pack_id = _bundled_id(name)
+    if pack_id is None:
+        return "I couldn't identify a bundled pack. Type 'bundled packs' to list them."
+    title, _, digest = BUNDLED_PACKS[pack_id]
+    # Even corrupt/custom local copies are owner data. Never replace them via
+    # the bundled route (including if their installed metadata is unreadable).
+    with _INSTALL_LOCK:
+        if _present_target(application, pack_id):
+            return f"A local copy of {title} is already present. I did not replace it."
+        source = BUNDLED_DIR / f"{pack_id}.zip"
+        try:
+            if source.is_symlink() or not source.is_file():
+                raise ValueError("Missing or nonregular bundle.")
+            with source.open("rb") as handle:
+                raw = handle.read(MAX_PACK_BYTES + 1)
+            if not raw or len(raw) > MAX_PACK_BYTES or hashlib.sha256(raw).hexdigest() != digest:
+                raise ValueError("Bundled reference did not match the reviewed digest.")
+            return install(application, raw, replace_existing=False)
+        except (OSError, ValueError):
+            return (f"I couldn't verify or install the bundled {title}. Nothing was replaced. "
+                    "Use a verified source package, or explicitly add a reviewed ZIP through Add document.")
+
 
 
 def folder(application):
@@ -65,7 +143,14 @@ def _names(pack):
 def saved(application):
     """Installed packs, oldest first. An unreadable one is skipped."""
     found = []
-    for path in sorted(folder(application).glob("*.json"), key=lambda p: p.stat().st_mtime):
+    candidates = []
+    for path in folder(application).glob("*.json"):
+        try:
+            if not path.is_symlink() and path.is_file():
+                candidates.append((path.stat().st_mtime, path))
+        except OSError:
+            continue
+    for _, path in sorted(candidates):
         try:
             pack = json.loads(path.read_text(encoding="utf-8"))
             found.append((path, {"id": str(pack["id"]), "title": str(pack["title"]),
@@ -113,7 +198,7 @@ def _keys(row):
     return value
 
 
-def install(application, raw):
+def install(application, raw, *, replace_existing=True):
     """Check a pack and keep a clean copy of it. Returns what to tell the user."""
     if not raw or len(raw) > MAX_PACK_BYTES:
         raise ValueError("A knowledge pack must be under 5 MB and not empty.")
@@ -155,16 +240,19 @@ def install(application, raw):
         raise ValueError("I couldn't read that as a knowledge pack.")
     if any(k["status"] not in LABELS for k in knowledge):
         raise ValueError("Each entry's status must be one of: " + ", ".join(LABELS))
-    folder(application).mkdir(parents=True, exist_ok=True)
-    target = folder(application) / f"{pack_id}.json"
-    before = next((p["about"].get("version", "1") for path, p in saved(application) if path == target), None)
-    temporary = target.with_suffix(".tmp")  # so a failed write can't damage the copy you have
-    temporary.write_text(json.dumps(
-        {"id": pack_id, "title": title, "about": about, "knowledge": knowledge, "speech": speech,
-         "retrieval_scope": scope, "aliases": aliases},
-        ensure_ascii=False, indent=1), encoding="utf-8")
-    temporary.replace(target)
-    application.clear_session_references("packs", "pack_narration")
+    with _INSTALL_LOCK:
+        folder(application).mkdir(parents=True, exist_ok=True)
+        target = folder(application) / f"{pack_id}.json"
+        if not replace_existing and _present_target(application, pack_id):
+            return f"A local copy of {title} is already present. I did not replace it."
+        before = next((p["about"].get("version", "1") for path, p in saved(application) if path == target), None)
+        temporary = target.with_suffix(".tmp")  # so a failed write can't damage the copy you have
+        temporary.write_text(json.dumps(
+            {"id": pack_id, "title": title, "about": about, "knowledge": knowledge, "speech": speech,
+             "retrieval_scope": scope, "aliases": aliases},
+            ensure_ascii=False, indent=1), encoding="utf-8")
+        temporary.replace(target)
+        application.clear_session_references("packs", "pack_narration")
     held = sum(k["review"] for k in knowledge)
     action = "I added" if before is None else f"I replaced version {before} with version {version} of"
     return (f"{action} the knowledge pack {title}: {len(knowledge) - held} entries I can use"
@@ -176,11 +264,24 @@ def install(application, raw):
 # Too everyday to mean someone is asking about a book
 EVERYDAY = {"cook", "cooking", "food", "eat", "eating", "make", "dinner", "meal", "today", "time"}
 CURE = re.compile(r"\b(cure[sd]?|treat(s|ment|ed)?|heal(s|ed|ing)?)\b", re.I)
+# A reference author's first-person account is not the current reader's memory.
+# Explicit named study still works; this guard only removes automatic retrieval
+# for requests about the reader's own past or personal facts.
+_PERSONAL_LOOKUP = re.compile(
+    r"^(?:(?:what(?:'s| is| was| are| were)|who(?:'s| is| was)|where (?:is|was|are|were|does|did)|when (?:is|was|did))"
+    r"\s+(?:(?:the (?:name|date|location|address|number) of)\s+)?my\b|"
+    r"(?:what|who|where|when|which)\s+(?:did|was)\s+i\b|"
+    r"(?:do you (?:remember|recall|know)|can you (?:remember|recall))\b.{0,100}\b(?:my|i|me)\b)", re.I)
+
 
 
 def search(application, message, limit=3, agent_id=None, *, session_id=None, selected_pack=None):
     """(pack title, entry) pairs that bear on the message, best first. Never review entries."""
     context = application.session_references(agent_id, session_id) if agent_id else None
+    if selected_pack is None and _PERSONAL_LOOKUP.search(" ".join(message.strip().replace("’", "'").split())):
+        if context is not None:
+            context.pop("packs", None)
+        return []
     wanted = documents._words(message) - EVERYDAY
     if not wanted:
         if context is not None:
@@ -244,6 +345,10 @@ def handle(application, agent_id, prompt, *, session_id=None):
     command = " ".join(prompt.strip().lower().split()).rstrip(".?! ")
     packs = saved(application)
     context = application.session_references(agent_id, session_id)
+    if agent_id == "mochi-local" and command in ("bundled packs", "show bundled packs"):
+        return bundled_list(application)
+    if agent_id == "mochi-local" and (bundled := re.fullmatch(r"install bundled pack ([^:]{1,80})", command)):
+        return install_bundled(application, bundled[1])
     if re.fullmatch(r"(?:is|would) (?:this|that|the|my|the paleozoic|paleozoic) diet (?:healthy|safe)(?: for me)?", command):
         if context is not None:
             context.pop("packs", None)
@@ -255,7 +360,7 @@ def handle(application, agent_id, prompt, *, session_id=None):
         used = context.get("packs") if context is not None else None
         if not used:
             return "I didn't look anything up in a knowledge pack for my last answer."
-        return ("These pack entries were looked up for your last question:\n"
+        return PrivateReference("These pack entries were looked up for your last question:\n"
                 + "\n".join(_origin(application, t, e) for t, e in used)
                 + "\nMOCHI has not checked them itself.")
     study = _STUDY.fullmatch(command)
@@ -265,12 +370,17 @@ def handle(application, agent_id, prompt, *, session_id=None):
         if context is not None:
             context.pop("packs", None)
         if len(matches) != 1:
+            if agent_id == "mochi-local" and not matches and (pack_id := _bundled_id(name.strip())) and pack_id != "paleozoic-diet":
+                title = BUNDLED_PACKS[pack_id][0]
+                return (f"The bundled {title} is not available for study in this profile yet. "
+                        f"Type 'Install bundled pack {pack_id}' to add the verified local ZIP, then try Study again. "
+                        "Existing local copies are never overwritten by that command.")
             return "I couldn't identify one named study pack. Type 'packs' to list installed packs."
         found = search(application, query, limit=1, agent_id=agent_id,
                        session_id=session_id, selected_pack=matches[0]["id"])
         if not found:
             return "I don't have a usable matching reference in that named pack. Try a more specific topic."
-        return describe(*found[0])
+        return PrivateReference(describe(*found[0]))
     found = re.fullmatch(r"pack info (.+)", command)
     if found:
         for number, (_, pack) in enumerate(packs, 1):
@@ -287,7 +397,8 @@ def handle(application, agent_id, prompt, *, session_id=None):
         return "There's no pack with that name. Type 'packs'."
     if command in ("packs", "knowledge packs", "show packs"):
         return "\n".join(f"{n}. {p['title']}" for n, (_, p) in enumerate(packs, 1)) \
-            or "No knowledge packs yet. Use the Add document button and choose a pack's .zip file."
+            or ("No knowledge packs yet. Type 'bundled packs' to find shipped references, "
+                "or use the Add document button and choose a pack's .zip file.")
     found = re.fullmatch(r"remove pack (.+)", command)
     if found:
         for number, (path, pack) in enumerate(packs, 1):
@@ -300,7 +411,7 @@ def handle(application, agent_id, prompt, *, session_id=None):
     if found:
         held = [f"- {e['source']}: {e['text']}" for _, p in packs for e in p["knowledge"]
                 if e["review"] and found.group(1) in (None, p["id"], p["title"].lower())]
-        return "Held back, never used in answers:\n" + "\n".join(held) if held else "Nothing is held back."
+        return PrivateReference("Held back, never used in answers:\n" + "\n".join(held)) if held else "Nothing is held back."
     if command in ("next part", "keep reading", "continue reading"):
         if context is None or "pack_narration" not in context:
             return "No knowledge pack is being read in this conversation. Name the pack to start."
@@ -330,4 +441,5 @@ def _speak(context, pack, position):
     if context is not None:
         context["pack_narration"] = (pack["id"], position)
     more = "\n(Say 'next part' to go on.)" if context is not None and position + 1 < len(pack["speech"]) else ""
-    return pack["speech"][position]["text"] + more
+    text = pack["speech"][position]["text"] + more
+    return PrivateReference(text) if pack["retrieval_scope"] == "named" else text

@@ -272,6 +272,17 @@ def main():
                         page.wait_for_function("document.querySelector('audio[data-mochi-speech]')?.currentTime > 0.15", timeout=15000)
                         page.wait_for_function("window.MochiSpeech.lipFrame().active && !!window.MochiSpeech.lipFrame().shape", timeout=15000)
                         page.wait_for_function("['talk1','talk2'].includes(document.getElementById('character').dataset.mochiLip)", timeout=15000)
+                        # While media is playing and still buffered, a stalled
+                        # download event must not falsely close the mouth.
+                        page.wait_for_function("""() => {
+                            const audio=document.querySelector('audio[data-mochi-speech]');
+                            if(!audio || !window.MochiSpeech.lipFrame().active) return false;
+                            audio.dispatchEvent(new Event('stalled'));
+                            if(!window.MochiSpeech.lipFrame().active) return false;
+                            audio.muted=true;
+                            return true;
+                        }""", timeout=15000)
+                        page.wait_for_function("!window.MochiSpeech.lipFrame().active && document.getElementById('character').dataset.mochiLip === 'closed'", timeout=15000)
                         page.get_by_role("button", name="Stop speaking", exact=True).click()
                         page.wait_for_function("!window.MochiSpeech.lipFrame().active && document.getElementById('character').dataset.mochiLip === 'closed'", timeout=15000)
                         engine.select_option("piper")

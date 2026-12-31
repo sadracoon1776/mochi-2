@@ -137,13 +137,31 @@ class KnowledgeConfidence:
             raise ValueError("Reference state changed during assessment; retry.")
         return result
 
-    def assess_all(self) -> list[dict[str, Any]]:
+    def assess_all(self, *, selected_ids: tuple[str, ...] | None = None) -> list[dict[str, Any]]:
+        """Assess all claims, or only an explicit bounded set of target claims.
+
+        Every target is still compared against the complete, validated
+        archive. Selection reduces the number of targets, never the source
+        or conflicting-claim set.
+        """
+        if selected_ids is not None and (
+                not isinstance(selected_ids, tuple) or not 1 <= len(selected_ids) <= 32
+                or not all(isinstance(cid, str) and 0 < len(cid) <= 128 for cid in selected_ids)
+                or len(set(selected_ids)) != len(selected_ids)):
+            raise ValueError("Select 1–32 distinct curated claim IDs.")
         before, claims, evidence, clock = self._assessment_state()
+        if selected_ids is None:
+            targets = claims
+        else:
+            wanted = set(selected_ids)
+            targets = [row for row in claims if row["claim_id"] in wanted]
+            if len(targets) != len(wanted):
+                raise KeyError("Unknown selected curated claim ID.")
         # Pure wording features are shared only within this fresh assessment.
         # Revisions, reviews, lifecycle, clock and the byte-identity checks
         # are still evaluated before and after each demand.
         features = lru_cache(maxsize=1024)(_conflict_features)
-        results = [self._assess_claim(claim, claims, evidence, clock, features) for claim in claims]
+        results = [self._assess_claim(claim, claims, evidence, clock, features) for claim in targets]
         if self.archive_fingerprint() != before:
             raise ValueError("Reference state changed during assessment; retry.")
         return results

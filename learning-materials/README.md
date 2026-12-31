@@ -15,7 +15,7 @@ The six new ZIP files live in the application's [packs folder](../MOCHI%202.0/pa
 | [GodrickMusics Sonic Architecture](../MOCHI%202.0/packs/sonic-architecture.zip) | 112 | 0 | sonic architecture |
 | [Universal Musical Language](../MOCHI%202.0/packs/universal-musical-language.zip) | 58 | 0 | universal musical language |
 
-**Total: 417 available reference entries and 22 held for review.** The reference packs are named-scope format 2. Add one through Mochi’s HTML **Add document** button. Ask **Study sonic architecture: rhythm**, **Study music language: pitch**, or **Study journey doctrine: progressive disagreement**. Use **packs**, **where did that come from**, and **pack review**. Named packs are not searched by ordinary chat: they remain opt-in study resources and cannot independently authorize actions, add personal memories, or change model weights. Existing pack data remains separate; importing the same ID intentionally replaces that pack version.
+**Total: 417 available reference entries and 22 held for review.** The reference packs are named-scope format 2. Type **bundled packs** in Mochi’s HTML chat and **Install bundled pack PACK-ID** for one verified shipped ZIP (existing local copies are preserved), or use the **Add document** button. Ask **Study sonic architecture: rhythm**, **Study music language: pitch**, or **Study journey doctrine: progressive disagreement**. Use **packs**, **where did that come from**, and **pack review**. Named packs are not searched by ordinary chat: they remain opt-in study resources and cannot independently authorize actions, add personal memories, or change model weights. Existing pack data remains separate; importing the same ID intentionally replaces that pack version.
 
 ## Source books and lessons
 

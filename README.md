@@ -185,7 +185,11 @@ The complete owner-directed [Collective learning library](learning-materials/REA
 six named study packs (Academy, master textbook, both musical theories, research
 supplement and journey doctrine), original source books and separately stored
 [evaluation-only regression cases](evaluation/doctrines/README.md). In the app, import
-the individual ZIP from MOCHI 2.0/packs with Add document. Nothing is automatically
+an individual ZIP from MOCHI 2.0/packs with Add document, or type `bundled packs`
+to list the shipped references and `Install bundled pack PACK-ID` to install one
+from the verified local archive. The command refuses changed ZIP bytes and never
+overwrites a local pack with the same ID. Named study and held-review displays
+stay outside new ordinary model-history turns. Nothing is automatically installed,
 trained or inserted into ordinary chat.
 
 

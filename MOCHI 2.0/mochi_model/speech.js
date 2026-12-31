@@ -112,7 +112,10 @@
 
   function lipFrame() {
     const clip = activePlayback, audio = clip?.audio;
-    if (!audio || !clip.playing || audio.paused || audio.ended || audio.readyState < 2) {
+    // The HTML media clock can continue while muted, seeking or buffering.
+    // Animate only when this clip is actually eligible to produce audible sound.
+    if (!audio || !clip.playing || audio.paused || audio.ended || audio.seeking ||
+        audio.muted || audio.volume === 0 || audio.readyState < 2) {
       return {active: false, shape: null, level: 0};
     }
     const envelope = clip.envelope;
@@ -222,13 +225,20 @@
         const clip = {audio, envelope, playing: false};
         activePlayback = clip;
         audio.addEventListener('playing', () => { clip.playing = true; });
-        for (const event of ['waiting', 'pause', 'seeking', 'stalled'])
+        // "stalled" means the browser stopped receiving new data, not that
+        // buffered audio stopped playing. Only actual playback interruption
+        // events close the gate; the readyState check handles a dry buffer.
+        for (const event of ['waiting', 'pause', 'seeking'])
           audio.addEventListener(event, () => { clip.playing = false; });
         audio.addEventListener('seeked', () => { clip.playing = !audio.paused && audio.readyState >= 2; });
         signal.addEventListener('abort', cancelled, {once: true});
         audio.addEventListener('ended', () => finish(), {once: true});
         audio.addEventListener('error', () => finish(new Error('The synthesized audio could not be played.')), {once: true});
-        audio.play().catch(error => finish(error));
+        try {
+          // Some media implementations reject synchronously instead of
+          // returning a rejected promise. Both paths must release the clip.
+          Promise.resolve(audio.play()).catch(error => finish(error));
+        } catch (error) { finish(error); }
       });
     }
   }

@@ -117,7 +117,9 @@ class PoeticCheck(unittest.TestCase):
         self.assertIsNone(brain.check_poetic_form("In the quiet pond\nGlorpnork whispers its secrets\nSilent still serene",("haiku",3))[0])
         self.assertFalse(brain.check_poetic_form("The moon rises with light.\nThe owl takes silent flight.\nA star is burning bright.\nThe fox waits through the night.",("aabb",4))[0])
         self.assertIsNone(brain.poetic_form("a historical book about haiku"))
-        self.assertIsNone(brain.writing_demand("Write a haiku about a pond."))
+        self.assertEqual(brain.writing_demand("Write a haiku about a pond.")["verse_form"],("haiku",3))
+        self.assertIsNone(brain.writing_demand("Write a Japanese haiku about a pond."))
+        self.assertIsNone(brain.writing_demand("Write a haiku about a pond, in Japanese."))
         self.assertEqual(brain.poetic_form("a fox, English haiku, 5-7-5"),("haiku",3))
 
     def test_form_assessment_no_unproductive_retry(self):

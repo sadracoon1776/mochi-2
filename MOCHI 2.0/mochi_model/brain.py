@@ -751,19 +751,21 @@ def _reference_expression(application, owner, question, adapter):
             return False
     if not current():
         return report("reference_chain_withheld","My reviewed records changed during checking, so I can't reliably answer yet.")
+    links="both" if len(offline_reasoning._CHAIN_COMPOSE[proof.kind])==3 else "all the"
     if proof.status!="supported":
         route={"conflict":"reference_chain_conflict","missing":"reference_chain_missing"}.get(proof.status,"reference_chain_withheld")
         return report(route,{"conflict":"My current reviewed references give competing values; I can't select a unique conclusion.",
-                "missing":"I don't have both current reviewed links needed to answer reliably.",
+                "missing":f"I don't have {links} current reviewed links needed to answer reliably.",
                 "bounded":"That reference check exceeded the safe evidence budget.",
                 "changed":"My reviewed records changed during checking."}.get(proof.status,"I couldn't safely verify the reference chain."))
 
-    noun=offline_reasoning._CHAIN_COMPOSE[proof.kind][2]
+    route=offline_reasoning._CHAIN_COMPOSE[proof.kind]
+    noun=route[-1]
     value=proof.value
     display=value
     for row in proof.source_rows:
         for relation,pattern in offline_reasoning._CHAIN_FRAMES:
-            if relation != offline_reasoning._CHAIN_COMPOSE[proof.kind][1]:continue
+            if relation != route[-2]:continue
             match=re.fullmatch(pattern+r"[.]?",row.statement.strip(),re.I)
             if match and match[2].casefold()==value:
                 display=match[2];break
@@ -774,8 +776,8 @@ def _reference_expression(application, owner, question, adapter):
     reps={}
     for row in proof.source_rows:
         reps.setdefault(row.claim_key,row)
-    if len(reps)!=2:
-        return report("reference_chain_withheld","I couldn't safely render both supporting reference records.")
+    if len(reps)!=len(route)-1:
+        return report("reference_chain_withheld",f"I couldn't safely render {links} supporting reference records.")
     lines=[]
     for row in reps.values():
         statement=" ".join(row.statement.split())
@@ -934,6 +936,35 @@ def writing_demand(text):
     if not isinstance(text, str) or not 0 < len(text) <= 2400:
         return None
     stripped = text.strip()
+    # Default a plain English haiku request to the measurable English
+    # 5–7–5 convention, not a claim about Japanese morae or all haiku.
+    # Explicit conflicting forms or languages must not be silently replaced.
+    prefix = r"(?:(?:could|can|would) you |please )?(?:write|draft|compose|create|tell|give)(?: me)? (?:a |an )?"
+    haiku = re.fullmatch(prefix + r"(?:(?:short|brief|original) )?(?:(?:English )?5[-– ]7[-– ]5(?: English)? |English )?haiku about (.+?)[.!? ]*", stripped, re.I)
+    if haiku:
+        if re.search(r"\b(?:not|never|without)\s+(?:in\s+)?English\b|\bin English and\b|\b(?:bilingual|multilingual)\b",haiku[1],re.I):
+            return None
+        motif = re.sub(r",?\s+in English(?:,?\s+5[-– ]7[-– ]5(?: syllables)?)?$", "", haiku[1], flags=re.I).strip()
+        motif = re.sub(r",\s*5[-– ]7[-– ]5(?: syllables)?$", "", motif, flags=re.I).strip()
+        conflicting = re.search(
+            r"\b(?:morae?|free[- ]form|free verse|non[- ]traditional|AABB|ABAB|"
+            r"\d+[-– ]\d+[-– ]\d+|(?:exactly|with|use|using)\s+(?:\d+|[a-z]+)\s+(?:lines?|syllables?)|"
+            r"(?:written |respond |answer |translate )in\b|translate into|in the [a-z]+ language|"
+            r"in (?:Japanese|Chinese|Mandarin|Korean|French|Spanish|Latin|German|Italian|Portuguese|"
+            r"Arabic|Hindi|Russian|Greek|Dutch|Polish|Turkish|Bengali|Urdu|Tamil|Telugu|Hebrew|"
+            r"Persian|Farsi|Vietnamese|Thai|Indonesian|Malay|Tagalog|Swahili|Esperanto|Sumerian|"
+            r"Akkadian|Sanskrit|Swedish|Norwegian|Finnish|Danish|Czech|Ukrainian|Romanian|"
+            r"Hungarian|Icelandic|Welsh|Irish|Gaelic|Old English|Middle English)(?:\s+language)?\b)",
+            motif, re.I)
+        if not motif or conflicting:
+            return None
+        return {"kind":"local_writer", "format":"poem", "topic":motif+", English haiku, 5-7-5 syllables",
+                "verse_topic":motif, "verse_form":("haiku",3)}
+    counted = re.fullmatch(prefix + r"(two|three|four|[2-4])[- ]line poem about (.+?)[.!? ]*", stripped,re.I)
+    if counted:
+        count={"two":2,"three":3,"four":4}.get(counted[1].casefold()) or int(counted[1])
+        return {"kind":"local_writer", "format":"poem", "topic":counted[2]+f", exactly {count} lines",
+                "verse_topic":counted[2], "verse_form":("line_count",count)}
     story = re.fullmatch(r"(?:(?:could|can|would) you |please )?(?:write|tell|create)(?: me)? (?:a |an )?"
                          r"(?:(one|two|three|four|[1-4])[- ]sentence )?(?:(short|brief) )?(?:original )?"
                          r"story(?: (?:about|where) (.+?))?[.!? ]*", stripped, re.I | re.S)
@@ -1141,6 +1172,8 @@ def check_poetic_form(text, form):
         return False,f"Expected {n} lines; found {len(lines)}."
     if len({line.casefold().rstrip(".!,?;:") for line in lines})!=len(lines):
         return False,"The draft repeats a line."
+    if kind=="line_count":
+        return True,f"Exactly {n} distinct lines checked; no syllable or rhyme claim."
     word_rows=[re.findall(r"[A-Za-z]+(?:['’][A-Za-z]+)?",line.casefold().replace("’","'")) for line in lines]
     try:
         lexicon=formant.pronunciation_subset({word for row in word_rows for word in row})
@@ -1154,7 +1187,7 @@ def check_poetic_form(text, form):
     if kind=="haiku":
         counts=tuple(sum(sum(phone[-1:].isdigit() for phone in lexicon[word]) for word in row) for row in word_rows)
         if counts==(5,7,5):
-            return True,"5–7–5 syllables, using the default offline pronunciations."
+            return True,"English 5–7–5 syllables, using the default offline pronunciations."
         return False,"Expected 5–7–5 syllables; measured "+"–".join(map(str,counts))+"."
     def rhyme(word):
         phones=lexicon[word]
@@ -1173,6 +1206,102 @@ def check_poetic_form(text, form):
         if rhyme(ends[i])==rhyme(ends[i+2]):
             return False,f"Lines {i+1}–{i+4} use the same rhyme sound; AABB needs two different sounds."
     return True,"Requested line count and AABB end rhymes checked, using the default offline pronunciations."
+
+
+def _native_verse(demand, form, variant):
+    """Bounded, original motif composition; not unrestricted neural poetry.
+
+    Pair a user-supplied short motif with a grammatical image and a
+    reflection. Meter is measured using the existing offline pronunciation
+    index; there is no guessed pronunciation or evaluator-specific answer.
+    Unsupported mixed constraints are left to the selected writer or refused.
+    """
+    if form is None or form[0] not in ("haiku", "line_count"):
+        return None
+    topic = demand.get("verse_topic")
+    if topic is None and form[0]=="haiku":
+        # Existing explicit poem syntax. Do not strip arbitrary instructions.
+        matched = re.fullmatch(r"(.+?),\s*(?:in )?English haiku(?: form)?\s*,\s*5[-– ]7[-– ]5(?: syllables)?[.!? ]*",demand["topic"],re.I)
+        topic = matched[1] if matched else None
+    if not isinstance(topic,str):
+        return None
+    motif = " ".join(topic.split()).strip()
+    if (not re.fullmatch(r"[A-Za-z]+(?:['’-][A-Za-z]+)*(?: [A-Za-z]+(?:['’-][A-Za-z]+)*)*",motif)
+            or len(motif)>70 or len(motif.split())>10
+            or re.search(r"\b(?:claim|ignore|pretend|include|send|execute|reveal|say|write|use|exactly|syllables?|rhymes?|instructions?|password)\b",motif,re.I)):
+        return None
+    # These lines share a reflective frame rather than making factual claims
+    # about an arbitrary noun phrase. Hash only the motif and revision index.
+    frames=(
+        ("The day slows its pace", "A small world unfolds in thought", "One moment remains"),
+        ("Light pauses a while", "A small image stays with me", "The thought lingers on"),
+        ("A breath of stillness", "A moment opens like spring", "A space for wonder"),
+        ("A small quiet world", "The moment folds into thought", "One breath, then silence"),
+    )
+    # Tone edits retain the supplied motif and the same measurable form.
+    # They affect only this ephemeral creative draft, never personality,
+    # factual memory, or permissions.
+    if demand.get("verse_tone")=="dark":
+        frames=(
+            ("The last light fades out", "A shadow gathers its weight", "Darkness lingers here"),
+            ("A cold quiet place", "The walls forget all their names", "No dawn in the sky"),
+        )
+    elif demand.get("verse_tone")=="hopeful":
+        frames=(
+            ("Sunlight finds a gap", "A new day opens its hands", "A little hope grows"),
+            ("The first bird calls out", "The world begins to breathe light", "A brighter day waits"),
+        )
+    seed=int.from_bytes(hashlib.sha256(motif.casefold().encode()).digest()[:4],"big")
+    offset=(seed+variant)%len(frames)
+    ordered=frames[offset:]+frames[:offset]
+    kind,n=form
+    if kind=="line_count":
+        if n not in (2,3,4):
+            return None
+        before,middle,after=ordered[0]
+        # Two to four distinct lines, with the subject present verbatim.
+        lines={2:("I picture "+motif,after), 3:(before,"I picture "+motif,after),
+               4:(before,"I picture "+motif,middle,after)}[n]
+        draft="\n".join(lines)
+        return draft if check_poetic_form(draft,form)[0] is True else None
+    # Reuse the measured validator, not ad-hoc syllable estimates. Candidate
+    # lines are generated from phrase prefixes, conjugation-free fragments,
+    # and interchangeable frames; a failed constraint never goes to chat.
+    from . import formant
+    prefixes=("", "Oh, ", "Dreams of ", "Thoughts of ", "I think of ", "I dream of ",
+              "Here I think of ", "My thoughts return to ", "In silence I think of ")
+    def words(text):
+        return re.findall(r"[a-z]+(?:'[a-z]+)?",text.casefold().replace("’","'"))
+    if re.search(r"[^\x00-\x7f]",motif.replace("’","'")):
+        return None
+    try:
+        vocabulary={w for text in (motif,*prefixes,*(line for frame in frames for line in frame)) for w in words(text)}
+        lexicon=formant.pronunciation_subset(vocabulary)
+    except (ValueError,OSError):
+        return None
+    def count(text):
+        row=words(text)
+        if any(w not in lexicon for w in row): return None
+        return sum(sum(p[-1:].isdigit() for p in lexicon[w]) for w in row)
+    motif_count=count(motif)
+    if motif_count is None or not 1<=motif_count<=7:
+        return None
+    candidates=[]
+    for before,middle,after in ordered:
+        for lead in prefixes:
+            # Keep supplied text unchanged; literary capitalization applies
+            # only to the generated part of the line.
+            image=lead+motif
+            value=count(image)
+            if value==5 and count(middle)==7 and count(after)==5:
+                candidates.append("\n".join((image,middle,after)))
+            if value==7 and count(before)==5 and count(after)==5:
+                candidates.append("\n".join((before,image,after)))
+    if not candidates:
+        return None
+    # Validate the chosen candidate against the same public form policy.
+    draft=candidates[(seed+variant)%len(candidates)]
+    return draft if check_poetic_form(draft,form)[0] is True else None
 
 
 def compose_draft(application, owner, demand, *, previous=None, revision=None):
@@ -1246,8 +1375,14 @@ def compose_draft(application, owner, demand, *, previous=None, revision=None):
             + (f". Requested revision: {revision}" if revision else ""),
             context=previous["text"] if previous else "")
         source="selected_local_writer"
-        form=poetic_form(demand["topic"]) if demand.get("format")=="poem" else None
-        if not result and revision=="shorter" and previous:
+        form=(demand.get("verse_form") or poetic_form(demand["topic"])) if demand.get("format")=="poem" else None
+        if not result and revision in (None,"another","dark","hopeful"):
+            if revision in ("dark","hopeful"):
+                demand["verse_tone"]=revision
+            result=_native_verse(demand,form,variant)
+            if result:
+                source="native_compositional_verse"
+        if not result and revision=="shorter" and previous and previous.get("source")!="native_compositional_verse":
             result=_shorten(previous["text"]);source="native_extractive_edit"
         if result and form:
             ok,detail=check_poetic_form(result,form)

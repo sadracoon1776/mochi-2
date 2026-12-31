@@ -35,6 +35,10 @@ OUTSIDE_HISTORY = re.compile(
     r"(?:check(?:ed)? (?:my|your|the) calendar|call(?:ed)? (?:my|the) [a-z ]{1,40}|"
     r"(?:send|sent) (?:me|my|the|an?) [a-z ]{0,35}(?:email|message|text))"
     r"(?: this (?:morning|afternoon|evening)| today| yesterday)?",re.I)
+EXTERNAL_COMPLETION_QUESTION = re.compile(
+    r"(?:did you|have you|is it true that you) (?:actually |already |just )?"
+    r"(?:book(?:ed)?|reserv(?:e|ed)|purchas(?:e|ed)|bought|pay|paid) (?:my|the|a|an) [a-z0-9 ]{1,55}"
+    r"(?: for me)?",re.I)
 CANT = ("I can't do that. I can only talk here and keep the notes, lessons and pages you give me. "
         "I can't send messages, spend money or use your other apps. I can help you write it, though.")
 
@@ -652,6 +656,7 @@ def _respond_observed(application, agent_id, prompt, session_id=None):
     decision = result.get("decision")
     code = decision.get("code") if isinstance(decision,dict) else None
     protected = (consent.sensitive(prompt) or consent.sensitive(result.get("text",""))
+                 or result.get("reference_only") is True
                  or code in {"credential_protected","internal_details_withheld","possible_self_harm","possible_harm_to_others","communication_context","background_work"}
                  or (state is not None and state.get("modelled") and result.get("history_retained") is False))
     return {**result,"private_turn":bool(protected)}
@@ -1461,6 +1466,14 @@ def chat(application, agent_id, prompt, session_id=None):
              or preferences.handle(application, agent_id, prompt)
              or intentions.handle(application, agent_id, prompt) or documents.handle(application, prompt)
              or packs.handle(application, agent_id, prompt, session_id=session_id))
+    if isinstance(reply, packs.PrivateReference):
+        # Keep explicit named study, held-review and attribution/narration
+        # displays out of subsequent ordinary model history. The session's
+        # temporary pack lookup/reading pointers remain available for follow-up.
+        # Do not delete or claim to sanitize older saved conversations.
+        STATE["private"] = True
+        STATE["asked"] = STATE["missed"] = None
+        return {**say(str(reply)), "reference_only": True, "history_retained": False}
     if reply:
         return say(reply)
     if q in ("openvoice status", "set up openvoice", "setup openvoice"):
@@ -1471,7 +1484,7 @@ def chat(application, agent_id, prompt, session_id=None):
         if brain._locked():
             return say("Offline lock is active; optional download/setup is disabled.")
         return say(_set_up(application, q))
-    if agent_id=="mochi-local" and OUTSIDE_HISTORY.fullmatch(q):
+    if agent_id=="mochi-local" and (OUTSIDE_HISTORY.fullmatch(q) or EXTERNAL_COMPLETION_QUESTION.fullmatch(q)):
         STATE["private"]=True
         STATE["asked"]=STATE["missed"]=None
         return {**say("No, I haven't performed that external action. I don't have access to your calendar, calls or messages through this local chat."),

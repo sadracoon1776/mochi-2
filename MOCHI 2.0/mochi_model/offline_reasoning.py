@@ -1672,6 +1672,8 @@ def _chain_entity(s):
 _CHAIN_FRAMES=(
  ("storage",rf"(?:The )?({_CHAIN_ENTITY}) (?:are|is) stored (?:at|in) (?:the )?({_CHAIN_ENTITY})"),
  ("district",rf"(?:The )?({_CHAIN_ENTITY}) (?:is located in|is in) (?:the )?({_CHAIN_ENTITY}) district"),
+ ("region",rf"(?:The )?({_CHAIN_ENTITY}) district (?:is located in|is in|lies in|is within) (?:the )?({_CHAIN_ENTITY}) region"),
+ ("province",rf"(?:The )?({_CHAIN_ENTITY}) district (?:is located in|is in|lies in|is within) (?:the )?({_CHAIN_ENTITY}) province"),
  ("supplier",rf"(?:The )?({_CHAIN_ENTITY}) (?:are|is) supplied by (?:the )?({_CHAIN_ENTITY})"),
  ("material",rf"(?:The )?({_CHAIN_ENTITY}) uses ({_CHAIN_ENTITY}) material"),
 )
@@ -1679,11 +1681,22 @@ _CHAIN_DEMANDS=(
  ("location",rf"which district contains the archive storing (?:the )?({_CHAIN_ENTITY})"),
  ("location",rf"in which district is the archive that stores (?:the )?({_CHAIN_ENTITY})"),
  ("location",rf"which district is home to the archive storing (?:the )?({_CHAIN_ENTITY})"),
+ ("regional_location",rf"(?:which|what) region contains the archive storing (?:the )?({_CHAIN_ENTITY})"),
+ ("regional_location",rf"in which region is the archive that stores (?:the )?({_CHAIN_ENTITY})"),
+ ("regional_location",rf"which region is home to the archive storing (?:the )?({_CHAIN_ENTITY})"),
+ ("provincial_location",rf"(?:which|what) province contains the archive storing (?:the )?({_CHAIN_ENTITY})"),
+ ("provincial_location",rf"in which province is the archive that stores (?:the )?({_CHAIN_ENTITY})"),
+ ("provincial_location",rf"which province is home to the archive storing (?:the )?({_CHAIN_ENTITY})"),
  ("composition",rf"which material does the supplier of (?:the )?({_CHAIN_ENTITY}) use"),
  ("composition",rf"what material is used by the supplier of (?:the )?({_CHAIN_ENTITY})"),
  ("composition",rf"what material does the supplier providing (?:the )?({_CHAIN_ENTITY}) use"),
 )
-_CHAIN_COMPOSE={"location":("storage","district","district"),"composition":("supplier","material","material")}
+# Ordered typed hops followed by the display noun. The types prevent a district,
+# region and province from being silently treated as interchangeable.
+_CHAIN_COMPOSE={"location":("storage","district","district"),
+                "composition":("supplier","material","material"),
+                "regional_location":("storage","district","region","region"),
+                "provincial_location":("storage","district","province","province")}
 
 def _chain_parse(statement):
     for kind,pattern in _CHAIN_FRAMES:
@@ -1727,7 +1740,8 @@ def reviewed_chain(application,owner,question):
     if not d or owner!="mochi-local" or application.runtime.consent_ledger is not None:return None
     if consent.sensitive(question) or consent.protected_memory_text(question):return None
     kind,subject,explicit=d
-    first,second,_=_CHAIN_COMPOSE[kind]
+    hops=_CHAIN_COMPOSE[kind][:-1]
+    first=hops[0]
     conf=application.knowledge_confidence
     def stop(status,fp=(),steps=0):return ReviewedChain(status,kind,subject,fingerprint=fp,graph_steps=steps)
     try:
@@ -1742,10 +1756,15 @@ def reviewed_chain(application,owner,question):
             if relation:parsed[row["claim_id"]]=relation
         initial=tuple(cid for cid,(r,a,b) in parsed.items() if r==first and a==subject)
         if not initial:return stop("missing",fp) if explicit else None
-        middle={parsed[cid][2] for cid in initial}
-        leaf=tuple(cid for cid,(r,a,b) in parsed.items() if r==second and a in middle)
-        ids=(*initial,*leaf)
-        if len(ids)>32:return stop("bounded",fp)
+        # Select a bounded, typed frontier before validation. A later hop is
+        # eligible only if the preceding one names its left-hand entity.
+        frontier={subject}; ids=[]
+        for relation in hops:
+            selected=tuple(cid for cid,(r,a,b) in parsed.items() if r==relation and a in frontier)
+            ids.extend(selected)
+            if len(ids)>32:return stop("bounded",fp)
+            frontier={parsed[cid][2] for cid in selected}
+        ids=tuple(ids)
         scope="private-proof:"+hashlib.sha256(repr((kind,subject)).encode()).hexdigest()
         projection=conf.reviewed_focus(scope,ids,operator_authorized=True)
         if conf.archive_fingerprint()!=fp:return stop("changed")
@@ -1754,7 +1773,8 @@ def reviewed_chain(application,owner,question):
         # outside this narrow positive grammar. Reuse the existing reviewed
         # confidence assessment for all current roots; heuristic conflict
         # blocks the path, never picks a winner or infers an opposite.
-        checks={r["claim_id"]:r for r in conf.assess_all()}
+        if not live:return stop("missing",fp)
+        checks={r["claim_id"]:r for r in conf.assess_all(selected_ids=tuple(live))}
         if conf.archive_fingerprint()!=fp:return stop("changed")
         if any(cid not in checks for cid in live):return stop("changed")
         if any(checks[cid].get("has_conflicts") or checks[cid]["confidence_status"]=="conflicting_sources"
@@ -1775,17 +1795,28 @@ def reviewed_chain(application,owner,question):
         for axis,values in by_axis.items():
             for x,y in itertools.combinations(sorted(values),2):
                 pairs.append((_chain_key(*axis,x),_chain_key(*axis,y)))
-        possible={}
-        for (r,a,b) in by_edge:
-            if (r,a)!=(first,subject):continue
-            for (r2,b2,c) in by_edge:
-                if (r2,b2)!=(second,b):continue
-                out=_chain_key(kind,subject,c);possible[out]=c
-                rules.append(Justification(scope,out,(_chain_key(r,a,b),_chain_key(r2,b,c))))
-        if not possible:
-            # Still check whether the first relationship is disputed.
-            if len(by_axis.get((first,subject),()))>1:return stop("conflict",fp)
-            return stop("missing",fp)
+        # Each prefix is a typed graph node. Reusing it avoids enumerating
+        # all possible paths while the existing proof kernel retains minimal
+        # original support bases. Conflicts at *any* reached axis block the
+        # conclusion, even when another branch has a complete path.
+        frontier={subject:None}
+        for depth,relation in enumerate(hops):
+            following={}
+            for entity,prior in frontier.items():
+                values=by_axis.get((relation,entity),())
+                if len(values)>1:
+                    return stop("conflict",fp)
+                for value in values:
+                    edge=_chain_key(relation,entity,value)
+                    if prior is None:
+                        following[value]=edge
+                    else:
+                        out=_chain_key(kind,subject,depth,value)
+                        following[value]=out
+                        rules.append(Justification(scope,out,(prior,edge)))
+            frontier=following
+            if not frontier:return stop("missing",fp)
+        possible={key:value for value,key in frontier.items()}
         snap=reason_snapshot(scope,projection.premises,dict(projection.revisions),tuple(rules),tuple(pairs),focus=tuple(possible))
         if not snap.complete:return stop("bounded",fp,snap.evaluations)
         # A disputed contributing route is not a license to choose another.
@@ -1797,13 +1828,13 @@ def reviewed_chain(application,owner,question):
         target,value=supported[0]
         # Select one complete minimal support set from the kernel's actual bases.
         basis=sorted(snap.support[target],key=lambda b:(len(b),b))[0]
-        if len(basis)<2:return stop("missing",fp,snap.evaluations)
+        if len(basis)!=len(hops):return stop("missing",fp,snap.evaluations)
         claims_at_root={p[2] for p in basis}
         source_rows=tuple(sorted((r for r in live.values() if r.claim_key in claims_at_root),
-            key=lambda row:(_chain_parse(row.statement)[0] != first, row.source_url, row.claim_id)))
-        # Canonical value follows from two source records; source review is not truth.
+            key=lambda row:(hops.index(_chain_parse(row.statement)[0]), row.source_url, row.claim_id)))
+        # Canonical value follows from original source records; source review is not truth.
         # Keep exact full statements and revision receipts on the host.
-        if len(source_rows)<2:return stop("missing",fp,snap.evaluations)
+        if len(source_rows)<len(hops):return stop("missing",fp,snap.evaluations)
         return ReviewedChain("supported",kind,subject,value,source_rows,fp,snap.evaluations,len(basis))
     except (ValueError,KeyError,TypeError,OSError,PermissionError):
         return stop("failed")
