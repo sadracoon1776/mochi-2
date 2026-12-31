@@ -10,7 +10,7 @@ import json
 import os
 import tempfile
 from pathlib import Path
-from .corpus import PACKAGE_ROOT, prepare_corpus
+from .corpus import PACKAGE_ROOT, prepare_corpus, web_url_count
 from .core import LEGACY_ARCHITECTURE, build_model, require_torch, validate_architecture
 from .tokenizer import ByteTokenizer, CharacterTokenizer
 from .dataset import read_text, validate_split
@@ -66,6 +66,8 @@ def train(corpus_path: Path = PACKAGE_ROOT / "build" / "corpus.txt",
         raise ValueError("Corpus exceeds the native trainer size limit.")
     corpus_bytes = corpus_path.read_bytes().replace(b"\r\n", b"\n")
     text = corpus_bytes.decode("utf-8")
+    if web_url_count(text):
+        raise ValueError("Training input contains HTTP/HTTPS addresses. Prepare a clean corpus projection first; original source files were not changed.")
     codec = ByteTokenizer() if tokenizer == "byte" else CharacterTokenizer(sorted(set(text)))
     token_ids = codec.encode(text)
     if len(token_ids) <= block + 1:
@@ -80,6 +82,8 @@ def train(corpus_path: Path = PACKAGE_ROOT / "build" / "corpus.txt",
     validation_hash = None
     if validation_corpus is not None:
         validation_text = read_text(validation_corpus)
+        if web_url_count(validation_text):
+            raise ValueError("Validation input contains HTTP/HTTPS addresses; prepare a clean validation split.")
         validate_split(text, validation_text)
         validation_hash = hashlib.sha256(validation_text.encode("utf-8")).hexdigest()
         train_data = encoded

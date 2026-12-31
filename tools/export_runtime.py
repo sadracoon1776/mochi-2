@@ -68,12 +68,14 @@ def add(archive: zipfile.ZipFile, path: str, content: bytes) -> None:
     archive.writestr(meta, content)
 
 
-def full_book_archive(commit):
-    """Package the existing canonical source DOCX bytes, never developer mirrors."""
+def original_book_archive(commit, archive_name):
+    """Package only the canonical source bytes from the selected Git tree."""
     buf=io.BytesIO()
+    records=packs.ORIGINAL_ARCHIVES[archive_name]
     with zipfile.ZipFile(buf,"w",compression=zipfile.ZIP_DEFLATED) as z:
-        for filename,size,sha,_,_ in sorted(packs.FULL_BOOKS.values()):
-            source=git("show",commit+":learning-materials/music/"+filename)
+        # Preserve the original two musical documents' deterministic ordering.
+        for ident,(filename,size,sha,_,_) in sorted(records.items(), key=lambda row: row[1]):
+            source=git("show",commit+":"+packs.original_source_path(ident).as_posix())
             if len(source)!=size or hashlib.sha256(source).hexdigest()!=sha:
                 raise ValueError("Original full-book source changed: "+filename)
             info=zipfile.ZipInfo(filename,FIXED_TIME)
@@ -81,8 +83,12 @@ def full_book_archive(commit):
             info.external_attr=0o100644 << 16
             z.writestr(info,source)
     raw=buf.getvalue()
-    packs.verify_full_book_archive(raw)
+    packs.verify_original_archive(raw, archive_name)
     return raw
+
+
+def full_book_archive(commit):
+    return original_book_archive(commit,packs.FULL_BOOK_ARCHIVE)
 
 
 def export(ref: str, output: Path, source_sha: str | None) -> dict:
@@ -130,12 +136,13 @@ def export(ref: str, output: Path, source_sha: str | None) -> dict:
                     raise ValueError("Git object changed: " + path)
                 add(archive, path, content)
                 records.append({"path": path, "bytes": size, "sha256": hashlib.sha256(content).hexdigest()})
-            book_path=APP+"packs/"+packs.FULL_BOOK_ARCHIVE
-            if book_path in by_path:
-                raise ValueError("Full-book archives are generated from the single original, never tracked duplicates.")
-            book_data=full_book_archive(commit)
-            add(archive,book_path,book_data)
-            records.append({"path":book_path,"bytes":len(book_data),"sha256":hashlib.sha256(book_data).hexdigest()})
+            for archive_name in packs.ORIGINAL_ARCHIVES:
+                book_path=APP+"packs/"+archive_name
+                if book_path in by_path:
+                    raise ValueError("Full-book archives are generated from the single original, never tracked duplicates.")
+                book_data=original_book_archive(commit, archive_name)
+                add(archive,book_path,book_data)
+                records.append({"path":book_path,"bytes":len(book_data),"sha256":hashlib.sha256(book_data).hexdigest()})
             instructions = f"""MOCHI 2.0 — clean runtime export
 Source commit: {source_sha or commit}
 Verified content-tree identifier: {tree}

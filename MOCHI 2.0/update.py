@@ -169,6 +169,7 @@ def newer_files(data: bytes) -> dict[str, bytes]:
     changed: dict[str, bytes] = {}
     seen: set[str] = set()
     incoming_references = {}
+    incoming_originals = set()
     incoming_manifest = None
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         entries = archive.infolist()
@@ -212,7 +213,7 @@ def newer_files(data: bytes) -> dict[str, bytes]:
             elif len(parts) == 3 and parts[1] == FOLDER and wanted(parts[2]):
                 name = parts[2]
                 # Knowledge packs may be user-installed or customized; only add missing packs.
-                if name.startswith("packs/") and name!="packs/"+full_books.FULL_BOOK_ARCHIVE and (HERE / name).exists() and (
+                if name.startswith("packs/") and name.removeprefix("packs/") not in full_books.ORIGINAL_ARCHIVES and (HERE / name).exists() and (
                         not opening_manifest or name not in references.PATHS):
                     continue
             else:
@@ -230,20 +231,22 @@ def newer_files(data: bytes) -> dict[str, bytes]:
             new = archive.read(entry)
             target = _target(name)
             old = target.read_bytes() if target.is_file() else None
-            if name=="packs/"+full_books.FULL_BOOK_ARCHIVE:
-                full_books.verify_full_book_archive(new)
-                # A source checkout already has canonical originals. Do not
-                # add a redundant archive or change an owner-modified one.
-                originals=[HERE.parent/"learning-materials"/"music"/row[0] for row in full_books.FULL_BOOKS.values()]
+            if name.startswith("packs/") and (original_archive := name.removeprefix("packs/")) in full_books.ORIGINAL_ARCHIVES:
+                full_books.verify_original_archive(new, original_archive)
+                incoming_originals.add(original_archive)
+                records = full_books.ORIGINAL_ARCHIVES[original_archive]
+                # A source checkout already has canonical originals. Don't
+                # add a redundant archive or overwrite owner-modified assets.
+                originals = [HERE.parent / full_books.original_source_path(ident) for ident in records]
                 if any(p.exists() or p.is_symlink() for p in originals):
                     if not all(p.is_file() and not p.is_symlink() for p in originals):
-                        raise ValueError("Partial original musical book shelf; restore original sources before updating.")
-                    for ident in full_books.FULL_BOOKS:
+                        raise ValueError("Partial original book shelf; restore original sources before updating.")
+                    for ident in records:
                         full_books._full_book_bytes(ident,HERE)
                     continue
                 if old is not None:
-                    full_books.verify_full_book_archive(old)
-                    continue  # exact original documents already available, no rewrite
+                    full_books.verify_original_archive(old, original_archive)
+                    continue  # already available; no rewrite
             if name == references.MANIFEST:
                 incoming_manifest = references.parse(new)
             if opening_manifest and name in references.PATHS:
@@ -268,6 +271,8 @@ def newer_files(data: bytes) -> dict[str, bytes]:
             raise ValueError("Signed release is missing opening reference assets.")
         for name, row in incoming_manifest.items():
             references.verify_bytes(name, incoming_references[name], row)
+        if incoming_originals != set(full_books.ORIGINAL_ARCHIVES):
+            raise ValueError("Signed release is missing a complete original reference archive.")
     return changed
 
 
@@ -347,6 +352,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             references.report(HERE)
             full_books.report_full_books(HERE)
+            full_books.report_academy_originals(HERE)
             return 0
         except (OSError, ValueError) as error:
             print(f"Opening reference package check failed: {error}")

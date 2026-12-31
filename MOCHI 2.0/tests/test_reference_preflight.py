@@ -40,11 +40,14 @@ class OpeningReferencesTests(unittest.TestCase):
                 if name == tamper:
                     raw += b"tampering"
                 z.writestr("repo/MOCHI 2.0/" + name, raw)
-            full=io.BytesIO()
-            with zipfile.ZipFile(full,"w",compression=zipfile.ZIP_DEFLATED) as books:
-                for ident in packs.FULL_BOOKS:
-                    books.writestr(packs.FULL_BOOKS[ident][0],packs._full_book_bytes(ident))
-            z.writestr("repo/MOCHI 2.0/packs/"+packs.FULL_BOOK_ARCHIVE,full.getvalue())
+            for archive_name, records in packs.ORIGINAL_ARCHIVES.items():
+                if omit == "packs/"+archive_name:
+                    continue
+                full=io.BytesIO()
+                with zipfile.ZipFile(full,"w",compression=zipfile.ZIP_DEFLATED) as books:
+                    for ident in records:
+                        books.writestr(records[ident][0],packs._full_book_bytes(ident))
+                z.writestr("repo/MOCHI 2.0/packs/"+archive_name,full.getvalue())
             z.writestr("repo/MOCHI 2.0/" + references.MANIFEST, json.dumps(rows))
             z.writestr("repo/MOCHI 2.0/data/memory.json", b"do not install")
             z.writestr("repo/MOCHI 2.0/packs/custom.zip", b"new custom")
@@ -59,7 +62,7 @@ class OpeningReferencesTests(unittest.TestCase):
             (root / "data/memory.json").write_bytes(b"owner memory")
             archive = self.archive()
             changed = update.newer_files(archive)
-            self.assertEqual(set(changed), references.PATHS | {references.MANIFEST,"packs/"+packs.FULL_BOOK_ARCHIVE})
+            self.assertEqual(set(changed), references.PATHS | {references.MANIFEST} | {"packs/"+name for name in packs.ORIGINAL_ARCHIVES})
             update.install_files(changed)
             self.assertEqual(references.verify(root)[0], 45)
             self.assertEqual(update.newer_files(archive), {})
@@ -76,7 +79,8 @@ class OpeningReferencesTests(unittest.TestCase):
     def test_missing_and_tampered_signed_inventory_refused_before_any_write(self):
         name = "mochi_model/academy_data/fables.txt.gz"
         with tempfile.TemporaryDirectory() as d, patch.object(update, "HERE", Path(d)):
-            for archive in (self.archive(omit=name), self.archive(tamper=name)):
+            for archive in (self.archive(omit=name), self.archive(tamper=name),
+                            self.archive(omit="packs/"+packs.ACADEMY_ORIGINAL_ARCHIVE)):
                 with self.assertRaises(ValueError):
                     update.newer_files(archive)
                 self.assertEqual(list(Path(d).iterdir()), [])

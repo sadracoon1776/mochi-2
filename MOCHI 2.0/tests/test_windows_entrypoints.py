@@ -16,7 +16,30 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def install_fixture_books(app):
+    """Match the clean source export: one archive per original group."""
+    from mochi_model import packs
+    folder=app/"packs"
+    folder.mkdir(parents=True,exist_ok=True)
+    for archive_name,records in packs.ORIGINAL_ARCHIVES.items():
+        target=folder/archive_name
+        if not target.exists():
+            with zipfile.ZipFile(target,"w",compression=zipfile.ZIP_DEFLATED) as archive:
+                for ident,record in records.items():
+                    archive.writestr(record[0],packs._full_book_bytes(ident,ROOT))
+        packs.verify_original_archive(target.read_bytes(),archive_name)
+
+
 class EntrypointContractTests(unittest.TestCase):
+    def test_standalone_fixture_includes_verified_full_books(self):
+        from mochi_model import packs
+        with tempfile.TemporaryDirectory() as temp:
+            app=Path(temp)/"MOCHI 2.0"
+            install_fixture_books(app)
+            self.assertEqual(packs.report_full_books(app)[0],2)
+            self.assertEqual(packs.report_academy_originals(app)[0],4)
+            self.assertEqual(set(p.name for p in (app/"packs").glob("*.zip")),set(packs.ORIGINAL_ARCHIVES))
+
     def test_only_two_public_batch_files_and_preserved_status(self):
         self.assertEqual({p.name for p in ROOT.glob("*.bat")}, {"MOCHI.bat", "UPDATE.bat"})
         for name in ("MOCHI.bat", "UPDATE.bat"):
@@ -40,6 +63,7 @@ class WindowsCmdAcceptanceTests(unittest.TestCase):
             shutil.copytree(ROOT, app, ignore=shutil.ignore_patterns(
                 ".venv", "__pycache__", "data", "tests", "offline-kit", "backups"))
             shutil.copyfile(ROOT.parent / "Mochi-2 Interface.html", root / "Mochi-2 Interface.html")
+            install_fixture_books(app)
             subprocess.run([sys.executable, "-m", "venv", "--system-site-packages", str(app / ".venv")],
                            check=True, timeout=90)
             proc = None
@@ -90,7 +114,9 @@ class WindowsCmdAcceptanceTests(unittest.TestCase):
                      cwd=app,env=env,stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT)
                 for _ in range(240):
                     if proc.poll() is not None:
-                        self.fail(f"MOCHI.bat stopped prematurely: {proc.returncode}")
+                        log.flush()
+                        details=Path(log.name).read_text(encoding="utf-8",errors="replace")[-2000:]
+                        self.fail(f"MOCHI.bat stopped prematurely: {proc.returncode}\n{details}")
                     try:
                         health=request("/health")
                         if health.get("status")=="ready":

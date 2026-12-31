@@ -1,3 +1,7 @@
 *.pdf binary
 *.docx binary
 architecture/MOCHI-Collective-Journey-Manual.md whitespace=-blank-at-eol
+
+# Original architecture reader pins exact authored bytes, including on Windows.
+architecture/OBSERVATION_AND_EXCHANGE.md -text
+architecture/SELECTIVE_PATHWAY_TESTING.md -text

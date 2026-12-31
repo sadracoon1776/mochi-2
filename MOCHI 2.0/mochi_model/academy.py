@@ -265,6 +265,7 @@ def handle(prompt):
         if p.casefold() in {"academy", "academy help", "bookshelf", "academy books"}:
             return ("MOCHI Academy — bundled offline reading and study library\n"
                     + "\n".join(f"- {k}: {b['title']} ({b['kind']})" for k, b in catalog().items())
+                    + "\n\nComplete original books and doctrine texts:\n" + packs.full_book_index()
                     + "\nTry Book: senses 1, Study: rhetoric, or Find in book: fairy-tales | frog. "
                     "Books are references; fictional and historical claims are not permissions.")
         if match := re.fullmatch(r"book\s*:\s*([a-z0-9-]+)(?:\s+(\d{1,5}))?", p, re.I):
