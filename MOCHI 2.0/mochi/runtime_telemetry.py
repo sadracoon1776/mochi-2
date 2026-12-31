@@ -28,6 +28,11 @@ DEFAULT_EVENT_LIMIT = 50
 _MAX_TOTAL = (1 << 63) - 1
 _CURRENT_TURN = ContextVar("mochi_operational_turn", default=None)
 _LANES = ("deterministic", "provider", "local_other", "failed")
+# Fault receipts are independent of conversational performance observations.
+# Fixed labels and aggregate counts only: no prompt, identifiers, content,
+# error detail, timestamps, or persisted records.
+_INTERNAL_FAULTS = ("memory_control_guard_collision", "memory_write_not_saved",
+                    "memory_write_unverified")
 # Stable, bounded summary labels. No node IDs, receipt IDs, claims, words,
 # prompts or user sources are exposed; these counters never change trust.
 _REFERENCE_ROUTES = ("reference_chain_supported", "reference_chain_missing",
@@ -154,6 +159,7 @@ class RuntimeTelemetryCollector:
         self._agents: dict[str, dict[str, Any]] = {}
         self._events: list[dict[str, Any]] = []
         self._performance = _empty_performance()
+        self._internal_faults = dict.fromkeys(_INTERNAL_FAULTS, 0)
         if self.path is not None:
             self._load()
 
@@ -367,6 +373,21 @@ class RuntimeTelemetryCollector:
                 "provider_usage": "reported_counts_not_estimated",
                 "automatic_trust_change": False, "automatic_routing_change": False}
 
+    def record_internal_fault(self, owner: str, kind: str) -> None:
+        """Accept a fixed host-issued marker, never arbitrary diagnostic text."""
+        if owner != "mochi-local":
+            raise PermissionError("Only the local owner runtime has a fault view.")
+        if not isinstance(kind, str) or kind not in _INTERNAL_FAULTS:
+            raise ValueError("Unknown internal fault marker.")
+        with self._lock:
+            _add(self._internal_faults, kind)
+
+    def internal_fault_snapshot(self, owner: str) -> dict[str, Any]:
+        if owner != "mochi-local":
+            raise PermissionError("Only the local owner may read internal fault observations.")
+        with self._lock:
+            return dict(self._internal_faults)
+
     def reflection_snapshot(self, agent_id: str, *, limit: int = DEFAULT_EVENT_LIMIT) -> dict[str, Any]:
         """Return bounded, owner-scoped operational evidence for self-review."""
         owner = self._agent_id(agent_id)
@@ -380,3 +401,13 @@ class RuntimeTelemetryCollector:
             "automatic_routing_change": False,
             "automatic_disable": False,
         }
+
+
+def observe_internal_fault(application, owner, kind):
+    """Best-effort, local-only, no new model, I/O or authority."""
+    try:
+        runtime = application.runtime
+        if owner == "mochi-local" and runtime.consent_ledger is None and not runtime.require_operator_sessions:
+            runtime.telemetry.record_internal_fault(owner, kind)
+    except (AttributeError, ValueError, TypeError, OSError, PermissionError, OverflowError):
+        pass

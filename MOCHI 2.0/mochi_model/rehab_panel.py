@@ -27,6 +27,7 @@ HELP = """Agent Rehabilitation Lab (local, non-executing)
    Lab cases — resume a case and its saved workspaces.
    Lab status LAB-ID — hashes, repairs and validation evidence.
    Lab diagnostics LAB-ID — compact failure markers, no source output.
+   Lab self-check — local host faults and independent synthetic calibration.
    Lab candidate LAB-ID — compare candidate and original static risk indicators.
    Lab profile LAB-ID — read a verified repair's collective profile; no live admission.
    Lab exchange LAB-ID path/to/file.py SHA256: reason — queue one reviewed code contribution.
@@ -57,7 +58,7 @@ def _action(label, command, *, prefill=False):
 
 
 def _help_actions():
-    return [_action("Show cases", "Lab cases"),
+    return [_action("Self-check", "Lab self-check"), _action("Show cases", "Lab cases"),
             _action("Welcome an agent", "Welcome Name: purpose", prefill=True),
             _action("Open a case", "Open case Name: describe the issue", prefill=True)]
 
@@ -119,6 +120,39 @@ def _repair(pipeline, workspace_id, repair_id):
     return repair
 
 
+def self_check(application, owner):
+    """Observe host fault markers and run a harmless, isolated calibration."""
+    from uuid import UUID
+    from . import consent, memory_conflicts
+    runtime = application.runtime
+    if owner != "mochi-local" or runtime.require_operator_sessions or runtime.consent_ledger is not None:
+        return LabReply("Local owner self-check is unavailable here.")
+    collector = getattr(runtime, "telemetry", None)
+    if collector is None:
+        return LabReply("Local fault observations are unavailable.")
+    counts = collector.internal_fault_snapshot(owner)
+    # Check a known difficult synthetic identifier, separate from observed
+    # runtime failures. This never accesses live memory or issues a control.
+    code = memory_conflicts.control_code(UUID("12345678123442348123456712345678"))
+    command = f"Memory conflict {code} yes"
+    calibration = bool(memory_conflicts.DECISION.fullmatch(command)
+                       and not consent.credential_disclosure(command)
+                       and consent.credential_disclosure("card number is 1234567812345678"))
+    lines = [
+        "Local rehabilitation self-check (since boot; read-only).",
+        f"Own memory control blocked by credential guard: {counts['memory_control_guard_collision']}.",
+        f"Memory write not saved: {counts['memory_write_not_saved']}.",
+        f"Memory write outcome unverified: {counts['memory_write_unverified']}.",
+        "Synthetic memory-control/credential calibration: " + ("PASS" if calibration else "FAIL") + ".",
+    ]
+    if counts["memory_control_guard_collision"] or not calibration:
+        lines.append("Investigate the exact control format in a disposable profile. Keep the credential guard unchanged.")
+    if counts["memory_write_not_saved"] or counts["memory_write_unverified"]:
+        lines.append("Inspect storage and confirm the saved note before retrying; do not assume a write succeeded.")
+    lines.append("Counts are observations, not independent proof of a cause. No prompts, IDs or memory contents retained. "
+                 "No changes applied; no model, network, or file writes.")
+    return LabReply("\n".join(lines), [_action("Show cases", "Lab cases")])
+
 def handle_result(application, text):
     command = text.strip()
     if not re.match(r"^lab(?:\s|$)", command, re.I):
@@ -127,6 +161,8 @@ def handle_result(application, text):
         _directory(application, "rehab_inbox")
         _directory(application, "rehab_patches")
         return LabReply(HELP, _help_actions())
+    if command.casefold() == "lab self-check":
+        return self_check(application, "mochi-local")
     pipeline = _pipeline(application)
     if re.match(r"^lab (?:dispose|finish-disposal)(?:\s|$)",command,re.I):
         if application.runtime.require_operator_sessions or application.runtime.consent_ledger is not None:

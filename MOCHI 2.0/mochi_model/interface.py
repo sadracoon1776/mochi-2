@@ -194,6 +194,10 @@ class InterfaceHandler(Base):
             # conversation identity before any panel command can mutate state.
             # A null first-turn session preserves the existing panel semantics.
             session_id = body.get("session_id")
+            if prompt.strip().casefold() == "lab self-check":
+                self.application.validate_readonly_session(server.AGENT_ID, session_id)
+                lab = rehab_panel.self_check(self.application, server.AGENT_ID)
+                return self._send_json(200, {"text": lab.text, "lab_actions": lab.actions})
             if consolidation_panel.lifecycle_command(prompt) and talk.safety_decision(prompt):
                 return self._send_json(200, {"text":None})  # ordinary chat safety response takes precedence
             if consolidation_panel.lifecycle_command(prompt):
@@ -220,6 +224,8 @@ class InterfaceHandler(Base):
             if reply is not None:
                 talk.cancel_recipe_source(server.AGENT_ID, session_id, self.application)
         except server.MemoryWriteFailure as error:
+            server.observe_internal_fault(self.application, server.AGENT_ID,
+                                          "memory_write_not_saved" if error.saved is False else "memory_write_unverified")
             return self._send_json(503,server.memory_failure_payload(error,body))
         except (ValueError, KeyError, PermissionError) as error:
             return self._send_json(400, {"error": str(error)})

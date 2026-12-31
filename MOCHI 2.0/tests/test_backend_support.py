@@ -314,6 +314,7 @@ class BackendSupportTests(unittest.TestCase):
         self.assertRegex(error["request_id"],r"^req-[a-f0-9]{12}$")
         self.assertNotIn("private path",json.dumps(result))
         self.assertEqual(len(attempts),1)
+        self.assertEqual(self.app.runtime.telemetry.internal_fault_snapshot(server.AGENT_ID)["memory_write_not_saved"],1)
         self.assertEqual(store.records_for_agent(server.AGENT_ID),before)
         self.assertEqual(chat("Remember my blue pencil is on the shelf.")[0],200)
         records=store.records_for_agent(server.AGENT_ID)
@@ -360,6 +361,7 @@ class BackendSupportTests(unittest.TestCase):
         self.assertFalse(result["error"]["retryable"])
         self.assertEqual(result["error"]["reason"],"write_verification_unavailable")
         self.assertIn("verify",result["error"]["message"])
+        self.assertEqual(self.app.runtime.telemetry.internal_fault_snapshot(server.AGENT_ID)["memory_write_unverified"],1)
         self.assertEqual(len(store.records_for_agent(server.AGENT_ID)),1)
 
     def test_supplied_memory_diagnostic_is_inert_and_does_not_claim_repair(self):
@@ -373,6 +375,7 @@ class BackendSupportTests(unittest.TestCase):
         self.assertIn("read it back",result["text"])
         self.assertIn("not verified or repaired",result["text"])
         self.assertEqual(result["diagnostic"]["authority"],"unverified_report")
+        self.assertFalse(any(self.app.runtime.telemetry.internal_fault_snapshot(server.AGENT_ID).values()))
         self.assertFalse(result["diagnostic"]["performed"])
         self.assertEqual(result["session_id"],"session-diagnostic")
         self.assertEqual(self.app.runtime.memory.records_for_agent(server.AGENT_ID),before)

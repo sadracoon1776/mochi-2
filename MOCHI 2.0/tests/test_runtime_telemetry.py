@@ -136,6 +136,28 @@ class RuntimeTelemetryCollectorTests(unittest.TestCase):
         self.assertEqual(r["provider_input_tokens"],0)
         self.assertEqual(r["provider_output_tokens"],0)
 
+    def test_fault_receipts_are_bounded_owner_only_and_not_persisted(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "telemetry.json"
+            c=RuntimeTelemetryCollector(path)
+            c.task_started("mochi-local", 1);c.task_finished("mochi-local",outcome="completed")
+            old=path.read_bytes()
+            old_perf=c.performance_snapshot("mochi-local")["turns"]
+            c.record_internal_fault("mochi-local", "memory_control_guard_collision")
+            c.record_internal_fault("mochi-local", "memory_write_unverified")
+            with self.assertRaises(ValueError):
+                c.record_internal_fault("mochi-local", "raw private error")
+            with self.assertRaises(PermissionError):
+                c.record_internal_fault("visitor", "memory_write_not_saved")
+            with self.assertRaises(PermissionError):
+                c.internal_fault_snapshot("visitor")
+            report=c.internal_fault_snapshot("mochi-local")
+            self.assertEqual(report, {"memory_control_guard_collision":1, "memory_write_not_saved":0,
+                                      "memory_write_unverified":1})
+            self.assertEqual(path.read_bytes(),old)
+            self.assertEqual(c.performance_snapshot("mochi-local")["turns"],old_perf)
+            self.assertFalse(any(RuntimeTelemetryCollector(path).internal_fault_snapshot("mochi-local").values()))
+
     def test_performance_aggregate_never_changes_durable_task_store(self):
         with tempfile.TemporaryDirectory() as d:
             path=Path(d)/"telemetry.json"

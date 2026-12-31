@@ -1,0 +1,86 @@
+# Infinity Chess: observation, exchange, and fault isolation
+
+Original engineering lessons inspired by scientific practice. These are
+software analogies, not claims that Mochi implements quantum physics or has
+an animal nervous system.
+
+* Rare-event detection: SNOLAB's CUTE testing facility separates component
+  testing from the main detector. SNEWS compares separate detector reports.
+  A repeated message is not an independently measured event. Isolate a
+  suspected route, reproduce the fault separately, and count independent
+  demonstrations distinctly.
+* Instrument calibration: the OPERA timing anomaly was investigated and
+  reconciled through other detectors and the faulty measurement system.
+  The electron which-path detector experiment demonstrates measurement
+  can interact with what is measured; in software, excessive diagnostics
+  may alter timing. Compare instrumentation enabled/disabled and record
+  only bounded, relevant markers.
+* Versioned results: the muon magnetic anomaly was repeatedly measured,
+  but the comparison against theory changed with revised estimates.
+  Keep original observation, baseline version and derived conclusion
+  separate. Reassess dependent claims on a changed baseline.
+* Effective paths: Koch's exchange-mechanism discussion and downfolding
+  appendix illustrate the value of a reduced model that reflects excluded
+  components' relevant influence. Activate a minimal proof-checked slice;
+  retain the full records, preserve dependency lineage, and expand only
+  for unresolved constraints, changed roots, or conflicting evidence.
+* Circuit and communication analogies: MICrONS maps connectivity together
+  with measured functional activity; FlyWire provides annotated wiring.
+  Structure is not by itself function. Sperm whale context-dependent codas,
+  dolphin signature-whistle recognition, elephant behavioral observations,
+  and Cornell animal sound collections suggest separating utterance,
+  addressed identity, context, and inferred intent. Do not infer identity
+  or emotions from similarity alone. Movebank's movement annotation
+  demonstrates why time, environmental context, and provenance matter.
+  Open Tree of Life distinguishes synthesized relationships from their
+  supporting taxonomies and phylogenies; apply the same distinction to
+  source grouping and evidence lineage.
+* Repair: the practical IT troubleshooting sequence and controlled
+  engineering trials motivate isolate, reproduce, test, verify, document,
+  and stop/escalate when a fault cannot be verified. No self-modification
+  of guardrails or automatic production changes.
+
+## Applied host diagnostic pathway
+
+The rehabilitation lab exposes a read-only self-check for the local owner.
+The existing runtime telemetry collector accepts only fixed, bounded
+aggregate host-fault markers for a currently issued memory control rejected
+by the credential guard, a confirmed unsaved memory write, or an unverified
+write outcome. Ordinary credential refusals and pasted diagnostic claims
+do not count. The markers remain in process memory, clear on restart, and
+contain no raw text, control identifiers, timestamps, paths, or memory
+contents. There is no network or extra model call.
+
+The synthetic control-format calibration independently exercises a difficult
+numeric-input case and the actual credential recognizer. A live observation
+and a calibration result remain separate evidence, not a verdict about a
+cause. If indicated, reproduce in a disposable profile, inspect the specific
+path, and verify the untouched system before accepting any change.
+
+Background reading: SNOLAB Neutrinos, CUTE, and SNEWS; CERN OPERA updates
+(2011–12); Buks et al., Nature 391 (1998), 871–874; Fermilab Muon g-2
+final measurement (2025); Erik Koch, Exchange Mechanisms (2023);
+MICrONS, FlyWire, CETI, ElephantVoices, NOAA's dolphin signature-whistle
+research, Cornell Macaulay Library, Movebank, and Open Tree of Life.
+
+Adaptive networks: Tero et al.'s 2010 Physarum experiment compared a
+slime-mold transport network with Tokyo rail infrastructure. Google Research
+has separately documented graph partitioning for road routing. In software
+terms, use independently verified route outcomes, regional searches and
+fault-tolerant alternatives; do not reward a route merely because it fires
+frequently, and do not delete the underlying evidence when an active path
+is pruned.
+
+Sequence structure: Bengalese finch studies of context-dependent syllable
+transitions (Jin and Kozhevnikov, 2011; Katahira et al., 2011) and Suzuki et
+al.'s Japanese tit experiments (2016 and 2017) motivate testing compositional
+meaning on unfamiliar combinations and reversed orders, not memorizing
+fixed strings. A compact dialogue state may represent relevant prior
+conditions, but it must preserve negation, roles, temporal order and
+provenance. The Nicholson, Queen and Sober Bengalese Finch Song Repository
+is CC BY 4.0 with annotated onset, offset and syllable labels. Its labels
+are arbitrary across birds; keep individuals and train/holdout segments
+separate. The full dataset is large, so use small reviewed annotation
+samples for research only, not automatic ingestion or a claim of language
+translation. Suzuki and Sugita (2024) also studied an apparent directed
+wing gesture, illustrating why context matters across modalities.

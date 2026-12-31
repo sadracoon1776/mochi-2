@@ -13,6 +13,7 @@ from run import build_runtime
 from mochi.core import DATA_DIR, MemoryWriteFailure
 from mochi.application import MochiApplication, ConversationForgetFailure
 from mochi import policy
+from mochi.runtime_telemetry import observe_internal_fault
 from mochi.emotions import EmotionStore
 from .model.provider import LocalModelAdapter
 from . import brain, datacheck, documents, formant, local_clock, packs, talk, voice
@@ -419,6 +420,8 @@ class MochiHandler(BaseHTTPRequestHandler):
                 return
             if path == "/chat":
                 if not set(body).issubset({"prompt", "session_id"}) or "prompt" not in body: return self._send_json(400, {"error": "expected_prompt_and_optional_session_id"})
+                if self._origin() and isinstance(body["prompt"], str) and body["prompt"].strip().casefold() == "lab self-check":
+                    return self._send_json(403, {"error": "origin_not_allowed"})
                 result = talk.respond(self.application, AGENT_ID, body["prompt"], session_id=body.get("session_id"))
             elif path == "/memory":
                 if not set(body).issubset({"content", "category", "tags"}) or "content" not in body: return self._send_json(400, {"error": "expected_content_and_optional_category_tags"})
@@ -439,7 +442,10 @@ class MochiHandler(BaseHTTPRequestHandler):
                 if not required.issubset(body) or not set(body).issubset(required | {"payload"}): return self._send_json(400, {"error": "invalid_action_proposal_fields"})
                 result = self.application.propose_action(AGENT_ID, action_type=body["action_type"], summary=body["summary"], rationale=body["rationale"], requested_permissions=body["requested_permissions"], payload=body.get("payload", {}))
         except ConversationForgetFailure as exc: return self._send_json(503, conversation_forget_payload(exc,body))
-        except MemoryWriteFailure as exc: return self._send_json(503, memory_failure_payload(exc,body))
+        except MemoryWriteFailure as exc:
+            observe_internal_fault(self.application, AGENT_ID,
+                                   "memory_write_not_saved" if exc.saved is False else "memory_write_unverified")
+            return self._send_json(503, memory_failure_payload(exc,body))
         except (ValueError, PermissionError, TypeError) as exc: return self._send_json(400, {"error": str(exc)})
         except Exception: return self._send_json(503, {"error": "application_request_failed"})
         return self._send_json(200, result)

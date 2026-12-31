@@ -147,6 +147,31 @@ class InterfaceTests(unittest.TestCase):
         self.assertNotIn("Deterministic:",guest["text"])
         self.assertTrue(guest["private_turn"])
 
+    def test_lab_self_check_is_private_read_only_and_owner_scoped(self):
+        from mochi_model import panel
+        c=self.application.runtime.telemetry
+        before=c.performance_snapshot("mochi-local")["turns"]
+        payload=self.post("/panel",{"prompt":"Lab self-check"})
+        self.assertIn("calibration: PASS", payload["text"])
+        self.assertIn("Memory write not saved: 0", payload["text"])
+        self.assertIn("No changes applied", payload["text"])
+        before_sessions=dict(self.application._session_owners)
+        self.post("/panel",{"prompt":"Lab self-check","session_id":"self-check-session"})
+        chat=self.post("/chat",{"prompt":"Lab self-check","session_id":"self-check-session"})
+        self.assertEqual(self.application._session_owners,before_sessions)
+        self.assertTrue(chat["private_turn"])
+        self.assertFalse(chat["history_retained"])
+        self.assertEqual(c.performance_snapshot("mochi-local")["turns"],before)
+        with self.assertRaises(PermissionError):
+            panel.handle(self.application,"visitor","Lab self-check")
+        denied=talk.respond(self.application,"visitor","Lab self-check","visitor-session")
+        self.assertNotIn("Memory write not saved",denied["text"])
+        self.application._session("visitor", "visitor-fault-session")
+        for route in ("/chat", "/panel"):
+            with self.assertRaises(urllib.error.HTTPError) as error:
+                self.post(route,{"prompt":"Lab self-check","session_id":"visitor-fault-session"})
+            self.assertEqual(error.exception.code,400)
+
     def test_lab_diagnostics_return_markers_not_untrusted_output(self):
         from unittest.mock import Mock
         from mochi_model import rehab_panel

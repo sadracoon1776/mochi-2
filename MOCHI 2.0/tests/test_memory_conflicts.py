@@ -80,6 +80,47 @@ class ConflictTests(unittest.TestCase):
         self.assertIn("keep the previous", self.text(command))
         self.assertEqual(self.active(), ["I like coffee"])
 
+    def test_guard_collision_receipt_is_bound_to_a_single_actual_issued_control(self):
+        from mochi_model import consent, rehab_panel
+        c = self.app.runtime.telemetry
+        self.text("I like coffee.")
+        self.prompt("I dislike coffee.")
+        # Recreate the previous format in the pending control only. An exact
+        # currently issued ID is diagnostic evidence; arbitrary text is not.
+        code = "1234567812345678"
+        talk.STATES[(self.owner, "session-conflict")]["memory_conflict"]["code"] = code
+        before = self.active()
+        command = f"Memory conflict {code} yes"
+        self.assertTrue(consent.credential_disclosure(command))
+        self.assertIn("credential", self.text(command, "different-session"))
+        self.assertEqual(c.internal_fault_snapshot(self.owner)["memory_control_guard_collision"], 0)
+        blocked = self.say(command)
+        self.assertEqual(blocked["decision"]["code"], "credential_protected")
+        self.assertTrue(blocked["private_turn"])
+        self.assertEqual(self.active(), before)
+        self.assertEqual(c.internal_fault_snapshot(self.owner)["memory_control_guard_collision"], 1)
+        self.say(command)  # replay is not another issued control
+        self.assertEqual(c.internal_fault_snapshot(self.owner)["memory_control_guard_collision"], 1)
+        report = rehab_panel.self_check(self.app, self.owner).text
+        self.assertIn("credential guard: 1", report)
+        self.assertIn("calibration: PASS", report)
+        self.assertNotIn(code, report)
+        self.assertNotIn("coffee", report)
+        self.assertEqual(self.active(), before)
+
+    def test_fault_observation_failure_does_not_change_guard_or_memory(self):
+        from mochi_model import consent
+        self.text("I like coffee.")
+        self.prompt("I dislike coffee.")
+        code = "1234567812345678"
+        talk.STATES[(self.owner, "session-conflict")]["memory_conflict"]["code"] = code
+        before = self.active()
+        with patch.object(self.app.runtime.telemetry, "record_internal_fault", side_effect=OSError("observer unavailable")):
+            result = self.say(f"Memory conflict {code} no")
+        self.assertEqual(result["text"], consent.CREDENTIAL_REPLY)
+        self.assertEqual(result["decision"]["code"], "credential_protected")
+        self.assertEqual(self.active(), before)
+
     def test_negative_preference_prior_and_typed_yes_no(self):
         self.text("I dislike tea.")
         result=self.say("I like tea.")

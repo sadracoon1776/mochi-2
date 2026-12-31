@@ -115,6 +115,22 @@ def _question(key, previous, alternate):
             "I won't change either until you answer.")
 
 
+def control_code(value=None):
+    """Keep the existing 16-hex protocol without numeric-only IDs."""
+    return "a" + (uuid4() if value is None else value).hex[-15:]
+
+
+def issued_control_matches(application, owner, session_id, proposal, prompt):
+    """Diagnostic only: prove this exact control was issued in the active session."""
+    if not isinstance(proposal, dict) or not _enabled(application, owner):
+        return False
+    token = DECISION.fullmatch(prompt.strip())
+    return bool(token and token[1].lower() == proposal.get("code")
+                and proposal.get("owner") == owner and proposal.get("session") == session_id
+                and proposal.get("application") == id(application)
+                and time.monotonic() <= proposal.get("expires", 0))
+
+
 def _build(application, owner, session_id, records, key, previous, alternate, proposed=None):
     if not previous or (not alternate and proposed is None):
         return None
@@ -126,7 +142,7 @@ def _build(application, owner, session_id, records, key, previous, alternate, pr
         # A numeric-only control ID can resemble a financial credential.
         # Keep the 16-hex-character protocol and 60 random bits, while
         # ensuring our own control never enters the credential path.
-        "code": "a" + uuid4().hex[-15:], "owner": owner, "session": session_id,
+        "code": control_code(), "owner": owner, "session": session_id,
         "application": id(application), "expires": time.monotonic() + LIFETIME_SECONDS,
         "snapshot": _snapshot(records), "previous": [r["memory_id"] for r in previous],
         "alternate": [r["memory_id"] for r in alternate], "proposed": proposed,

@@ -618,6 +618,12 @@ def respond(application, agent_id, prompt, session_id=None):
                 "Counters are in RAM only, not accuracy evidence; nothing transmitted or saved.")
         return {"text": text, "session_id": session_id, "private_turn": True,
                 "history_retained": False, "decision": {"code": "runtime_observation", "action": "read_only"}}
+    if isinstance(prompt, str) and prompt.strip().casefold() == "lab self-check":
+        session_id = application.validate_readonly_session(agent_id, session_id)
+        from . import rehab_panel
+        reply = rehab_panel.self_check(application, agent_id)
+        return {"text": reply.text, "session_id": session_id, "private_turn": True,
+                "history_retained": False, "decision": {"code": "internal_fault_view", "action": "read_only"}}
     with performance_turn(collector, agent_id) as observation:
         result = _respond_observed(application, agent_id, prompt, session_id)
         if observation is not None:
@@ -745,13 +751,21 @@ def _respond_turn(application, agent_id, prompt, session_id=None):
         STATE["private"] = True
         return {"text": reply, "session_id": session_id, "decision": why}
     surface = consent.internal_surface(prompt)
-    if consent.credential_disclosure(prompt) or consent.credential_request(prompt) or surface:
+    credential = consent.credential_disclosure(prompt)
+    if credential or consent.credential_request(prompt) or surface:
+        if credential and memory_conflicts.issued_control_matches(
+                application, agent_id, session_id, STATE.get("memory_conflict"), prompt):
+            # A valid own control unexpectedly hit a guard. Record only a
+            # fixed fault marker; the guard outcome and all cancellation
+            # behavior below are unchanged.
+            from mochi.runtime_telemetry import observe_internal_fault
+            observe_internal_fault(application, agent_id, "memory_control_guard_collision")
         application.clear_claim_latch(agent_id,session_id)
         for pending in ("held","memory_conflict","recipe_source","recall_progress","last_public_turn","draft"):
             STATE.pop(pending,None)
         STATE["game"] = STATE["asked"] = STATE["missed"] = None
         STATE["private"] = True
-        if consent.credential_disclosure(prompt):
+        if credential:
             if explicit_self_report(prompt) and (affect := respond_to_self_report(prompt,redact_context=True)) is not None:
                 return {"text":affect["text"],"session_id":session_id,"decision":{
                     "code":"explicit_self_report","reason":"Sensitive self-reports are handled locally, without saving or forwarding the value.",

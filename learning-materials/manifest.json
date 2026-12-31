@@ -178,6 +178,11 @@
       "path": "learning-materials/architecture/SELECTIVE_PATHWAY_TESTING.md",
       "sha256": "51205e82266df99e8b5ed4b96c6d452f26abed2e6c818b4a65286628abb169de",
       "bytes": 2086
+    },
+    {
+      "path": "learning-materials/architecture/OBSERVATION_AND_EXCHANGE.md",
+      "sha256": "0d830899e3d3820dbaf2fce4b1732dd2c7e30dcf506cd8087340de4a5e2f05d3",
+      "bytes": 5337
     }
   ]
 }
