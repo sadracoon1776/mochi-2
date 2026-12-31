@@ -156,6 +156,50 @@ def work_transition_note(text):
     return None
 
 
+# A reported present location is a record of what the owner said. It is not
+# a witnessed placement, a standing storage habit or a live location sensor.
+# Only common tangible belongings are eligible for implicit capture.
+_LOCATION_OBJECTS = frozenset("key keys notebook notebooks book books bike bicycle wallet wallets bag bags backpack backpacks glasses umbrella umbrellas pen pens pencil pencils phone phones coat coats jacket jackets hat hats scarf scarves gloves glove calculator calculators remote charger chargers cable cables watch watches shoes shoe boots boot laptop laptops tablet tablets mug mugs bottle bottles".split())
+
+
+_LOCATION_FRAME_START = re.compile(r"^(?:(?:at home|at work|at school), )?my ([a-z][a-z -]{0,39}) (?:is|are) (?:inside|in|under|on|by|near|at) ")
+
+
+def reported_location_note(text):
+    if not isinstance(text, str) or text.lstrip()[:1].casefold() not in {"m", "a"}:
+        return None
+    return _reported_location_normalized(statement_normalized(text))
+
+
+def _reported_location_normalized(q):
+    frame_start = _LOCATION_FRAME_START.match(q)
+    if not frame_start or frame_start[1].split()[-1] not in _LOCATION_OBJECTS:
+        return None
+    if q.endswith("?") or re.search(r"\b(?:will|would|should|could|might|may|perhaps|probably|said|asked|think|guess|believe|predict|assume|imagine|suppose|fiction|story|pretend|reported|reportedly|allegedly|formerly|previously|used|going|because|then)\b", q):
+        return None
+    phrase = r"(my [a-z][a-z -]{0,39}) (?:is|are) (inside|in|under|on|by|near|at) (.+?)"
+    frame = r"(at home|at work|at school)"
+    prefix = re.fullmatch(frame + r", " + phrase, q)
+    suffix = re.fullmatch(phrase + r" " + frame, q)
+    plain = re.fullmatch(phrase, q)
+    if prefix:
+        scope, subject, prep, location = prefix.groups()
+    elif suffix:
+        subject, prep, location, scope = suffix.groups()
+    elif plain:
+        subject, prep, location = plain.groups()
+        scope = ""
+    else:
+        return None
+    if (subject.split()[-1] not in _LOCATION_OBJECTS or len(subject.split()) > 4
+            or not all(_storage_plain(v) and not re.search(r"\b"+_STORAGE_SCOPE+r"\b", v)
+                       for v in (subject, location))
+            or re.search(r"\b(?:is|are|was|were|be|been|being|seems?|appears?)\b", location)
+            or re.search(r"\b(?:private|api|secret|access|recovery|encryption|ssh|login|authentication|password|credential|token|config|account)\b", subject + " " + location)):
+        return None
+    return ("reported-location", scope, subject, prep + " " + location)
+
+
 def placement_note(text):
     """An explicit reported past placement, distinct from a standing habit."""
     q = statement_normalized(text)
@@ -255,6 +299,7 @@ def note_signature(text):
     for pattern in (r"i (?:don't|do not) like (.+)", r"(.+) is something i (?:don't|do not) like"):
         if (found := re.fullmatch(pattern, s)) and _plain_object(found[1]):
             return ("not-liking", found[1])
+    original = s  # retain the already-normalized text before frame-specific aliases
     s = s.replace("favourite", "favorite").replace("colour", "color")
     if (found := re.fullmatch(r"my favorite ([a-z][a-z -]{0,29}) is (.+)", s)) and _plain_object(found[2]):
         return ("favorite", found[1], found[2])
@@ -274,7 +319,9 @@ def note_signature(text):
         return ("capital-of", found[1], found[2])
     if (found := re.fullmatch(r"(.+) is the capital of (.+)", s)) and all(_plain_object(t) for t in found.groups()):
         return ("capital-of", found[2], found[1])
-    return ("literal", statement_normalized(text))
+    if original.startswith(("my ", "at home, my ", "at work, my ", "at school, my ")):
+        if position:=_reported_location_normalized(original):return position
+    return ("literal", original)
 
 
 def work_question(question):
@@ -467,7 +514,7 @@ def compatible(a, b):
         return False
     x, y = note_signature(left), note_signature(right)
     # Don't join known contradictory relation values even via a reviewed bridge.
-    if {"stored-at-scope", "reported-placement", "work-transition"} & {x[0],y[0]} and x!=y:
+    if {"stored-at-scope", "reported-placement", "reported-location", "work-transition"} & {x[0],y[0]} and x!=y:
         return False
     if x[0] == y[0] and x[0] in {"favorite", "named", "capital-of", "stored-at"} and x[1] == y[1] and x[2] != y[2]:
         return False

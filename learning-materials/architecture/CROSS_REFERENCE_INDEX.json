@@ -1,0 +1,500 @@
+{
+  "format": "mochi-collective-cross-reference/1",
+  "scope": "Developer study navigation; pointers only. No automatic ingestion, training, merging, or memory writes. Distinct source passages and editions remain distinct.",
+  "packs": {
+    "academy-master": {
+      "entries": 61,
+      "sha256": "1daff9e75152589755fbe2ef3c61cd564cf860bf2dd93ac16e803085acffad0f"
+    },
+    "collective-journey-doctrine": {
+      "entries": 50,
+      "sha256": "d9ee8b6ca4b5c52c174efcebb6a2e921362f0f4cf5292a2fa0b93facb32d970f"
+    },
+    "collective-research-supplement": {
+      "entries": 56,
+      "sha256": "ac849b7ee6d5263b7398bc96a96ca89f731b15e9f95602e38ddb95e6a236252e"
+    },
+    "mochi-academy": {
+      "entries": 102,
+      "sha256": "6e7a8a1a7fdcf03f5757fc6315a6528889dba30af11263b90058d19e15b1f462"
+    },
+    "musical-glossary": {
+      "entries": 415,
+      "sha256": "4a98dd19922cce71f4f16f4473bc6258d6ce53d865af5a88f12009fb76bc58ff"
+    },
+    "paleozoic-diet": {
+      "entries": 59,
+      "sha256": "01da2e91c96af6ac80f3a8a297b36826e4ac8d5e1ea0dac2a7fcc9b2cd1ae730"
+    },
+    "sonic-architecture": {
+      "entries": 112,
+      "sha256": "10231add5216d8298d604affc0730c1875c505b6191cf74adc53c48e102b1d36"
+    },
+    "universal-musical-language": {
+      "entries": 58,
+      "sha256": "ff1c3b14d5fc26569b68e1ccc6a94891a73803324650a6b62f2397caa5a726dd"
+    }
+  },
+  "groups": {
+    "experimentation and analogy": [
+      {
+        "pack": "collective-journey-doctrine",
+        "line": 2,
+        "topic": "Analogy is a hypothesis",
+        "source": "Journey lesson J02 — Curiosity and judgment",
+        "body_sha256": "0a18abd22f2f3cca1bd782b13d41a34e1dc2574eeef4d7f8b92d680ccc582b4f"
+      },
+      {
+        "pack": "collective-journey-doctrine",
+        "line": 1,
+        "topic": "Curiosity with a destination",
+        "source": "Journey lesson J01 — Curiosity and judgment",
+        "body_sha256": "2dd9e0a02e3755c8a8c95f4efa11c869a83d58c4f1b137c3a9e97ec908936f91"
+      },
+      {
+        "pack": "mochi-academy",
+        "line": 22,
+        "topic": "Debugging and controlled experiments",
+        "source": "ACADEMY-K-08 · part 1 · PRACTICE",
+        "body_sha256": "0957d050025496f831e78bb51e566ab85ec2dd343626d2117b087e555159f04c"
+      },
+      {
+        "pack": "mochi-academy",
+        "line": 23,
+        "topic": "Debugging and controlled experiments",
+        "source": "ACADEMY-K-08 · part 2 · PRACTICE",
+        "body_sha256": "0e3dfdc227cbda4f09b8581982ff73cdd7c6848defca357946f6a7a9445cde64"
+      }
+    ],
+    "observable reality and prediction": [
+      {
+        "pack": "collective-journey-doctrine",
+        "line": 7,
+        "topic": "Observation versus inference",
+        "source": "Journey lesson J07 — Evidence and reasoning",
+        "body_sha256": "997ea18e900908937be38b8eb8de8dbc504a82089ac8a2bb9183bcf6b0e8fcda"
+      },
+      {
+        "pack": "collective-research-supplement",
+        "line": 13,
+        "topic": "Observation, inference and evidence",
+        "source": "Owner research synthesis",
+        "body_sha256": "127a0127c786d837a8ecca4ca127076ccc1d587803beabbc8a22454c879eb049"
+      },
+      {
+        "pack": "collective-research-supplement",
+        "line": 43,
+        "topic": "Separate structure from functional prediction",
+        "source": "Research extension R43: Shiu et al., fly brain model research; Google Research ZAPBench; zebrafish activity-prediction r",
+        "body_sha256": "14c9121f31a13b6733a95ecb2415aa99a0b8a0be8d046ff17648e2ce10a2c9cc"
+      },
+      {
+        "pack": "mochi-academy",
+        "line": 79,
+        "topic": "Forecasting, uncertainty and prediction review",
+        "source": "ACADEMY-K-33 · part 1 · PRACTICE",
+        "body_sha256": "74fd8031739434b8810c1bde752c96fb67c55987eb1213787205e81064fd449f"
+      },
+      {
+        "pack": "mochi-academy",
+        "line": 80,
+        "topic": "Forecasting, uncertainty and prediction review",
+        "source": "ACADEMY-K-33 · part 2 · PRACTICE",
+        "body_sha256": "9ae3ea67c23b8caf02f46f9d1e3e97b4f9d8a87f338b08c2eb59fa20e074f548"
+      },
+      {
+        "pack": "mochi-academy",
+        "line": 81,
+        "topic": "Forecasting, uncertainty and prediction review",
+        "source": "ACADEMY-K-33 · part 3 · PRACTICE",
+        "body_sha256": "857b4e074c137b6405d97a1201a5d53fef3f7cdc088bbe9f486736a7cdbe20d1"
+      }
+    ],
+    "independent corroboration": [
+      {
+        "pack": "collective-journey-doctrine",
+        "line": 8,
+        "topic": "Independent evidence",
+        "source": "Journey lesson J08 — Evidence and reasoning",
+        "body_sha256": "5bfb143533f08a03448055754bfe498c8bf6695cf730ba7236bb75147e6f63b8"
+      },
+      {
+        "pack": "collective-journey-doctrine",
+        "line": 9,
+        "topic": "Contradiction without voting",
+        "source": "Journey lesson J09 — Evidence and reasoning",
+        "body_sha256": "26fb993bab901d895abbff40f2fc1086be14754e1ddcbc167f6ba9ad3fc5f371"
+      },
+      {
+        "pack": "academy-master",
+        "line": 5,
+        "topic": "Reasoning, evidence and intellectual honesty",
+        "source": "MASTER-2 · part 1 · EDUCATIONAL REFERENCE",
+        "body_sha256": "7f8c09108d38f465d2856ba8e24396b6b3f04e41fb218e999280dac153d574b5"
+      }
+    ],
+    "single authoritative memory and identity": [
+      {
+        "pack": "collective-journey-doctrine",
+        "line": 13,
+        "topic": "Knowledge is not identity",
+        "source": "Journey lesson J13 — Learning and memory",
+        "body_sha256": "141c0420792e93373bbea58c010805ac5869ba975717192f03f0600eda4b7f5c"
+      },
+      {
+        "pack": "collective-journey-doctrine",
+        "line": 15,
+        "topic": "Consolidate without erasing meaning",
+        "source": "Journey lesson J15 — Learning and memory",
+        "body_sha256": "0c6819298f19958d14aecbacd08cc4a3330229b89693b6e457d10b707e7e026c"
+      },
+      {
+        "pack": "mochi-academy",
+        "line": 13,
+        "topic": "Memory, identity and knowledge retrieval",
+        "source": "ACADEMY-K-05 · part 1 · WORKFLOW",
+        "body_sha256": "6d1e1a4d155351390f5c6905d4e8f3d6e54b34acc3b9a63e14d8b27d5ada8801"
+      },
+      {
+        "pack": "mochi-academy",
+        "line": 14,
+        "topic": "Memory, identity and knowledge retrieval",
+        "source": "ACADEMY-K-05 · part 2 · WORKFLOW",
+        "body_sha256": "bae5bfdc6d21d145a6f4bdd8fdf79b910d061a941b1f3c4c44aad796aa81556f"
+      },
+      {
+        "pack": "mochi-academy",
+        "line": 15,
+        "topic": "Memory, identity and knowledge retrieval",
+        "source": "ACADEMY-K-05 · part 3 · WORKFLOW",
+        "body_sha256": "dca6b1fa4b7f30c2204abbe56a0966fb242b9abd6af2dbbf387c6e431981cee6"
+      },
+      {
+        "pack": "academy-master",
+        "line": 33,
+        "topic": "Memory, provenance and continuity",
+        "source": "MASTER-11.3 · part 1 · EDUCATIONAL REFERENCE",
+        "body_sha256": "2c743cb7fecac241ae240adac871866db30a22104d78b9eb739fe53abed93338"
+      }
+    ],
+    "correction without rewriting history": [
+      {
+        "pack": "collective-journey-doctrine",
+        "line": 14,
+        "topic": "Correction and continuity",
+        "source": "Journey lesson J14 — Learning and memory",
+        "body_sha256": "eab3662e890fffebe6e9ea0e9dc18d41414f10b15927372ebed057f80571a72a"
+      },
+      {
+        "pack": "collective-journey-doctrine",
+        "line": 16,
+        "topic": "Dormant recall",
+        "source": "Journey lesson J16 — Learning and memory",
+        "body_sha256": "be1841ab046c5c91c5b7bc727e26ad53cb87c6c63de2d365a62502bf7317a97d"
+      },
+      {
+        "pack": "collective-research-supplement",
+        "line": 53,
+        "topic": "Temporal scope and memory aging",
+        "source": "Research extension R53: Owner reconstitution and memory-distortion research synthesis",
+        "body_sha256": "f83be1c06674354a490accc65707b5b254bd3960d331500190ac86edfb068217"
+      }
+    ],
+    "consent and distinct speakers": [
+      {
+        "pack": "collective-journey-doctrine",
+        "line": 18,
+        "topic": "Retention with consent",
+        "source": "Journey lesson J18 — Learning and memory",
+        "body_sha256": "fff8264cd70f228d9bdb6ac9566173a3fef7a4e9f4acd09f47e0d6f74d8890b2"
+      },
+      {
+        "pack": "collective-journey-doctrine",
+        "line": 13,
+        "topic": "Knowledge is not identity",
+        "source": "Journey lesson J13 — Learning and memory",
+        "body_sha256": "141c0420792e93373bbea58c010805ac5869ba975717192f03f0600eda4b7f5c"
+      },
+      {
+        "pack": "academy-master",
+        "line": 52,
+        "topic": "Personality, identity and individual development",
+        "source": "MASTER-23 · part 1 · EDUCATIONAL REFERENCE",
+        "body_sha256": "28d7fd888ba4a789cbe9775c9b9b0099b56b5e857ca9c911c5f08c175465fbc8"
+      }
+    ],
+    "compact context and resource budgets": [
+      {
+        "pack": "collective-journey-doctrine",
+        "line": 21,
+        "topic": "Context selection",
+        "source": "Journey lesson J21 — System architecture",
+        "body_sha256": "b247bf895c324f2a22ddaeb6555f0f55d42541a443e124f0dc2a4c35b0bea73a"
+      },
+      {
+        "pack": "collective-journey-doctrine",
+        "line": 35,
+        "topic": "Resource-aware optimization",
+        "source": "Journey lesson J35 — Empirical improvement",
+        "body_sha256": "f4a7d1edb0297b2f0ed11cbfa49aa6e66a1040c0dc851f4c7915f61ebe8e3ed3"
+      },
+      {
+        "pack": "collective-research-supplement",
+        "line": 21,
+        "topic": "Selective context assembly",
+        "source": "Owner research synthesis",
+        "body_sha256": "58bc98c3e67b2d8f3ea32683d4553316d9289826c114ac067873803f3f435c43"
+      },
+      {
+        "pack": "collective-research-supplement",
+        "line": 24,
+        "topic": "API budget and cache",
+        "source": "Owner research synthesis",
+        "body_sha256": "b6c7b5293b5987c93e7503cd81ecece1f048d53dbb9ef64e97db98111608a3ed"
+      },
+      {
+        "pack": "collective-research-supplement",
+        "line": 34,
+        "topic": "Portable memory budget",
+        "source": "Owner research synthesis",
+        "body_sha256": "32e9b57064682911bf7e57d4b6300f8b89c40dbc33b25799faf120bb1c5a644b"
+      },
+      {
+        "pack": "collective-research-supplement",
+        "line": 51,
+        "topic": "Streaming, concurrency and resource contention",
+        "source": "Research extension R51: Owner background-processing and latency synthesis",
+        "body_sha256": "7a761b7d32f5eed470f3b5475c341af0a88230bf20dba4b41064ceda98ef5726"
+      }
+    ],
+    "fault isolation and rehabilitation": [
+      {
+        "pack": "collective-journey-doctrine",
+        "line": 23,
+        "topic": "Stop conditions and recovery",
+        "source": "Journey lesson J23 — System architecture",
+        "body_sha256": "ac3684b2192acfa9060b2b68e979033afc30cbc77bc00cc7c28e12e451610f07"
+      },
+      {
+        "pack": "collective-journey-doctrine",
+        "line": 17,
+        "topic": "Reconstitution without fiction",
+        "source": "Journey lesson J17 — Learning and memory",
+        "body_sha256": "dc36c33cb40c87f5f7b18d1cb5274f6cfbd28b16038507331cfb3602bd5a4f8b"
+      },
+      {
+        "pack": "collective-research-supplement",
+        "line": 46,
+        "topic": "Alternating context and interference tests",
+        "source": "Research extension R46: Owner design synthesis from cerebellar learning and alternating attention references",
+        "body_sha256": "7ed2d8eb24bf4eabed0cacdf706653b2fb06bdc196f07f49c6fae156aaac1417"
+      },
+      {
+        "pack": "academy-master",
+        "line": 16,
+        "topic": "Repair, reuse and resource stewardship",
+        "source": "MASTER-5.3 · part 1 · EDUCATIONAL REFERENCE",
+        "body_sha256": "8c42137d5b836c6f6236ecea201f3d715c6d2852cc7b9cc956590b2a06c48784"
+      }
+    ],
+    "offline first and one interface": [
+      {
+        "pack": "collective-journey-doctrine",
+        "line": 19,
+        "topic": "Mochi remains the coordinator",
+        "source": "Journey lesson J19 — System architecture",
+        "body_sha256": "56a2cca1f75d0c493842bdbb5896b5acc0336722812b6601f6e74914ead5701a"
+      },
+      {
+        "pack": "collective-journey-doctrine",
+        "line": 20,
+        "topic": "Small core adaptable pathways",
+        "source": "Journey lesson J20 — System architecture",
+        "body_sha256": "f9dea10d5b98bc40c1b27f349497c2e229e6944ab502c77344adb44aef7a035f"
+      },
+      {
+        "pack": "collective-journey-doctrine",
+        "line": 24,
+        "topic": "One entrance one update path",
+        "source": "Journey lesson J24 — System architecture",
+        "body_sha256": "4ba796158ed4bb2d1dced5083e349398de35ab2e1790345a75fd70e805e550a2"
+      },
+      {
+        "pack": "mochi-academy",
+        "line": 19,
+        "topic": "Architecture, interfaces and integration",
+        "source": "ACADEMY-K-07 · part 1 · PRACTICE",
+        "body_sha256": "60c9843b9f0e6f15bca61e749e91e904adea81f65c34dea4466a87283badd115"
+      },
+      {
+        "pack": "mochi-academy",
+        "line": 20,
+        "topic": "Architecture, interfaces and integration",
+        "source": "ACADEMY-K-07 · part 2 · PRACTICE",
+        "body_sha256": "987706f29f6a58c4d0a13fb87bfc7977068b38fd377996e0d744148666d89ff7"
+      },
+      {
+        "pack": "mochi-academy",
+        "line": 21,
+        "topic": "Architecture, interfaces and integration",
+        "source": "ACADEMY-K-07 · part 3 · PRACTICE",
+        "body_sha256": "6324cdbcf1c33e86d32e9954b5bf4b0b33a2cc45027366da5025170a792ba6cc"
+      }
+    ],
+    "no regression and release evidence": [
+      {
+        "pack": "collective-journey-doctrine",
+        "line": 36,
+        "topic": "Release evidence",
+        "source": "Journey lesson J36 — Empirical improvement",
+        "body_sha256": "5589ef8d25c8118fd8a7b4ea4ad18a306f840812e79862e91d8c81d327ada55c"
+      },
+      {
+        "pack": "mochi-academy",
+        "line": 24,
+        "topic": "Performance, packaging and responsible release",
+        "source": "ACADEMY-K-09 · part 1 · PRACTICE",
+        "body_sha256": "9b51d6ba9688eb6f8e7b56c32ab10871cb3e382f057bb6306a82c6649b327cc3"
+      },
+      {
+        "pack": "mochi-academy",
+        "line": 25,
+        "topic": "Performance, packaging and responsible release",
+        "source": "ACADEMY-K-09 · part 2 · PRACTICE",
+        "body_sha256": "d08324c98eecf3062770ee4509da47b8d67a875270e3649061b3d6ddec9d48b4"
+      },
+      {
+        "pack": "mochi-academy",
+        "line": 26,
+        "topic": "Performance, packaging and responsible release",
+        "source": "ACADEMY-K-09 · part 3 · PRACTICE",
+        "body_sha256": "f8e895fa08b59c4d7d8d62bab4dc0141064a3a5ecf23cfcde35a73870edf5db5"
+      },
+      {
+        "pack": "academy-master",
+        "line": 11,
+        "topic": "Reproducibility and peer review",
+        "source": "MASTER-3.6 · part 1 · EDUCATIONAL REFERENCE",
+        "body_sha256": "fb08f0fa61eaecb22cf5150c5b4ba8ab8f57c8a4544f1f6ffd67f6e76d7396db"
+      }
+    ],
+    "source provenance and translation": [
+      {
+        "pack": "collective-research-supplement",
+        "line": 16,
+        "topic": "Source provenance and translation",
+        "source": "Owner research synthesis",
+        "body_sha256": "5305a64a7e2b9f1b2a0124c53ad63ea473d2fc7ae49645139310b98e7d6784f7"
+      },
+      {
+        "pack": "academy-master",
+        "line": 40,
+        "topic": "Primary, secondary and tertiary sources",
+        "source": "MASTER-13.3 · part 1 · EDUCATIONAL REFERENCE",
+        "body_sha256": "8c797b2b0ec33e867217628f238b07f79568df2d981547631b7a9514c64798de"
+      },
+      {
+        "pack": "mochi-academy",
+        "line": 99,
+        "topic": "Source register and scope",
+        "source": "ACADEMY-K-APP-D · part 1 · WORKFLOW",
+        "body_sha256": "0a02020cb9ac71c088e820d0c3dadbaec2331938d5bf2f1da279b2fdc0fce82d"
+      },
+      {
+        "pack": "mochi-academy",
+        "line": 100,
+        "topic": "Source register and scope",
+        "source": "ACADEMY-K-APP-D · part 2 · WORKFLOW",
+        "body_sha256": "58430636b1c7825a40f6e87ccf344ad81176d0cfe4bf9ec91375ce9574a261d7"
+      },
+      {
+        "pack": "mochi-academy",
+        "line": 101,
+        "topic": "Source register and scope",
+        "source": "ACADEMY-K-APP-D · part 3 · WORKFLOW",
+        "body_sha256": "65590fb815353d7cf9a185b4119c5a0d70d813a3daa2e821ae04c5e56ad1423d"
+      },
+      {
+        "pack": "mochi-academy",
+        "line": 102,
+        "topic": "Source register and scope",
+        "source": "ACADEMY-K-APP-D · part 4 · WORKFLOW",
+        "body_sha256": "776b0ff92396fbcd223b202aa1425e6d8c85f20b9c3f785a2799a0deac09aa57"
+      }
+    ],
+    "voice and expression": [
+      {
+        "pack": "collective-research-supplement",
+        "line": 54,
+        "topic": "Word-error rate and speech fidelity",
+        "source": "Research extension R54: Owner speech-recognition and language measurement synthesis",
+        "body_sha256": "86871fd5b51de95277c5f0ff300804bf60c58f57016eedfffb7a96f981e7fa72"
+      },
+      {
+        "pack": "sonic-architecture",
+        "line": 36,
+        "topic": "11.1 Voice beyond words",
+        "source": "SAT-11-01 · part 1 · FOUNDATION",
+        "body_sha256": "64171c558f3ba24eb949b7c29e9399dc9f34abc009ba0fe3057eeb98cc559df9"
+      },
+      {
+        "pack": "mochi-academy",
+        "line": 46,
+        "topic": "Character, voice, dialogue and lyrics",
+        "source": "ACADEMY-K-17 · part 1 · PRACTICE",
+        "body_sha256": "7ebf988b813578d3825ea081070505b894e5c7f5dc97f46ffab74897e451ebe4"
+      },
+      {
+        "pack": "mochi-academy",
+        "line": 47,
+        "topic": "Character, voice, dialogue and lyrics",
+        "source": "ACADEMY-K-17 · part 2 · PRACTICE",
+        "body_sha256": "88a2210d8da2376a1389126859258520deb1afbe8bbc5c80800c0d9b965d3fa3"
+      }
+    ],
+    "music terminology versus applied theory": [
+      {
+        "pack": "musical-glossary",
+        "line": 385,
+        "topic": "Mixing",
+        "source": "MG-385 · Production",
+        "body_sha256": "2bcd89c62e8d651b8a8392b7504a8d273a7825fe18763bac9e2d6be4e77ff2a8"
+      },
+      {
+        "pack": "universal-musical-language",
+        "line": 37,
+        "topic": "Mixing",
+        "source": "UML-37 · part 1 · EDUCATIONAL REFERENCE",
+        "body_sha256": "8402133dd4e0f435d098338ba81fd05f0504befcb7fd5f05e660e7b49ef27614"
+      },
+      {
+        "pack": "universal-musical-language",
+        "line": 19,
+        "topic": "Voice leading and counterpoint",
+        "source": "UML-19 · part 1 · EDUCATIONAL REFERENCE",
+        "body_sha256": "89ca9dd003c83cab1eac044f4a4f6901d789add669508a961fb6595a54b003b3"
+      },
+      {
+        "pack": "sonic-architecture",
+        "line": 8,
+        "topic": "2.3 Chords, progression and voice leading",
+        "source": "SAT-02-03 · part 1 · FOUNDATION",
+        "body_sha256": "9bf055d8adabde4fcddeaf5e644d1cf77667bcb716c25cdb7f02d67df5448540"
+      },
+      {
+        "pack": "sonic-architecture",
+        "line": 9,
+        "topic": "2.3 Chords, progression and voice leading",
+        "source": "SAT-02-03 · part 2 · FOUNDATION",
+        "body_sha256": "44029f94bb2573e4e792cbd61a2015ffe764a40fde9a3d1c7bae78f8251bed2e"
+      }
+    ]
+  },
+  "audit": {
+    "entries": 913,
+    "exact_normalized_body_duplicate_rows": 0,
+    "reused_normalized_heading_groups": 70,
+    "cross_pack_heading_groups": 1,
+    "notes": "Shared headings may be chapter parts or related definitions, not duplicates. This equality audit does not establish semantic equivalence."
+  }
+}

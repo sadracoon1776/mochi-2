@@ -475,6 +475,8 @@ def slot_value(content):
     if pets := pet_group(content):
         return (f"my {pets[0]} count", str(pets[1]))
     signature = consolidation.note_signature(content)
+    if signature[0] == "reported-location":
+        return ("reported location " + signature[1] + " | " + signature[2], signature[3])
     if signature[0] == "favorite":
         if re.search(r"\b(?:not|never|no longer|maybe|probably|possibly|might)\b", signature[2]):
             return None
@@ -577,7 +579,7 @@ def natural_note(text):
     if ownership_fact(clean) or work_note(clean) or family_residence(clean) or family_name(clean) or family_occupation(clean) or pet_group(clean) or pet_color(clean):
         return clean
     signature = consolidation.note_signature(clean)
-    if signature[0] in {"stored-at-scope", "reported-placement"}:
+    if signature[0] in {"stored-at-scope", "reported-placement", "reported-location"}:
         # A complete, explicitly situated owner habit or reported placement is durable, just like
         # an explicit preference. Questions, uncertain claims and hypotheticals
         # are rejected by the existing grammar and consent pipeline.
@@ -611,6 +613,9 @@ def save(application, agent_id, content):
     content = content.strip()
     saved = notes(application, agent_id)
     duplicate = next((item for item in reversed(saved) if _same(item["content"], content)), None)
+    if not duplicate and (position := consolidation.reported_location_note(content)):
+        duplicate = next((item for item in reversed(saved)
+                          if consolidation.reported_location_note(item["content"]) == position), None)
     if (occupation := family_occupation(content)) and any(
             parsed and parsed[0] == occupation[0] and parsed[1].casefold() == occupation[1].casefold()
             and parsed[2] == occupation[2]
@@ -834,17 +839,46 @@ def reported_placement(application, agent_id, question):
         return None  # preserve other agents' existing recall paths
     _, scope, subject = request
     matching = {}
+    present = {}
+    current_query = bool(re.search(r"\bwhere (?:is|are) (?:my|the) ", consolidation.normalized(question)))
     other_scope = False
     for record in notes(application, agent_id):
         wording = record["content"]
         if consent.protected_memory_text(wording):
             continue
+        if (position := consolidation.reported_location_note(wording)) is not None and position[2] == subject:
+            if not scope or scope == position[1]:
+                present[(position[1], position[3])] = wording
+            else:
+                other_scope = True
         claim = consolidation.placement_note(wording)
         if claim is not None and claim[2] == subject:
             if not scope or scope == claim[1]:
                 matching[(claim[1], claim[3])] = wording
             else:
                 other_scope = True
+    if current_query and present and matching:
+        all_reports = {**matching, **present}
+        scopes = {key[0] for key in all_reports}
+        if len(scopes) > 1:
+            return ("I have reported locations for different situations. Which situation do you mean: " +
+                    ", ".join(sorted(scope or "unspecified" for scope in scopes)) +
+                    "? I can't verify where it is now.")
+        if len(all_reports) > 1:
+            return ("I have a location report and a separate past placement for that item: " +
+                    "; ".join(all_reports.values()) + ". Which report is current? I can't verify where it is now.")
+    if present and (current_query or not matching):
+        if len(present) == 1:
+            caveat = ("That's your reported location; I can't verify where it is now." if current_query else
+                      "That's a reported location, not a record of where you placed it.")
+            return "You told me: " + next(iter(present.values())).rstrip(".! ") + ". " + caveat
+        scopes = {key[0] for key in present}
+        if len(scopes) > 1:
+            return ("I have reported locations for different situations. Which situation do you mean: " +
+                    ", ".join(sorted(scope or "unspecified" for scope in scopes)) +
+                    "? I can't verify where it is now.")
+        return ("I have conflicting reported locations for that item: " +
+                "; ".join(present.values()) + ". Which report is current? I can't verify where it is now.")
     if not matching:
         if other_scope:
             return "I don't have a saved placement report for that item in that situation. I can't verify its current location."

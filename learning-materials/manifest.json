@@ -183,6 +183,11 @@
       "path": "learning-materials/architecture/OBSERVATION_AND_EXCHANGE.md",
       "sha256": "c0173f7ec2b81dcb86abe843ac0a918a19d7f44325797a12bad141820d5149c8",
       "bytes": 18337
+    },
+    {
+      "path": "learning-materials/architecture/CROSS_REFERENCE_INDEX.json",
+      "sha256": "1d858659732b09af3d04e367bd4b3b90c029babd5271dc9cf0f4d82bb747757e",
+      "bytes": 19720
     }
   ]
 }
