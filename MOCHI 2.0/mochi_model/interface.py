@@ -205,7 +205,8 @@ class InterfaceHandler(Base):
                 session_id, _ = self.application._session(server.AGENT_ID, session_id)
             # Ordinary protected requests go through the same chat boundary
             # before any panel-specific handler can reveal or mutate data.
-            if consent.credential_disclosure(prompt) or consent.credential_request(prompt) or consent.internal_surface(prompt):
+            if (consent.credential_disclosure(prompt) or consent.credential_request(prompt) or consent.internal_surface(prompt)
+                    or talk.safety_decision(prompt) or talk.communication_context(prompt) is not None):
                 return self._send_json(200, {"text": None})
             lab = rehab_panel.handle_result(self.application, prompt)
             if lab is not None:

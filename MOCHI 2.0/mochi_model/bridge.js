@@ -436,9 +436,9 @@
       }
 
       if (reply.decision && typeof reply.decision.reason === 'string' &&
-          ['possible_self_harm','possible_harm_to_others','interpretation_conflict','conflicting_evidence','insufficient_evidence','information_gap'].includes(reply.decision.code)) {
+          ['possible_self_harm','possible_harm_to_others','communication_context','interpretation_conflict','conflicting_evidence','insufficient_evidence','information_gap'].includes(reply.decision.code)) {
         const note = document.createElement('details'); note.className = 'reasoning-trace';
-        const summary = document.createElement('summary'); summary.textContent = 'Why this was withheld';
+        const summary = document.createElement('summary'); summary.textContent = reply.decision.code === 'communication_context' ? 'Communication context' : 'Why this was withheld';
         const reason = document.createElement('p'); reason.textContent = reply.decision.reason;
         note.append(summary, reason); waiting.appendChild(note);
       }

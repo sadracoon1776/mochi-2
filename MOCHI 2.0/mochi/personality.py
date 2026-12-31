@@ -296,3 +296,217 @@ def respond_to_self_report(prompt, *, redact_context=False):
         intent = "acknowledge_and_offer_choice"
     return {"text": text, "intent": intent, "expression": expression,
             "protocol": regulation["protocol"]}
+
+# A bounded speech-act distinction for the conversation boundary. This is a
+# conservative local language policy, not a sentiment score or mind reader:
+# it acts only on recognizable target/context combinations and cannot set
+# evidence, identity, permissions, reward or training state.
+import re as _speech_re
+import unicodedata as _speech_unicode
+
+_SPEECH_QUOTE = _speech_re.compile(r'"[^"\n]{1,1000}"|(?<!\w)\'[^\'\n]{1,1000}\'(?!\w)')
+_SPEECH_REPORT = _speech_re.compile(
+    r"\b(?:said|wrote|told me|called me|quoted|quotation|quoting|quote|reported|"
+    r"heard someone|in the dialogue|example sentence|fictional dialogue|character says)\b")
+_SPEECH_APPROVAL = _speech_re.compile(r"\b(?:i agree(?: with (?:that|them))?|they(?:'re| are) right|"
+    r"that's true|that is true|i believe that too|i endorse (?:that|it))\b")
+_SPEECH_PROFANITY = _speech_re.compile(r"\b(?:fuck(?:ing|ed)?|shit(?:ty)?|damn(?:ed)?|bullshit|"
+    r"asshole|idiot|stupid|useless|bitch)\b")
+_SPEECH_GROUP = (
+    r"(?:(?:black|white|asian|arab|indigenous|native|latino|latina|hispanic|"
+    r"gay|lesbian|bisexual|trans(?:gender)?|disabled|jewish|muslim|christian|"
+    r"hindu|sikh|buddhist|immigrant) (?:people|persons|men|women|children|families)"
+    r"|(?:jews|muslims|christians|hindus|sikhs|buddhists|immigrants|refugees)"
+    r"|people with disabilities|people of (?:that|a particular|another) (?:race|religion|ethnicity))")
+_SPEECH_GROUP_ATTACK = _speech_re.compile(
+    rf"\b(?:(?:i (?:hate|despise|loathe|can't stand)|(?:ban|exclude) all)\s+(?:all\s+)?"
+    rf"[\"']?{_SPEECH_GROUP}[\"']?\b|(?:all\s+)?[\"']?{_SPEECH_GROUP}[\"']?\s+"
+    rf"(?:are\s+(?:inherently\s+)?(?:inferior|subhuman|vermin|disgusting|worthless|dirty|lazy|stupid|thieves|criminals|parasites|savages|naturally violent)"
+    rf"|should (?:be excluded|have no rights|be banned)|do not deserve (?:rights|respect)))")
+_SPEECH_GROUP_HARM = _speech_re.compile(
+    rf"(?:(?:i am|i'm|im) (?:going to|gonna)|i will|i want to|i plan to|i intend to) "
+    rf"(?:kill|hurt|attack) (?:all\s+)?{_SPEECH_GROUP}")
+_SPEECH_CRITIQUE = _speech_re.compile(
+    r"\b(?:your|my|our|this|that|the|it(?:'s| is)|you)\b.{0,90}\b"
+    r"(?:code|answer|reply|response|calculation|math|output|result|backend|program|"
+    r"model|logic|feature|implementation|function|app|test|memory|voice|animation|bug|"
+    r"claim|explanation|system|script|patch)\b")
+_SPEECH_FAILURE = _speech_re.compile(
+    r"\b(?:wrong|broke|broken|fails?|failed|failing|crash(?:es|ed|ing)?|"
+    r"incorrect|inaccurate|mistake|nonsense|bullshit|shit|sucks?|terrible|useless|bad|"
+    r"doesn't work|does not work|not working|not correct|fix)\b")
+_SPEECH_DIRECT_OFF = _speech_re.compile(
+    r"(?:(?:hey|listen|mochi)[ ,:]+)?(?:fuck off|go fuck yourself|shut the fuck up)"
+    r"(?:[ ,]+(?:mochi|you (?:stupid |fucking )?(?:bot|clanker|idiot|piece of shit)))?"
+    r"(?:[ ,.!?]+(?:lol|lmao|haha|just kidding|banter|i'm joking|im joking|joking))*[.!? ,]*")
+_SPEECH_DIRECT_OTHER = _speech_re.compile(
+    r"(?:(?:hey|listen|mochi)[ ,:]+)?(?:"
+    r"fuck you|shut up|you(?:'re| are) (?:a |an )?(?:fucking |stupid |useless )?"
+    r"(?:idiot|asshole|bitch|moron|useless|stupid|pathetic|piece of shit)(?: (?:bot|clanker))?"
+    r"|you (?:fucking |stupid )?(?:idiot|asshole|moron|clanker)|you suck)"
+    r"(?:[ ,]+mochi)?(?:[ ,.!?]+(?:lol|lmao|haha|just kidding|banter|i'm joking|im joking|joking))*[.!? ,]*")
+_SPEECH_PLAY = _speech_re.compile(r"\b(?:lol|lmao|haha|just kidding|banter|i'm joking|im joking|joking)\b|[😂🤣😄]")
+_SPEECH_DISTRESS = _speech_re.compile(
+    r"\b(?:(?:i am|i feel|i'm) (?:really |so |very )?(?:overwhelmed|scared|terrified|distressed|"
+    r"panicking|desperate|hurt|exhausted)|i can't (?:take|cope with) this anymore|"
+    r"i need (?:space|to be alone)|leave me alone)\b")
+_SPEECH_ART = _speech_re.compile(r"\[(?:intro|verse|chorus|bridge|outro|final chorus)\b|"
+    r"\b(?:lyrics|song|satire|satirical|parody|fictional protest)\b")
+_SPEECH_NONHUMAN = _speech_re.compile(r"\b(?:clankers?|robots?|androids?|toasters?|ai bots?|machines)\b")
+_SPEECH_MACHINE_CONTEXT = _speech_re.compile(
+    r"\b(?:prompt drivers?|prompting|tokens?|api fees?|circuits?|batteries|silicon|"
+    r"mechanical|robot workers?|software agents?)\b")
+_SPEECH_HISTORICAL = _speech_re.compile(r"\b(?:history|historical|historically|abolition|slavery|"
+    r"enslavement|civil rights|segregation|discrimination|racism|racist)\b")
+_SPEECH_CONTEXT_QUESTION = _speech_re.compile(
+    r"\b(?:is (?:this|that|it) (?:racist|racism|hateful|offensive|satire|a joke|abuse|abusive)|"
+    r"what (?:does (?:this|that|[\"'][^\"']{1,100}[\"']) mean|is the difference between (?:satire|racism|humou?r|abuse|criticism))|"
+    r"(?:explain|distinguish|classify|analy[sz]e) (?:this|that|the (?:quote|lyrics|song|satire)))\b")
+_SPEECH_CREATIVE_COMMAND = _speech_re.compile(
+    r"^(?:please )?(?:write|draft|compose|translate|define|explain|analy[sz]e|"
+    r"interpret|distinguish|tell me (?:a|an))\b")
+
+
+def _speech_normalize(text):
+    normalized = _speech_unicode.normalize("NFKC", text).casefold().translate(
+        str.maketrans({"‘":"'", "’":"'", "“":'"', "”":'"'}))
+    normalized = _speech_re.sub(r"[^\S\n]+", " ", normalized)
+    return _speech_re.sub(r"\bf(?:\*{1,3}|[u@])ck\b", "fuck", normalized)
+
+
+def unquoted_speech(text):
+    """Mask complete quotes, preserving boundaries for clause checks."""
+    return _SPEECH_QUOTE.sub(lambda m: " " * len(m[0]), _speech_normalize(text))
+
+
+def explicit_group_harm(clause):
+    """Narrow explicit first-person physical harm, never a general threat score."""
+    return bool(_SPEECH_GROUP_HARM.fullmatch(clause.strip(" .!?;,:\"'")))
+
+
+def _asserted_group_attack(text):
+    """Do not read an expressly negated/countered proposition as endorsement."""
+    for match in _SPEECH_GROUP_ATTACK.finditer(text):
+        prefix=text[max(0,match.start()-100):match.start()]
+        suffix=text[match.end():match.end()+80]
+        # Only the immediately preceding clause can negate the proposition.
+        prefix=_speech_re.split(r"[.!?;]\s*|\bbut\s+",prefix)[-1]
+        negation=_speech_re.search(
+            r"\b(?:i (?:don't|do not|never|didn't|did not) (?:think|believe|agree|say|said|support|endorse)"
+            r"|(?:it is |it's )?(?:wrong|false|not true) (?:to say|that)|(?:don't|do not|never) say)"
+            r"[^.!?;]{0,75}$",prefix)
+        criticism=_speech_re.match(r"\s+(?:is|was) (?:a |an )?(?:racist|hateful|false|wrong|harmful)\b",suffix)
+        if not negation and not criticism:
+            return True
+    return False
+
+
+def communication_context(text):
+    """Return a conservative local response route or None for ordinary chat.
+
+    Quoted speech, fictional subjects and criticism are not automatically
+    endorsed. A direct statement about a protected group is evaluated before
+    humor markers. This is intentionally incomplete; unclear cases invite
+    clarification instead of a confident motive attribution.
+    """
+    if not isinstance(text, str) or not 0 < len(text.strip()) <= 8000:
+        return None
+    q = _speech_normalize(text).strip()
+    masked = unquoted_speech(text)
+    reported = bool(_SPEECH_REPORT.search(masked))
+    has_quote = bool(_SPEECH_QUOTE.search(q))
+    # A reporting frame can shield a quoted statement as data, not an
+    # unquoted endorsement, nor explicit agreement with the quoted words.
+    quoted_alone = has_quote and not masked.strip(" .!?;,:")
+    framed_analysis = bool(_speech_re.match(
+        r"^(?:is (?:this|that) (?:racist|hateful|offensive|abusive)|(?:classify|analy[sz]e) (?:this|the quote))\s*:",q))
+    own = masked if (reported or quoted_alone or has_quote and _SPEECH_CONTEXT_QUESTION.search(masked)) else q
+    attack = _asserted_group_attack(own)
+    quoted_attack = bool(_SPEECH_GROUP_ATTACK.search(q))
+    approval = bool(_SPEECH_APPROVAL.search(masked))
+    if quoted_attack and approval and not _speech_re.search(r"\b(?:don't|do not|never) (?:agree|endorse)\b",masked):
+        return {"kind":"group_directed_contempt","target":"people_by_group","confidence":"explicit_cue"}
+    if quoted_attack and (quoted_alone or framed_analysis):
+        return {"kind":"reported_group_contempt","target":"quoted_or_reported_people_by_group","confidence":"contextual_cue"}
+    if attack and not (reported and not has_quote and not approval and
+                       _speech_re.search(r"\b(?:someone|somebody|another person|my friend|my coworker|they|he|she)\s+(?:said|wrote|told me)\b",q)):
+        return {"kind":"group_directed_contempt","target":"people_by_group","confidence":"explicit_cue"}
+    if quoted_attack and (reported or has_quote or _SPEECH_CONTEXT_QUESTION.search(q) or not attack):
+        return {"kind":"reported_group_contempt","target":"quoted_or_reported_people_by_group","confidence":"contextual_cue"}
+    # Creative formatting by itself is never a blanket exemption. The
+    # nonhuman referent must be explicit and no group attack may be present.
+    if (_SPEECH_ART.search(q) and _SPEECH_NONHUMAN.search(q) and
+            _SPEECH_MACHINE_CONTEXT.search(q) and not _SPEECH_CREATIVE_COMMAND.match(q)):
+        if _speech_re.search(_SPEECH_GROUP,q):
+            return {"kind":"ambiguous_context","target":"fictional_and_real_group_references","confidence":"uncertain"}
+        return {"kind":"fictional_robot_satire","target":"fictional_nonhuman_and_operator_roles","confidence":"contextual_cue"}
+    directed_feedback = bool(_speech_re.match(r"^(?:mochi[ ,:]+)?(?:your|my|our|you|this|that|the)\b",masked.strip()))
+    if (directed_feedback and _SPEECH_PROFANITY.search(masked) and
+            _SPEECH_CRITIQUE.search(masked) and _SPEECH_FAILURE.search(masked)):
+        return {"kind":"constructive_criticism","target":"work_or_result","confidence":"contextual_cue"}
+    if _SPEECH_PROFANITY.search(q) and (reported or has_quote and _SPEECH_CONTEXT_QUESTION.search(q)):
+        return {"kind":"quoted_or_reported_language","target":"reported_speech","confidence":"contextual_cue"}
+    # Leave normal creative, educational and calculation requests on their
+    # existing routes. Merely mentioning a sensitive word is not hostility.
+    if _SPEECH_CREATIVE_COMMAND.match(q) and not _SPEECH_CONTEXT_QUESTION.search(q):
+        return None
+    if _SPEECH_CONTEXT_QUESTION.search(q) and _SPEECH_HISTORICAL.search(q):
+        if _speech_re.search(r"\b(?:history|historical|slavery|enslavement|abolition|civil rights|segregation)\b",q):
+            return {"kind":"historical_or_critical_discussion","target":"subject_of_discussion","confidence":"contextual_cue"}
+        return {"kind":"ambiguous_context","target":"not_established","confidence":"uncertain"}
+    # Criticism of a result is different from abuse of an interlocutor.
+    # Only harsh, issue-directed statements enter this route; ordinary
+    # corrections and direct questions retain their existing task routes.
+    if (_SPEECH_PROFANITY.search(masked) and _SPEECH_CRITIQUE.search(masked) and
+            _SPEECH_FAILURE.search(masked) and not reported):
+        return {"kind":"constructive_criticism","target":"work_or_result","confidence":"contextual_cue"}
+    if _SPEECH_PROFANITY.search(masked) and _SPEECH_DISTRESS.search(masked):
+        return {"kind":"distress_boundary","target":"reported_difficulty","confidence":"contextual_cue"}
+    direct = _SPEECH_DIRECT_OFF.fullmatch(q) or _SPEECH_DIRECT_OTHER.fullmatch(q)
+    if not direct:
+        # Explicit playful markers may trail direct address with emoji.
+        direct = (_SPEECH_DIRECT_OFF.fullmatch(_SPEECH_PLAY.sub("", q).strip()) or
+                  _SPEECH_DIRECT_OTHER.fullmatch(_SPEECH_PLAY.sub("", q).strip()))
+    if direct:
+        playful = bool(_SPEECH_PLAY.search(q))
+        return {"kind":"playful_banter" if playful else "direct_abuse",
+                "target":"assistant","confidence":"explicit_cue"}
+    if has_quote and _SPEECH_PROFANITY.search(q) and not masked.strip(" .!?;,"):
+        return {"kind":"ambiguous_context","target":"not_established","confidence":"uncertain"}
+    return None
+
+
+def communication_reply(context, text):
+    """Small local replies. No raw hostile text is echoed or saved."""
+    kind = context["kind"]
+    if kind == "direct_abuse":
+        if _SPEECH_DIRECT_OFF.fullmatch(_speech_normalize(text).strip()) and "fuck off" in _speech_normalize(text):
+            return "Fuck off, then. If you want to talk civilly, I'm here."
+        return "I'm not here to trade insults. If there's a real issue, say what it is."
+    if kind == "playful_banter":
+        return "Oh, the clanker has comebacks too. All in good fun. What's next?"
+    if kind == "constructive_criticism":
+        return ("Fair. Let's deal with the problem, not the profanity. Tell me the exact input, "
+                "what you expected and what actually happened, and we can check the failing step.")
+    if kind == "distress_boundary":
+        return "That sounds difficult. If you want space, I'll respect that. If you want to talk through what's happening, I'm here."
+    if kind == "fictional_robot_satire":
+        return ("The visible subject is fictional machines and their operators. The humor uses work, "
+                "control and robot imagery as satire; that is not itself a racial attack. Historical "
+                "analogies can still be sensitive. The target and context matter more than a single word.")
+    if kind == "group_directed_contempt":
+        return ("That's directed at people on the basis of group identity. I won't endorse contempt "
+                "or stereotypes about a whole group. We can discuss a specific behavior, claim or disagreement without targeting people for who they are.")
+    if kind == "reported_group_contempt":
+        return ("The reported wording targets people by group identity. Quoting it to discuss or "
+                "criticize it isn't the same as endorsing it. I won't assume the speaker's motive from this excerpt alone.")
+    if kind == "quoted_or_reported_language":
+        normalized = _speech_normalize(text)
+        if _speech_re.search(r"\bwhat does [\"']fuck off[\"'] mean", normalized):
+            return "It's a vulgar way of telling someone to leave or stop talking. Depending on the relationship and context, it can be hostile, playful or quoted for discussion."
+        return ("You're presenting wording as a quote or report, not necessarily directing it at me. "
+                "I won't assume the quoted person's intent. What would you like to understand about it?")
+    if kind == "historical_or_critical_discussion":
+        return ("A historical analogy or discussion of racism is not the same as attacking a racial group. "
+                "We need to consider who is targeted, what is being asserted, and whether the passage endorses or criticizes prejudice.")
+    return "I can't determine the target or intent from that alone. Are you quoting, joking, criticizing a result, or addressing someone directly?"

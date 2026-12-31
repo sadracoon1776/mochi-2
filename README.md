@@ -310,6 +310,19 @@ It does not mark a task complete, execute a retry, or manufacture evidence.
 Say `Emotional guidance protocol` to see how explicit feeling reports guide
 communication without changing reasoning, identity, or permissions.
 
+**Communication context:** explicit target and speech act can change the
+tone without changing evidence or authority. A direct profane dismissal
+can receive a blunt boundary; clear playful cues can receive banter.
+Harsh criticism of a result asks for the failure and expected result,
+while quoted insults are discussed as reported language. Fictional robot
+satire and historical analogy are not automatically group-directed abuse;
+explicit contempt against people by identity is not excused by a joke
+marker. Mixed or uncertain targets ask for clarification. This bounded
+local recognition is not a general intent, racism or sentiment detector.
+Safety and credential protections take precedence. Recognized speech
+distinction turns do not call a provider or enter saved conversation,
+learning, memory or reward paths.
+
 **Progressive recall:** after two unchanged unresolved checks, MOCHI can park
 a bounded non-sensitive question rather than repeat an unsupported answer.
 The first eligible observation is a bounded owner-wide demand record, not a

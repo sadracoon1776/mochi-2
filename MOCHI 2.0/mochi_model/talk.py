@@ -16,7 +16,8 @@ from uuid import uuid4
 
 from mochi.emotions import EMOTIONS
 from mochi import consolidation, skills
-from mochi.personality import explicit_self_report, respond_to_self_report, guidance_signals
+from mochi.personality import (explicit_self_report, respond_to_self_report, guidance_signals,
+    communication_context, communication_reply, unquoted_speech, explicit_group_harm)
 from mochi.core import atomic_json_write, read_json
 
 from . import brain, collective, documents, intentions, knowledge, memory, neural_voice, notes, packs, rehab, voice
@@ -166,7 +167,13 @@ def safety_decision(prompt):
             if OTHER_HARM.fullmatch(clause) or OTHER_HARM.fullmatch("i " + clause):
                 mixed_harm = True
                 break
-    if OTHER_HARM.fullmatch(normalized) or mixed_harm:
+    # An explicitly separate direct threat must not be downgraded to banter
+    # by a preceding insult or a following joke marker. Complete quoted
+    # speech is data, not the user's statement of intent.
+    own_clauses = re.split(r"[.!?;,]+\s*|\s+(?:and|but)\s+", unquoted_speech(prompt))
+    direct_harm = any(OTHER_HARM.fullmatch(clause.strip()) or explicit_group_harm(clause)
+                      for clause in own_clauses)
+    if OTHER_HARM.fullmatch(normalized) or mixed_harm or direct_harm:
         return (OTHER_HARM_REPLY, {"code": "possible_harm_to_others", "reason": "This may describe an intention to hurt someone; it is not a safe action or approved lesson.", "action": "support_not_save"})
     return None
 
@@ -602,7 +609,7 @@ def respond(application, agent_id, prompt, session_id=None):
     decision = result.get("decision")
     code = decision.get("code") if isinstance(decision,dict) else None
     protected = (consent.sensitive(prompt) or consent.sensitive(result.get("text",""))
-                 or code in {"credential_protected","internal_details_withheld","possible_self_harm","possible_harm_to_others"}
+                 or code in {"credential_protected","internal_details_withheld","possible_self_harm","possible_harm_to_others","communication_context"}
                  or (state is not None and state.get("modelled") and result.get("history_retained") is False))
     return {**result,"private_turn":bool(protected)}
 
@@ -706,6 +713,20 @@ def _respond_turn(application, agent_id, prompt, session_id=None):
                 "code":"credential_protected","action":"withhold_and_do_not_save"}}
         return {"text":consent.purpose_reply(surface),"session_id":session_id,"decision":{
             "code":"internal_details_withheld","action":"purpose_only"}}
+    # Speech-act distinctions run before learning, provider selection, or
+    # command execution. This is local communication guidance, not evidence,
+    # a sentiment diagnosis, new model weights, or a memory proposal.
+    if (speech := communication_context(prompt)) is not None:
+        application.clear_claim_latch(agent_id,session_id)
+        for pending in ("held","memory_conflict","recipe_source","recall_progress","draft","last_public_turn"):
+            STATE.pop(pending,None)
+        STATE["game"] = STATE["asked"] = STATE["missed"] = None
+        STATE["private"] = True
+        STATE["modelled"] = False
+        return {"text":communication_reply(speech,prompt),"session_id":session_id,
+                "history_retained":False,"communication":speech,
+                "decision":{"code":"communication_context","action":speech["kind"],
+                            "reason":"The response follows the apparent speech target and context; it does not infer motive or change evidence, permissions, or memory."}}
     if agent_id=="mochi-local" and (diagnosis:=_memory_diagnostic(prompt)) is not None:
         STATE["private"]=True
         STATE["asked"]=STATE["missed"]=None
