@@ -31,6 +31,71 @@ MAX_FILES = 2000
 MAX_FILE_BYTES = 2_000_000
 MAX_TOTAL_BYTES = 50_000_000
 MAX_OUTPUT = 200_000
+# Advisory, bounded failure markers for the local lab. Never trust strings
+# printed by candidate code as test outcomes or tool instructions.
+_DIAGNOSTIC_MARKERS = {
+    "traceback": re.compile(r"^\s*Traceback \(most recent call last\):"),
+    "test_failure": re.compile(r"^\s*(?:FAIL:|FAILED(?:\s|\()|FAILURES?\b)"),
+    "test_error": re.compile(r"^\s*(?:ERROR:|ERRORS?\b)"),
+    "syntax_or_indentation": re.compile(r"\b(?:SyntaxError|IndentationError|TabError)\b"),
+    "missing_import": re.compile(r"\b(?:ImportError|ModuleNotFoundError)\b"),
+    "assertion": re.compile(r"\bAssertionError\b"),
+    "permissions_or_path": re.compile(r"\b(?:PermissionError|FileNotFoundError|NotADirectoryError)\b"),
+    "timeout": re.compile(r"\b(?:TimeoutError|TimeoutExpired|timed out)\b", re.I),
+    "resource_limit": re.compile(r"\b(?:MemoryError|output.limit.exceeded|out of memory)\b", re.I),
+}
+_ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+
+
+def compact_validation_diagnostics(report: dict[str, Any]) -> dict[str, Any]:
+    """Index existing captured output without exposing source, secrets or text.
+
+    The full capture stays only in its existing workspace; nothing here writes,
+    executes, validates, changes the candidate, or promotes evidence.
+    """
+    if not isinstance(report, dict) or type(report.get("output")) is not str:
+        raise ValueError("No captured validation output is available.")
+    output = report["output"]
+    blob = output.encode("utf-8")
+    if len(blob) > MAX_OUTPUT:
+        raise ValueError("Captured output exceeds the existing validation limit.")
+    # splitlines preserves logical output line numbers; ANSI is removed only
+    # for classification. The original output and capture evidence stay intact.
+    counts = {key: 0 for key in _DIAGNOSTIC_MARKERS}
+    positions = {key: [] for key in _DIAGNOSTIC_MARKERS}
+    seen = set()
+    duplicates = nonempty = total = 0
+    for total, line in enumerate(output.splitlines(), 1):
+        clean = _ANSI.sub("", line).strip()
+        if not clean:
+            continue
+        nonempty += 1
+        digest = hashlib.sha256(clean.encode("utf-8")).digest()
+        if digest in seen:
+            duplicates += 1
+        else:
+            seen.add(digest)
+        for key, pattern in _DIAGNOSTIC_MARKERS.items():
+            if pattern.search(clean):
+                counts[key] += 1
+                if len(positions[key]) < 8:
+                    positions[key].append(total)
+    original_hash = report.get("captured_output_sha256")
+    candidate_hash = report.get("candidate_tree_sha256")
+    def valid_hash(value):
+        return value if isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value) else None
+    return {"recorded_outcome": "passed" if report.get("passed") is True else
+                                "not_passed" if report.get("passed") is False else "unknown",
+            "candidate_sha256": valid_hash(candidate_hash),
+            "original_capture_sha256": valid_hash(original_hash),
+            "stored_output_sha256": hashlib.sha256(blob).hexdigest(),
+            "stored_output_bytes": len(blob), "lines": total, "nonempty_lines": nonempty,
+            "repeated_nonempty_lines": duplicates,
+            "markers": {key: {"count": counts[key], "first_output_lines": positions[key]} for key in counts if counts[key]},
+            "capture_overflow": report.get("output_overflow") is True,
+            "trust": "advisory_markers_in_untrusted_output_not_a_verdict"}
+
+
 # Unlike "unittest discover" alone, this rejects a zero-test suite. Candidate
 # tests are still untrusted smoke evidence, not independent security proof.
 TEST_RUNNER = (

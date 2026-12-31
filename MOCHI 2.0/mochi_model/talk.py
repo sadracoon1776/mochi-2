@@ -19,6 +19,7 @@ from mochi import consolidation, skills
 from mochi.personality import (explicit_self_report, respond_to_self_report, guidance_signals,
     communication_context, communication_reply, unquoted_speech, explicit_group_harm)
 from mochi.core import atomic_json_write, read_json
+from mochi.runtime_telemetry import performance_turn
 
 from . import brain, collective, documents, intentions, knowledge, memory, neural_voice, notes, packs, rehab, voice
 from . import academy, consent, dictionary, kitchen, memory_conflicts, offline_reasoning, preferences, selfhood, task_memory_panel
@@ -586,7 +587,42 @@ def _memory_talk(application, agent_id, q, session_id=None):
 
 
 def respond(application, agent_id, prompt, session_id=None):
-    """One chat turn, with a bounded same-session public exchange for recall."""
+    """One observed chat turn; metrics never contain dialogue or private turns."""
+    collector = getattr(getattr(application, "runtime", None), "telemetry", None)
+    if isinstance(prompt, str) and prompt.strip().casefold().rstrip(".?!") in {"runtime metrics", "performance metrics"}:
+        if agent_id != "mochi-local" or collector is None:
+            return {"text": "Local owner metrics are unavailable here.", "session_id": session_id, "private_turn": True}
+        r = collector.performance_snapshot(agent_id)
+        mean = (r["wall_us"]/1000/r["turns"]) if r["turns"] else 0.
+        peak = r["backend_peak_memory_bytes"]
+        memory_value = f"{peak/2**20:.1f} MiB" if peak is not None else "not available"
+        text = (f"Local foreground chat observations since boot (private turns excluded).\n"
+                f"Turns: {r['turns']}; completed: {r['completed']}; failed: {r['failed']}.\n"
+                f"Mean turn: {mean:.1f} ms; maximum: {r['max_wall_us']/1000:.1f} ms.\n"
+                f"Backend process CPU delta: {r['process_cpu_us']/1_000_000:.2f} s (during included turns).\n"
+                f"Deterministic: {r['lanes']['deterministic']}; provider: {r['lanes']['provider']}; other local: {r['lanes']['local_other']}.\n"
+                f"Provider attempts: {r['provider_attempts']}; transport failures: {r['provider_transport_failures']}; "
+                f"review attempts: {r['review_attempts']}.\n"
+                f"Actual provider-reported tokens: {r['provider_input_tokens']} input, {r['provider_output_tokens']} output; "
+                f"usage reported {r['provider_usage_reported']} times, missing {r['provider_usage_missing']}.\n"
+                f"Backend process peak memory: {memory_value} (excludes other processes). "
+                "Counters are in RAM only, not accuracy evidence; nothing transmitted or saved.")
+        return {"text": text, "session_id": session_id, "private_turn": True,
+                "history_retained": False, "decision": {"code": "runtime_observation", "action": "read_only"}}
+    with performance_turn(collector, agent_id) as observation:
+        result = _respond_observed(application, agent_id, prompt, session_id)
+        if observation is not None:
+            protected = result.get("private_turn", False)
+            if protected:
+                observation["include"] = False
+            else:
+                proof = result.get("reasoning")
+                observation["lane"] = "deterministic" if isinstance(proof, dict) and proof.get("source") == "local_deterministic" else "local_other"
+        return result
+
+
+def _respond_observed(application, agent_id, prompt, session_id=None):
+    """Original chat transition, separate from observation."""
     from . import consolidation_panel
     if consolidation_panel.lifecycle_command(prompt) and safety_decision(prompt) is None:
         text=consolidation_panel.lifecycle_handle(application,agent_id,prompt,session_id)

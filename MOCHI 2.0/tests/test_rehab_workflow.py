@@ -8,7 +8,7 @@ from mochi.core import LessonLedger
 from mochi.rehab_pipeline import RehabilitationPipeline
 from mochi.rehab_workspace import RehabilitationWorkspace, _event, _tree_digest, _bounded_process
 from mochi.rehabilitation import RehabilitationManager, matching_stability, restricted_report_binding, canonical, digest
-from mochi.rehab_workspace import TEST_RUNNER, MAX_OUTPUT
+from mochi.rehab_workspace import TEST_RUNNER, MAX_OUTPUT, compact_validation_diagnostics
 
 
 class IterativeRehabTests(unittest.TestCase):
@@ -26,6 +26,22 @@ class IterativeRehabTests(unittest.TestCase):
         self.lab = RehabilitationWorkspace(self.root / "labs")
         self.pipeline = RehabilitationPipeline(manager, self.lab, LessonLedger(self.root / "lessons.json"))
         self.wid = self.pipeline.stage(source, self.cid, operator_authorized=True)["workspace"]["workspace_id"]
+
+    def test_diagnostic_compaction_is_bounded_nonexecuting_and_advisory(self):
+        secret="raw code or credential should never surface"
+        output="\x1b[31mERROR: "+secret+"\x1b[0m\n"+("AssertionError: "+secret+"\n")*25
+        report={"passed":False,"output":output,"output_overflow":True,"candidate_tree_sha256":"a"*64}
+        snapshot=compact_validation_diagnostics(report)
+        self.assertEqual(snapshot["markers"]["assertion"]["count"],25)
+        self.assertEqual(len(snapshot["markers"]["assertion"]["first_output_lines"]),8)
+        self.assertEqual(snapshot["repeated_nonempty_lines"],24)
+        self.assertTrue(snapshot["capture_overflow"])
+        self.assertEqual(snapshot["recorded_outcome"],"not_passed")
+        self.assertNotIn(secret,str(snapshot))
+        self.assertEqual(report["output"],output)
+        self.assertEqual(compact_validation_diagnostics({"passed":False,"output":"OK"})["recorded_outcome"],"not_passed")
+        with self.assertRaises(ValueError):
+            compact_validation_diagnostics({"output":"a"*(MAX_OUTPUT+1)})
 
     def test_after_failed_validation_next_repair_invalidates_old_report(self):
         # Record synthetic evidence, not a real run of candidate code.
@@ -52,7 +68,7 @@ class IterativeRehabTests(unittest.TestCase):
     def test_empty_smoke_suite_does_not_pass(self):
         import subprocess
         import sys
-        from mochi.rehab_workspace import TEST_RUNNER, MAX_OUTPUT
+        from mochi.rehab_workspace import TEST_RUNNER, MAX_OUTPUT, compact_validation_diagnostics
         with tempfile.TemporaryDirectory() as directory:
             code = TEST_RUNNER.replace("/workspace", directory.replace("\\", "/"))
             result = subprocess.run([sys.executable, "-I", "-S", "-c", code], capture_output=True)

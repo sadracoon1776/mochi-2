@@ -9,6 +9,8 @@ import difflib
 import json
 import os
 import re
+import time
+from mochi.runtime_telemetry import provider_observation
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -547,6 +549,19 @@ def _compact_review_report(text):
     return value
 
 
+def _observed_local_chat(body, *, review):
+    start = time.perf_counter_ns()
+    result = None
+    failed = True
+    try:
+        result = _call("/api/chat", body, timeout=300)
+        failed = False
+        return result
+    finally:
+        provider_observation(result, duration_us=max(0,(time.perf_counter_ns()-start)//1000),
+                             failed=failed, review=review)
+
+
 def ask(name, system_prompt, message, history=(), *, review=False):
     """Return the model's answer, or None if it couldn't give one."""
     global LAST_ERROR
@@ -561,12 +576,12 @@ def ask(name, system_prompt, message, history=(), *, review=False):
                          {"role": "user", "content": message}]}
     try:
         try:
-            result = _call("/api/chat", body, timeout=300)
+            result = _observed_local_chat(body, review=review)
         except urllib.error.HTTPError as error:
             if error.code != 400:
                 raise
             del body["think"]  # some models don't accept the setting
-            result = _call("/api/chat", body, timeout=300)
+            result = _observed_local_chat(body, review=review)
         if result.get("done_reason") == "length":
             raise ValueError("provider response stopped at its generation limit")
         # Drop hidden reasoning. A lesson note with the wrong tag gets the right one, so it

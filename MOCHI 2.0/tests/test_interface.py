@@ -131,6 +131,41 @@ class InterfaceTests(unittest.TestCase):
                 self.assertEqual(error.exception.code, 400)
                 self.assertEqual(self.application.list_review_queue("mochi-local"), before)
 
+    def test_runtime_metrics_are_private_read_only_and_do_not_count_themselves(self):
+        first=self.post("/chat",{"prompt":"What is 25% of 80?","session_id":"metric-test"})
+        self.assertEqual(first["text"],"20")
+        c=self.application.runtime.telemetry
+        previous=c.performance_snapshot("mochi-local")
+        self.assertEqual(previous["lanes"]["deterministic"],1)
+        answer=self.post("/chat",{"prompt":"runtime metrics","session_id":"metric-test"})
+        self.assertIn("Local foreground chat observations",answer["text"])
+        self.assertIn("Deterministic: 1",answer["text"])
+        self.assertTrue(answer["private_turn"])
+        self.assertFalse(answer["history_retained"])
+        self.assertEqual(c.performance_snapshot("mochi-local")["turns"],previous["turns"])
+        guest=talk.respond(self.application,"visitor-guest","runtime metrics","guest-session")
+        self.assertNotIn("Deterministic:",guest["text"])
+        self.assertTrue(guest["private_turn"])
+
+    def test_lab_diagnostics_return_markers_not_untrusted_output(self):
+        from unittest.mock import Mock
+        from mochi_model import rehab_panel
+        marker="SYNTHETIC_TOKEN_NEVER_DISPLAY"
+        raw="header\nFAIL: "+marker+"\n"+marker+"\n"+marker+"\nAssertionError: "+marker
+        lab=Mock()
+        lab.workspace._load.return_value=({"validation":{"passed":False,"candidate_tree_sha256":"a"*64,
+                                "output":raw,"output_overflow":False}},None)
+        before=lab.workspace._load.return_value[0]["validation"].copy()
+        with patch.object(rehab_panel,"_pipeline",return_value=lab):
+            answer=self.post("/panel",{"prompt":"Lab diagnostics lab-0123456789ab","session_id":"metric-test"})
+        self.assertIn("not_passed",answer["text"])
+        self.assertIn("test failure: 1",answer["text"])
+        self.assertIn("assertion: 1",answer["text"])
+        self.assertIn("1 repeated nonempty lines",answer["text"])
+        self.assertNotIn(marker,answer["text"])
+        self.assertEqual(lab.workspace._load.return_value[0]["validation"],before)
+        self.assertFalse(lab.validate.called)
+
     def test_affect_cannot_change_conditional_proof(self):
         question = "The door is closed. Is the door locked?"
         first = self.post("/chat", {"prompt": question})

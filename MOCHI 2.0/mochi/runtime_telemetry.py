@@ -7,6 +7,9 @@ contents are never written to this telemetry store.
 from __future__ import annotations
 
 import json
+from contextlib import contextmanager
+from contextvars import ContextVar
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import RLock
@@ -20,6 +23,114 @@ MAX_EVENTS = 5_000
 DEFAULT_EVENT_LIMIT = 50
 
 
+# Live request observations are fixed-size per owner and never persisted.
+# Provider usage is a reported metric, not factual or permission authority.
+_MAX_TOTAL = (1 << 63) - 1
+_CURRENT_TURN = ContextVar("mochi_operational_turn", default=None)
+_LANES = ("deterministic", "provider", "local_other", "failed")
+
+
+def _zero_turn():
+    return {"provider_attempts": 0, "provider_transport_failures": 0,
+            "provider_usage_reported": 0, "provider_usage_missing": 0,
+            "provider_input_tokens": 0, "provider_output_tokens": 0,
+            "provider_wall_us": 0, "review_attempts": 0}
+
+
+def _add(record, key, n=1):
+    if type(n) is int and 0 <= n <= _MAX_TOTAL:
+        record[key] = min(_MAX_TOTAL, record[key] + n)
+
+
+def provider_observation(result, *, duration_us, failed=False, review=False):
+    """Count only a local provider attempt in an active owner turn.
+
+    Never retain model name, text, headers, URLs, session IDs or response
+    fields other than strictly validated usage counters.
+    """
+    record = _CURRENT_TURN.get()
+    if record is None:
+        return
+    _add(record, "provider_attempts")
+    _add(record, "provider_wall_us", duration_us)
+    if review:
+        _add(record, "review_attempts")
+    if failed:
+        _add(record, "provider_transport_failures")
+        return
+    a = result.get("prompt_eval_count") if isinstance(result, dict) else None
+    b = result.get("eval_count") if isinstance(result, dict) else None
+    if type(a) is int and 0 <= a <= 100_000_000 and type(b) is int and 0 <= b <= 100_000_000:
+        _add(record, "provider_usage_reported")
+        _add(record, "provider_input_tokens", a)
+        _add(record, "provider_output_tokens", b)
+    else:
+        _add(record, "provider_usage_missing")
+
+
+def _empty_performance():
+    return {**_zero_turn(), "turns": 0, "completed": 0, "failed": 0,
+            "wall_us": 0, "max_wall_us": 0, "process_cpu_us": 0,
+            "lanes": {lane: 0 for lane in _LANES}}
+
+
+@contextmanager
+def performance_turn(collector, owner):
+    """Isolated aggregate observation; private turns may opt out entirely."""
+    if collector is None or owner != "mochi-local" or _CURRENT_TURN.get() is not None:
+        yield None
+        return
+    sample = _zero_turn()
+    outcome = {"include": True, "lane": "failed"}
+    token = _CURRENT_TURN.set(sample)
+    wall, cpu = time.perf_counter_ns(), time.process_time_ns()
+    try:
+        yield outcome
+    finally:
+        _CURRENT_TURN.reset(token)
+        if outcome["include"]:
+            # Observation failures must never block an otherwise valid reply.
+            try:
+                lane = outcome["lane"] if outcome["lane"] in _LANES else "failed"
+                if sample["provider_attempts"] and lane != "failed":
+                    lane = "provider"
+                collector.record_performance(sample, lane=lane,
+                    wall_us=max(0, (time.perf_counter_ns()-wall)//1000),
+                    cpu_us=max(0, (time.process_time_ns()-cpu)//1000))
+            except (AttributeError, ValueError, TypeError, OverflowError):
+                pass
+
+
+def process_peak_memory_bytes():
+    """High-water mark of this backend process only, not browser/provider/OS."""
+    try:
+        import sys
+        if sys.platform in ("linux", "darwin"):
+            import resource
+            value=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+            return int(value if sys.platform == "darwin" else value * 1024)
+        if sys.platform == "win32":
+            import ctypes
+            from ctypes import wintypes
+            class Counters(ctypes.Structure):
+                _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD)] + [
+                    (name, ctypes.c_size_t) for name in ("PeakWorkingSetSize", "WorkingSetSize",
+                    "QuotaPeakPagedPoolUsage", "QuotaPagedPoolUsage", "QuotaPeakNonPagedPoolUsage",
+                    "QuotaNonPagedPoolUsage", "PagefileUsage", "PeakPagefileUsage")]
+            counters= Counters()
+            counters.cb=ctypes.sizeof(counters)
+            kernel=ctypes.WinDLL("kernel32")
+            kernel.GetCurrentProcess.restype=wintypes.HANDLE
+            psapi=ctypes.WinDLL("psapi")
+            psapi.GetProcessMemoryInfo.argtypes=[wintypes.HANDLE, ctypes.POINTER(Counters), wintypes.DWORD]
+            psapi.GetProcessMemoryInfo.restype=wintypes.BOOL
+            if psapi.GetProcessMemoryInfo(kernel.GetCurrentProcess(),ctypes.byref(counters),counters.cb):
+                return int(counters.PeakWorkingSetSize)
+    except (OSError, AttributeError, ImportError, ValueError):
+        pass
+    return None
+
+
 class RuntimeTelemetryCollector:
     """Track durable task lifecycle counters independently for each agent."""
 
@@ -28,6 +139,7 @@ class RuntimeTelemetryCollector:
         self._lock = RLock()
         self._agents: dict[str, dict[str, Any]] = {}
         self._events: list[dict[str, Any]] = []
+        self._performance = _empty_performance()
         if self.path is not None:
             self._load()
 
@@ -210,6 +322,36 @@ class RuntimeTelemetryCollector:
                 dict(item) for item in self._events
                 if item.get("agent_id") == owner
             ][-limit:]
+
+    def record_performance(self, sample: dict[str, Any], *, lane: str,
+                           wall_us: int, cpu_us: int) -> None:
+        """Fixed counters only; never changes the durable task-event schema."""
+        if lane not in _LANES or set(sample) != set(_zero_turn()):
+            raise ValueError("Invalid operational lane or counter set.")
+        values = [*sample.values(), wall_us, cpu_us]
+        if any(type(v) is not int or not 0 <= v <= _MAX_TOTAL for v in values):
+            raise ValueError("Invalid operational measurement.")
+        with self._lock:
+            record = self._performance
+            for key, value in sample.items():
+                _add(record, key, value)
+            _add(record, "turns")
+            _add(record, "failed" if lane == "failed" else "completed")
+            _add(record, "wall_us", wall_us)
+            _add(record, "process_cpu_us", cpu_us)
+            record["max_wall_us"] = max(record["max_wall_us"], wall_us)
+            _add(record["lanes"], lane)
+
+    def performance_snapshot(self, owner: str) -> dict[str, Any]:
+        """Owner-only read-only local process counters; no per-turn records."""
+        if owner != "mochi-local":
+            raise PermissionError("Only the local owner can read performance observations.")
+        with self._lock:
+            r={**self._performance, "lanes": dict(self._performance["lanes"])}
+        return {**r, "backend_peak_memory_bytes": process_peak_memory_bytes(),
+                "scope": "current_process_only_private_turns_excluded",
+                "provider_usage": "reported_counts_not_estimated",
+                "automatic_trust_change": False, "automatic_routing_change": False}
 
     def reflection_snapshot(self, agent_id: str, *, limit: int = DEFAULT_EVENT_LIMIT) -> dict[str, Any]:
         """Return bounded, owner-scoped operational evidence for self-review."""

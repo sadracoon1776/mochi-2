@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from mochi.rehab_pipeline import RehabilitationPipeline
-from mochi.rehab_workspace import RehabilitationWorkspace, MAX_FILE_BYTES, _linklike
+from mochi.rehab_workspace import RehabilitationWorkspace, MAX_FILE_BYTES, _linklike, compact_validation_diagnostics
 from . import collective, rehab
 
 ID = r"lab-[a-f0-9]{12}"
@@ -26,6 +26,7 @@ HELP = """Agent Rehabilitation Lab (local, non-executing)
 3. Lab inspect LAB-ID — static findings and repair plan, not a verdict.
    Lab cases — resume a case and its saved workspaces.
    Lab status LAB-ID — hashes, repairs and validation evidence.
+   Lab diagnostics LAB-ID — compact failure markers, no source output.
    Lab candidate LAB-ID — compare candidate and original static risk indicators.
    Lab profile LAB-ID — read a verified repair's collective profile; no live admission.
    Lab exchange LAB-ID path/to/file.py SHA256: reason — queue one reviewed code contribution.
@@ -66,6 +67,7 @@ def _workspace_actions(wid):
     # text in a visitor's code, findings, model reply, or patch diff.
     return [_action("Inspect source", f"Lab inspect {wid}"),
             _action("Workspace status", f"Lab status {wid}"),
+            _action("Compact diagnostics", f"Lab diagnostics {wid}"),
             _action("Compare candidate", f"Lab candidate {wid}"),
             _action("Collective profile", f"Lab profile {wid}"),
             _action("Check identity", f"Lab identity {wid}"),
@@ -172,7 +174,7 @@ def handle_result(application, text):
                         f"{len(manifest['excluded_secret_files'])} secret-pattern files excluded. "
                         "Original and candidate are distinct. Nothing executed.\n"
                         f"Next: Lab inspect {wid}", _workspace_actions(wid))
-    if match := re.fullmatch(rf"lab (inspect|status|validation|identity|candidate|profile) ({ID})", command, re.I):
+    if match := re.fullmatch(rf"lab (inspect|status|diagnostics|validation|identity|candidate|profile) ({ID})", command, re.I):
         verb, wid = match[1].lower(), match[2].lower()
         if verb == "profile":
             profile = pipeline.collective_profile(wid, operator_authorized=True)
@@ -207,6 +209,24 @@ def handle_result(application, text):
                 lines.append("Showing first 30; complete repair plan retained in the case ledger.")
             return LabReply("\n".join(lines)[:MAX_PREVIEW], _workspace_actions(wid))
         manifest, _ = pipeline.workspace._load(wid)
+        if verb == "diagnostics":
+            validation = manifest.get("validation")
+            if not isinstance(validation, dict) or not isinstance(validation.get("output"), str):
+                return LabReply("No captured validation output. Nothing executed or changed.", _workspace_actions(wid))
+            view = compact_validation_diagnostics(validation)
+            lines = [f"Recorded restricted outcome: {view['recorded_outcome']} (not a new verdict).",
+                     f"Candidate: {view['candidate_sha256'] or 'not recorded'}",
+                     f"Stored output SHA-256: {view['stored_output_sha256']}",
+                     f"{view['stored_output_bytes']} bytes; {view['lines']} lines; {view['repeated_nonempty_lines']} repeated nonempty lines."]
+            for key, marker in view["markers"].items():
+                positions = ", ".join(str(n) for n in marker["first_output_lines"])
+                lines.append(f"{key.replace('_',' ')}: {marker['count']} (first output lines {positions})")
+            if not view["markers"]:
+                lines.append("No recognized failure markers; this does not establish success.")
+            if view["capture_overflow"]:
+                lines.append("Capture overflow: output was bounded; do not assume it is complete.")
+            lines.append("Untrusted output markers only. Original capture remains in its existing local workspace until disposal. No raw lines, execution, approval, or learning.")
+            return LabReply("\n".join(lines), _workspace_actions(wid))
         if verb == "identity":
             case = pipeline._case(manifest["case_id"])
             visitor = collective._visitors(application).get(case["agent_id"])

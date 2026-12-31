@@ -1066,3 +1066,20 @@ exchange decision before retaining text locally or enabling a save action.
 A failed request cannot leave its prompt in a browser-side transcript copy.
 The primary UI keeps the exact conversation identifier on failed deletion
 so that the owner can retry, without restoring the visible old dialogue.
+
+### Local operational observations
+
+Type `runtime metrics` in normal chat to read foreground-chat counters since
+boot: request times, backend CPU delta and peak working memory, optional local
+provider attempts/review attempts and actual provider-reported token counts.
+Private turns are excluded; absent usage is counted as missing, never invented.
+These bounded RAM-only observations exclude background workers, browser and
+separate provider process memory. They do not affect trust, learning, routing
+or approvals and are never transmitted.
+
+In the local operator panel, `Lab diagnostics LAB-ID` displays compact
+classification counts, first output-line numbers and the hash of existing
+captured validation output. The untrusted raw lines are never sent to the
+reviewer or added to memory by this command. The original report remains only
+in its pre-existing local workspace until its approved disposal. Marker
+counts are not proof of a test pass, and the command cannot run or approve code.

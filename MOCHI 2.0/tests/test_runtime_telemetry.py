@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from mochi.runtime_telemetry import RuntimeTelemetryCollector
+from mochi.runtime_telemetry import RuntimeTelemetryCollector, performance_turn, provider_observation, _zero_turn
 
 
 class RuntimeTelemetryCollectorTests(unittest.TestCase):
@@ -87,6 +87,69 @@ class RuntimeTelemetryCollectorTests(unittest.TestCase):
     def test_rejects_unbalanced_completion(self):
         with self.assertRaises(ValueError):
             self.collector.task_finished("agent-a", outcome="failed")
+
+    def test_performance_counts_usage_and_retries_without_retaining_content(self):
+        from unittest.mock import patch
+        from mochi_model import brain
+        result = {"message": {"content": "Synthetic private text"}, "prompt_eval_count": 125, "eval_count": 19,
+                  "api_key": "DO_NOT_STORE"}
+        with performance_turn(self.collector, "mochi-local") as observation:
+            with patch.object(brain, "_locked", return_value=False), patch.object(brain, "_call", return_value=result):
+                self.assertEqual(brain.ask("local-test:1b", "private instruction", "private prompt", review=False),
+                                 "Synthetic private text")
+                with patch.object(brain, "_call", side_effect=OSError("secret error text")):
+                    self.assertIsNone(brain.ask("local-test:1b", "private instruction", "private prompt", review=True))
+            observation["lane"]="local_other"
+        snapshot=self.collector.performance_snapshot("mochi-local")
+        self.assertEqual(snapshot["turns"], 1)
+        self.assertEqual(snapshot["provider_attempts"], 2)
+        self.assertEqual(snapshot["provider_transport_failures"], 1)
+        self.assertEqual(snapshot["provider_input_tokens"], 125)
+        self.assertEqual(snapshot["provider_output_tokens"], 19)
+        self.assertEqual(snapshot["provider_usage_reported"], 1)
+        self.assertEqual(snapshot["review_attempts"], 1)
+        self.assertEqual(snapshot["lanes"]["provider"], 1)
+        for secret in ("Synthetic private text","private prompt","private instruction","DO_NOT_STORE","secret error text","local-test"):
+            self.assertNotIn(secret, json.dumps(snapshot))
+        self.assertFalse(snapshot["automatic_routing_change"])
+        self.assertFalse(snapshot["automatic_trust_change"])
+
+    def test_private_and_nonowner_turns_and_missing_usage(self):
+        prior=self.collector.performance_snapshot("mochi-local")
+        with performance_turn(self.collector,"mochi-local") as observation:
+            provider_observation({"prompt_eval_count":100,"eval_count":5}, duration_us=800)
+            observation["include"]=False
+        with performance_turn(self.collector,"other-agent") as observation:
+            self.assertIsNone(observation)
+            provider_observation({"prompt_eval_count":100,"eval_count":5}, duration_us=800)
+        self.assertEqual(self.collector.performance_snapshot("mochi-local")["turns"], prior["turns"])
+        with self.assertRaises(PermissionError):
+            self.collector.performance_snapshot("other-agent")
+        with performance_turn(self.collector,"mochi-local") as observation:
+            for malformed in ({}, {"prompt_eval_count":True,"eval_count":7}, {"prompt_eval_count":-1,"eval_count":3},
+                              {"prompt_eval_count":12,"eval_count":"4"}, {"prompt_eval_count":100000001,"eval_count":2}):
+                provider_observation(malformed,duration_us=100)
+            observation["lane"]="local_other"
+        r=self.collector.performance_snapshot("mochi-local")
+        self.assertEqual(r["provider_attempts"],5)
+        self.assertEqual(r["provider_usage_missing"],5)
+        self.assertEqual(r["provider_input_tokens"],0)
+        self.assertEqual(r["provider_output_tokens"],0)
+
+    def test_performance_aggregate_never_changes_durable_task_store(self):
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/"telemetry.json"
+            c=RuntimeTelemetryCollector(path)
+            c.task_started("mochi-local", 10);c.task_finished("mochi-local",outcome="completed")
+            initial=path.read_bytes()
+            for _ in range(50):
+                with performance_turn(c,"mochi-local") as observation:
+                    observation["lane"]="deterministic"
+            self.assertEqual(path.read_bytes(),initial)
+            self.assertEqual(c.performance_snapshot("mochi-local")["lanes"]["deterministic"],50)
+            self.assertEqual(RuntimeTelemetryCollector(path).performance_snapshot("mochi-local")["turns"],0)
+            with self.assertRaises(ValueError):
+                c.record_performance({**_zero_turn(),"secret":"content"}, lane="provider", wall_us=1,cpu_us=1)
 
 
 if __name__ == "__main__":
