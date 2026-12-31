@@ -204,6 +204,30 @@ class KnowledgeConfidenceTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             panel.handle(app, "visitor-agent", "Reason shadow: " + a["claim_id"])
 
+    def test_feature_reuse_preserves_conflict_rules_without_reusing_evidence(self):
+        from unittest.mock import patch
+        from mochi import knowledge_confidence as module
+        a = self._admit("The bridge valve is open.", "https://sample.example.org/a")
+        b = self._admit("The bridge valve is closed.", "https://sample.example.net/b")
+        c = self._admit("The bridge valve is locked.", "https://sample.example.com/c")
+        # All three claims participate, but each immutable wording signature
+        # is computed once within a fresh assessment, not per pair.
+        with patch.object(module, "_conflict_features", wraps=module._conflict_features) as signature:
+            result = self.assessor.assess_all()
+            self.assertEqual(signature.call_count, 3)
+            self.assessor.assess_all()
+            self.assertEqual(signature.call_count, 6)
+        rows = {row["claim_id"]:row for row in result}
+        self.assertIn(b["claim_id"],rows[a["claim_id"]]["conflicts_with"])
+        self.assertNotIn(c["claim_id"],rows[a["claim_id"]]["conflicts_with"])
+        self.ledger.ingest(source_url="https://sample.example.net/b",content="Updated observation.",fetched_at=self.now.isoformat())
+        updated = {r["claim_id"]:r for r in self.assessor.assess_all()}
+        self.assertEqual(updated[b["claim_id"]]["confidence_status"],"never_verified")
+        self.assertNotIn(b["claim_id"],updated[a["claim_id"]]["conflicts_with"])
+        self.now += timedelta(days=366)
+        expired = self.assessor.assess_all()
+        self.assertEqual(expired[0]["confidence_status"],"outdated")
+
     def test_unknown_claim_is_rejected(self):
         with self.assertRaises(KeyError):
             self.assessor.assess("claim-does-not-exist")

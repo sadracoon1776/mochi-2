@@ -9,10 +9,11 @@ from dataclasses import dataclass
 import hashlib
 from datetime import datetime, timedelta, timezone
 from itertools import product
+from functools import lru_cache
 from typing import Any
 from urllib.parse import urlsplit
 
-from .knowledge_reconciliation import _possible_conflict
+from .knowledge_reconciliation import _conflict_features, _conflict_from_features
 
 DEFAULT_MAX_AGE_DAYS = 365
 
@@ -130,14 +131,19 @@ class KnowledgeConfidence:
         claim = next((item for item in claims if item.get("claim_id") == claim_id), None)
         if claim is None:
             raise KeyError(f"Unknown curated claim: {claim_id}")
-        result = self._assess_claim(claim, claims, evidence, clock)
+        features = lru_cache(maxsize=1024)(_conflict_features)
+        result = self._assess_claim(claim, claims, evidence, clock, features)
         if self.archive_fingerprint() != before:
             raise ValueError("Reference state changed during assessment; retry.")
         return result
 
     def assess_all(self) -> list[dict[str, Any]]:
         before, claims, evidence, clock = self._assessment_state()
-        results = [self._assess_claim(claim, claims, evidence, clock) for claim in claims]
+        # Pure wording features are shared only within this fresh assessment.
+        # Revisions, reviews, lifecycle, clock and the byte-identity checks
+        # are still evaluated before and after each demand.
+        features = lru_cache(maxsize=1024)(_conflict_features)
+        results = [self._assess_claim(claim, claims, evidence, clock, features) for claim in claims]
         if self.archive_fingerprint() != before:
             raise ValueError("Reference state changed during assessment; retry.")
         return results
@@ -217,7 +223,7 @@ class KnowledgeConfidence:
             tuple(sorted(revisions.items())), tuple(lineage), tuple(withheld), tuple(dict.fromkeys(wanted)))
 
     def _assess_claim(
-        self, claim: dict[str, Any], claims: list[dict[str, Any]], evidence_by_id, now,
+        self, claim: dict[str, Any], claims: list[dict[str, Any]], evidence_by_id, now, features,
     ) -> dict[str, Any]:
         evidence = evidence_by_id[claim["claim_id"]]
         if not evidence["valid"]:
@@ -280,7 +286,7 @@ class KnowledgeConfidence:
             # active conflicting source.
             if evidence["outdated"] or not evidence_by_id[other["claim_id"]]["valid"] or evidence_by_id[other["claim_id"]]["outdated"]:
                 continue
-            if _possible_conflict(claim["statement"], other["statement"]):
+            if _conflict_from_features(features(claim["statement"]), features(other["statement"])):
                 conflicts.append(other["claim_id"])
 
         if conflicts and not outdated:

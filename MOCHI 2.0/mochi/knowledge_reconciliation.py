@@ -75,20 +75,25 @@ def incompatible_values(relation, a, b):
         {"locked", "unlocked"}, {"locked", "not locked"}, {"unlocked", "not unlocked"}))
 
 
-def _possible_conflict(left: str, right: str) -> bool:
-    # The existing memory compiler recognizes these unqualified relation
-    # frames. Same subject and different value merits review, not a verdict.
-    x, y = reviewed_relation(left), reviewed_relation(right)
+def _conflict_features(statement: str):
+    """Pure immutable wording features, not a cached belief or source."""
+    terms = _tokens(statement)
+    return reviewed_relation(statement), bool(terms & NEGATIONS), frozenset(terms - NEGATIONS)
+
+
+def _conflict_from_features(left, right) -> bool:
+    x, a_negated, a = left
+    y, b_negated, b = right
     if x and y and x[:2] == y[:2]:
         return incompatible_values(x[0], x[2], y[2])
-    a, b = _tokens(left), _tokens(right)
-    a_negated, b_negated = bool(a & NEGATIONS), bool(b & NEGATIONS)
-    a -= NEGATIONS
-    b -= NEGATIONS
     if len(a) < 3 or len(b) < 3 or a_negated == b_negated:
         return False
-    overlap = len(a & b) / min(len(a), len(b))
-    return overlap >= 0.6
+    return len(a & b) / min(len(a), len(b)) >= 0.6
+
+
+def _possible_conflict(left: str, right: str) -> bool:
+    # Same subject and different value merits review, not a verdict.
+    return _conflict_from_features(_conflict_features(left), _conflict_features(right))
 
 
 def _now() -> str:
