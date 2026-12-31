@@ -434,7 +434,7 @@ def main():
                     # Real local HTML upload through the primary page; composed
                     # answer must use both facts, not repeat the source.
                     with page.expect_file_chooser() as upload:
-                        page.get_by_title("Add a document", exact=True).click()
+                        page.get_by_role("button", name="Add or drop a document into chat", exact=True).click()
                     upload.value.set_files({"name": "native-garden.html", "mimeType": "text/html",
                         "buffer": b"<p>Fern needs shade.</p><p>Fern requires moist soil.</p>"
                                   b"<script>Fern needs full sun.</script>"})
