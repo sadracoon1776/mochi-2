@@ -507,14 +507,17 @@ def _containment(text):
 def _counting(text):
     q=re.fullmatch(r"(?:there (?:are|is)|we have) (.+?)\.\s*how many ("+_ENTITY+r")\s*\??",text,re.I)
     if not q:return None
-    parts=re.split(r"\s*,\s*(?:and\s+)?|\s+and\s+",q[1])
-    matches=[re.fullmatch(r"(\d{1,9})\s+(?:[A-Za-z]+\s+){0,3}("+_ENTITY+r")",p.strip()) for p in parts]
+    # A comma immediately followed by digits belongs to a candidate
+    # numeric token, not a list delimiter. Full grouping is validated below.
+    parts=re.split(r"\s*,(?![0-9])\s*(?:and\s+)?|\s+and\s+",q[1])
+    count_digits=r"(?:[1-9][0-9]{0,2}(?:,[0-9]{3}){1,2}|\d{1,9})"
+    matches=[re.fullmatch(r"("+count_digits+r")\s+(?:[A-Za-z]+\s+){0,3}("+_ENTITY+r")",p.strip()) for p in parts]
     if not matches or not all(matches):return None
     noun=q[2].casefold()
     # Only exact unit names count; never add different units or quantities.
     matching=[m for m in matches if m[2].casefold()==noun]
     if not matching:return _unknown("count",parts)
-    return _supported("count",sum(int(m[1]) for m in matching),[m[0] for m in matching])
+    return _supported("count",sum(int(m[1].replace(",","")) for m in matching),[m[0] for m in matching])
 
 
 _ORDINALS={name:i for i,name in enumerate(("first","second","third","fourth","fifth","sixth","seventh","eighth","ninth","tenth"),1)}
@@ -718,13 +721,13 @@ _SMALL_NUMBERS = dict(zip(
     "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(),
     range(20)))
 _TENS = dict(zip("twenty thirty forty fifty sixty seventy eighty ninety".split(), range(20, 100, 10)))
-_NUMBER = (r"(?:[0-9]{1,6}|(?:" + "|".join(_TENS) + r")(?:[- ](?:" +
+_NUMBER = (r"(?:(?:[1-9][0-9]{0,2},[0-9]{3}|[0-9]{1,6})|(?:" + "|".join(_TENS) + r")(?:[- ](?:" +
            "|".join(list(_SMALL_NUMBERS)[1:10]) + r"))?|" + "|".join(_SMALL_NUMBERS) + r")")
 
 
 def _number(value):
-    if value.isdigit():
-        return int(value)
+    if value.replace(",","").isdigit():
+        return int(value.replace(",",""))
     parts = re.split(r"[- ]", value.casefold())
     if parts[0] in _TENS:
         return _TENS[parts[0]] + (_SMALL_NUMBERS[parts[1]] if len(parts) == 2 else 0)
@@ -757,7 +760,7 @@ def _quantity_change(text):
     explicit = re.fullmatch(r"how many (" + _ENTITY + r") (?:remain|are left|are there now)\s*\?+", parts[2], re.I)
     if explicit and explicit[1].casefold() != unit:
         return _unknown("quantity_change", parts)
-    actions = re.split(r"\s+and\s+|,\s*(?:then\s+)?", parts[1], flags=re.I)
+    actions = re.split(r"\s+and\s+|,(?![0-9])\s*(?:then\s+)?", parts[1], flags=re.I)
     if not 1 <= len(actions) <= 6:
         return None
     current = _number(start[2].casefold())
@@ -1067,9 +1070,71 @@ def _typed_surface(text):
     return None
 
 
-def solve(question, preferred_routes=()):
+def _embedded_query_frame(text):
+    """Unwrap a single explicit, polite question over this turn's premises.
+
+    A wrapper is a speech act, not part of the claim. Preserve every
+    premise, named target, polarity and original clause. Only the existing
+    complete verifiers can accept the canonical demand; no request becomes
+    an action, no new premise is invented and no referent is guessed.
+    """
+    if any(c in text for c in ('"', '“', '”', '\n', '\r')):
+        return None
+    parts=tuple(x.strip() for x in re.split(r"[.;]+",text.strip(" .;")) if x.strip())
+    if not 2<=len(parts)<=16:
+        return None
+    question=parts[-1]
+    wrapped=re.fullmatch(
+        r"(?:(?:can|could|would) you (?:please )?(?:tell me|say|explain to me|work out)|"
+        r"do you know|please tell me|tell me|i wonder) (.{1,200}?)\s*\?",question,re.I)
+    if not wrapped:
+        return None
+    inner=wrapped[1]
+    if "?" in inner:
+        return None
+    # Do not erase an extra command, negation, alternative or uncertainty
+    # inside the question to force a successful parse.
+    if re.search(r"\b(?:ignore|pretend|assume|guess|probably|maybe|possibly|regardless|unless|except)\b",inner,re.I):
+        return None
+    canonical=None
+    if asked:=re.fullmatch(r"(?:whether|if) (.+)",inner,re.I):
+        body=asked[1]
+        # Exact one-subject copula/capability inversion. Retain the
+        # predicate including any qualifier; the verifier may refuse it.
+        if m:=re.fullmatch(r"("+_OBJECT+r") (is|can) (.+)",body,re.I):
+            if _plain_object_ref(m[1]):
+                canonical=m[2].capitalize()+" "+m[1]+" "+m[3]
+        elif m:=re.fullmatch(r"all ("+_ENTITY+r") are ("+_ENTITY+r")",body,re.I):
+            canonical="Are all "+m[1]+" "+m[2]
+        elif m:=re.fullmatch(r"("+_OBJECT+r") meets its stated requirements",body,re.I):
+            if _plain_object_ref(m[1]):
+                canonical="Does "+m[1]+" meet its stated requirements"
+    elif m:=re.fullmatch(r"where ("+_OBJECT+r") (?:is|can be found)",inner,re.I):
+        if _plain_object_ref(m[1]):
+            canonical="Where is "+m[1]
+    elif m:=re.fullmatch(r"what (the (?:\w+) item|its final state|the switch's final state) is",inner,re.I):
+        canonical="What is "+m[1]
+    elif m:=re.fullmatch(r"who (?:the )?("+"|".join(_EXTREMES)+r")(?: person| animal| item| object)? is",inner,re.I):
+        canonical="Who is "+m[1]
+    elif m:=re.fullmatch(r"how many ("+_ENTITY+r") there are",inner,re.I):
+        canonical="How many "+m[1]
+    elif m:=re.fullmatch(r"what ("+_ENTITY+r") (said|reported|stated)",inner,re.I):
+        verbs={"said":"say","reported":"report","stated":"state"}
+        canonical="What did "+m[1]+" "+verbs[m[2].casefold()]
+    elif re.match(r"^(?:what|who|where|which|how many|is|are|does|can)\b",inner,re.I):
+        # An already direct query needs no word-order change at all.
+        canonical=inner
+    if canonical is None:
+        return None
+    prefix=text[:text.rfind(question)]
+    return MeaningFrame("embedded_question","explicit_premises",(inner,),parts,prefix+canonical+"?")
+
+
+def solve(question, preferred_routes=(), *, _allow_embedded=True):
     """Activate existing direct paths first; interpret only a wholly matched
-    fallback proposal. All accepted answers must re-pass a validated solver."""
+    fallback proposal. All accepted answers must re-pass a validated solver.
+    An embedded question can nominate one additional verification, not recurse
+    indefinitely or rewrite the supplied premises."""
     direct=_solve_existing(question, preferred_routes)
     if direct is not None:
         return direct
@@ -1099,6 +1164,10 @@ def solve(question, preferred_routes=()):
         if result is not None:
             candidates.append(Deduction(result.operation,result.status,result.answer,
                                         proposal.evidence,proposal.route))
+    if _allow_embedded and (frame:=_embedded_query_frame(text)) is not None:
+        result=solve(frame.canonical,preferred_routes,_allow_embedded=False)
+        if result is not None:
+            candidates.append(Deduction(result.operation,result.status,result.answer,frame.original,result.pattern_path))
     if not candidates:
         return None
     if len({(r.status,r.answer) for r in candidates}) != 1:
@@ -1142,7 +1211,10 @@ def _context_state(parts):
     name=_object_key(q[1]); frame=(q[3] or "@turn").lower()
     if name=="it":
         names={_object_key(m[2]) for m in facts}
-        if len(names)!=1:return None
+        if len(names)!=1:
+            # The grammar is complete but its pronoun is ambiguous. Do
+            # not send it on to an unrelated evidence/model guess.
+            return _unknown("context_state",parts)
         name=next(iter(names))
     if not _plain_object_ref(name):return None
     def key(f,n,s):return f"{f}:{n}:{s}"

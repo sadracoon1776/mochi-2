@@ -120,6 +120,111 @@ def work_exchange(text):
     return None
 
 
+def comparison_demand(text):
+    """Recognize an ordinary request to compare two explicitly quoted phrases.
+
+    A quoted question or command is only language data; never dispatch it.
+    Complete outer wording and both delimiters are required.
+    """
+    if not isinstance(text,str) or not 0<len(text.strip())<=560:
+        return None
+    value=text.strip().translate(str.maketrans({"“":'"',"”":'"',"‘":"'","’":"'"}))
+    quoted=r'(?:"([^"\r\n]{1,240})"|\'([^\r\n]{1,240}?)\')'
+    for grammar in (
+        r"(?:what is|what's|explain) the difference between "+quoted+r" and "+quoted,
+        r"(?:are|do) "+quoted+r" and "+quoted+r" (?:the same|mean the same thing)",
+        r"does "+quoted+r" mean the same(?: thing)? as "+quoted,
+        r"is "+quoted+r" the same as "+quoted,
+    ):
+        match=re.fullmatch(grammar+r"[.?! ]*",value,re.I)
+        if match:
+            phrases=tuple(v for v in match.groups() if v is not None)
+            if len(phrases)==2 and all(v.strip() for v in phrases):
+                return phrases
+    return None
+
+
+def _speaker_modal_frame(text):
+    """Simple literal I/you copula or modal clause, not a motive detector."""
+    raw=text.strip()
+    q=_normalized(raw)
+    q=re.sub(r"^(?:mochi,? |hey mochi,? )","",q)
+    q=re.sub(r"\b(?:i'm|you're)\b",lambda m:"i am" if m[0]=="i'm" else "you are",q)
+    q=re.sub(r"\b(?:can't|cannot)\b","can not",q)
+    mod=r"(can|could|would|should|must|might|may)"
+    verb=r"([a-z]{2,24})(?: ([a-z0-9][a-z0-9 '-]{0,60}))?"
+    def frame(who,act,modal,pred,arg,negative=False):
+        argument=arg or ""
+        if re.search(r"\b(?:and|or|but|unless|if|except|never|without|maybe|probably|possibly|not)\b",argument):
+            return None
+        return (who,act,modal,pred,argument,bool(negative))
+    if m:=re.fullmatch(mod+r" (i|you) (not )?"+verb,q):
+        return frame(m[2],"question",m[1],m[4],m[5],m[3])
+    if m:=re.fullmatch(r"(i|you) "+mod+r" (not )?"+verb,q):
+        return frame(m[1],"question" if raw.endswith("?") else "report",m[2],m[4],m[5],m[3])
+    if m:=re.fullmatch(r"(am|are) (i|you) (not )?([a-z][a-z0-9 '-]{0,60})",q):
+        if (m[1],m[2]) in {("am","i"),("are","you")}:
+            return frame(m[2],"question","copula","be",m[4],m[3])
+    if m:=re.fullmatch(r"(i am|you are) (not )?([a-z][a-z0-9 '-]{0,60})",q):
+        return frame(m[1].split()[0],"question" if raw.endswith("?") else "report","copula","be",m[3],m[2])
+    return None
+
+
+def _reported_frame(text):
+    """An exact attributed/conditional/uncertain wrapper, never proof."""
+    if text.strip().endswith("?"):
+        return None
+    q=_normalized(text)
+    if m:=re.fullmatch(r"(?:[a-z][a-z0-9_-]{0,39}|the [a-z][a-z0-9_-]{0,39}) (?:said|reported|claimed|stated|wrote) (?:that )?(.+)",q):
+        return ("report",m[1])
+    if m:=re.fullmatch(r"(?:if|suppose|imagine) (.+)",q):
+        return ("condition",m[1])
+    if m:=re.fullmatch(r"i (?:think|believe|suspect) (?:that )?(.+)",q):
+        return ("belief",m[1])
+    if m:=re.fullmatch(r"([a-z][a-z0-9_-]{0,39}(?: [a-z][a-z0-9_-]{0,39}){0,2}) (?:might|may) be (.+)",q):
+        return ("uncertain",m[1]+" is "+m[2])
+    return None
+
+
+def assistant_activity_reply(text):
+    """Ground personal questions in the software role, not the owner's facts."""
+    from mochi.consolidation import assistant_personal_target
+    target=assistant_personal_target(text)
+    field=target[1] if target else None
+    if field is None:
+        # A literal physical activity remains about the assistant even if
+        # the user supplies a simple object/time phrase. No owner referent
+        # may be present, and no software reading claim is inferred.
+        q=_normalized(text)
+        if re.search(r"\b(?:my|me|i|our|us)\b",q):
+            return None
+        physical={"sleep","eat","drink","exercise","drive","travel"}
+        frame=speaker_frame(text)
+        if frame and frame[0:2]==("assistant","question") and frame[2] in physical:
+            field=frame[2]
+        else:
+            modal=_speaker_modal_frame(text)
+            if modal and modal[0:3] in {("you","question","can"),("you","question","could")} and modal[3] in physical and not modal[5]:
+                field=modal[3]
+    replies={
+        "sleep":"I don't sleep like a person; I run when the local program is active.",
+        "eat":"I don't eat food; I'm software. I can still help with recipes or food questions.",
+        "drink":"I don't drink or have human senses of taste; I can discuss drinks and ingredients.",
+        "exercise":"I don't have a physical body that exercises; I can help you think through your own activities.",
+        "drive":"I don't have a body or vehicle to drive. I won't claim to have driven anywhere.",
+        "travel":"I don't travel physically; I run here as local software.",
+        "live":"I don't have a human home or bodily life; I run as your local assistant on this computer.",
+        "study":"I don't attend school. I can use provided reference material and reviewed local lessons.",
+        "read":"I can read text you provide and accessible local documents. I won't claim to have read a particular source without checking.",
+        "like":"I don't have human sensory preferences of my own. What do you like about it?",
+        "love":"I don't have human sensory preferences or personal experiences. I can discuss the topic with you.",
+        "enjoy":"I don't have human sensory preferences or personal experiences. I can talk about the topic with you.",
+    }
+    if field=="preference" and re.fullmatch(r"what (?:is|are) your favorite .+",_normalized(text)):
+        return field,"I'm a program, so I don't have human favorites of my own. What's yours?"
+    return (field,replies[field]) if field in replies else None
+
+
 def _tokens(text):
     return re.findall(r"[a-z][a-z0-9'-]*|[+-]?\d+(?:\.\d+)?",text)
 
@@ -143,7 +248,30 @@ def compare(left,right):
         return result("speaker_subject_difference","The action matches, but the owner and assistant are different subjects. Do not transfer facts between them.",(sa[0],sb[0],sa[2]))
     if sa and sb and sa[0]==sb[0] and sa[2]==sb[2] and sa[1]!=sb[1]:
         return result("speech_act_difference","One clause asks and another reports. A question is not an asserted fact.",(sa[1],sb[1],sa[2]))
+    ma,mb=_speaker_modal_frame(left),_speaker_modal_frame(right)
+    if ma and mb and ma[3:5]==mb[3:5]:
+        if ma[0]!=mb[0]:
+            return result("speaker_subject_difference","The first- and second-person roles differ. Do not transfer a claim between speaker and addressee.",(ma[0],mb[0],ma[3]))
+        if ma[1]!=mb[1] and ma[2]==mb[2] and ma[5]==mb[5]:
+            return result("speech_act_difference","One utterance asks a question or may make a request; the other makes a report. A question or request is not an asserted fact or a completed action.",(ma[1],mb[1],ma[3]))
+        if ma[5]!=mb[5] and ma[:5]==mb[:5]:
+            return result("polarity_difference","One clause negates the other. Do not treat their meaning as equivalent.")
+        if ma[:2]==mb[:2] and ma[5]==mb[5] and ma[2]!=mb[2]:
+            return result("modality_difference","The modal verbs differ. Ability, obligation and possibility cannot be treated as interchangeable.")
+    for wrapped,plain in ((left,b),(right,a)):
+        scope=_reported_frame(wrapped)
+        if scope and scope[1]==plain:
+            reasons={
+                "report":("attribution_difference","One phrase attributes the statement to a speaker; the other directly asserts it. A report alone does not establish its truth."),
+                "condition":("conditional_difference","One phrase states a condition or hypothetical; the other asserts the claim. The condition is not evidence that it actually holds."),
+                "belief":("belief_difference","One phrase expresses a belief or interpretation; the other directly asserts the claim. A belief is not independent verification."),
+                "uncertain":("certainty_difference","One phrase marks a possibility; the other asserts the state. Possibility is not confirmation."),
+            }
+            kind,reason=reasons[scope[0]]
+            return result(kind,reason,(scope[0],))
     if a==b:
+        if left.strip().endswith("?")!=right.strip().endswith("?"):
+            return result("speech_act_difference","The wording matches but one is marked as a question. Do not turn a question into an asserted fact without context.")
         return result("same_wording","The normalized wording matches. This does not verify the underlying claim.")
     from mochi.consolidation import demand_signature
     if left.rstrip().endswith("?") and right.rstrip().endswith("?"):

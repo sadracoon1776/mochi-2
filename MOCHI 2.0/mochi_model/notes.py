@@ -17,24 +17,14 @@ def _clean(text):
     return re.sub(r"[^\w ]|_", "", text.lower()).strip()  # letters and digits of any language
 
 
-OPS = {ast.Add: operator.add, ast.Sub: operator.sub,
-       ast.Mult: operator.mul, ast.Div: operator.truediv}
-
-
-def _calculate(node):
-    """Work out + - * / only, so typed text is never run as code."""
-    if isinstance(node, ast.Constant) and type(node.value) in (int, float):
-        return node.value
-    if isinstance(node, ast.BinOp) and type(node.op) in OPS:
-        return OPS[type(node.op)](_calculate(node.left), _calculate(node.right))
-    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
-        return -_calculate(node.operand)
-    raise ValueError("not simple maths")
-
-
 # Small exact English number grammar for mathematical operands only. This
 # is not a global rewrite of speech, names, memories, or arbitrary prose.
-_NUMBER_DIGITS = r"-?\d{1,12}(?:\.\d{1,8})?"
+# Accept conventional English thousands grouping, not a comma-as-decimal
+# convention or a malformed list. Strip separators only after an operand
+# has passed the complete numeric grammar.
+_INTEGER_DIGITS = r"(?:[1-9][0-9]{0,2}(?:,[0-9]{3}){1,3}|\d{1,12})"
+_NUMBER_DIGITS = rf"-?{_INTEGER_DIGITS}(?:\.\d{{1,8}})?"
+_LITERAL_DIGITS = rf"(?:{_INTEGER_DIGITS}(?:\.[0-9]{{0,8}})?|\.[0-9]{{1,8}})"
 _ONES = dict(zip("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(), range(20)))
 _TENS = dict(zip("twenty thirty forty fifty sixty seventy eighty ninety".split(), range(20, 100, 10)))
 
@@ -47,11 +37,11 @@ def _number_operand(text):
     """
     text = text.strip()
     if re.fullmatch(_NUMBER_DIGITS, text):
-        return text
+        return text.replace(",", "")
     scales = {"billion": 10**9, "million": 10**6, "thousand": 10**3}
     # Conventional compact numeric notation, only as an exact operand.
     if compact := re.fullmatch(rf"({_NUMBER_DIGITS}) (billion|million|thousand)", text):
-        value = Fraction(compact[1]) * scales[compact[2]]
+        value = Fraction(compact[1].replace(",", "")) * scales[compact[2]]
         if value.denominator != 1 or abs(value) >= 10**12:
             return None
         return str(value.numerator)
@@ -267,6 +257,111 @@ def _word_arithmetic(text):
     return rendered, proof
 
 
+def _normalize_literals(expression):
+    """Validate every decimal/integer token before removing grouping commas."""
+    def replace(match):
+        token = match[0]
+        if not re.fullmatch(_LITERAL_DIGITS, token):
+            raise ValueError("malformed or oversized numeric literal")
+        return token.replace(",", "")
+    return re.sub(r"[0-9.,]+", replace, expression)
+
+
+def _exact_numeric_expression(text):
+    """Bounded arithmetic on a complete symbolic/numeric-word expression.
+
+    Python's AST is syntax only: exact rational arithmetic is applied to
+    validated literal spellings, not evaluated Python code or rounded floats.
+    A trace records the actual reduction order for follow-up explanations.
+    """
+    if not 0 < len(text) <= 140 or not re.search(r"[0-9]",text):
+        return None
+    if not re.search(r"[+*/x×÷−-]|\b(?:plus|minus|times|multiplied by|divided by)\b",text):
+        return None
+    statement = re.fullmatch(r"(.+?)(?:\s+(?:is equal to|equal to|equals|is)\s+|\s*=\s*)(.+)", text)
+    sides = statement.groups() if statement else (text,)
+    # Compact dates are not unambiguous arithmetic. Spaces or explicit
+    # parentheses can express subtraction/division without that ambiguity.
+    if not statement and re.fullmatch(r"(?:[0-9]{4}[-/][0-9]{1,2}[-/][0-9]{1,2}|[0-9]{1,2}/[0-9]{1,2}/[0-9]{4})", text):
+        return None
+    try:
+        expressions = []
+        values = []
+        steps = []
+        operators = {ast.Add:(operator.add, "+"), ast.Sub:(operator.sub, "−"),
+                     ast.Mult:(operator.mul, "×"), ast.Div:(operator.truediv, "÷")}
+        node_count = 0
+        parsed = []
+        fractional_notation = False
+        allowed = (ast.Constant,ast.UnaryOp,ast.BinOp,ast.UAdd,ast.USub,*operators)
+        for side in sides:
+            source = side.strip().translate(str.maketrans({"×":"*", "÷":"/", "−":"-", "x":"*"}))
+            for words, sign in (("plus","+"),("minus","-"),("times","*"),
+                                ("multiplied by","*"),("divided by","/")):
+                source = re.sub(rf"(?<=[0-9.)])\s*\b{words}\b\s*(?=[0-9.(+\-])", f" {sign} ", source)
+            if not re.fullmatch(r"[0-9.,\s+*/()\-]+", source) or "**" in source or "//" in source:
+                return None
+            source = _normalize_literals(source)
+            node = ast.parse(source, mode="eval").body
+            nodes = tuple(ast.walk(node))
+            node_count += len(nodes)
+            if node_count > 64 or any(not isinstance(n,allowed) for n in nodes):
+                return None
+            fractional_notation |= any(isinstance(n,ast.Div) or
+                                       (isinstance(n,ast.Constant) and type(n.value) is float)
+                                       for n in nodes)
+            parsed.append((source,node))
+
+        # Validate every side before any calculation, so an invalid
+        # equality cannot be partly evaluated as if it were a math demand.
+        for source,node in parsed:
+            def run(part):
+                if isinstance(part, ast.Constant) and type(part.value) in {int,float}:
+                    token = ast.get_source_segment(source, part)
+                    if not token or not re.fullmatch(_LITERAL_DIGITS, token):
+                        raise ValueError("unsupported numeric literal")
+                    return Fraction(token)
+                if isinstance(part, ast.UnaryOp) and isinstance(part.op,(ast.UAdd,ast.USub)):
+                    n = run(part.operand)
+                    return -n if isinstance(part.op,ast.USub) else n
+                if isinstance(part, ast.BinOp) and type(part.op) in operators:
+                    left,right = run(part.left),run(part.right)
+                    op,glyph = operators[type(part.op)]
+                    value = op(left,right)
+                    steps.append(f"{_exact_render(left)} {glyph} {_exact_render(right)} = {_exact_render(value)}")
+                    return value
+                raise ValueError("unsupported numeric expression")
+
+            values.append(run(node))
+            expressions.append(source.translate(str.maketrans({"*":"×","/":"÷","-":"−"})))
+        if not steps:
+            return None
+        rendered = tuple(_exact_render(value) for value in values)
+        numeric = " = ".join(expressions)
+        proof = {"operation":"exact_expression", "status":"supported", "source":"local_deterministic",
+                 "evidence":[text], "numeric_expression":numeric, "calculation_steps":steps}
+        if statement:
+            correct = values[0] == values[1]
+            proof.update(operation="arithmetic_equality", equality_correct=correct)
+            explanation = f"Both sides evaluate exactly to {rendered[0]} and {rendered[1]}."
+            result = f"Yes. Both sides equal {rendered[0]}." if correct else f"No. The left side is {rendered[0]}; the right side is {rendered[1]}."
+        else:
+            explanation = f"{expressions[0]} = {rendered[0]}. Calculated exactly."
+            result = rendered[0]
+            # The previous symbolic calculator displayed integral results
+            # from division or decimal notation with a trailing .0. Preserve
+            # that UI contract without converting or rounding the rational.
+            if fractional_notation and values[0].denominator == 1:
+                result = str(values[0].numerator) + ".0"
+        proof["explanation"] = (". ".join(steps) + ". " + explanation if statement or len(steps)>1
+                                else steps[0] + ". Calculated exactly.")
+        return result, proof
+    except ZeroDivisionError:
+        return "I can't divide by zero.", None
+    except (SyntaxError,ValueError,TypeError,OverflowError,RecursionError):
+        return None
+
+
 def linear_equation_proof(command):
     """Bounded one-variable affine equations; exact arithmetic, never eval.
 
@@ -279,11 +374,16 @@ def linear_equation_proof(command):
     text=text.translate(str.maketrans({"×":"*","÷":"/","−":"-"}))
     if text.startswith(r"\(") and text.endswith(r"\)"):
         text=text[2:-2]
-    if len(text)>140 or text.count("=")!=1 or "x" not in text or not re.fullmatch(r"[0-9x\s.+*/()=\-]+",text):
+    if len(text)>140 or text.count("=")!=1 or "x" not in text or not re.fullmatch(r"[0-9x\s.,+*/()=\-]+",text):
         return None
     if "**" in text or "//" in text:
         return None
-    compact=re.sub(r"\s+","",text)
+    try:
+        if re.search(r"[0-9.,]\s+[0-9.,]",text):
+            return None
+        compact=re.sub(r"\s+","",_normalize_literals(text))
+    except ValueError:
+        return None
     compact=re.sub(r"(?<=[0-9x)])(?=[x(])","*",compact)
     compact=re.sub(r"(?<=\))(?=[0-9])","*",compact)
     left,right=compact.split("=")
@@ -376,17 +476,17 @@ def arithmetic_proof(command):
     # Do not strip a suffix from arbitrary prose or turn it into a calculation.
     confirmation = re.fullmatch(r"(.+?)[.;]\s*(?:is that (?:right|correct|true)|is this (?:right|correct|true)|am i (?:right|correct))", text)
     if confirmation:
-        checked = _word_arithmetic(confirmation[1].strip())
+        checked = _word_arithmetic(confirmation[1].strip()) or _exact_numeric_expression(confirmation[1].strip())
         if checked and checked[1] and checked[1].get("operation") == "arithmetic_equality":
             return checked
     if word_calculation := _word_arithmetic(text):
         return word_calculation
-    number = r"-?\d{1,12}(?:\.\d{1,8})?"
-    fraction = r"(-?\d{1,12})(?:\s*/\s*|\s+over\s+)(\d{1,12})"
+    number = _NUMBER_DIGITS
+    fraction = rf"(-?{_INTEGER_DIGITS})(?:\s*/\s*|\s+over\s+)({_INTEGER_DIGITS})"
     operation = None
     match = re.fullmatch(rf"{fraction}\s+of\s+({number})", text)
     if match:
-        a, b, c = match.groups()
+        a, b, c = (v.replace(",", "") for v in match.groups())
         if int(b) == 0:
             return "I can't divide by zero.", None
         value = Fraction(int(a), int(b)) * Fraction(c)
@@ -395,6 +495,12 @@ def arithmetic_proof(command):
         match = re.fullmatch(rf"{fraction}\s*(\+|-|\*|×|/|÷|plus|minus|times|divided by)\s*{fraction}", text)
         if match:
             a, b, op, c, d = match.groups()
+            # Unparenthesized all-numeric slash chains obey the normal
+            # left-to-right division rule. Use parentheses or explicit
+            # verbal "over ... divided by ..." to divide two fractions.
+            if op in {"/","÷"} and not re.search(r"\bover\b",text):
+                return _exact_numeric_expression(text)
+            a, b, c, d = (v.replace(",", "") for v in (a,b,c,d))
             if not int(b) or not int(d) or (op in {"/","÷","divided by"} and not int(c)):
                 return "I can't divide by zero.", None
             left, right = Fraction(int(a), int(b)), Fraction(int(c), int(d))
@@ -402,23 +508,27 @@ def arithmetic_proof(command):
             value = {"+":operator.add,"-":operator.sub,"*":operator.mul,"/":operator.truediv}[normalized](left,right)
             operation, expression = "exact_fraction", f"({a}/{b}) {normalized} ({c}/{d})"
         else:
+            if calculation := _exact_numeric_expression(text):
+                return calculation
             # Only explicit counts of common discrete objects, in one container.
             # Unit labels, quantities per item, exclusions and rates aren't counts.
+            count_digits = r"(?:[1-9][0-9]{0,2}(?:,[0-9]{3}){1,2}|\d{1,9})"
             objects = r"(?:bolts?|washers?|screws?|nuts?|nails?|buttons?|beads?|marbles?|coins?|blocks?|toys?|pencils?|pens?|crayons?|apples?|pears?|oranges?|books?|cards?|stones?|shells?|cups?|plates?)"
-            count = re.fullmatch(rf"(?:a|the) (?:box|bag|basket|tray|bin|container|crate) (?:contains|holds|has) (\d{{1,9}}) {objects} and (\d{{1,9}}) {objects}[.;]\s*how many (?:(?:separate|individual) )?(?:parts|items|objects|pieces|things) (?:are there|does it contain|are in (?:it|the (?:box|bag|basket|tray|bin|container|crate))) (?:in total|altogether|all together)", text)
+            count = re.fullmatch(rf"(?:a|the) (?:box|bag|basket|tray|bin|container|crate) (?:contains|holds|has) ({count_digits}) {objects} and ({count_digits}) {objects}[.;]\s*how many (?:(?:separate|individual) )?(?:parts|items|objects|pieces|things) (?:are there|does it contain|are in (?:it|the (?:box|bag|basket|tray|bin|container|crate))) (?:in total|altogether|all together)", text)
             if not count:
                 # A second, bounded natural form: a two-group discrete
                 # count with optional literal material/color descriptors.
                 # The question must refer to the same container (or "it").
                 descriptors = r"(?:(?:ceramic|wooden|plastic|metal|glass|paper|red|blue|green|yellow|white|black|brown|silver|golden|large|small) )?(?:bowls?|" + objects + ")"
                 natural = re.fullmatch(
-                    rf"(?:a|the) (?P<container>box|bag|basket|tray|bin|container|crate) (?:contains|holds|has) (?P<a>\d{{1,9}}) {descriptors} and (?P<b>\d{{1,9}}) {descriptors}[.;]\s*how many (?:(?:separate|individual) )?(?:parts|items|objects|pieces|things) (?:are there|does it contain|are in (?:it|the (?P=container)))(?: in total| altogether| all together)?",
+                    rf"(?:a|the) (?P<container>box|bag|basket|tray|bin|container|crate) (?:contains|holds|has) (?P<a>{count_digits}) {descriptors} and (?P<b>{count_digits}) {descriptors}[.;]\s*how many (?:(?:separate|individual) )?(?:parts|items|objects|pieces|things) (?:are there|does it contain|are in (?:it|the (?P=container)))(?: in total| altogether| all together)?",
                     text)
                 if not natural:
                     return None
                 a,b = natural["a"], natural["b"]
             else:
                 a,b = count.groups()
+            a,b = a.replace(",",""),b.replace(",","")
             value = Fraction(int(a)+int(b))
             operation, expression = "total_count", f"{a} + {b}"
     rendered = str(value)
@@ -428,31 +538,21 @@ def arithmetic_proof(command):
 
 
 def _tools(command, clock=None):
-    if command in ("what time is it", "what is the time", "whats the time"):
+    clock_command = command.replace("'", "").replace("’", "")
+    if clock_command in ("what time is it", "what is the time", "whats the time"):
         return (clock.local() if clock else datetime.now()).strftime("It is %I:%M %p.")
-    if command in ("what is the date", "what is todays date", "whats todays date", "whats the date", "what day is it"):
+    if clock_command in ("what is the date", "what is todays date", "whats todays date", "whats the date", "what day is it"):
         return (clock.local() if clock else datetime.now()).strftime("Today is %A, %B %d, %Y.")
-    relative = re.fullmatch(r"what (?:day|date) (?:is|was|will be) (yesterday|today|tomorrow|\d{4}-\d{2}-\d{2})",command)
+    relative = re.fullmatch(r"what (?:day|date) (?:is|was|will be) (yesterday|today|tomorrow|\d{4}-\d{2}-\d{2})",clock_command)
     if relative and clock:
         try: return clock.day(relative[1]).strftime("%A, %B %d, %Y.")
         except ValueError: return "Please give a valid calendar date."
-    sum_text = re.sub(r"^(what is|whats|calculate)\s+", "", command)
+    sum_text = re.sub(r"^(what is|what's|whats|calculate)\s+", "", command.replace("’", "'"))
     sum_text = sum_text.translate(str.maketrans({"×":"*", "÷":"/", "−":"-"}))
     if percentage := percentage_proof(sum_text):
         return percentage[0]
     if exact := arithmetic_proof(sum_text):
         return exact[0]
-    for words, sign in (("plus", "+"), ("minus", "-"), ("times", "*"),
-                        ("multiplied by", "*"), ("divided by", "/")):
-        sum_text = re.sub(rf"(?<=\d)\s*\b{words}\b\s*(?=\d)", f" {sign} ", sum_text)
-    if len(sum_text) <= 100 and re.fullmatch(r"[\d\s.+\-*/()x]+", sum_text) and re.search(r"\d\s*[+\-*/x]", sum_text):
-        try:
-            result = _calculate(ast.parse(sum_text.replace("x", "*").strip(), mode="eval").body)
-            return str(round(result, 6))
-        except ZeroDivisionError:
-            return "I can't divide by zero."
-        except (SyntaxError, ValueError, OverflowError):
-            return None
     return None
 
 
@@ -800,6 +900,41 @@ def _opening_recall(facts,question):
     return None
 
 
+def _occupation_recall(facts, question):
+    """Ask rather than merge people, jobs, or distinct times of employment."""
+    target = memory.occupation_question(question)
+    if target is None:
+        return None
+    role, name, past = target
+    identities = {}
+    jobs = {}
+    for fact in facts:
+        row = memory.family_occupation(fact)
+        identity = row or memory.family_residence(fact) or memory.family_name(fact)
+        if not identity:
+            continue
+        r, n = identity[:2]
+        if (role and r != role) or (name and n.casefold() != name):
+            continue
+        key = (r, n.casefold())
+        identities.setdefault(key, n)
+        if row:
+            jobs.setdefault(key, set()).add(row[2])
+    if not identities and not role:
+        return None  # don't intercept public biographical queries about arbitrary names
+    if len(identities) > 1:
+        return "Which relative do you mean? I have more than one matching name or relationship."
+    if past:
+        return "I don't have a dated work history for that relative. I won't infer a past job from an undated report."
+    if not jobs:
+        return "I don't have a saved occupation for that relative. I won't guess."
+    key, values = next(iter(jobs.items()))
+    label = "your " + key[0] + " " + identities[key]
+    if len(values) > 1:
+        return f"You told me about several occupations for {label}: " + "; ".join(sorted(values)) + ". Which are current?"
+    return f"You told me {label} works as " + next(iter(values)) + ". I haven't checked whether that is still current."
+
+
 def _from_notes(store, agent_id, question):
     """Answer a question about the user from saved notes. The newest note wins."""
     facts = [item["content"].strip().rstrip(".! ")
@@ -988,7 +1123,7 @@ def handle(application, agent_id, prompt):
         return None
     text = prompt.strip()
     command = text.lower().rstrip(".?! ")
-    answer = _tools(command.replace("'", "").replace("\u2019", ""), local_clock.clock_for(application))
+    answer = _tools(command, local_clock.clock_for(application))
     if answer:
         return answer
     if (dated := local_clock.recall_on(application,agent_id,text)) is not None:
@@ -1064,14 +1199,16 @@ def handle(application, agent_id, prompt):
     if text.lower().startswith("teach:"):
         if lesson:
             calculated = arithmetic_proof(lesson[1]) or percentage_proof(lesson[1])
+            if calculated and calculated[1] is None:
+                return "I can't verify that arithmetic result. "+calculated[0]+" Nothing saved."
             if calculated and calculated[1] and calculated[1].get("operation")=="linear_equation":
                 return "This equation is handled by my exact local proof. "+calculated[1]["explanation"]+" Nothing saved."
-            if calculated and calculated[1] and calculated[1].get("operation") in {"word_arithmetic", "percentage", "exact_fraction", "fraction_of"}:
+            if calculated and calculated[1] and calculated[1].get("operation") in {"word_arithmetic", "percentage", "exact_fraction", "fraction_of", "exact_expression", "total_count"}:
                 proposed = _number_operand(lesson[2].strip().lower().rstrip(".?! "))
                 if proposed is None:
-                    explicit_fraction = re.fullmatch(r"(-?\d{1,12})\s*/\s*(\d{1,12})", lesson[2].strip())
-                    if explicit_fraction and int(explicit_fraction[2]):
-                        proposed = str(Fraction(int(explicit_fraction[1]), int(explicit_fraction[2])))
+                    explicit_fraction = re.fullmatch(rf"(-?{_INTEGER_DIGITS})\s*/\s*({_INTEGER_DIGITS})", lesson[2].strip())
+                    if explicit_fraction and int(explicit_fraction[2].replace(",","")):
+                        proposed = str(Fraction(*(int(v.replace(",","")) for v in explicit_fraction.groups())))
                 if proposed is None or Fraction(proposed) != Fraction(calculated[0]):
                     return f"I won't learn an incorrect or unverified arithmetic answer. {calculated[1]['explanation']} Nothing saved."
                 return f"That result is already verified by local arithmetic. {calculated[1]['explanation']} Nothing saved."
@@ -1082,6 +1219,10 @@ def handle(application, agent_id, prompt):
         if result["status"] == "updated":
             return "I updated that lesson. Before, the answer was: " + "; ".join(result["previous"]) + result["review"]
         return "Thanks, I learned that." + result["review"]
+    if agent_id == "mochi-local" and application.runtime.consent_ledger is None and memory.occupation_question(text):
+        facts = [r["content"] for r in memory.notes(application, agent_id)]
+        if reply := _occupation_recall(facts, text):
+            return reply
     return (memory.lesson_answer(application, agent_id, text)
             or memory.work_answer(application, agent_id, text)
             or memory.reported_placement(application, agent_id, text)

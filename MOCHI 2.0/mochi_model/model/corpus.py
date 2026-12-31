@@ -10,6 +10,11 @@ DEFAULT_SOURCES = ("input.txt", "grammar.txt", "mochi_chat.txt", "mochi_qa.txt")
 MAX_SOURCE_BYTES = 20_000_000
 MAX_PARAGRAPHS = 100_000
 MIN_CORPUS_CHARS = 1000
+WEB_URL = re.compile(r"https?://", re.I)
+
+def web_url_count(text: str) -> int:
+    """Count literal HTTP(S) markers, not evidence or permissions."""
+    return len(WEB_URL.findall(text))
 
 def _digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
@@ -59,7 +64,7 @@ def prepare_corpus(source_dir: Path = PACKAGE_ROOT, output_path: Path = PACKAGE_
     if output_path == manifest_path or output_path in inputs or manifest_path in inputs:
         raise ValueError("Corpus and manifest destinations must not replace training sources or each other.")
     seen, records, source_records, missing = {}, [], [], []
-    provenance = []
+    provenance, excluded = [], []
     total_bytes = paragraph_count = 0
     for filename in sources:
         path = source_dir / filename
@@ -74,10 +79,20 @@ def prepare_corpus(source_dir: Path = PACKAGE_ROOT, output_path: Path = PACKAGE_
         if not text:
             missing.append(filename)
             continue
+        usable = 0
         for ordinal, paragraph in enumerate(_paragraphs(text), 1):
             paragraph_count += 1
             if paragraph_count > MAX_PARAGRAPHS:
                 raise ValueError("Too many training paragraphs.")
+            if links := web_url_count(paragraph):
+                # Keep source bytes intact. Removing just a URL from a Q/A
+                # paragraph could fabricate an empty or misleading answer.
+                # Omit the complete paragraph and retain its source location
+                # and digest for deliberate offline curation.
+                excluded.append({"source": filename, "paragraph": ordinal,
+                                 "sha256": _digest(paragraph.encode("utf-8")), "url_count": links})
+                continue
+            usable += 1
             # Ignore whitespace differences, but preserve capitalization and
             # punctuation: "Polish" and "polish" may mean different things.
             key = re.sub(r"\s+", " ", paragraph)
@@ -88,6 +103,8 @@ def prepare_corpus(source_dir: Path = PACKAGE_ROOT, output_path: Path = PACKAGE_
                 provenance.append({"corpus_paragraph": len(records), "origins": [origin]})
             else:
                 provenance[seen[key]]["origins"].append(origin)
+        if not usable:
+            missing.append(filename)
     if require_all and missing:
         raise ValueError("Required training sources missing or empty: " + ", ".join(missing))
     if not records:
@@ -102,7 +119,9 @@ def prepare_corpus(source_dir: Path = PACKAGE_ROOT, output_path: Path = PACKAGE_
         "corpus_sha256": _digest(corpus.encode("utf-8")), "corpus_characters": len(corpus),
         "unique_paragraphs": len(records), "sources": source_records, "missing_sources": missing,
         "paragraph_provenance": provenance, "duplicate_paragraphs": sum(len(p["origins"]) - 1 for p in provenance),
+        "excluded_url_paragraphs": excluded,
         "notes": ["Source files were not modified.", "Case-sensitive paragraph deduplication after whitespace normalization; all source occurrences retained in lineage.",
+                  "HTTP(S)-bearing paragraphs omitted from this generated training projection; originals and exact source hashes retained.",
                   "Raw language-model corpus, not curated instruction data; source permissions and attribution must be reviewed."]}
     _atomic_text(output_path, corpus)
     _atomic_text(manifest_path, json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")

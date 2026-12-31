@@ -16,6 +16,7 @@ import re
 from pathlib import Path
 
 from . import kitchen
+from .model.corpus import web_url_count, _paragraphs
 
 ROOT = Path(__file__).with_name("academy_data")
 MAX_BOOK_BYTES = 2_000_000
@@ -294,7 +295,7 @@ def export_lessons(output):
     for row in rows:
         label = "MOCHI Academy: " + books[row["book"]]["title"]
         question, answer = row["question"], row["answer"]
-        if any("\n" in s or not s or len(s) > 500 for s in (label, question, answer)):
+        if any("\n" in s or not s or len(s) > 500 or web_url_count(s) for s in (label, question, answer)):
             raise ValueError("Invalid lesson field.")
         records.append(f"[Source: {label}]\nQ: {question}\nA: {answer}")
     for a, b in (("metric cup", "ml"), ("us cup", "ml"), ("metric tbsp", "ml"),
@@ -315,23 +316,44 @@ def export_lessons(output):
 
 
 def export_reading(book_id, output):
-    """Separate prose corpus; public-domain editions retain original source/rights."""
-    if output.exists():
-        raise FileExistsError("Choose a new output file.")
+    """Separate URL-free prose projection, with exact original and provenance."""
     item = catalog().get(book_id)
     if not item:
         raise ValueError("Unknown book.")
-    if item["gutenberg"] and output.with_suffix(output.suffix + ".source.gz").exists():
-        raise FileExistsError("Source sidecar already exists; choose another output.")
-    body = _text(book_id)  # validate full source
+    sidecar = output.with_suffix(output.suffix + (".source.gz" if item["gutenberg"] else ".source.txt"))
+    metadata = output.with_suffix(output.suffix + ".provenance.json")
+    if any(path.exists() or path.is_symlink() for path in (output, sidecar, metadata)):
+        raise FileExistsError("Choose a new output file; original and provenance sidecars must also be unused.")
+    body = _text(book_id)  # validate full source; do not rewrite the book
+    original = (ROOT / item["file"]).read_bytes()
+    if len(original) != item["bytes"] or _sha(original) != item["sha256"]:
+        raise ValueError("Book source integrity changed.")
+    included, omitted = [], []
+    for ordinal, paragraph in enumerate(_paragraphs(body), 1):
+        if links := web_url_count(paragraph):
+            omitted.append({"paragraph": ordinal, "sha256": _sha(paragraph.encode("utf-8")),
+                            "url_count": links})
+        else:
+            included.append(paragraph)
+    if not included:
+        raise ValueError("Book has no local non-URL prose available for training.")
+    # Source/rights (including license URLs) belong in metadata, not learned tokens.
+    header = f"[Source: {item['title']} — {item['author']}]\n[Kind: {item['kind']}]\n\n"
+    if web_url_count(header):
+        raise ValueError("Book identity contains a URL; use separate provenance.")
+    projected = header + "\n\n".join(included) + "\n"
+    provenance = {"format": "mochi-reading-projection/1", "catalog_entry": item,
+                  "source_sidecar": sidecar.name, "source_sha256": _sha(original),
+                  "projection_sha256": _sha(projected.encode("utf-8")),
+                  "excluded_url_paragraphs": omitted}
     output.parent.mkdir(parents=True, exist_ok=True)
     with output.open("x", encoding="utf-8", newline="\n") as f:
-        f.write(f"[Source: {item['title']} — {item['author']}]\n[Kind: {item['kind']}]\n"
-                f"[Source URL: {item['source']}]\n[Rights: {item['rights']}]\n\n{body}\n")
-    # Preserve Gutenberg's original source with its full license as a sidecar.
-    if item["gutenberg"]:
-        with output.with_suffix(output.suffix + ".source.gz").open("xb") as f:
-            f.write((ROOT / item["file"]).read_bytes())
+        f.write(projected)
+    with sidecar.open("xb") as f:
+        f.write(original)
+    with metadata.open("x", encoding="utf-8", newline="\n") as f:
+        json.dump(provenance, f, ensure_ascii=False, indent=2)
+        f.write("\n")
     return len(body)
 
 

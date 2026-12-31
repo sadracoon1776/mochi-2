@@ -880,8 +880,15 @@ def handle(application, agent_id, prompt, *, session_id=None):
             return "I don't have a usable matching reference in that named pack. Try a more specific topic."
         return study_presentation(*found[0])
     if found := info:
-        for number, (_, pack) in enumerate(packs, 1):
-            if found.group(1) in (str(number), pack["id"], pack["title"].lower()):
+        query=found.group(1)
+        candidates=[(number,pack) for number,(_,pack) in enumerate(packs,1)]
+        ident=_bundled_id(query)
+        if ident and not any(p["id"]==ident for _,p in candidates) and not _present_target(application,ident):
+            original=_bundled_pack(ident)
+            if original is not None:
+                candidates.append((None,original))
+        for number, pack in candidates:
+            if query in (str(number), pack["id"], pack["title"].lower()) or (ident and pack["id"]==ident):
                 about = pack["about"]
                 kinds = {}
                 for entry in pack["knowledge"]:
@@ -906,9 +913,24 @@ def handle(application, agent_id, prompt, *, session_id=None):
                 return f"Removed {pack['title']}."
         return "There's no pack with that name. Type 'packs'."
     if found := reviewing:
-        held = [f"- {e['source']}: {e['text']}" for _, p in packs for e in p["knowledge"]
-                if e["review"] and found.group(1) in (None, p["id"], p["title"].lower())]
-        return PrivateReference("Held back, never used in answers:\n" + "\n".join(held)) if held else "Nothing is held back."
+        requested=found.group(1)
+        ident=_bundled_id(requested) if requested else None
+        candidates=[p for _,p in packs]
+        installed_ids={p["id"] for p in candidates}
+        for bundled_id in BUNDLED_PACKS:
+            if (requested is None or ident==bundled_id) and bundled_id not in installed_ids and not _present_target(application,bundled_id):
+                original=_bundled_pack(bundled_id)
+                if original is not None:
+                    candidates.append(original)
+        selected=[p for p in candidates if requested is None or requested in _names(p) or p["id"]==ident]
+        if not selected:
+            return "I couldn't identify a verified local pack with that name."
+        held=[f"- {p['title']}, {entry['source']}: {entry['text']}" for p in selected for entry in p["knowledge"] if entry["review"]]
+        if not held:
+            return PrivateReference("Nothing is held back for review in the selected pack(s).")
+        limit=15
+        extra=f"\nShowing {limit} of {len(held)} held entries; choose one pack to narrow the review." if len(held)>limit else ""
+        return PrivateReference(f"Held back, never used in answers ({len(held)}):\n" + "\n".join(held[:limit])+extra)
     if continuing:
         if context is None or "pack_narration" not in context:
             return "No knowledge pack is being read in this conversation. Name the pack to start."

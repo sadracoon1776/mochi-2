@@ -32,6 +32,9 @@ MAX_DB = 64 * 1024 * 1024
 MAX_COMPRESSED = 16 * 1024 * 1024
 MAX_SENSES = 8
 SOURCE = "Princeton WordNet 3.0"
+# A historical lexical gloss is not independent evidence about current facts.
+REFERENCE_LIMIT = ("Dictionary entries describe word usage in this older edition; factual details may be dated. "
+                   "They are not current fact verification.")
 POS = {"n": "noun", "v": "verb", "a": "adjective", "r": "adverb"}
 SUFFIXES = {
     "n": (("s", ""), ("ses", "s"), ("xes", "x"), ("zes", "z"),
@@ -319,7 +322,7 @@ def handle(prompt):
             cues = ", ".join(row["cues"])
             lines.append(f"- {row['lemma']} ({row['part_of_speech']}): {definition}" +
                          (f" [context clues: {cues}]" if cues else ""))
-        return "\n".join(lines) + f"\nLocal reference: {SOURCE}. No memory was changed."
+        return "\n".join(lines) + f"\nLocal reference: {SOURCE}. {REFERENCE_LIMIT} No memory was changed."
     if re.match(r"(?:sense|meaning)\s*:", prompt.strip(), re.I):
         return "Use Sense: word | context sentence (up to 500 characters)."
     if prompt.strip().casefold() in {"dictionary", "dictionary status"}:
@@ -327,7 +330,7 @@ def handle(prompt):
             counts = _manifest()["counts"]
             return (f"Offline English dictionary: {SOURCE}. {counts['unique_lemmas']:,} words/phrases, "
                     f"{counts['senses']:,} concepts. Try Define: curious, Synonyms: curious, or Sense: bank | river currents. "
-                    "This is a local reference, not a learned model answer.")
+                    "This is a local reference, not a learned model answer. " + REFERENCE_LIMIT)
         except (OSError, ValueError, TypeError, KeyError, DictionaryError):
             return "Bundled dictionary is missing or damaged. No network request was made."
     implicit = False
@@ -336,16 +339,28 @@ def handle(prompt):
         # Ordinary dictionary phrasing without commandeering other chat actions.
         match = re.fullmatch(r"(define|synonyms (?:for|of))\s+([\w'-]{1,80})[?.!]?", prompt.strip(), re.I)
         if not match:
-            # Exact single-term phrasing, not an instruction to explain a
-            # whole event or resolve a reference from the dialogue.
-            natural = re.fullmatch(r"(?:what does (?:the word )?([A-Za-z][A-Za-z'-]{0,79}) mean|what is the meaning of (?:the word )?([A-Za-z][A-Za-z'-]{0,79}))[?.!]?",
-                                   prompt.strip(), re.I)
+            # Exact short lexical phrases only: no arbitrary "what is X"
+            # questions, world-event queries, or contextual pronoun resolution.
+            word = r"[A-Za-z][A-Za-z'-]{0,39}"
+            phrase = word + r"(?: " + word + r"){0,3}"
+            natural = re.fullmatch(
+                r"(?:what does (?:the (?:word|phrase) )?(" + phrase + r") mean"
+                r"|what is the (?:meaning|definition) of (?:the (?:word|phrase) )?(" + phrase + r")"
+                r"|(?:(?:could you|can you|would you|please) )?define (" + phrase + r")"
+                r"|(?:(?:could you|can you|would you|please) )?(?:(?:give me|tell me|list|what are) )?synonyms (?:for|of) (" + phrase + r")"
+                r"|(?:what is another word for|give me a synonym for) (" + phrase + r"))[?.!]?", prompt.strip(), re.I)
             if not natural:
                 return None
             term = next(v for v in natural.groups() if v is not None)
-            if term.casefold() in {"i", "you", "he", "she", "it", "we", "they", "this", "that", "these", "those", "here", "there", "my", "your"}:
+            if len(term) > 100 or term.split()[0].casefold() in {
+                "i", "you", "he", "she", "it", "we", "they", "this", "that", "these", "those",
+                "here", "there", "my", "your", "our", "his", "her", "their", "a", "an", "the",
+            }:
                 return None
-            kind = "define"
+            # A generic "What is a(n) X?" may be asking for a scientific,
+            # technical or historical fact rather than an old lexical gloss.
+            # Leave that request to the normal reviewed knowledge routes.
+            kind = "synonyms" if natural[4] is not None or natural[5] is not None else "define"
             implicit = True
         else:
             kind, term = match.groups()
@@ -362,7 +377,7 @@ def handle(prompt):
         if implicit:
             return None
         return f"I found no entry for {term!r} in my offline English dictionary. I won't invent one."
-    lines = [f"Local dictionary: {SOURCE} — {term}"]
+    lines = [f"Local dictionary: {SOURCE} — {term}", REFERENCE_LIMIT]
     for row in rows:
         synonyms = ", ".join(w for w in row["synonyms"] if w.casefold() != normalize(row["lemma"]))
         line = f"- {row['lemma']} ({row['part_of_speech']}): {row['definition']}"

@@ -40,6 +40,38 @@ def family_residence(text):
     return role.casefold(), name, city
 
 
+def family_occupation(text):
+    """A narrow named-relative work report, never a job inferred from identity."""
+    if not isinstance(text, str) or len(text) > 140 or "\n" in text or "?" in text:
+        return None
+    clean = text.strip().replace("’", "'").rstrip(".! ")
+    match = re.fullmatch(rf"my ({_FAMILY_ROLE}) ([A-Za-z'-]{{1,30}}) (?:works|is employed) as an? ([A-Za-z][A-Za-z -]{{1,47}})", clean, re.I)
+    if not match or not re.fullmatch(_PROPER, match[2]):
+        return None
+    occupation = consolidation.statement_normalized(match[3])
+    if not consolidation._storage_plain(occupation) or re.search(
+            r"\b(?:at|in|on|for|from|until|during|as|again|still|since|last|next|former|retired|temporarily|formerly|used|then|said|story|fiction|pretend|suppose|would|should|will|only|every|each|weekends?|weekdays?|monday|tuesday|wednesday|thursday|friday|saturday|sunday|part[- ]time|full[- ]time)\b",
+            occupation):
+        return None
+    return match[1].casefold(), match[2], occupation
+
+
+def occupation_question(text):
+    """Explicit job query. Bare names resolve against known owner relatives only."""
+    q = consolidation.normalized(text)
+    q = re.sub(r"^(?:(?:can|could|would) you (?:tell me|remind me)|please tell me|do you remember) ", "", q)
+    target = rf"(?:my (?:{_FAMILY_ROLE})(?: [a-z'-]{{1,30}})?|[a-z'-]{{1,30}})"
+    past = re.fullmatch(rf"(?:what did ({target}) do for (?:work|a living)|what was ({target})'s (?:job|occupation)|what ({target})'s (?:job|occupation) was)", q)
+    m = past or re.fullmatch(rf"(?:what does ({target}) do for (?:work|a living)|what is ({target})'s (?:job|occupation)|what's ({target})'s (?:job|occupation)|what ({target})'s (?:job|occupation) is)", q)
+    if not m:
+        return None
+    subject = next(v for v in m.groups() if v)
+    if subject.startswith("my "):
+        parts = subject.split()
+        return parts[1], parts[2] if len(parts) == 3 else "", bool(past)
+    return "", subject, bool(past)
+
+
 def family_name(text):
     clean = text.strip().replace("’", "'").rstrip(".! ")
     match = re.fullmatch(rf"my ({_FAMILY_ROLE})(?:'s name is| is (?:called|named)) ([A-Za-z'-]{{1,30}})", clean, re.I)
@@ -362,7 +394,7 @@ def natural_note(text):
     clean = re.sub(r"^actually,? ", "", text.strip(), flags=re.I).rstrip(".! ")
     if not clean or re.search(r"\b(is not|is no longer|isn't|are not|are no longer|aren't)\b", clean, re.I):
         return None
-    if work_note(clean) or family_residence(clean) or family_name(clean) or pet_group(clean) or pet_color(clean):
+    if work_note(clean) or family_residence(clean) or family_name(clean) or family_occupation(clean) or pet_group(clean) or pet_color(clean):
         return clean
     signature = consolidation.note_signature(clean)
     if signature[0] in {"stored-at-scope", "reported-placement"}:
@@ -399,6 +431,11 @@ def save(application, agent_id, content):
     content = content.strip()
     saved = notes(application, agent_id)
     duplicate = next((item for item in reversed(saved) if _same(item["content"], content)), None)
+    if (occupation := family_occupation(content)) and any(
+            parsed and parsed[0] == occupation[0] and parsed[1].casefold() == occupation[1].casefold()
+            and parsed[2] == occupation[2]
+            for item in saved if (parsed := family_occupation(item["content"]))):
+        return None  # equivalent phrasing is not new work evidence
     slot = slot_value(content)
     old = []
     if slot:

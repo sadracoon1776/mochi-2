@@ -29,6 +29,7 @@ _ROUTES = {
     "conversation_pause": ("await_input", "pause", "new user input"),
     "explicit_self_report": ("affect", "acknowledge_not_evidence", "new user input"),
     "communication_context": ("communication", "respond_without_learning", "fresh user input"),
+    "bounded_text_transform": ("bounded_operation", "read_only_transform", "new explicit instruction"),
     "claim_unverified": ("unverified_assertion", "hold_for_review", "current reviewed evidence"),
     "claim_retracted": ("withdrawn_assertion", "recheck_sources", "new relevant evidence"),
     "claim_scope_required": ("ambiguity", "clarify", "exact claim"),

@@ -684,7 +684,7 @@ def _respond_observed(application, agent_id, prompt, session_id=None):
     code = decision.get("code") if isinstance(decision,dict) else None
     protected = (consent.sensitive(prompt) or consent.sensitive(result.get("text",""))
                  or result.get("reference_only") is True
-                 or code in {"credential_protected","internal_details_withheld","possible_self_harm","possible_harm_to_others","communication_context","background_work"}
+                 or code in {"credential_protected","internal_details_withheld","possible_self_harm","possible_harm_to_others","communication_context","background_work","bounded_text_transform"}
                  or (state is not None and state.get("modelled") and result.get("history_retained") is False))
     return {**result,"private_turn":bool(protected)}
 
@@ -844,7 +844,8 @@ def _respond_turn(application, agent_id, prompt, session_id=None):
     if agent_id=="mochi-local":
         from . import distinction
         from .model import pathway_routing as rewards
-        comparison=re.fullmatch(r"distinguish:\s*(.{1,240}?)\s*\|\s*(.{1,240})",prompt.strip(),re.I)
+        explicit_comparison=re.fullmatch(r"distinguish:\s*(.{1,240}?)\s*\|\s*(.{1,240})",prompt.strip(),re.I)
+        comparison=explicit_comparison.groups() if explicit_comparison else distinction.comparison_demand(prompt)
         distinction_feedback=re.fullmatch(r"distinction feedback:\s*(correct|wrong)[.! ]*",prompt.strip(),re.I)
         if comparison or distinction_feedback or _plain(prompt) in {"outcome rewards","reward status"}:
             STATE["private"]=True
@@ -861,13 +862,13 @@ def _respond_turn(application, agent_id, prompt, session_id=None):
                         "session_id":session_id,"outcome_reward":{"status":status,"authority":"none"}}
             if not comparison:
                 return {"text":rewards.reward_status(application,agent_id),"session_id":session_id}
-            result=distinction.compare(comparison[1],comparison[2])
+            result=distinction.compare(*comparison)
             if result is None:
                 return {"text":"Give two short phrases: Distinguish: first | second.","session_id":session_id}
             if not consent.sensitive(prompt):
                 # Stable pair digest; reversing the same comparison cannot mint
                 # more reward. No user text is saved by the reviewer.
-                fingerprint=distinction.pair_fingerprint(*comparison.groups())
+                fingerprint=distinction.pair_fingerprint(*comparison)
                 STATE["prior_distinction"]={"application":id(application),"expires":time.monotonic()+180,
                                             "fingerprint":fingerprint}
             return {"text":result["reason"]+" This is a distinction review, not a verified world fact. Use Distinction feedback: correct or wrong to rate it.",
@@ -1389,6 +1390,10 @@ def chat(application, agent_id, prompt, session_id=None):
             return {**say(reply), "decision": {"code": "speaker_role",
                 "action": "clarify" if subject == "owner" else "answer",
                 "subject": subject, "speech_act": act, "predicate": "work"}}
+        if personal:=distinction.assistant_activity_reply(text):
+            field,personal_reply=personal
+            STATE["asked"]=STATE["missed"]=None
+            return {**say(personal_reply),"decision":{"code":"speaker_role","action":"answer","subject":"assistant","speech_act":"question","predicate":field}}
         if target := consolidation.assistant_personal_target(text):
             # Answer only the assistant role that is established by its
             # local software identity, never substitute the owner's facts.
@@ -1471,6 +1476,15 @@ def chat(application, agent_id, prompt, session_id=None):
     if detail_request and agent_id == "mochi-local":
         STATE["private"] = True
         return say("I haven't recognized a supported reasoning operation for this question. Rephrase it with explicit premises, or ask normally to use my existing knowledge and model paths.")
+    if agent_id == "mochi-local":
+        from . import text_tasks
+        if (task := text_tasks.transform(text)) is not None:
+            STATE["asked"] = STATE["missed"] = None
+            STATE["private"] = True
+            operation, output, status = task
+            return {**say(output), "history_retained": False, "decision": {
+                "code": "bounded_text_transform", "action": status,
+                "operation": operation, "source": "user_supplied_text"}}
     for reference in (kitchen.handle, academy.handle, dictionary.handle):
         if (answer := reference(text)) is not None:
             STATE["asked"] = STATE["missed"] = None
