@@ -244,7 +244,7 @@ def handle(prompt):
         if not match:
             # Exact single-term phrasing, not an instruction to explain a
             # whole event or resolve a reference from the dialogue.
-            natural = re.fullmatch(r"(?:what does ([A-Za-z][A-Za-z'-]{0,79}) mean|what is the meaning of ([A-Za-z][A-Za-z'-]{0,79}))[?.!]?",
+            natural = re.fullmatch(r"(?:what does (?:the word )?([A-Za-z][A-Za-z'-]{0,79}) mean|what is the meaning of (?:the word )?([A-Za-z][A-Za-z'-]{0,79}))[?.!]?",
                                    prompt.strip(), re.I)
             if not natural:
                 return None

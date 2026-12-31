@@ -765,3 +765,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+    from browser_document_drop import main as document_drop_main
+    document_drop_main()

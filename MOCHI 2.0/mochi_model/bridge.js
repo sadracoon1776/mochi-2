@@ -527,17 +527,60 @@
   picker.accept = '.txt,.md,.csv,.log,.html,.htm,.docx,.pdf,.zip';
   picker.hidden = true;
   form.appendChild(picker);
-  picker.addEventListener('change', async () => {
-    const file = picker.files[0];
-    picker.value = '';
+  // Both the picker and the chat's drop zone use the same bounded, local
+  // document import endpoint. Dropped content is data, never active HTML.
+  async function importDocument(file) {
     if (!file) return;
+    if (busy || recorder || micPending) {
+      show('Wait until the current chat or recording has finished, then drop the file again.');
+      return;
+    }
+    if (!/\.(txt|md|csv|log|html?|docx|pdf|zip)$/i.test(file.name)) {
+      show('Choose a supported document: HTML, text, Markdown, CSV, Word, PDF or a knowledge pack.');
+      return;
+    }
+    if (!file.size || file.size > 5_000_000) {
+      show('Choose a nonempty document under 5 MB.');
+      return;
+    }
+    busy = true;
+    form.setAttribute('aria-busy','true');
     try {
       show(await upload('/document', file,
         {'Content-Type': 'application/octet-stream', 'X-Filename': encodeURIComponent(file.name)}));
     } catch (error) { show(error.message); }
+    finally { busy = false; form.setAttribute('aria-busy','false'); }
+  }
+  picker.addEventListener('change', () => {
+    const file = picker.files[0];
+    picker.value = '';
+    void importDocument(file);
+  });
+  const chatZone = form.closest('.chat') || form.parentElement;
+  const dropsFiles = event => Array.from(event.dataTransfer?.types || []).includes('Files');
+  const dropsLink = event => Array.from(event.dataTransfer?.types || []).includes('text/uri-list');
+  // Prevent the browser from replacing MOCHI with a dropped document.
+  document.addEventListener('dragover', event => { if (dropsFiles(event)) event.preventDefault(); });
+  document.addEventListener('drop', event => { if (dropsFiles(event)) event.preventDefault(); });
+  chatZone.addEventListener('dragover', event => {
+    if (dropsFiles(event) || dropsLink(event)) {
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = dropsFiles(event) ? 'copy' : 'none';
+    }
+  });
+  chatZone.addEventListener('drop', event => {
+    if (!dropsFiles(event) && !dropsLink(event)) return;
+    event.preventDefault();
+    const files = event.dataTransfer?.files;
+    if (!files?.length) {
+      show('Drop a saved HTML file, not a web link. Use Read: HTTPS-address only with web access explicitly enabled.');
+      return;
+    }
+    if (files.length !== 1) { show('Drop one document at a time.'); return; }
+    void importDocument(files[0]);
   });
   const send = box.nextElementSibling;
-  const attach = addButton('\ud83d\udcce', 'Add a document', form, () => picker.click());
+  const attach = addButton('\ud83d\udcce', 'Add or drop a document into chat', form, () => picker.click());
   attach.className = 'tool';
   form.insertBefore(attach, box);
 

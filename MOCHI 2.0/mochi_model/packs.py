@@ -196,7 +196,18 @@ def search(application, message, limit=3, agent_id=None, *, session_id=None, sel
             if entry["review"]:
                 continue
             keys = documents._words(" ".join(entry["keywords"] + [entry["topic"]]))
-            score = 2 * len(wanted & keys) + len(wanted & documents._words(entry["text"]))
+            overlap = wanted & keys
+            if selected_pack is None:
+                # General automatic retrieval needs an actual topic anchor.
+                # Incidental matches inside a long passage, or one loose
+                # keyword in a multi-concept question, do not justify using
+                # that passage as an answer. Explicit named study is unchanged.
+                topic = documents._words(entry["topic"]) - EVERYDAY
+                topic_match = bool(topic) and topic.issubset(wanted)
+                narrow_lookup = bool(overlap) and len(wanted) <= 2
+                if len(overlap) < 2 and not topic_match and not narrow_lookup:
+                    continue
+            score = 2 * len(overlap) + len(wanted & documents._words(entry["text"]))
             if score >= 2:  # one passing word is not enough to bring a book into the talk
                 scored.append((score, pack["title"], entry))
     scored.sort(key=lambda item: item[0], reverse=True)

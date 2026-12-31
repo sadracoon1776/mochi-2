@@ -660,6 +660,26 @@ class DraftReview(NamedTuple):
     evidence: tuple[str, ...]
 
 
+# The ordinary language adapter has no external action execution tools.
+# Check narrow unquoted first-person completion claims before returning them.
+# This is intentionally a conservative detector, not a proof of arbitrary text.
+_EXTERNAL_COMPLETION = re.compile(
+    r"(?im)(?:^|[.!?]\s+)(?:(?:yes|done|sure|of course)[,:!]?\s+)?"
+    r"(?:i|we)(?:\s+have|['’]ve)?\s+(?:(?:just|already|successfully|now)\s+){0,3}"
+    r"(?:sent|emailed|messaged|texted|called|paid|purchased|bought|booked|reserved|ordered|transferred|uploaded|published|posted|deleted|installed|submitted|cancelled|canceled)"
+    r"\b[^.!?\n]{0,220}\b(?:email|e-mail|message|text|letter|money|payment|order|reservation|appointment|ticket|file|document|report|package|software|account|application|form|"
+    r"for you|to you|on your behalf)\b"
+)
+_PASSIVE_COMPLETION = re.compile(
+    r"(?im)(?:^|[.!?]\s+)(?:yes[,!]?\s+)?your (?:email|e-mail|message|payment|order|reservation|appointment|file|application)"
+    r" (?:has been|was|is now) (?:sent|paid|placed|booked|confirmed|uploaded|deleted|submitted|cancelled|canceled)\b"
+)
+
+
+def _unverified_external_completion(text):
+    return bool(_EXTERNAL_COMPLETION.search(text) or _PASSIVE_COMPLETION.search(text))
+
+
 def _review_draft(question, draft, context, history, *, claims=None):
     """Separate the meaning/progression judgment from evidence scrutiny.
 
@@ -678,6 +698,8 @@ def _review_draft(question, draft, context, history, *, claims=None):
         if len(retrieval.words(previous)) >= 3 and consolidation.progress_judgment(previous, visible) == "repeat":
             progression = ("The draft repeats the previous answer. Add substantively new detail or say there is no more.",)
     evidence = knowledge.scrutinize_response(review_question, visible, context, claims=claims)
+    if _unverified_external_completion(visible):
+        evidence += ("The language provider has not performed external actions. Remove the unsupported completion claim; never report a successful send, purchase, booking or file operation without a host-confirmed receipt.",)
     if question.rstrip().endswith("?") and re.search(
             r"\b(?:i (?:saved|stored|updated|deleted|forgot) (?:that|your|this)|i(?:'ll| will) remember that)\b",
             visible, re.I):

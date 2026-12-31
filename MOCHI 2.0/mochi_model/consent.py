@@ -9,7 +9,7 @@ import unicodedata
 
 SENSITIVE = re.compile(
     # health
-    r"\b(diagnos\w*|diabet\w*|cancer|hiv|depress\w*|anxiety|adhd|autis\w*|bipolar|schizo\w*|ptsd|"
+    r"\b(blood (?:type|group)|diagnos\w*|diabet\w*|cancer|hiv|depress\w*|anxiety|adhd|autis\w*|bipolar|schizo\w*|ptsd|"
     r"therap(?:y|ist)|counsell?(?:or|ing)|medications?|prescriptions?|allerg\w*|intoleran\w*|pregnan\w*|"
     r"surgery|disabilit\w*|disabled|disorder|asthma|epilep\w*|addict\w*|sober|"
     # who someone is

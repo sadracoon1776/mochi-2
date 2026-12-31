@@ -229,6 +229,13 @@ def arithmetic_proof(command):
     """
     text = re.sub(r"^(what is|what's|whats|calculate|compute|find)\s+", "",
                   command.strip().lower().replace("’", "'").rstrip(".?! "))
+    # Verify a complete equality followed by a natural confirmation question.
+    # Do not strip a suffix from arbitrary prose or turn it into a calculation.
+    confirmation = re.fullmatch(r"(.+?)[.;]\s*(?:is that (?:right|correct|true)|is this (?:right|correct|true)|am i (?:right|correct))", text)
+    if confirmation:
+        checked = _word_arithmetic(confirmation[1].strip())
+        if checked and checked[1] and checked[1].get("operation") == "arithmetic_equality":
+            return checked
     if word_calculation := _word_arithmetic(text):
         return word_calculation
     number = r"-?\d{1,12}(?:\.\d{1,8})?"
@@ -257,8 +264,18 @@ def arithmetic_proof(command):
             objects = r"(?:bolts?|washers?|screws?|nuts?|nails?|buttons?|beads?|marbles?|coins?|blocks?|toys?|pencils?|pens?|crayons?|apples?|pears?|oranges?|books?|cards?|stones?|shells?|cups?|plates?)"
             count = re.fullmatch(rf"(?:a|the) (?:box|bag|basket|tray|bin|container|crate) (?:contains|holds|has) (\d{{1,9}}) {objects} and (\d{{1,9}}) {objects}[.;]\s*how many (?:(?:separate|individual) )?(?:parts|items|objects|pieces|things) (?:are there|does it contain|are in (?:it|the (?:box|bag|basket|tray|bin|container|crate))) (?:in total|altogether|all together)", text)
             if not count:
-                return None
-            a,b = count.groups()
+                # A second, bounded natural form: a two-group discrete
+                # count with optional literal material/color descriptors.
+                # The question must refer to the same container (or "it").
+                descriptors = r"(?:(?:ceramic|wooden|plastic|metal|glass|paper|red|blue|green|yellow|white|black|brown|silver|golden|large|small) )?(?:bowls?|" + objects + ")"
+                natural = re.fullmatch(
+                    rf"(?:a|the) (?P<container>box|bag|basket|tray|bin|container|crate) (?:contains|holds|has) (?P<a>\d{{1,9}}) {descriptors} and (?P<b>\d{{1,9}}) {descriptors}[.;]\s*how many (?:(?:separate|individual) )?(?:parts|items|objects|pieces|things) (?:are there|does it contain|are in (?:it|the (?P=container)))(?: in total| altogether| all together)?",
+                    text)
+                if not natural:
+                    return None
+                a,b = natural["a"], natural["b"]
+            else:
+                a,b = count.groups()
             value = Fraction(int(a)+int(b))
             operation, expression = "total_count", f"{a} + {b}"
     rendered = str(value)
@@ -670,18 +687,30 @@ def _from_notes(store, agent_id, question):
     named = re.fullmatch(r"(?:where does ([a-z'-]{1,30}) live|(?:which|what) city does ([a-z'-]{1,30}) live in)", personal_q)
     if role or named:
         selected = []
+        requested_role = next((v for v in role.groups() if v), None) if role else None
+        requested_name = next((v for v in named.groups() if v), None) if named else None
         for fact in facts:
-            if resident := memory.family_residence(fact):
+            resident = memory.family_residence(fact)
+            if resident is None and requested_role:
+                # An explicitly saved role-only residence supplies the city,
+                # not a person's identity. Never infer which named relative.
+                unnamed = re.fullmatch(rf"my ({memory._FAMILY_ROLE}) lives in (.+)", fact, re.I)
+                if unnamed and unnamed[1].casefold() == requested_role and re.fullmatch(
+                        rf"{memory._PROPER}(?: {memory._PROPER}){{0,3}}", unnamed[2]):
+                    resident = (requested_role, "", unnamed[2])
+            if resident:
                 r, name, city = resident
-                if (role and r == next(v for v in role.groups() if v)) or (named and name.casefold() == next(v for v in named.groups() if v)):
+                if r == requested_role or (requested_name and name and name.casefold() == requested_name):
                     if resident not in selected:
                         selected.append(resident)
         if selected:
+            def describe(resident):
+                r,name,city=resident
+                return f"{r}{' '+name if name else ''} lives in {city}"
             if len(selected) == 1:
-                r, name, city = selected[0]
-                return f"You told me your {r} {name} lives in {city}."
+                return f"You told me your {describe(selected[0])}."
             return "I have multiple relevant residence notes: " + "; ".join(
-                f"{r} {name} lives in {city}" for r, name, city in selected[:8]) + ". Which one is current?"
+                describe(resident) for resident in selected[:8]) + ". Which one is current?"
         # Fall through to existing retrieval for exact other owner notes.
     family_question = re.fullmatch(rf"(?:what is my ({memory._FAMILY_ROLE})'s name|what is the name of my ({memory._FAMILY_ROLE})|what is my ({memory._FAMILY_ROLE}) called)", q)
     if family_question:

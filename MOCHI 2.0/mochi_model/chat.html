@@ -159,15 +159,40 @@ async function send(path, body, headers) {
 }
 
 $("file-button").addEventListener("click", () => $("file").click());
-$("file").addEventListener("change", async () => {
-  const file = $("file").files[0];
-  $("file").value = "";
+async function importDocument(file) {
   if (!file) return;
+  if (busy || recorder || micPending) { add("mochi", "Wait until the current chat or recording has finished, then drop the file again."); return; }
+  if (!/\.(txt|md|csv|log|html?|docx|pdf|zip)$/i.test(file.name)) { add("mochi", "Choose a supported document."); return; }
+  if (!file.size || file.size > 5000000) { add("mochi", "Choose a nonempty document under 5 MB."); return; }
+  busy = true;
   try {
     add("mochi", await send("/document", file,
       { "Content-Type": "application/octet-stream", "X-Filename": encodeURIComponent(file.name) }));
   } catch (error) { add("mochi", error.message); }
+  finally { busy = false; }
+}
+$("file").addEventListener("change", () => {
+  const file = $("file").files[0];
+  $("file").value = "";
+  void importDocument(file);
 });
+const dropsFiles = event => Array.from(event.dataTransfer?.types || []).includes("Files");
+const dropsLink = event => Array.from(event.dataTransfer?.types || []).includes("text/uri-list");
+document.addEventListener("dragover", event => { if (dropsFiles(event)) event.preventDefault(); });
+document.addEventListener("drop", event => { if (dropsFiles(event)) event.preventDefault(); });
+for (const zone of [$("log"), $("form")]) {
+  zone.addEventListener("dragover", event => {
+    if (dropsFiles(event) || dropsLink(event)) { event.preventDefault(); if (event.dataTransfer) event.dataTransfer.dropEffect = dropsFiles(event) ? "copy" : "none"; }
+  });
+  zone.addEventListener("drop", event => {
+    if (!dropsFiles(event) && !dropsLink(event)) return;
+    event.preventDefault();
+    const files = event.dataTransfer?.files;
+    if (!files?.length) { add("mochi", "Drop a saved HTML document, not a web link."); return; }
+    if (files.length !== 1) { add("mochi", "Drop one document at a time."); return; }
+    void importDocument(files[0]);
+  });
+}
 
 // The recording is turned into a plain 16 kHz WAV here, then read by MOCHI on this computer.
 function wav(samples, rate) {

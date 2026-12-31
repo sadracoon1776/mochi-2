@@ -470,11 +470,18 @@ def _containment(text):
     q = re.search(r"\bwhere is (" + ref + r")\s*\??$",text,re.I)
     if not q or not _plain_object_ref(q[1]):
         return None
-    pattern = re.compile(r"(" + ref + r") is (?:inside|in|within) (" + ref + r")", re.I)
+    # A single newly introduced indefinite object can subsequently be
+    # referenced by its exact definite noun phrase. Multiple identical
+    # indefinite introductions are ambiguous and cannot be joined.
+    introduced = r"(?:(?:a|an|the) "+_ENTITY+r"(?: "+_ENTITY+r"){0,2}|"+_ENTITY+r")"
+    pattern = re.compile(r"(" + ref + r") is (?:inside|in|within) (" + introduced + r")", re.I)
     sentences=[s.strip() for s in re.split(r"[.;]+",text[:q.start()].strip(" .;!?")) if s.strip()]
     facts=[pattern.fullmatch(s) for s in sentences]
     if not facts or not all(facts) or any(not _plain_object_ref(f[j]) for f in facts for j in (1,2)):
         return None
+    introductions=[_object_key(f[2]) for f in facts if re.match(r"(?i)^(?:a|an) ",f[2])]
+    if len(introductions) != len(set(introductions)):
+        return _unknown("containment",sentences)
     edges, names = {}, {}
     for fact in facts:
         a,b=_object_key(fact[1]),_object_key(fact[2])
@@ -540,6 +547,28 @@ def _deduce(text):
     if not q:return None
     evidence=[f"Every {q[1]} is {q[2]}",f"This is a {q[3]}"]
     return _supported("deduction",q[2],evidence) if q[1].casefold()==q[3].casefold() else _unknown("deduction",evidence)
+
+
+def _universal_subsets(text):
+    """Bounded explicit affirmative class inclusions; no existential claims."""
+    q = re.search(r"\bare all (" + _ENTITY + r") (" + _ENTITY + r")\s*\?+$", text, re.I)
+    if not q:
+        return None
+    clauses = [x.strip() for x in re.split(r"[.;]+|\s+and\s+", text[:q.start()].strip(" .;!?"), flags=re.I) if x.strip()]
+    if not 1 <= len(clauses) <= 12:
+        return None
+    facts = [re.fullmatch(r"all (" + _ENTITY + r") are (" + _ENTITY + r")", x, re.I) for x in clauses]
+    if not all(facts) or any(not _plain_object_ref(m[j]) for m in facts for j in (1, 2)):
+        return None
+    if not all(_plain_object_ref(q[j]) for j in (1, 2)):
+        return None
+    edges={}
+    for fact in facts:
+        edges.setdefault(fact[1].casefold(),set()).add(fact[2].casefold())
+    left,right=q[1].casefold(),q[2].casefold()
+    if left==right or right in _reachable(edges,left):
+        return _supported("deduction","Yes, from the supplied premises.",clauses)
+    return _unknown("deduction",clauses)
 
 
 def _literal(text):
@@ -704,6 +733,17 @@ def _number(value):
 
 def _quantity_change(text):
     """A single explicitly described collection and bounded sequential changes."""
+    simple = re.fullmatch(r"if i have ("+_NUMBER+r") ("+_ENTITY+r") and (?:eat|use|remove|lose|give away) ("+_NUMBER+r")(?: ("+_ENTITY+r"))?,\s*how many(?: ("+_ENTITY+r"))? (?:are left|remain)\s*\?+",text,re.I)
+    if simple:
+        amount,unit,taken,action_unit,asked_unit=simple.groups()
+        if any(v and v.casefold()!=unit.casefold() for v in (action_unit,asked_unit)):
+            return _unknown("quantity_change",[text])
+        if not _plain_object_ref(unit):
+            return None
+        left=_number(amount.casefold())-_number(taken.casefold())
+        if left<0:
+            return _unknown("quantity_change",[text],conflict=True)
+        return _supported("quantity_change",left,[text])
     parts = [part.strip() for part in re.split(r"[.;]+", text.strip(" .;")) if part.strip()]
     if len(parts) != 3:
         return None
@@ -811,7 +851,7 @@ def _solve_existing(question, preferred_routes=()):
     text=" ".join(question.strip().split())
     if len(re.split(r"[.;]+",text)) > 34:
         return None  # bounded premise count, even on short inputs
-    paths = (_ordering,_containment,_counting,_sequence,_state,_deduce,_literal,_ownership,_constraints,_propositional,_requirement_match,
+    paths = (_ordering,_containment,_counting,_sequence,_state,_deduce,_universal_subsets,_literal,_ownership,_constraints,_propositional,_requirement_match,
              _quantity_change,_functional_match,_weekday_offset)
     # Neural routing is advisory only. Every existing parser remains available,
     # and no score can turn an unsupported conclusion into evidence.

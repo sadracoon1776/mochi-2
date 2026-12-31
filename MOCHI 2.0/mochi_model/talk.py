@@ -1280,6 +1280,36 @@ def chat(application, agent_id, prompt, session_id=None):
     if re.search(SAFETY, text.lower().replace("\u2019", "'")):
         STATE["game"] = STATE["asked"] = None
         return say(SAFETY_REPLY)
+    if agent_id == "mochi-local":
+        # A direct statement of a loss deserves a grounded, humane reply,
+        # not a model's guessed facts or an automatic learning event.
+        loss = re.fullmatch(
+            r"my (?:dog|cat|pet|rabbit|hamster|bird|mother|father|mum|mom|dad|sister|brother|partner|friend|wife|husband|son|daughter|grandma|grandpa)"
+            r" (?:has |just |has just )?(?:died|passed away)"
+            r"(?: today| this morning| this afternoon| this evening| last night| yesterday| recently)?[.!]?",
+            text, re.I)
+        if loss and "?" not in text:
+            STATE["asked"] = STATE["missed"] = None
+            STATE["private"] = True
+            # Preserve the previously established temporary serious-tone and
+            # face signal. The host stores only a decaying cue, not raw loss
+            # text or a learned fact, and never calls the provider for it.
+            application.temporary_state.observe(agent_id, text)
+            return {**say("I'm so sorry. Losing someone you care about can be hard. I'm here if you'd like to talk about them."),
+                    "decision":{"code":"explicit_loss","reason":"Acknowledge the user's stated loss without inferring emotion or saving it.","action":"listen"}}
+        if re.fullmatch(r"i (?:just )?lost my (?:dog|cat|pet|rabbit|hamster|bird)(?: today| this morning| this afternoon| this evening| last night| yesterday)?[.!]?",text,re.I):
+            STATE["asked"] = STATE["missed"] = None
+            STATE["private"] = True
+            return say("I'm sorry. Do you mean your pet has gone missing or passed away? I'm here to help either way.")
+        if re.fullmatch(r"(?:what is|whats|do you know) my blood (?:type|group)",q):
+            STATE["asked"] = STATE["missed"] = None
+            STATE["private"] = True
+            return say("I don't have verified information about your blood type. I won't guess.")
+        from . import local_clock
+        future = re.fullmatch(r"who won (?:the )?(20\d{2}) (?:world cup|olympics|championship|election)",q)
+        if future and int(future[1]) > local_clock.clock_for(application).local().year:
+            STATE["asked"] = STATE["missed"] = None
+            return say(f"{future[1]} is still in the future according to my local clock. I can't know its winner.")
     if agent_id=="mochi-local" and (dialogue:=_direct_dialogue(q)):
         STATE["asked"]=STATE["missed"]=None
         if re.search(r"\b(?:listen|hear me out|advice)\b",q):
