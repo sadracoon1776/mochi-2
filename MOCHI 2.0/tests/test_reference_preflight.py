@@ -53,6 +53,11 @@ class OpeningReferencesTests(unittest.TestCase):
                 if tamper == references.TAXONOMY_PATH:
                     raw += b"tampering"
                 z.writestr("repo/MOCHI 2.0/" + references.TAXONOMY_PATH, raw)
+            for companion in references.FOUNDATIONS_FILES - {omit}:
+                raw = (root / companion).read_bytes()
+                if tamper == companion:
+                    raw += b"tampering"
+                z.writestr("repo/MOCHI 2.0/" + companion, raw)
             z.writestr("repo/MOCHI 2.0/" + references.MANIFEST, json.dumps(rows))
             z.writestr("repo/MOCHI 2.0/data/memory.json", b"do not install")
             z.writestr("repo/MOCHI 2.0/packs/custom.zip", b"new custom")
@@ -67,7 +72,7 @@ class OpeningReferencesTests(unittest.TestCase):
             (root / "data/memory.json").write_bytes(b"owner memory")
             archive = self.archive()
             changed = update.newer_files(archive)
-            self.assertEqual(set(changed), references.PATHS | {references.MANIFEST, references.TAXONOMY_PATH} | {"packs/"+name for name in packs.ORIGINAL_ARCHIVES})
+            self.assertEqual(set(changed), references.PATHS | {references.MANIFEST, references.TAXONOMY_PATH} | references.FOUNDATIONS_FILES | {"packs/"+name for name in packs.ORIGINAL_ARCHIVES})
             update.install_files(changed)
             self.assertEqual(references.verify(root)[0], 45)
             self.assertEqual(update.newer_files(archive), {})
@@ -87,10 +92,24 @@ class OpeningReferencesTests(unittest.TestCase):
             for archive in (self.archive(omit=name), self.archive(tamper=name),
                             self.archive(omit="packs/"+packs.ACADEMY_ORIGINAL_ARCHIVE),
                             self.archive(omit=references.TAXONOMY_PATH),
-                            self.archive(tamper=references.TAXONOMY_PATH)):
+                            self.archive(tamper=references.TAXONOMY_PATH),
+                            self.archive(omit=references.FOUNDATIONS_PATH),
+                            self.archive(tamper=references.FOUNDATIONS_PATH),
+                            self.archive(omit=references.FOUNDATIONS_MANIFEST),
+                            self.archive(tamper=references.FOUNDATIONS_MANIFEST)):
                 with self.assertRaises(ValueError):
                     update.newer_files(archive)
                 self.assertEqual(list(Path(d).iterdir()), [])
+
+    def test_pinned_companion_case_variant_refused_before_any_write(self):
+        raw=(references.ROOT / references.TAXONOMY_PATH).read_bytes()
+        buf=io.BytesIO()
+        with zipfile.ZipFile(buf,"w") as z:
+            z.writestr("repo/MOCHI 2.0/" + references.TAXONOMY_PATH.replace("noun-hypernyms","Noun-Hypernyms"),raw)
+        with tempfile.TemporaryDirectory() as d, patch.object(update,"HERE",Path(d)):
+            with self.assertRaisesRegex(ValueError,"noncanonical case"):
+                update.newer_files(buf.getvalue())
+            self.assertEqual(list(Path(d).iterdir()),[])
 
     def test_shipped_zip_refreshes_but_owner_modified_zip_is_preserved(self):
         name = "packs/musical-glossary.zip"

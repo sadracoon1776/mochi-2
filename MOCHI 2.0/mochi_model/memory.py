@@ -658,6 +658,9 @@ def recall_lesson_matches(application, agent_id, question):
     signature=consolidation.question_signature(question)
     matches=[row for row in all_lessons if consolidation.question_signature(row[1])==signature]
     from . import academy
+    matches=academy.foundation_lesson_matches(application,agent_id,question,matches,all_lessons=all_lessons)
+    if matches is None:
+        return None
     subject=academy.definition_subject(question)
     if subject is None:
         return matches
@@ -762,6 +765,8 @@ def lesson_answer(application, agent_id, question):
     to substitute an answer for a distinct question.
     """
     matches = recall_lesson_matches(application, agent_id, question)
+    if matches is None:
+        return "A related saved teaching requires private review. I won't disclose it here."
     if not matches:
         return None
     answers = {consolidation.statement_normalized(answer) for _, _, answer in matches}
@@ -790,6 +795,8 @@ def check_lesson(application, agent_id, question, proposed):
         return "Use Check lesson: question = proposed answer (up to 500 characters each)."
     value = consolidation.statement_normalized(proposed)
     matches = recall_lesson_matches(application, agent_id, question)
+    if matches is None:
+        return "A related saved teaching requires private review. I won't disclose it here."
     answers = list(dict.fromkeys(answer for _, _, answer in matches))
     lines = ["Local lesson cross-check (read-only):"]
     for answer in answers[:5]:

@@ -171,6 +171,8 @@ def newer_files(data: bytes) -> dict[str, bytes]:
     incoming_references = {}
     incoming_originals = set()
     incoming_manifest = None
+    incoming_foundations = {}
+    incoming_preflight = None
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         entries = archive.infolist()
         if len(entries) > MAX_ARCHIVE_ENTRIES:
@@ -225,6 +227,9 @@ def newer_files(data: bytes) -> dict[str, bytes]:
                 if (HERE / name).exists() or (HERE / name).is_symlink() or root_sample.exists() or root_sample.is_symlink():
                     continue
             key = name.casefold()
+            companion_paths = references.FOUNDATIONS_FILES | {references.PREFLIGHT_PATH, references.TAXONOMY_PATH}
+            if key in {p.casefold() for p in companion_paths} and name not in companion_paths:
+                raise ValueError("Refusing a noncanonical case variant of a pinned companion path.")
             if key in seen:
                 raise ValueError(f"The update archive contains a duplicate path: {name}")
             seen.add(key)
@@ -247,6 +252,10 @@ def newer_files(data: bytes) -> dict[str, bytes]:
                 if old is not None:
                     full_books.verify_original_archive(old, original_archive)
                     continue  # already available; no rewrite
+            if name in references.FOUNDATIONS_FILES:
+                incoming_foundations[name] = new
+            if name == references.PREFLIGHT_PATH:
+                incoming_preflight = new
             if name == references.TAXONOMY_PATH:
                 references.verify_bytes(name, new, references.TAXONOMY_ROW)
             if name == references.MANIFEST:
@@ -260,7 +269,7 @@ def newer_files(data: bytes) -> dict[str, bytes]:
                     if pinned is None or (len(old), hashlib.sha256(old).hexdigest()) != pinned:
                         raise ValueError(f"Existing reference archive differs from the shipped version: {name}. "
                                          "Back up your local archive before restoring the verified release.")
-            if name in references.PATHS or name == references.TAXONOMY_PATH:
+            if name in references.PATHS or name == references.TAXONOMY_PATH or name in references.FOUNDATIONS_FILES:
                 same = old == new
             elif old is not None and target.suffix.lower() in {".py", ".json", ".html", ".js", ".txt", ".bat"}:
                 same = old.replace(b"\r\n", b"\n") == new.replace(b"\r\n", b"\n")
@@ -277,6 +286,15 @@ def newer_files(data: bytes) -> dict[str, bytes]:
             raise ValueError("Signed release is missing the pinned noun taxonomy.")
         if incoming_originals != set(full_books.ORIGINAL_ARCHIVES):
             raise ValueError("Signed release is missing a complete original reference archive.")
+    pin = (references.foundation_code_pin(incoming_preflight) if incoming_preflight is not None
+           else references.FOUNDATIONS_ROW)
+    if opening_manifest or incoming_foundations or pin != references.FOUNDATIONS_ROW:
+        if set(incoming_foundations) != references.FOUNDATIONS_FILES:
+            raise ValueError("Signed release is missing the complete foundational Academy companion.")
+        row = references.parse_foundations_manifest(incoming_foundations[references.FOUNDATIONS_MANIFEST])
+        if row != pin:
+            raise ValueError("Incoming foundational Academy manifest and signed code pin differ.")
+        references.verify_bytes(references.FOUNDATIONS_PATH, incoming_foundations[references.FOUNDATIONS_PATH], row)
     return changed
 
 
@@ -355,6 +373,8 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("--verify-references cannot be combined with update options")
         try:
             references.report(HERE)
+            size = references.verify_foundations(HERE)
+            print(f"Opening foundational Academy cards verified: {size:,} bytes.")
             size = references.verify_taxonomy(HERE)
             print(f"Opening local noun taxonomy verified: {size:,} bytes.")
             full_books.report_full_books(HERE)

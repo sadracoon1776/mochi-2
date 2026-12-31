@@ -1,0 +1,1601 @@
+{
+  "format": "mochi-academy-foundations/1",
+  "title": "Foundational Knowledge Cards",
+  "edition": "1.0",
+  "author": "MOCHI Collective original educational explanations",
+  "checked": "2026-12-31",
+  "authority": "Editorially cross-checked educational references; not independent verification by the runtime. No automatic memory writes or training.",
+  "sources": {
+    "math": "Original arithmetic and Euclidean geometry derivations; OpenStax Prealgebra, sections on whole numbers, fractions, decimals and geometry (cross-check only; no textbook prose used)",
+    "stats": "US Census Bureau, Statistics in Schools, Understanding Distributions of Data (teacher edition, 2020); original examples and calculations",
+    "si": "BIPM, The International System of Units, SI Brochure, 9th edition; NIST Guide to the SI, Chapter 4 (definitions and unit relationships)",
+    "matter": "OpenStax Chemistry 2e, sections 1.2 and 2.1 (concept cross-check only; original explanatory wording)",
+    "elements": "IUPAC, Periodic Table of Elements, 4 May 2022 release; Compendium of Chemical Terminology, 5th edition, atomic number and atomic symbol",
+    "cell": "OpenStax Biology 2e, Chapter 4 and 6 (concept cross-check only; original explanatory wording)",
+    "dna": "National Human Genome Research Institute, Talking Glossary of Genetic Terms: DNA, RNA, Gene and Chromosome",
+    "ecology": "U.S. National Park Service, Ecosystems: The World-wide Web of Life, educator material, September 2019; Food Chain lesson",
+    "water": "U.S. Geological Survey, Water Science School: Water Cycle and Watersheds and Drainage Basins",
+    "rocks": "U.S. Geological Survey, Collecting Rocks, General Information Product; USGS geologic thesaurus",
+    "weather": "U.S. National Weather Service, Climate versus Weather",
+    "space": "NASA Science, Solar System Facts and About the Planets; NASA What Is Earth?",
+    "moon": "NASA Science, Moon Phases and Top Moon Questions; Eclipses and the Moon; NASA What Causes the Seasons?",
+    "maps": "NOAA National Ocean Service, What Is Latitude? and What Is Longitude?; USGS Finding Your Way with Map and Compass (2001)",
+    "oceans": "NOAA National Ocean Service, Ocean Literacy: The Essential Principles and Fundamental Concepts of Ocean Sciences, version 3.1 (2021); How Many Oceans Are There?",
+    "continents": "USGS World Today educational map; National Geographic Education, Continent (conventional geographic model)",
+    "grammar": "Purdue University Online Writing Lab, Parts of Speech Overview, Sentence Clarity, Active and Passive Voice; original examples",
+    "digital": "NIST FIPS 180-4, definitions; NIST CSRC glossary, byte and checksum; original everyday digital examples"
+  },
+  "cards": [
+    {
+      "id": "F001",
+      "topic": "Arithmetic",
+      "term": "place value",
+      "question": "What is place value in arithmetic?",
+      "answer": "A digit’s position determines its contribution to a number. In 307, the 3 contributes three hundreds, the 0 contributes zero tens, and the 7 contributes seven ones.",
+      "source": "math",
+      "aliases": [
+        "Explain place value in arithmetic"
+      ]
+    },
+    {
+      "id": "F002",
+      "topic": "Arithmetic",
+      "term": "integer",
+      "question": "What is an integer?",
+      "answer": "Integers are whole-number values with either sign, including zero: for example, -4, 0 and 9. Fractions such as 2/3 are not integers.",
+      "source": "math",
+      "aliases": [
+        "Explain integer in arithmetic"
+      ]
+    },
+    {
+      "id": "F003",
+      "topic": "Arithmetic",
+      "term": "prime number",
+      "question": "What is a prime number?",
+      "answer": "A prime is an integer greater than one with exactly two positive divisors: itself and one. The number one is not prime.",
+      "source": "math",
+      "aliases": [
+        "Explain prime number in arithmetic"
+      ]
+    },
+    {
+      "id": "F004",
+      "topic": "Arithmetic",
+      "term": "composite number",
+      "question": "What is a composite number?",
+      "answer": "A composite is a positive integer greater than one that is not prime. For example, 15 has the additional divisors 3 and 5.",
+      "source": "math",
+      "aliases": [
+        "Explain composite number in arithmetic"
+      ]
+    },
+    {
+      "id": "F005",
+      "topic": "Arithmetic",
+      "term": "factor and multiple",
+      "question": "How do factors differ from multiples?",
+      "answer": "A factor divides a number with no remainder. A multiple is obtained by multiplying a number by an integer. For example, 4 is a factor of 20, and 20 is a multiple of 4.",
+      "source": "math",
+      "aliases": [
+        "What is the difference between a factor and a multiple?"
+      ]
+    },
+    {
+      "id": "F006",
+      "topic": "Arithmetic",
+      "term": "fraction",
+      "question": "What is a fraction in arithmetic?",
+      "answer": "A fraction expresses a quotient with a numerator above a denominator. The denominator cannot be zero. For example, 3/5 is three divided by five.",
+      "source": "math",
+      "aliases": [
+        "Explain fraction in arithmetic"
+      ]
+    },
+    {
+      "id": "F007",
+      "topic": "Arithmetic",
+      "term": "equivalent fractions",
+      "question": "What are equivalent fractions?",
+      "answer": "They represent the same numerical value despite different numerator and denominator pairs. Multiplying both parts by the same nonzero number preserves the fraction’s value.",
+      "source": "math",
+      "aliases": [
+        "Explain equivalent fractions in arithmetic"
+      ]
+    },
+    {
+      "id": "F008",
+      "topic": "Arithmetic",
+      "term": "decimal",
+      "question": "What is a decimal in arithmetic?",
+      "answer": "It is positional notation using base ten, with places after the decimal point representing tenths, hundredths and smaller powers of ten. For example, 0.41 equals 41/100.",
+      "source": "math",
+      "aliases": [
+        "Explain decimal in arithmetic"
+      ]
+    },
+    {
+      "id": "F009",
+      "topic": "Arithmetic",
+      "term": "ratio",
+      "question": "What is a ratio?",
+      "answer": "A ratio compares quantities by division, such as 2:5. It is important to keep the order of the quantities and their units clear.",
+      "source": "math",
+      "aliases": [
+        "Explain ratio in arithmetic"
+      ]
+    },
+    {
+      "id": "F010",
+      "topic": "Arithmetic",
+      "term": "proportion",
+      "question": "What is a proportion in mathematics?",
+      "answer": "A proportion is an equality of two ratios. For example, 3/7 = 6/14.",
+      "source": "math",
+      "aliases": [
+        "Explain proportion in arithmetic"
+      ]
+    },
+    {
+      "id": "F011",
+      "topic": "Arithmetic",
+      "term": "percentage",
+      "question": "What is a percentage?",
+      "answer": "A percentage states a number per hundred. For example, 37% is 37/100 or 0.37.",
+      "source": "math",
+      "aliases": [
+        "Explain percentage in arithmetic"
+      ]
+    },
+    {
+      "id": "F012",
+      "topic": "Arithmetic",
+      "term": "absolute value",
+      "question": "What is absolute value?",
+      "answer": "The absolute value of a real number is its nonnegative distance from zero on the number line. Both -6 and 6 have absolute value 6.",
+      "source": "math",
+      "aliases": [
+        "Explain absolute value in arithmetic"
+      ]
+    },
+    {
+      "id": "F013",
+      "topic": "Arithmetic",
+      "term": "mean",
+      "question": "What is an arithmetic mean?",
+      "answer": "Add the numerical observations and divide their sum by the number of observations. For the values 1, 4 and 7, the mean is 4.",
+      "source": "stats",
+      "aliases": [
+        "Explain mean in arithmetic"
+      ]
+    },
+    {
+      "id": "F014",
+      "topic": "Arithmetic",
+      "term": "median",
+      "question": "What is a median in statistics?",
+      "answer": "Sort the values and take the middle observation. For an even number of values, average the two middle observations.",
+      "source": "stats",
+      "aliases": [
+        "Explain median in arithmetic"
+      ]
+    },
+    {
+      "id": "F015",
+      "topic": "Arithmetic",
+      "term": "mode",
+      "question": "What is a mode in statistics?",
+      "answer": "A mode is a most frequently occurring value in the data. More than one value may tie for greatest frequency.",
+      "source": "stats",
+      "aliases": [
+        "Explain mode in arithmetic"
+      ]
+    },
+    {
+      "id": "F016",
+      "topic": "Geometry",
+      "term": "angle",
+      "question": "What is an angle in geometry?",
+      "answer": "An angle measures the turning between two rays meeting at a vertex. In degrees, a complete rotation measures 360 degrees.",
+      "source": "math",
+      "aliases": [
+        "Explain angle in plane geometry"
+      ]
+    },
+    {
+      "id": "F017",
+      "topic": "Geometry",
+      "term": "acute angle",
+      "question": "What is an acute angle?",
+      "answer": "It measures more than zero degrees and less than 90 degrees.",
+      "source": "math",
+      "aliases": [
+        "Explain acute angle in plane geometry"
+      ]
+    },
+    {
+      "id": "F018",
+      "topic": "Geometry",
+      "term": "right angle",
+      "question": "What is a right angle?",
+      "answer": "It is exactly 90 degrees, one quarter of a complete turn.",
+      "source": "math",
+      "aliases": [
+        "How many degrees are in a right angle?"
+      ]
+    },
+    {
+      "id": "F019",
+      "topic": "Geometry",
+      "term": "obtuse angle",
+      "question": "What is an obtuse angle?",
+      "answer": "It is greater than 90 degrees and smaller than 180 degrees.",
+      "source": "math",
+      "aliases": [
+        "Explain obtuse angle in plane geometry"
+      ]
+    },
+    {
+      "id": "F020",
+      "topic": "Geometry",
+      "term": "parallel lines",
+      "question": "What are parallel lines in plane geometry?",
+      "answer": "They lie in the same plane and never meet when extended indefinitely.",
+      "source": "math",
+      "aliases": [
+        "Explain parallel lines in plane geometry"
+      ]
+    },
+    {
+      "id": "F021",
+      "topic": "Geometry",
+      "term": "perpendicular lines",
+      "question": "What are perpendicular lines?",
+      "answer": "They intersect at right angles.",
+      "source": "math",
+      "aliases": [
+        "Explain perpendicular lines in plane geometry"
+      ]
+    },
+    {
+      "id": "F022",
+      "topic": "Geometry",
+      "term": "triangle angles",
+      "question": "What is the sum of the interior angles of a triangle?",
+      "answer": "In ordinary Euclidean plane geometry, a triangle’s three interior angles total 180 degrees. This is not a universal rule for curved geometry.",
+      "source": "math",
+      "aliases": [
+        "How many degrees are inside a Euclidean triangle?"
+      ]
+    },
+    {
+      "id": "F023",
+      "topic": "Geometry",
+      "term": "polygon",
+      "question": "What is a polygon?",
+      "answer": "A polygon is a closed plane figure bounded by straight line segments, such as a triangle or hexagon.",
+      "source": "math",
+      "aliases": [
+        "Explain polygon in plane geometry"
+      ]
+    },
+    {
+      "id": "F024",
+      "topic": "Geometry",
+      "term": "perimeter and area",
+      "question": "How does perimeter differ from area?",
+      "answer": "Perimeter is the length around a boundary. Area measures the amount of surface enclosed. They have different units: linear and square units.",
+      "source": "math",
+      "aliases": [
+        "What is the difference between perimeter and area?"
+      ]
+    },
+    {
+      "id": "F025",
+      "topic": "Geometry",
+      "term": "radius and diameter",
+      "question": "How are a circle’s radius and diameter related?",
+      "answer": "A radius runs from the centre to the circle. A diameter joins two opposite points through the centre and is twice the radius.",
+      "source": "math",
+      "aliases": [
+        "What is the relationship between radius and diameter?"
+      ]
+    },
+    {
+      "id": "F026",
+      "topic": "Geometry",
+      "term": "circumference",
+      "question": "How do you find the circumference of a circle?",
+      "answer": "Multiply diameter by pi, or multiply twice the radius by pi. The result is a length.",
+      "source": "math",
+      "aliases": [
+        "What is the circumference formula?"
+      ]
+    },
+    {
+      "id": "F027",
+      "topic": "Geometry",
+      "term": "rectangular volume",
+      "question": "How do you find the volume of a rectangular box?",
+      "answer": "Multiply its length, width and height, using a consistent length unit. The result is in cubic units.",
+      "source": "math",
+      "aliases": [
+        "What is the volume formula for a rectangular prism?"
+      ]
+    },
+    {
+      "id": "F028",
+      "topic": "Measurement",
+      "term": "SI",
+      "question": "What does SI mean in measurement?",
+      "answer": "SI is the International System of Units, the internationally agreed framework for expressing measured quantities consistently.",
+      "source": "si",
+      "aliases": [
+        "What is the SI system?"
+      ]
+    },
+    {
+      "id": "F029",
+      "topic": "Measurement",
+      "term": "base units",
+      "question": "What are the seven SI base units?",
+      "answer": "Metre, kilogram, second, ampere, kelvin, mole and candela. They correspond to length, mass, time, electric current, thermodynamic temperature, amount of substance and luminous intensity.",
+      "source": "si",
+      "aliases": [
+        "Name the SI base units"
+      ]
+    },
+    {
+      "id": "F030",
+      "topic": "Measurement",
+      "term": "kilo",
+      "question": "What is the SI prefix kilo?",
+      "answer": "Kilo denotes multiplication by one thousand, or 10 to the power of 3. Its symbol is lowercase k.",
+      "source": "si",
+      "aliases": [
+        "Explain kilo in measurement"
+      ]
+    },
+    {
+      "id": "F031",
+      "topic": "Measurement",
+      "term": "centi",
+      "question": "What is the SI prefix centi?",
+      "answer": "Centi denotes one hundredth of the base unit, or 10 to the power of -2. Its symbol is c.",
+      "source": "si",
+      "aliases": [
+        "Explain centi in measurement"
+      ]
+    },
+    {
+      "id": "F032",
+      "topic": "Measurement",
+      "term": "milli",
+      "question": "What is the SI prefix milli?",
+      "answer": "Milli denotes one thousandth, or 10 to the power of -3. Its symbol is lowercase m.",
+      "source": "si",
+      "aliases": [
+        "Explain milli in measurement"
+      ]
+    },
+    {
+      "id": "F033",
+      "topic": "Measurement",
+      "term": "micro",
+      "question": "What is the SI prefix micro?",
+      "answer": "Micro denotes one millionth, or 10 to the power of -6. Its standard symbol is the Greek letter mu.",
+      "source": "si",
+      "aliases": [
+        "Explain micro in measurement"
+      ]
+    },
+    {
+      "id": "F034",
+      "topic": "Measurement",
+      "term": "kelvin",
+      "question": "How are kelvin and Celsius scales related?",
+      "answer": "The numerical temperature in kelvin equals the numerical temperature in degrees Celsius plus 273.15. A change of one kelvin is the same size as a change of one degree Celsius.",
+      "source": "si",
+      "aliases": [
+        "What is the Celsius to kelvin formula?"
+      ]
+    },
+    {
+      "id": "F035",
+      "topic": "Measurement",
+      "term": "litre",
+      "question": "How much volume is one litre?",
+      "answer": "A litre is one cubic decimetre (0.001 cubic metres), or 1000 cubic centimetres.",
+      "source": "si",
+      "aliases": [
+        "What is a litre in cubic units?"
+      ]
+    },
+    {
+      "id": "F036",
+      "topic": "Measurement",
+      "term": "newton",
+      "question": "What does a newton measure?",
+      "answer": "A newton (N) is the SI unit of force, equal to one kilogram metre per second squared.",
+      "source": "si",
+      "aliases": [
+        "What is the SI unit of force?"
+      ]
+    },
+    {
+      "id": "F037",
+      "topic": "Measurement",
+      "term": "joule",
+      "question": "What does a joule measure?",
+      "answer": "The joule (J) measures energy or work. One joule equals one newton metre.",
+      "source": "si",
+      "aliases": [
+        "What is the SI unit of energy?"
+      ]
+    },
+    {
+      "id": "F038",
+      "topic": "Measurement",
+      "term": "watt",
+      "question": "What does a watt measure?",
+      "answer": "The watt (W) measures power, which is the rate of energy transfer. One watt equals one joule per second.",
+      "source": "si",
+      "aliases": [
+        "What is the SI unit of power?"
+      ]
+    },
+    {
+      "id": "F039",
+      "topic": "Measurement",
+      "term": "pascal",
+      "question": "What does a pascal measure?",
+      "answer": "The pascal (Pa) measures pressure or stress. One pascal equals one newton per square metre.",
+      "source": "si",
+      "aliases": [
+        "What is the SI unit of pressure?"
+      ]
+    },
+    {
+      "id": "F040",
+      "topic": "Matter",
+      "term": "atom",
+      "question": "What is an atom?",
+      "answer": "An atom is the unit of a chemical element. It has a tiny nucleus, containing protons and usually neutrons, surrounded by electrons.",
+      "source": "matter",
+      "aliases": [
+        "Explain atom in chemistry"
+      ]
+    },
+    {
+      "id": "F041",
+      "topic": "Matter",
+      "term": "molecule",
+      "question": "What is a molecule?",
+      "answer": "A molecule consists of atoms joined by chemical bonds as an identifiable unit. Its atoms may belong to the same element or different elements.",
+      "source": "matter",
+      "aliases": [
+        "Explain molecule in chemistry"
+      ]
+    },
+    {
+      "id": "F042",
+      "topic": "Matter",
+      "term": "chemical element",
+      "question": "What is a chemical element?",
+      "answer": "It is a class of atoms that all have the same proton count. Different elements have different atomic numbers.",
+      "source": "elements",
+      "aliases": [
+        "Explain chemical element in chemistry"
+      ]
+    },
+    {
+      "id": "F043",
+      "topic": "Matter",
+      "term": "atomic number",
+      "question": "What is an atomic number?",
+      "answer": "The atomic number of an element identifies how many protons are in the nucleus of its atoms.",
+      "source": "elements",
+      "aliases": [
+        "Explain atomic number in chemistry"
+      ]
+    },
+    {
+      "id": "F044",
+      "topic": "Matter",
+      "term": "isotope",
+      "question": "What is an isotope?",
+      "answer": "Isotopes belong to the same element and therefore have equal proton numbers, but differ in the number of neutrons in their nuclei.",
+      "source": "elements",
+      "aliases": [
+        "Explain isotope in chemistry"
+      ]
+    },
+    {
+      "id": "F045",
+      "topic": "Matter",
+      "term": "ion",
+      "question": "What is an ion?",
+      "answer": "An ion is an atom or group of atoms with a net electric charge, because the numbers of positive and negative charges do not balance.",
+      "source": "matter",
+      "aliases": [
+        "Explain ion in chemistry"
+      ]
+    },
+    {
+      "id": "F046",
+      "topic": "Matter",
+      "term": "compound",
+      "question": "What is a chemical compound?",
+      "answer": "A compound contains atoms of two or more different elements chemically combined with a defined composition. Water is one example.",
+      "source": "matter",
+      "aliases": [
+        "Explain compound in chemistry"
+      ]
+    },
+    {
+      "id": "F047",
+      "topic": "Matter",
+      "term": "mixture",
+      "question": "What is a mixture in chemistry?",
+      "answer": "A mixture contains substances together without requiring them to become one chemical compound. Its components can occur in variable proportions.",
+      "source": "matter",
+      "aliases": [
+        "Explain mixture in chemistry"
+      ]
+    },
+    {
+      "id": "F048",
+      "topic": "Matter",
+      "term": "solid liquid gas",
+      "question": "How do solids, liquids and gases differ?",
+      "answer": "A solid normally keeps its own shape and volume. A liquid normally keeps its volume but flows to fit a container; a gas expands to fill its available space.",
+      "source": "matter",
+      "aliases": [
+        "What are three familiar states of matter?"
+      ]
+    },
+    {
+      "id": "F049",
+      "topic": "Matter",
+      "term": "physical chemical change",
+      "question": "How does a physical change differ from a chemical change?",
+      "answer": "A physical change alters form or state without changing the substance’s chemical identity. A chemical change produces substances with different chemical identities.",
+      "source": "matter",
+      "aliases": [
+        "What is the difference between physical and chemical change?"
+      ]
+    },
+    {
+      "id": "F050",
+      "topic": "Matter",
+      "term": "chemical formula",
+      "question": "What does a chemical formula show?",
+      "answer": "It uses chemical symbols and subscripts to identify elements and their relative numbers or composition in a substance. The meaning depends on the type of formula.",
+      "source": "matter",
+      "aliases": [
+        "Explain chemical formula in chemistry"
+      ]
+    },
+    {
+      "id": "F051",
+      "topic": "Matter",
+      "term": "periodic table",
+      "question": "How is the periodic table organized?",
+      "answer": "Elements are ordered by increasing atomic number; rows are periods and columns are groups. Elements in a group often share chemical characteristics.",
+      "source": "elements",
+      "aliases": [
+        "What are periods and groups in the periodic table?"
+      ]
+    },
+    {
+      "id": "F052",
+      "topic": "Elements",
+      "term": "hydrogen",
+      "question": "What is the chemical symbol for hydrogen?",
+      "answer": "Hydrogen has the chemical symbol H and atomic number 1.",
+      "source": "elements",
+      "aliases": [
+        "What is the atomic number of hydrogen?",
+        "What element has atomic number 1?"
+      ]
+    },
+    {
+      "id": "F053",
+      "topic": "Elements",
+      "term": "helium",
+      "question": "What is the chemical symbol for helium?",
+      "answer": "Helium has the chemical symbol He and atomic number 2.",
+      "source": "elements",
+      "aliases": [
+        "What is the atomic number of helium?",
+        "What element has atomic number 2?"
+      ]
+    },
+    {
+      "id": "F054",
+      "topic": "Elements",
+      "term": "lithium",
+      "question": "What is the chemical symbol for lithium?",
+      "answer": "Lithium has the chemical symbol Li and atomic number 3.",
+      "source": "elements",
+      "aliases": [
+        "What is the atomic number of lithium?",
+        "What element has atomic number 3?"
+      ]
+    },
+    {
+      "id": "F055",
+      "topic": "Elements",
+      "term": "beryllium",
+      "question": "What is the chemical symbol for beryllium?",
+      "answer": "Beryllium has the chemical symbol Be and atomic number 4.",
+      "source": "elements",
+      "aliases": [
+        "What is the atomic number of beryllium?",
+        "What element has atomic number 4?"
+      ]
+    },
+    {
+      "id": "F056",
+      "topic": "Elements",
+      "term": "boron",
+      "question": "What is the chemical symbol for boron?",
+      "answer": "Boron has the chemical symbol B and atomic number 5.",
+      "source": "elements",
+      "aliases": [
+        "What is the atomic number of boron?",
+        "What element has atomic number 5?"
+      ]
+    },
+    {
+      "id": "F057",
+      "topic": "Elements",
+      "term": "carbon",
+      "question": "What is the chemical symbol for carbon?",
+      "answer": "Carbon has the chemical symbol C and atomic number 6.",
+      "source": "elements",
+      "aliases": [
+        "What is the atomic number of carbon?",
+        "What element has atomic number 6?"
+      ]
+    },
+    {
+      "id": "F058",
+      "topic": "Elements",
+      "term": "nitrogen",
+      "question": "What is the chemical symbol for nitrogen?",
+      "answer": "Nitrogen has the chemical symbol N and atomic number 7.",
+      "source": "elements",
+      "aliases": [
+        "What is the atomic number of nitrogen?",
+        "What element has atomic number 7?"
+      ]
+    },
+    {
+      "id": "F059",
+      "topic": "Elements",
+      "term": "oxygen",
+      "question": "What is the chemical symbol for oxygen?",
+      "answer": "Oxygen has the chemical symbol O and atomic number 8.",
+      "source": "elements",
+      "aliases": [
+        "What is the atomic number of oxygen?",
+        "What element has atomic number 8?"
+      ]
+    },
+    {
+      "id": "F060",
+      "topic": "Elements",
+      "term": "fluorine",
+      "question": "What is the chemical symbol for fluorine?",
+      "answer": "Fluorine has the chemical symbol F and atomic number 9.",
+      "source": "elements",
+      "aliases": [
+        "What is the atomic number of fluorine?",
+        "What element has atomic number 9?"
+      ]
+    },
+    {
+      "id": "F061",
+      "topic": "Elements",
+      "term": "neon",
+      "question": "What is the chemical symbol for neon?",
+      "answer": "Neon has the chemical symbol Ne and atomic number 10.",
+      "source": "elements",
+      "aliases": [
+        "What is the atomic number of neon?",
+        "What element has atomic number 10?"
+      ]
+    },
+    {
+      "id": "F062",
+      "topic": "Elements",
+      "term": "sodium",
+      "question": "What is the chemical symbol for sodium?",
+      "answer": "Sodium has the chemical symbol Na and atomic number 11.",
+      "source": "elements",
+      "aliases": [
+        "What is the atomic number of sodium?",
+        "What element has atomic number 11?"
+      ]
+    },
+    {
+      "id": "F063",
+      "topic": "Elements",
+      "term": "magnesium",
+      "question": "What is the chemical symbol for magnesium?",
+      "answer": "Magnesium has the chemical symbol Mg and atomic number 12.",
+      "source": "elements",
+      "aliases": [
+        "What is the atomic number of magnesium?",
+        "What element has atomic number 12?"
+      ]
+    },
+    {
+      "id": "F064",
+      "topic": "Elements",
+      "term": "aluminium",
+      "question": "What is the chemical symbol for aluminium?",
+      "answer": "Aluminium has the chemical symbol Al and atomic number 13.",
+      "source": "elements",
+      "aliases": [
+        "What is the atomic number of aluminium?",
+        "What element has atomic number 13?",
+        "What is the chemical symbol for aluminum?",
+        "What is the atomic number of aluminum?"
+      ]
+    },
+    {
+      "id": "F065",
+      "topic": "Elements",
+      "term": "silicon",
+      "question": "What is the chemical symbol for silicon?",
+      "answer": "Silicon has the chemical symbol Si and atomic number 14.",
+      "source": "elements",
+      "aliases": [
+        "What is the atomic number of silicon?",
+        "What element has atomic number 14?"
+      ]
+    },
+    {
+      "id": "F066",
+      "topic": "Elements",
+      "term": "phosphorus",
+      "question": "What is the chemical symbol for phosphorus?",
+      "answer": "Phosphorus has the chemical symbol P and atomic number 15.",
+      "source": "elements",
+      "aliases": [
+        "What is the atomic number of phosphorus?",
+        "What element has atomic number 15?"
+      ]
+    },
+    {
+      "id": "F067",
+      "topic": "Elements",
+      "term": "sulfur",
+      "question": "What is the chemical symbol for sulfur?",
+      "answer": "Sulfur has the chemical symbol S and atomic number 16.",
+      "source": "elements",
+      "aliases": [
+        "What is the atomic number of sulfur?",
+        "What element has atomic number 16?",
+        "What is the chemical symbol for sulphur?",
+        "What is the atomic number of sulphur?"
+      ]
+    },
+    {
+      "id": "F068",
+      "topic": "Elements",
+      "term": "chlorine",
+      "question": "What is the chemical symbol for chlorine?",
+      "answer": "Chlorine has the chemical symbol Cl and atomic number 17.",
+      "source": "elements",
+      "aliases": [
+        "What is the atomic number of chlorine?",
+        "What element has atomic number 17?"
+      ]
+    },
+    {
+      "id": "F069",
+      "topic": "Elements",
+      "term": "argon",
+      "question": "What is the chemical symbol for argon?",
+      "answer": "Argon has the chemical symbol Ar and atomic number 18.",
+      "source": "elements",
+      "aliases": [
+        "What is the atomic number of argon?",
+        "What element has atomic number 18?"
+      ]
+    },
+    {
+      "id": "F070",
+      "topic": "Elements",
+      "term": "potassium",
+      "question": "What is the chemical symbol for potassium?",
+      "answer": "Potassium has the chemical symbol K and atomic number 19.",
+      "source": "elements",
+      "aliases": [
+        "What is the atomic number of potassium?",
+        "What element has atomic number 19?"
+      ]
+    },
+    {
+      "id": "F071",
+      "topic": "Elements",
+      "term": "calcium",
+      "question": "What is the chemical symbol for calcium?",
+      "answer": "Calcium has the chemical symbol Ca and atomic number 20.",
+      "source": "elements",
+      "aliases": [
+        "What is the atomic number of calcium?",
+        "What element has atomic number 20?"
+      ]
+    },
+    {
+      "id": "F072",
+      "topic": "Elements",
+      "term": "iron",
+      "question": "What is the chemical symbol for iron?",
+      "answer": "Iron has the chemical symbol Fe and atomic number 26.",
+      "source": "elements",
+      "aliases": [
+        "What is the atomic number of iron?",
+        "What element has atomic number 26?"
+      ]
+    },
+    {
+      "id": "F073",
+      "topic": "Elements",
+      "term": "copper",
+      "question": "What is the chemical symbol for copper?",
+      "answer": "Copper has the chemical symbol Cu and atomic number 29.",
+      "source": "elements",
+      "aliases": [
+        "What is the atomic number of copper?",
+        "What element has atomic number 29?"
+      ]
+    },
+    {
+      "id": "F074",
+      "topic": "Elements",
+      "term": "zinc",
+      "question": "What is the chemical symbol for zinc?",
+      "answer": "Zinc has the chemical symbol Zn and atomic number 30.",
+      "source": "elements",
+      "aliases": [
+        "What is the atomic number of zinc?",
+        "What element has atomic number 30?"
+      ]
+    },
+    {
+      "id": "F075",
+      "topic": "Elements",
+      "term": "silver",
+      "question": "What is the chemical symbol for silver?",
+      "answer": "Silver has the chemical symbol Ag and atomic number 47.",
+      "source": "elements",
+      "aliases": [
+        "What is the atomic number of silver?",
+        "What element has atomic number 47?"
+      ]
+    },
+    {
+      "id": "F076",
+      "topic": "Elements",
+      "term": "gold",
+      "question": "What is the chemical symbol for gold?",
+      "answer": "Gold has the chemical symbol Au and atomic number 79.",
+      "source": "elements",
+      "aliases": [
+        "What is the atomic number of gold?",
+        "What element has atomic number 79?"
+      ]
+    },
+    {
+      "id": "F077",
+      "topic": "Life science",
+      "term": "cell",
+      "question": "What is a cell in biology?",
+      "answer": "A cell is a fundamental living unit within an organism. Some organisms consist of a single cell; others contain many specialized cells.",
+      "source": "cell",
+      "aliases": [
+        "Explain cell in biology"
+      ]
+    },
+    {
+      "id": "F078",
+      "topic": "Life science",
+      "term": "cell membrane",
+      "question": "What is the cell membrane?",
+      "answer": "It is a boundary around the cell that separates its contents from the surroundings and selectively regulates movement of substances.",
+      "source": "cell",
+      "aliases": [
+        "Explain cell membrane in biology"
+      ]
+    },
+    {
+      "id": "F079",
+      "topic": "Life science",
+      "term": "nucleus",
+      "question": "What is a cell nucleus?",
+      "answer": "In a eukaryotic cell, the nucleus is a membrane-bound compartment that contains most of the cell’s DNA.",
+      "source": "cell",
+      "aliases": [
+        "Explain nucleus in biology"
+      ]
+    },
+    {
+      "id": "F080",
+      "topic": "Life science",
+      "term": "prokaryote and eukaryote",
+      "question": "How do prokaryotic and eukaryotic cells differ?",
+      "answer": "Eukaryotic cells have a nucleus enclosed by a membrane; prokaryotic cells do not. Both contain DNA and use ribosomes.",
+      "source": "cell",
+      "aliases": [
+        "What is the difference between prokaryotes and eukaryotes?"
+      ]
+    },
+    {
+      "id": "F081",
+      "topic": "Life science",
+      "term": "mitochondria",
+      "question": "What are mitochondria?",
+      "answer": "These structures in most eukaryotic cells are important for transferring chemical energy into ATP during cellular respiration.",
+      "source": "cell",
+      "aliases": [
+        "What do mitochondria do?"
+      ]
+    },
+    {
+      "id": "F082",
+      "topic": "Life science",
+      "term": "DNA",
+      "question": "What is DNA?",
+      "answer": "DNA is deoxyribonucleic acid, a molecule in which the sequence of chemical bases carries genetic information.",
+      "source": "dna",
+      "aliases": [
+        "What does DNA stand for?"
+      ]
+    },
+    {
+      "id": "F083",
+      "topic": "Life science",
+      "term": "RNA",
+      "question": "What is RNA?",
+      "answer": "RNA, ribonucleic acid, is related to DNA and has several roles in cells, including carrying genetic messages and helping make proteins.",
+      "source": "dna",
+      "aliases": [
+        "What does RNA stand for?"
+      ]
+    },
+    {
+      "id": "F084",
+      "topic": "Life science",
+      "term": "gene",
+      "question": "What is a gene?",
+      "answer": "A gene is a stretch of genetic material that provides information for a functional product, such as a protein or an RNA molecule.",
+      "source": "dna",
+      "aliases": [
+        "Explain gene in biology"
+      ]
+    },
+    {
+      "id": "F085",
+      "topic": "Life science",
+      "term": "chromosome",
+      "question": "What is a chromosome?",
+      "answer": "A chromosome is an organized package of DNA and associated proteins in cells, carrying many regions of genetic information.",
+      "source": "dna",
+      "aliases": [
+        "Explain chromosome in biology"
+      ]
+    },
+    {
+      "id": "F086",
+      "topic": "Life science",
+      "term": "metabolism",
+      "question": "What is metabolism?",
+      "answer": "Metabolism includes the chemical reactions taking place within cells, both those that build molecules and those that break them down.",
+      "source": "cell",
+      "aliases": [
+        "Explain metabolism in biology"
+      ]
+    },
+    {
+      "id": "F087",
+      "topic": "Life science",
+      "term": "photosynthesis",
+      "question": "What is photosynthesis?",
+      "answer": "Plants, algae and some microbes use light energy to make energy-rich organic matter. Oxygen-producing photosynthesis uses water and carbon dioxide and releases oxygen.",
+      "source": "ecology",
+      "aliases": [
+        "Explain photosynthesis in biology"
+      ]
+    },
+    {
+      "id": "F088",
+      "topic": "Life science",
+      "term": "ecosystem",
+      "question": "What is an ecosystem?",
+      "answer": "An ecosystem includes living organisms, their nonliving surroundings and the interactions between them.",
+      "source": "ecology",
+      "aliases": [
+        "Explain ecosystem in biology"
+      ]
+    },
+    {
+      "id": "F089",
+      "topic": "Life science",
+      "term": "food chain web",
+      "question": "How does a food chain differ from a food web?",
+      "answer": "A chain describes one feeding path through which energy and matter pass. A food web connects many such paths in an ecosystem.",
+      "source": "ecology",
+      "aliases": [
+        "What is the difference between a food chain and a food web?"
+      ]
+    },
+    {
+      "id": "F090",
+      "topic": "Life science",
+      "term": "decomposer",
+      "question": "What is a decomposer in ecology?",
+      "answer": "A decomposer such as many fungi and bacteria breaks down dead organic material, helping return nutrients to the surrounding environment.",
+      "source": "ecology",
+      "aliases": [
+        "Explain decomposer in biology"
+      ]
+    },
+    {
+      "id": "F091",
+      "topic": "Earth science",
+      "term": "water cycle",
+      "question": "What is the water cycle?",
+      "answer": "Water continually moves between air, land, water bodies, living things and underground stores through processes including evaporation, condensation, precipitation and runoff.",
+      "source": "water",
+      "aliases": [
+        "Explain water cycle in Earth science"
+      ]
+    },
+    {
+      "id": "F092",
+      "topic": "Earth science",
+      "term": "evaporation",
+      "question": "What is evaporation?",
+      "answer": "In physical science, it is the transition of liquid to vapour at a liquid’s surface, and it can occur without the whole liquid reaching its boiling point.",
+      "source": "water",
+      "aliases": [
+        "Explain evaporation in Earth science"
+      ]
+    },
+    {
+      "id": "F093",
+      "topic": "Earth science",
+      "term": "condensation",
+      "question": "What is condensation?",
+      "answer": "In physical science, it is a change from vapour to liquid, such as droplets forming when moist air cools against a cold surface.",
+      "source": "water",
+      "aliases": [
+        "Explain condensation in Earth science"
+      ]
+    },
+    {
+      "id": "F094",
+      "topic": "Earth science",
+      "term": "precipitation",
+      "question": "What is precipitation in the water cycle?",
+      "answer": "It is water falling from clouds to the Earth’s surface, such as rain, hail or snow.",
+      "source": "water",
+      "aliases": [
+        "Explain precipitation in Earth science"
+      ]
+    },
+    {
+      "id": "F095",
+      "topic": "Earth science",
+      "term": "infiltration",
+      "question": "What is infiltration in the water cycle?",
+      "answer": "It is water entering the ground from the surface. The water may then remain in soil or move deeper into underground stores.",
+      "source": "water",
+      "aliases": [
+        "Explain infiltration in Earth science"
+      ]
+    },
+    {
+      "id": "F096",
+      "topic": "Earth science",
+      "term": "watershed",
+      "question": "What is a watershed?",
+      "answer": "In hydrology, a watershed is a drainage area: water from that area tends to flow toward a shared downstream outlet. Its shape and area depend on the chosen outlet.",
+      "source": "water",
+      "aliases": [
+        "What is a drainage basin?"
+      ]
+    },
+    {
+      "id": "F097",
+      "topic": "Earth science",
+      "term": "groundwater",
+      "question": "What is groundwater?",
+      "answer": "It is water stored and moving beneath the land surface, particularly in saturated pores and cracks in soil, sediment and rock.",
+      "source": "water",
+      "aliases": [
+        "Explain groundwater in Earth science"
+      ]
+    },
+    {
+      "id": "F098",
+      "topic": "Earth science",
+      "term": "igneous rock",
+      "question": "What is igneous rock?",
+      "answer": "Igneous rock forms as molten rock material cools and solidifies, whether below the surface or at the surface.",
+      "source": "rocks",
+      "aliases": [
+        "How do igneous rocks form?"
+      ]
+    },
+    {
+      "id": "F099",
+      "topic": "Earth science",
+      "term": "sedimentary rock",
+      "question": "What is sedimentary rock?",
+      "answer": "Sedimentary rock forms from accumulated sediments, chemical deposits or biological material that become rock.",
+      "source": "rocks",
+      "aliases": [
+        "How do sedimentary rocks form?"
+      ]
+    },
+    {
+      "id": "F100",
+      "topic": "Earth science",
+      "term": "metamorphic rock",
+      "question": "What is metamorphic rock?",
+      "answer": "Existing rock can change its mineral composition or texture under heat, pressure or reactive fluids without wholly melting; this makes metamorphic rock.",
+      "source": "rocks",
+      "aliases": [
+        "How do metamorphic rocks form?"
+      ]
+    },
+    {
+      "id": "F101",
+      "topic": "Earth science",
+      "term": "weather climate",
+      "question": "What is the difference between weather and climate?",
+      "answer": "Weather describes atmospheric conditions at a particular time and place. Climate describes patterns, frequencies and variation in those conditions over extended periods.",
+      "source": "weather",
+      "aliases": [
+        "How does climate differ from weather?"
+      ]
+    },
+    {
+      "id": "F102",
+      "topic": "Earth science",
+      "term": "rock mineral",
+      "question": "How does a rock differ from a mineral?",
+      "answer": "A mineral has a characteristic composition and ordered structure. A rock is a natural solid aggregate, commonly made from one or several minerals.",
+      "source": "rocks",
+      "aliases": [
+        "What is the difference between rock and mineral?"
+      ]
+    },
+    {
+      "id": "F103",
+      "topic": "Space",
+      "term": "solar system",
+      "question": "What is the solar system?",
+      "answer": "It includes the Sun and the celestial objects gravitationally bound to it, such as planets, dwarf planets, moons, asteroids and comets.",
+      "source": "space",
+      "aliases": [
+        "Explain solar system in astronomy"
+      ]
+    },
+    {
+      "id": "F104",
+      "topic": "Space",
+      "term": "solar system planets",
+      "question": "What are the planets in our solar system?",
+      "answer": "In order away from the Sun: Mercury, Venus, Earth, Mars, Jupiter, Saturn, Uranus and Neptune. There are eight under the current planet classification.",
+      "source": "space",
+      "aliases": [
+        "Name the planets in our solar system",
+        "How many planets are in the solar system?"
+      ]
+    },
+    {
+      "id": "F105",
+      "topic": "Space",
+      "term": "terrestrial planets",
+      "question": "Which planets are terrestrial planets in our solar system?",
+      "answer": "Mercury, Venus, Earth and Mars are the rocky inner planets.",
+      "source": "space",
+      "aliases": [
+        "What are the four inner planets?"
+      ]
+    },
+    {
+      "id": "F106",
+      "topic": "Space",
+      "term": "outer planets",
+      "question": "Which planets are the giant outer planets?",
+      "answer": "Jupiter and Saturn are gas giants; Uranus and Neptune are ice giants.",
+      "source": "space",
+      "aliases": [
+        "What are the four outer planets?"
+      ]
+    },
+    {
+      "id": "F107",
+      "topic": "Space",
+      "term": "natural satellite",
+      "question": "What is a natural satellite?",
+      "answer": "It is a naturally occurring celestial object orbiting another celestial object, such as Earth’s Moon orbiting Earth.",
+      "source": "space",
+      "aliases": [
+        "Explain natural satellite in astronomy"
+      ]
+    },
+    {
+      "id": "F108",
+      "topic": "Space",
+      "term": "orbit",
+      "question": "What is an orbit in astronomy?",
+      "answer": "An orbit is the path of a celestial object moving around another mass under gravity. Orbits need not be perfect circles.",
+      "source": "space",
+      "aliases": [
+        "Explain orbit in astronomy"
+      ]
+    },
+    {
+      "id": "F109",
+      "topic": "Space",
+      "term": "rotation and orbit",
+      "question": "How are Earth’s rotation and orbit different?",
+      "answer": "Earth spins about its own axis roughly once a day. It moves around the Sun roughly once a year.",
+      "source": "space",
+      "aliases": [
+        "What is the difference between Earth’s rotation and revolution?"
+      ]
+    },
+    {
+      "id": "F110",
+      "topic": "Space",
+      "term": "day night",
+      "question": "What causes day and night on Earth?",
+      "answer": "As Earth rotates, a place moves into sunlight and then into the part of Earth facing away from the Sun.",
+      "source": "space",
+      "aliases": [
+        "Why does Earth have day and night?"
+      ]
+    },
+    {
+      "id": "F111",
+      "topic": "Space",
+      "term": "seasons",
+      "question": "What causes the seasons on Earth?",
+      "answer": "Earth’s axis is tilted relative to its orbit. As Earth travels around the Sun, each hemisphere receives different sunlight angles and day lengths over the year.",
+      "source": "moon",
+      "aliases": [
+        "Why does Earth have seasons?"
+      ]
+    },
+    {
+      "id": "F112",
+      "topic": "Space",
+      "term": "lunar phases",
+      "question": "What causes the phases of the Moon?",
+      "answer": "The Sun illuminates a portion of the Moon. From Earth we see different amounts of its illuminated half as the Moon moves around Earth. Ordinary phases are not caused by Earth’s shadow.",
+      "source": "moon",
+      "aliases": [
+        "Why does the Moon change phases?"
+      ]
+    },
+    {
+      "id": "F113",
+      "topic": "Space",
+      "term": "solar eclipse",
+      "question": "What is a solar eclipse?",
+      "answer": "When the alignment permits it, the Moon moves between Earth and the Sun, blocking some or all of the Sun as viewed from parts of Earth.",
+      "source": "moon",
+      "aliases": [
+        "Explain solar eclipse in astronomy"
+      ]
+    },
+    {
+      "id": "F114",
+      "topic": "Space",
+      "term": "lunar eclipse",
+      "question": "What is a lunar eclipse?",
+      "answer": "When the alignment permits it, Earth lies between the Sun and Moon, casting its shadow on the Moon.",
+      "source": "moon",
+      "aliases": [
+        "Explain lunar eclipse in astronomy"
+      ]
+    },
+    {
+      "id": "F115",
+      "topic": "Geography",
+      "term": "latitude",
+      "question": "What is latitude?",
+      "answer": "Latitude describes angular position north or south of the equator, from zero degrees at the equator to 90 degrees at either pole.",
+      "source": "maps",
+      "aliases": [
+        "Explain latitude in geography"
+      ]
+    },
+    {
+      "id": "F116",
+      "topic": "Geography",
+      "term": "longitude",
+      "question": "What is longitude?",
+      "answer": "Longitude describes angular position east or west of the reference meridian, conventionally up to 180 degrees in either direction.",
+      "source": "maps",
+      "aliases": [
+        "Explain longitude in geography"
+      ]
+    },
+    {
+      "id": "F117",
+      "topic": "Geography",
+      "term": "equator",
+      "question": "What is the equator?",
+      "answer": "It is the reference circle at zero degrees latitude, separating the Northern and Southern Hemispheres.",
+      "source": "maps",
+      "aliases": [
+        "Explain equator in geography"
+      ]
+    },
+    {
+      "id": "F118",
+      "topic": "Geography",
+      "term": "prime meridian",
+      "question": "What is the prime meridian?",
+      "answer": "It is the reference for zero degrees longitude. The conventional standard passes near Greenwich, England.",
+      "source": "maps",
+      "aliases": [
+        "Explain prime meridian in geography"
+      ]
+    },
+    {
+      "id": "F119",
+      "topic": "Geography",
+      "term": "contour line",
+      "question": "What is a contour line on a map?",
+      "answer": "It connects positions having an equal elevation relative to the map’s reference surface. Closely spaced contours generally indicate a steep slope.",
+      "source": "maps",
+      "aliases": [
+        "Explain contour line in geography"
+      ]
+    },
+    {
+      "id": "F120",
+      "topic": "Geography",
+      "term": "map scale",
+      "question": "What is map scale?",
+      "answer": "Scale expresses the relationship between a measured distance on the map and its corresponding distance on the ground.",
+      "source": "maps",
+      "aliases": [
+        "Explain map scale in geography"
+      ]
+    },
+    {
+      "id": "F121",
+      "topic": "Geography",
+      "term": "oceans",
+      "question": "What are the five commonly named oceans?",
+      "answer": "The connected global ocean is commonly divided into the Pacific, Atlantic, Indian, Southern and Arctic ocean basins.",
+      "source": "oceans",
+      "aliases": [
+        "Name the five oceans",
+        "How many named oceans are there?"
+      ]
+    },
+    {
+      "id": "F122",
+      "topic": "Geography",
+      "term": "ocean area",
+      "question": "Which ocean basin is largest by area?",
+      "answer": "The Pacific is the largest ocean basin by area.",
+      "source": "oceans",
+      "aliases": [
+        "What is the largest ocean basin?"
+      ]
+    },
+    {
+      "id": "F123",
+      "topic": "Geography",
+      "term": "continents",
+      "question": "What are the seven continents in the seven-continent model?",
+      "answer": "Asia, Africa, North America, South America, Antarctica, Europe and Australia. Other conventions combine or divide land regions differently.",
+      "source": "continents",
+      "aliases": [
+        "Name the continents in the seven-continent model"
+      ]
+    },
+    {
+      "id": "F124",
+      "topic": "Geography",
+      "term": "oceanic continent",
+      "question": "What is the difference between Australia and Oceania?",
+      "answer": "In the common seven-continent model, Australia is the continent. Oceania is a broader geographical region including Australia and many Pacific islands.",
+      "source": "continents",
+      "aliases": [
+        "How does Oceania differ from Australia?"
+      ]
+    },
+    {
+      "id": "F125",
+      "topic": "Language",
+      "term": "noun",
+      "question": "What is a noun in English grammar?",
+      "answer": "A noun names or refers to something, such as a person, place, object, activity or idea. A noun’s role in a sentence depends on how it is used.",
+      "source": "grammar",
+      "aliases": [
+        "Explain noun in English grammar"
+      ]
+    },
+    {
+      "id": "F126",
+      "topic": "Language",
+      "term": "verb",
+      "question": "What is a verb in English grammar?",
+      "answer": "A verb expresses an action, event or state of being. English verbs may carry tense and can combine with helping verbs.",
+      "source": "grammar",
+      "aliases": [
+        "Explain verb in English grammar"
+      ]
+    },
+    {
+      "id": "F127",
+      "topic": "Language",
+      "term": "pronoun",
+      "question": "What is a pronoun?",
+      "answer": "A pronoun can stand in for a noun phrase, such as she, they, it or someone. Its interpretation may depend on context.",
+      "source": "grammar",
+      "aliases": [
+        "Explain pronoun in English grammar"
+      ]
+    },
+    {
+      "id": "F128",
+      "topic": "Language",
+      "term": "adjective",
+      "question": "What is an adjective?",
+      "answer": "An adjective typically describes or classifies a noun or pronoun, as quiet does in the quiet room.",
+      "source": "grammar",
+      "aliases": [
+        "Explain adjective in English grammar"
+      ]
+    },
+    {
+      "id": "F129",
+      "topic": "Language",
+      "term": "adverb",
+      "question": "What is an adverb?",
+      "answer": "An adverb can modify a verb, adjective, another adverb or a whole clause. For instance, gently describes how a person placed an object.",
+      "source": "grammar",
+      "aliases": [
+        "Explain adverb in English grammar"
+      ]
+    },
+    {
+      "id": "F130",
+      "topic": "Language",
+      "term": "preposition",
+      "question": "What is a preposition?",
+      "answer": "A preposition helps express a relationship of a noun phrase to another part of a sentence. In under the table, under indicates location.",
+      "source": "grammar",
+      "aliases": [
+        "Explain preposition in English grammar"
+      ]
+    },
+    {
+      "id": "F131",
+      "topic": "Language",
+      "term": "conjunction",
+      "question": "What is a conjunction in grammar?",
+      "answer": "A conjunction joins grammatical units or establishes a relation between clauses, as and or because can do.",
+      "source": "grammar",
+      "aliases": [
+        "Explain conjunction in English grammar"
+      ]
+    },
+    {
+      "id": "F132",
+      "topic": "Language",
+      "term": "clause and phrase",
+      "question": "How does a clause differ from a phrase?",
+      "answer": "In standard English grammar, a clause contains a predication, typically including a subject and verb. A phrase is a grammatical grouping that does not itself have that complete subject-predicate structure.",
+      "source": "grammar",
+      "aliases": [
+        "What is the difference between a clause and a phrase?"
+      ]
+    },
+    {
+      "id": "F133",
+      "topic": "Language",
+      "term": "active and passive",
+      "question": "How does active voice differ from passive voice?",
+      "answer": "In active voice the subject normally performs the action; in passive voice the subject normally receives it. For example, Lee closed the lid versus The lid was closed by Lee.",
+      "source": "grammar",
+      "aliases": [
+        "What is the difference between active and passive voice?"
+      ]
+    },
+    {
+      "id": "F134",
+      "topic": "Language",
+      "term": "parallelism",
+      "question": "What is parallelism in writing?",
+      "answer": "Parallelism uses corresponding grammatical patterns to make related ideas easier to compare. For example, to read, to write and to revise use matching structures.",
+      "source": "grammar",
+      "aliases": [
+        "Explain parallelism in English grammar"
+      ]
+    },
+    {
+      "id": "F135",
+      "topic": "Everyday digital literacy",
+      "term": "bit",
+      "question": "What is a bit in computing?",
+      "answer": "A bit is a binary digit representing one of two values, 0 or 1, in ordinary digital notation.",
+      "source": "digital",
+      "aliases": [
+        "Explain bit in computing"
+      ]
+    },
+    {
+      "id": "F136",
+      "topic": "Everyday digital literacy",
+      "term": "byte",
+      "question": "What is a byte in computing?",
+      "answer": "In modern standard computing usage, a byte consists of eight bits.",
+      "source": "digital",
+      "aliases": [
+        "How many bits are in a byte?"
+      ]
+    },
+    {
+      "id": "F137",
+      "topic": "Everyday digital literacy",
+      "term": "binary numbers",
+      "question": "What is binary notation?",
+      "answer": "Binary notation represents numbers in base two using the digits 0 and 1. Each place has twice the value of the place immediately to its right.",
+      "source": "digital",
+      "aliases": [
+        "Explain binary numbers in computing"
+      ]
+    },
+    {
+      "id": "F138",
+      "topic": "Everyday digital literacy",
+      "term": "checksum",
+      "question": "What is a checksum?",
+      "answer": "A checksum is a calculated value used to detect changes or errors in data. Matching checksums alone do not establish who created the data or whether its content is true.",
+      "source": "digital",
+      "aliases": [
+        "Explain checksum in computing"
+      ]
+    },
+    {
+      "id": "F139",
+      "topic": "Everyday digital literacy",
+      "term": "backup",
+      "question": "How does a backup differ from a working copy?",
+      "answer": "A working copy is the version being used or edited. A backup is a separately retained copy intended to support restoration if the working copy is damaged or lost. The ability to restore it should be tested.",
+      "source": "digital",
+      "aliases": [
+        "What is the purpose of a data backup?"
+      ]
+    },
+    {
+      "id": "F140",
+      "topic": "Everyday digital literacy",
+      "term": "compression",
+      "question": "How do lossless and lossy compression differ?",
+      "answer": "Lossless compression allows exact reconstruction of the original data. Lossy compression discards some information to achieve a smaller representation.",
+      "source": "digital",
+      "aliases": [
+        "What is the difference between lossless and lossy compression?"
+      ]
+    }
+  ]
+}

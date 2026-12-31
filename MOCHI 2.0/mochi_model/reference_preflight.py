@@ -107,3 +107,77 @@ def verify_taxonomy(root=ROOT):
     """Check only bounded stored bytes; do not unpack the graph or dictionary."""
     verify_bytes(TAXONOMY_PATH, local_bytes(root, TAXONOMY_PATH, 400_000), TAXONOMY_ROW)
     return TAXONOMY_ROW[0]
+
+
+# Separate, tightly scoped Academy companion. The legacy 45-row
+# manifest remains unchanged so previous signed updaters can install the
+# two ordinary JSON assets. The content file has exactly one canonical copy.
+FOUNDATIONS_PATH = "mochi_model/academy_data/foundations.json"
+FOUNDATIONS_MANIFEST = "mochi_model/academy_data/foundations-manifest.json"
+FOUNDATIONS_ROW = (56389, "879daacbf2f9b4bb0f423a16c3c167a85e54b29429651ab7cbe624eba5a04fea")
+FOUNDATIONS_MAX = 120_000
+FOUNDATIONS_FILES = frozenset({FOUNDATIONS_PATH, FOUNDATIONS_MANIFEST})
+PREFLIGHT_PATH = "mochi_model/reference_preflight.py"
+
+
+def _foundation_pin(size, digest):
+    if (type(size) is not int or not 0 < size <= FOUNDATIONS_MAX
+            or not isinstance(digest, str) or len(digest) != 64
+            or any(c not in "0123456789abcdef" for c in digest)):
+        raise ValueError("Invalid foundational Academy companion digest.")
+    return size, digest
+
+
+def parse_foundations_manifest(raw):
+    if not 0 < len(raw) <= 1024:
+        raise ValueError("Foundational Academy companion manifest exceeds its limit.")
+    def unique(pairs):
+        result = {}
+        for k, v in pairs:
+            if k in result:
+                raise ValueError("Duplicate foundational Academy manifest member.")
+            result[k] = v
+        return result
+    info = json.loads(raw, object_pairs_hook=unique)
+    if (not isinstance(info, dict)
+            or set(info) != {"format", "path", "bytes", "sha256"}
+            or info["format"] != "mochi-academy-foundations-manifest/1"
+            or info["path"] != FOUNDATIONS_PATH):
+        raise ValueError("Invalid foundational Academy companion manifest.")
+    return _foundation_pin(info["bytes"], info["sha256"])
+
+
+def foundation_code_pin(raw):
+    """Read a single literal code pin from signed candidate bytes; never execute code."""
+    import ast
+    if not 0 < len(raw) <= 100_000:
+        raise ValueError("Candidate reference preflight exceeds its limit.")
+    try:
+        tree = ast.parse(raw.decode("utf-8"))
+        assignments = [node for node in tree.body if isinstance(node, ast.Assign)
+                       and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
+                       and node.targets[0].id == "FOUNDATIONS_ROW"]
+        stores = [node for node in ast.walk(tree) if isinstance(node, ast.Name)
+                  and isinstance(node.ctx, ast.Store) and node.id == "FOUNDATIONS_ROW"]
+        if len(assignments) != 1 or len(stores) != 1 or assignments[0].targets[0] is not stores[0]:
+            raise ValueError("Candidate foundational code pin must be a single literal declaration.")
+        value = assignments[0].value
+        if not isinstance(value, ast.Tuple) or len(value.elts) != 2 or not all(isinstance(n, ast.Constant) for n in value.elts):
+            raise ValueError("Candidate foundational code pin is not literal.")
+        return _foundation_pin(*(n.value for n in value.elts))
+    except (SyntaxError, UnicodeDecodeError, RecursionError) as exc:
+        raise ValueError("Candidate foundational reference preflight is invalid.") from exc
+
+
+def foundation_local_row(root=ROOT):
+    row = parse_foundations_manifest(local_bytes(root, FOUNDATIONS_MANIFEST, 1024))
+    if row != FOUNDATIONS_ROW:
+        raise ValueError("Foundational Academy manifest differs from the opening code pin.")
+    return row
+
+
+def verify_foundations(root=ROOT):
+    """Verify bounded canonical educational data without loading any model."""
+    row = foundation_local_row(root)
+    verify_bytes(FOUNDATIONS_PATH, local_bytes(root, FOUNDATIONS_PATH, FOUNDATIONS_MAX), row)
+    return row[0]

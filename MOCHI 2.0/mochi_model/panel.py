@@ -161,6 +161,10 @@ def handle(application, owner, text):
             return None
         result = reference(text)
         if result is not None:
+            if reference is academy.handle and getattr(result, "foundation_row", None) is not None:
+                matches = memory.recall_lesson_matches(application, owner, text)
+                if matches is None or matches:
+                    return None
             # A direct Academy answer must not silently hide a taught answer.
             # Explicit book commands stay on the Academy path.
             if (reference is academy.handle and "\n[Local Academy reference:" in result

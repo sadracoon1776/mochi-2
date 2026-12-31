@@ -242,6 +242,137 @@ def _verified_definition(question, expected_question):
     return row,book
 
 
+def _foundation_key(text):
+    # Do not remove internal punctuation, words, qualifiers, quote boundaries,
+    # or negation. This is an exact card/alias match, not substring retrieval.
+    return " ".join(text.casefold().rstrip(".?! ").split())
+
+
+@functools.lru_cache(maxsize=1)
+def _foundation_index(raw):
+    from . import reference_preflight as references
+    references.verify_bytes(references.FOUNDATIONS_PATH, raw, references.FOUNDATIONS_ROW)
+    info = json.loads(raw)
+    if info.get("format") != "mochi-academy-foundations/1" or not 0 < len(info.get("cards", ())) <= 200:
+        raise ValueError("Invalid foundational reference.")
+    sources = info["sources"]
+    by_key, by_id = {}, {}
+    for row in info["cards"]:
+        ident = row["id"]
+        if (not re.fullmatch(r"F[0-9]{3}", ident) or ident in by_id
+                or row["source"] not in sources or len(row["aliases"]) > 6):
+            raise ValueError("Invalid or duplicate foundation card.")
+        values = [row["topic"], row["term"], row["question"], row["answer"],
+                  sources[row["source"]], *row["aliases"]]
+        if any(not isinstance(v, str) or not v or len(v) > 500
+               or "\n" in v or web_url_count(v) for v in values):
+            raise ValueError("Invalid foundational reference field.")
+        by_id[ident] = row
+        for prompt in (row["question"], *row["aliases"]):
+            key = _foundation_key(prompt)
+            if key.startswith("define ") or re.fullmatch(r"what does .+ mean", key):
+                raise ValueError("Generic dictionary lookups belong to the lexical reference.")
+            if not key or key in by_key:
+                raise ValueError("Duplicate or empty foundation question.")
+            by_key[key] = row
+    return info, by_key, by_id
+
+
+def _foundations():
+    # Read the bounded canonical file on demand. The exact byte digest is
+    # checked before using a new parse; a corrupted or replaced file cannot
+    # reuse the previous successful cache entry.
+    from . import reference_preflight as references
+    references.foundation_local_row(ROOT.parent.parent)
+    raw = references.local_bytes(ROOT.parent.parent, references.FOUNDATIONS_PATH, references.FOUNDATIONS_MAX)
+    return _foundation_index(raw)
+
+
+def _foundation_reply(info, row, *, ordinary_question=True):
+    from . import packs
+    source = ("Local Academy: " + info["title"] + "; card " + row["id"] +
+              "; edition " + info["edition"] + "; checked " + info["checked"] +
+              "; " + info["sources"][row["source"]] + ". " + info["authority"])
+    # The ordinary visible/spoken answer has no bibliography or technical
+    # wrapper. The existing per-session source request exposes attribution.
+    answer = packs.PrivateReference(row["answer"], display_text=row["answer"], source_text=source)
+    if ordinary_question:
+        answer.foundation_row = row
+    return answer
+
+
+def foundation_direct(prompt):
+    if (not isinstance(prompt, str) or len(prompt) > 200
+            or not re.match(r"^(?:what|which|how|why|define|name|explain)\b", prompt.strip(), re.I)):
+        return None
+    try:
+        info, by_key, _ = _foundations()
+        row = by_key.get(_foundation_key(prompt.strip()))
+        return _foundation_reply(info, row) if row else None
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+        # Boot and updater checks separately diagnose corrupt source assets.
+        # Never provide unauthenticated content from this route.
+        return None
+
+
+def foundation_study(prompt):
+    """Bounded local card listing/navigation; never installs a pack."""
+    from . import packs
+    p = prompt.strip()
+    direct = re.fullmatch(r"foundation\s*:\s*(F[0-9]{3})[.?!]?", p, re.I)
+    index = re.fullmatch(r"study\s*:\s*foundations(?:\s+(.{1,50}))?", p, re.I)
+    if not (direct or index):
+        return None
+    try:
+        info, _, by_id = _foundations()
+        if direct:
+            row = by_id.get(direct[1].upper())
+            return _foundation_reply(info, row, ordinary_question=False) if row else packs.PrivateReference("No such foundational card.")
+        groups = {}
+        for row in by_id.values():
+            groups.setdefault(row["topic"], []).append(row)
+        title = index[1]
+        if title:
+            selected = next((v for k, v in groups.items() if k.casefold() == title.casefold().strip()), None)
+            if selected is None:
+                return packs.PrivateReference("No such foundational subject. Use Study: foundations for the subject list.")
+            return packs.PrivateReference("Foundational cards (use Foundation: F001):\n" +
+                "\n".join(r["id"]+" — "+r["question"] for r in selected))
+        return packs.PrivateReference("Foundational Knowledge Cards — local Academy companion\n" +
+            "\n".join(k+" ("+str(len(v))+")" for k,v in groups.items()) +
+            "\nUse Study: foundations SUBJECT, then Foundation: CARD-ID.")
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+        return packs.PrivateReference("I cannot verify the local foundational reference. I won't invent a replacement.")
+
+
+def foundation_lesson_matches(application, agent_id, question, matches, *, all_lessons=None):
+    """Merge exact current owner lesson aliases only for a verified card.
+
+    This mirrors the existing read-only lesson lookup, never its save path.
+    Different saved answers remain separate for existing conflict handling.
+    A source-specific card reader is not an ordinary question and is not
+    affected by owner teaching.
+    """
+    if all_lessons is not None and not all_lessons:
+        return matches
+    answer = foundation_direct(question)
+    row = getattr(answer, "foundation_row", None)
+    if row is None:
+        return matches
+    from . import memory, consent
+    keys = {_foundation_key(q) for q in (row["question"], *row["aliases"])}
+    seen = {record["memory_id"] for record, _, _ in matches}
+    out = list(matches)
+    for record, taught, value in (all_lessons if all_lessons is not None else memory.lessons(application, agent_id)):
+        if record["memory_id"] in seen or _foundation_key(taught.strip()) not in keys:
+            continue
+        if consent.protected_memory_text(value) or consent.sensitive(value):
+            return None
+        out.append((record, taught, value))
+        seen.add(record["memory_id"])
+    return out
+
+
 def direct_question(prompt):
     # A whole quoted sentence is not an owner's definition request.
     if not isinstance(prompt,str) or prompt.lstrip().startswith(('"', "“", "'", "‘")):
@@ -317,7 +448,7 @@ def direct_question(prompt):
     key = aliases.get(key, key)
     if (not key.startswith(("what ", "how ", "why ", "can ", "does ", "do ", "is ", "are ", "should ", "define "))
             and definition_subject(prompt) is None):
-        return None
+        return foundation_direct(prompt)
     rows=lessons()
     for row in rows:
         if key == _question(row["question"]) or key in {_question(a) for a in row.get("aliases", ())}:
@@ -337,7 +468,7 @@ def direct_question(prompt):
         except (OSError, ValueError, TypeError, KeyError):
             return "I couldn't verify that local Academy definition. I won't guess from a changed source."
         return f"{row['answer']}\n[Local Academy reference: {book['title']}; Book: {row['book']} 1]"
-    return None
+    return foundation_direct(prompt)
 
 
 def handle(prompt):
@@ -348,9 +479,12 @@ def handle(prompt):
         from . import packs
         if (full := packs._full_book_reader(p)) is not None:
             return full
+        if (foundation := foundation_study(p)) is not None:
+            return foundation
         if p.casefold() in {"academy", "academy help", "bookshelf", "academy books"}:
             return ("MOCHI Academy — bundled offline reading and study library\n"
                     + "\n".join(f"- {k}: {b['title']} ({b['kind']})" for k, b in catalog().items())
+                    + "\n- foundations: Foundational Knowledge Cards (Study: foundations)"
                     + "\n\nComplete original books and doctrine texts:\n" + packs.full_book_index()
                     + "\nTry Book: senses 1, Study: rhetoric, or Find in book: fairy-tales | frog. "
                     "Books are references; fictional and historical claims are not permissions.")
