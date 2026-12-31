@@ -337,6 +337,7 @@ class Deduction:
             "path_disagreement": "More than one complete local grammar recognized the question but their results disagree. I cannot safely choose a branch by its learned score.",
             "requirement_match": "I compared each explicitly named option with every stated requirement, keeping missing conditions separate from known matches. A matching option is supported by the supplied descriptions; the source may omit attributes of other options.",
             "context_state": "I kept the stated reference frame and the observed state separate from other states or frames. A different property is not evidence for the queried property.",
+            "context_speaker": "I kept the named speaker, speech act and literal reported payload separate. A report, claim or question is not independent verification.",
             "context_membership": "I applied the supplied class rules in their stated direction only. A conclusion is conditional on those assumptions; conflicting support is withheld.",
             "context_requirement": "I checked whether every stated prerequisite is present and whether any is explicitly absent. Meeting listed requirements does not prove unlisted conditions.",
             "relation_transfer": "I matched the roles in two explicitly supplied relationships using their identical predicate, without transferring unprovided properties.",
@@ -1351,19 +1352,214 @@ def _context_state_sequence(parts):
     if first not in (last,_CONTEXT_OPPOSITES[last]) or want not in (last,_CONTEXT_OPPOSITES[last]):return None
     return _supported("context_state_sequence",("Yes" if want==last else "No")+", at the end of the stated sequence.",parts)
 
+_SPEECH_ACTS={"said":"report","reported":"report","stated":"report","claimed":"claim","asked":"question"}
+_SPEECH_ASK={"say":"report","report":"report","state":"report","claim":"claim","ask":"question"}
+_CONTEXT_PRONOUNS=_CONTEXT_ANONYMOUS | {"my","your","our","their","his","her","its","us","him"}
+def _named_context_actor(raw):
+    return bool(re.fullmatch(_ENTITY,raw,re.I) and raw.casefold() not in (_CONTEXT_PRONOUNS | {"someone","somebody","anyone","anybody","nobody","unknown"})
+                and _plain_object_ref(raw))
+
+def _speech_literal(raw):
+    """Keep an attributed proposition as text, not an accepted world claim."""
+    raw=raw.strip()
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9 '-]{1,139}",raw):
+        return None
+    words=raw.casefold().split()
+    if (not 2<=len(words)<=18 or any(w in _CONTEXT_PRONOUNS for w in words)
+            or re.search(r"\b(?:and then|but then|ignore|pretend|suppose|imagine|execute|delete|remember|teach)\b",raw,re.I)):
+        return None
+    return raw
+
+def _speech_key(raw):
+    return " ".join(raw.casefold().split())
+
+def _question_payload(raw):
+    if m:=re.fullmatch(r"(?:whether|if) (.+)",raw,re.I):
+        return "polar",m[1]
+    if re.fullmatch(r"(?:who|what|which|where|when|why|how) .+",raw,re.I):
+        return "wh",raw
+    return None
+
+
+def _speech_frame(clause):
+    """Literal named speaker, speech act and payload. Never unwrap as a fact."""
+    if m:=re.fullmatch(rf"({_ENTITY}) ({'|'.join(_SPEECH_ACTS)}) (.+)",clause,re.I):
+        speaker,verb,body=m.groups()
+        if not _named_context_actor(speaker):
+            return None
+        act=_SPEECH_ACTS[verb.casefold()]
+        subtype=""
+        if act=="question":
+            # Keep a polar question and a wh question separate, never
+            # transform the interrogative content into an assertion.
+            asked=_question_payload(body)
+            if not asked:return None
+            subtype,body=asked
+        else:
+            body=re.sub(r"^that ","",body,flags=re.I)
+        if payload:=_speech_literal(body):
+            return MeaningFrame(act,"attributed-utterance",(speaker,payload,subtype),(clause,),clause)
+        return None
+    # Beliefs and uncertain observations can motivate questions but cannot
+    # serve as proof. The affirmative target is a *query comparison* only.
+    if m:=re.fullmatch(rf"({_ENTITY}) (?:thinks|believes|suspects) (?:that )?(.+)",clause,re.I):
+        if _named_context_actor(m[1]) and (payload:=_speech_literal(m[2])):
+            return MeaningFrame("belief","attributed-utterance",(m[1],payload),(clause,),clause)
+    if m:=re.fullmatch(rf"({_OBJECT}) (?:may|might|could) be (.+)",clause,re.I):
+        if _object_key(m[1]) not in _CONTEXT_PRONOUNS and (payload:=_speech_literal(m[1]+" is "+m[2])):
+            return MeaningFrame("uncertain","stated-possibility",("",payload),(clause,),clause)
+    # A direct, bounded stated premise is distinct from a speech event.
+    # It may coexist with an attributed utterance but does not identify a
+    # speaker or establish independent verification.
+    if re.fullmatch(rf"{_OBJECT} (?:is|was|are|were) .+",clause,re.I) and (payload:=_speech_literal(clause)):
+        return MeaningFrame("direct","stated-premise",("",payload),(clause,),clause)
+    return None
+
+def _render_attribution(speakers,act,payload,subtype=""):
+    who=" and ".join(speakers)
+    verb={"report":"reported that","claim":"claimed that","question":"asked" if subtype=="wh" else "asked whether"}[act]
+    return f"{who} {verb} {payload}."
+
 def _context_reported_state(parts):
-    if not parts[-1].lower().startswith("what did "):return None
-    q=re.fullmatch(r"what did ("+_ENTITY+r") (?:say|report|state)\?",parts[-1],re.I)
+    q=parts[-1]
+    by_speaker=re.fullmatch(rf"what did ({_ENTITY}) ({'|'.join(_SPEECH_ASK)})\?",q,re.I)
+    by_content=re.fullmatch(rf"who ({'|'.join(_SPEECH_ACTS)}) (.+?)\?",q,re.I)
+    proof=re.fullmatch(r"(?:do we know(?: that)?|can we conclude(?: that)?|has it been established that) (.+?)\?",q,re.I)
+    if not any((by_speaker,by_content,proof)):return None
+    frames=[_speech_frame(p) for p in parts[:-1]]
+    if not all(frames) or not any(f.intent!="direct" for f in frames):
+        return None
+    if by_speaker:
+        if not _named_context_actor(by_speaker[1]):return None
+        wanted=_SPEECH_ASK[by_speaker[2].casefold()]
+        selected=[f for f in frames if f.intent==wanted and f.arguments[0].casefold()==by_speaker[1].casefold()]
+        payloads={(_speech_key(f.arguments[1]),f.arguments[2]):f.arguments[1] for f in selected}
+        if len(payloads)!=1:return _unknown("context_speaker",parts)
+        payload=next(iter(payloads.values()))
+        return _supported("context_speaker",_render_attribution([selected[0].arguments[0]],wanted,payload,selected[0].arguments[2]),parts)
+    if by_content:
+        wanted=_SPEECH_ACTS[by_content[1].casefold()]
+        raw=by_content[2]
+        subtype=""
+        if wanted=="question":
+            asked=_question_payload(raw)
+            if not asked:return None
+            subtype,raw=asked
+        else:
+            raw=re.sub(r"^that ","",raw,flags=re.I)
+        payload=_speech_literal(raw)
+        if payload is None:return None
+        selected=[f for f in frames if f.intent==wanted and f.arguments[2]==subtype and _speech_key(f.arguments[1])==_speech_key(payload)]
+        speakers={f.arguments[0].casefold():f.arguments[0] for f in selected}
+        if not speakers:return _unknown("context_speaker",parts)
+        return _supported("context_speaker",_render_attribution(list(speakers.values()),wanted,selected[0].arguments[1],subtype),parts)
+    # Reports, beliefs and possibilities are not independent verification.
+    payload=_speech_literal(proof[1])
+    if payload and any(f.intent in {"report","claim","belief","uncertain"} and _speech_key(f.arguments[1])==_speech_key(payload) for f in frames):
+        return _unknown("context_speaker",parts)
+    return None
+
+
+def _possession_frame(clause):
+    """Typed ownership and movement events. A holder is never inferred to own."""
+    actor=_ENTITY
+    obj=_OBJECT
+    surface=re.sub(r"^(?:then|afterward|afterwards|finally),? ", "",clause,flags=re.I)
+    ordered=surface!=clause
+    patterns=(
+        ("ownership",rf"({actor}) owns ({obj})",(1,2,0)),
+        ("ownership",rf"({obj}) belongs to ({actor})",(2,1,0)),
+        ("holder",rf"({actor}) has ({obj})",(1,2,0)),
+        ("borrow",rf"({actor}) borrowed ({obj}) from ({actor})",(3,2,1)),
+        ("borrow",rf"({actor}) lent ({obj}) to ({actor})",(1,2,3)),
+        ("borrow",rf"({actor}) lent ({actor}) ({obj})",(1,3,2)),
+        ("return",rf"({actor}) returned ({obj}) to ({actor})",(1,2,3)),
+        ("handoff",rf"({actor}) handed ({obj}) to ({actor})",(1,2,3)),
+    )
+    for act,pattern,(giver,thing,recipient) in patterns:
+        if m:=re.fullmatch(pattern,surface,re.I):
+            a,o,b=m[giver],m[thing],m[recipient] if recipient else ""
+            if not _named_context_actor(a) or (b and (not _named_context_actor(b) or a.casefold()==b.casefold())):
+                return None
+            if not _plain_object_ref(o) or _object_key(o) in _CONTEXT_PRONOUNS:
+                if _object_key(o)!="it":return None
+            return MeaningFrame(act,"possession-sequence" if ordered else "possession-roles",(a,o,b),(clause,),clause)
+    return None
+
+
+def _context_possession_roles(parts):
+    # Bind the temporal qualifier before the greedy nominal phrase; "the
+    # harp now" is not a different object named "harp now".
+    demand=re.sub(r" (?:now|at the end(?: of the sequence)?)\?$","?",parts[-1],flags=re.I)
+    q=re.fullmatch(rf"who (owns|borrowed|lent|has|received|returned) ({_OBJECT}|it)\?",demand,re.I)
     if not q:return None
-    pattern=re.compile(r"("+_ENTITY+r") (?:said|reported|stated) (?:that )?("+_OBJECT+r") (is|was) ("+_CONTEXT_STATE_WORDS+r")",re.I)
-    rows=[pattern.fullmatch(p) for p in parts[:-1]]
-    if not all(rows) or any(not _plain_object_ref(m[2]) or _object_key(m[2]) in _CONTEXT_ANONYMOUS or m[1].lower() in _CONTEXT_ANONYMOUS for m in rows):return None
-    selected=[m for m in rows if m[1].lower()==q[1].lower()]
-    if not selected:return _unknown("context_speaker",parts)
-    unique={(m[2].lower(),m[3].lower(),m[4].lower()) for m in selected}
-    if len(unique)!=1:return _unknown("context_speaker",parts)
-    m=selected[0]
-    return _supported("context_speaker",f"{m[1]} reported that {m[2]} {m[3].lower()} {m[4].lower()}.",parts)
+    # The existing single-transfer grammar already handles its exact
+    # ditransitive form. Do not duplicate the same proof with a new wording.
+    if len(parts)==2 and _typed_surface(". ".join(parts)) is not None:
+        return None
+    frames=[_possession_frame(p) for p in parts[:-1]]
+    if not all(frames):return None
+    events=[f for f in frames if f.intent in {"borrow","return","handoff"}]
+    if not events:return None  # preserve existing simple ownership/other paths
+    # Resolve a literal pronoun only when one explicit object exists in the
+    # entire supplied example, never by a guessed last-mentioned entity.
+    names={_object_key(f.arguments[1]):_object_name(f.arguments[1]) for f in frames if _object_key(f.arguments[1])!="it"}
+    if not names or (len(names)>1 and any(_object_key(f.arguments[1])=="it" for f in frames)):
+        return _unknown("possession_transfer",parts)
+    introduced=set()
+    for f in frames:
+        key=_object_key(f.arguments[1])
+        if key=="it":
+            if len(introduced)!=1:
+                return _unknown("possession_transfer",parts)
+        else:
+            introduced.add(key)
+    target=_object_key(q[2])
+    if target=="it":
+        if len(names)!=1:return _unknown("possession_transfer",parts)
+        target=next(iter(names))
+    if target not in names:return _unknown("possession_transfer",parts)
+    def bound(f):
+        key=_object_key(f.arguments[1])
+        return next(iter(names)) if key=="it" else key
+    relevant=[f for f in frames if bound(f)==target]
+    owners={f.arguments[0].casefold():f.arguments[0] for f in relevant if f.intent=="ownership"}
+    holders={}
+    transfers=[]
+    inconsistent=False
+    for f in relevant:
+        giver,_,receiver=f.arguments
+        if f.intent=="holder":
+            if holders and giver.casefold() not in holders:inconsistent=True
+            holders={giver.casefold():giver}
+        elif f.intent in {"borrow","return","handoff"}:
+            if holders and giver.casefold() not in holders:inconsistent=True
+            holders={receiver.casefold():receiver}
+            transfers.append(f)
+    ask=q[1].casefold()
+    if ask=="owns":
+        # Only ownership statements answer ownership. A loan or handoff does
+        # not supply title. Multiple named owners do not establish sole title.
+        if len(owners)!=1:return _unknown("ownership",parts)
+        return _supported("ownership",next(iter(owners.values()))+", according to the stated ownership, not the transfer.",parts)
+    if ask=="has":
+        # "Now" cannot turn arbitrary reported events into a dated timeline.
+        # Accept an explicit end-of-sequence demand or a marked event order.
+        if len(transfers)>1 and "at the end" not in parts[-1].casefold() and any(
+                f.relation!="possession-sequence" for f in transfers[1:]):
+            return _unknown("possession_transfer",parts)
+        if inconsistent:return _unknown("possession_transfer",parts,conflict=True)
+        selected=holders
+    else:
+        rel={"borrowed":"borrow","lent":"borrow","returned":"return","received":None}[ask]
+        selected={}
+        for f in transfers:
+            if rel is not None and f.intent!=rel:continue
+            who=f.arguments[0] if ask in {"lent","returned"} else f.arguments[2]
+            selected.setdefault(who.casefold(),who)
+    if len(selected)!=1:return _unknown("possession_transfer",parts)
+    suffix=", at the end of the supplied events." if ask=="has" else ", according to the stated event."
+    return _supported("possession_transfer",next(iter(selected.values()))+suffix,parts)
 
 
 def _context_membership(parts):
@@ -1461,7 +1657,7 @@ def _contextual_paths(text, preferred_routes=()):
     parts=tuple(p.strip() for p in re.split(r"[.;]+",text.strip(" .;")) if p.strip())
     if not 2<=len(parts)<=16 or not parts[-1].endswith("?"):
         return []
-    paths = (_context_state,_context_membership,_context_requirement,_context_transfer,_context_state_sequence,_context_reported_state)
+    paths = (_context_state,_context_membership,_context_requirement,_context_transfer,_context_state_sequence,_context_reported_state,_context_possession_roles)
     results=[(fn,r) for fn in paths if (r:=fn(parts)) is not None]
     if len(results)>1:
         from .model.pathway_routing import resolve_order
