@@ -14,6 +14,7 @@ from pathlib import Path
 from . import documents
 
 FORMAT = "mochi-knowledge-pack/1"
+NAMED_FORMAT = "mochi-knowledge-pack/2"
 MAX_PACK_BYTES = 5_000_000
 MAX_FILE_BYTES = 2_000_000
 MAX_ENTRIES = 2000
@@ -29,10 +30,36 @@ LABELS = {
 }
 ABOUT = ("author", "origin", "date", "checked_by", "confidence")  # optional, per pack or per entry
 CONFIDENCE = ("low", "medium", "high")
+SCOPES = ("general", "named")
+_ALIAS = re.compile(r"[a-z0-9][a-z0-9 -]{0,59}")
+_STUDY = re.compile(r"study ([^:]{1,80}):\s*(.{1,300})")
 
 
 def folder(application):
     return Path(application.runtime.registry_path).parent / "packs"
+
+
+def _scope(value):
+    if value not in SCOPES:
+        raise ValueError("Retrieval scope must be general or named.")
+    return value
+
+
+def _aliases(value):
+    if not isinstance(value, list) or len(value) > 8:
+        raise ValueError("A pack may declare up to eight short study aliases.")
+    found = []
+    for item in value:
+        if not isinstance(item, str) or not _ALIAS.fullmatch(item):
+            raise ValueError("Study aliases must use lowercase letters, numbers, spaces or dashes.")
+        if item != " ".join(item.split()) or item in found:
+            raise ValueError("Study aliases must be unique and normalized.")
+        found.append(item)
+    return found
+
+
+def _names(pack):
+    return {pack["id"], pack["title"].casefold(), *pack.get("aliases", [])}
 
 
 def saved(application):
@@ -43,7 +70,9 @@ def saved(application):
             pack = json.loads(path.read_text(encoding="utf-8"))
             found.append((path, {"id": str(pack["id"]), "title": str(pack["title"]),
                                  "knowledge": list(pack["knowledge"]), "speech": list(pack["speech"]),
-                                 "about": dict(pack.get("about", {}))}))
+                                 "about": dict(pack.get("about", {})),
+                                 "retrieval_scope": _scope(pack.get("retrieval_scope", "general")),
+                                 "aliases": _aliases(pack.get("aliases", []))}))
         except (OSError, ValueError, KeyError, TypeError):
             continue
     return found
@@ -94,13 +123,24 @@ def install(application, raw):
             if info.file_size > MAX_FILE_BYTES:
                 raise ValueError("manifest.json is too big.")
             manifest = json.loads(bundle.read("manifest.json").decode("utf-8-sig"))
-            if not isinstance(manifest, dict) or manifest.get("format") != FORMAT:
-                raise ValueError(f'The manifest must say "format": "{FORMAT}".')
+            if not isinstance(manifest, dict) or manifest.get("format") not in (FORMAT, NAMED_FORMAT):
+                raise ValueError(f'The manifest format must be "{FORMAT}" or "{NAMED_FORMAT}".')
             pack_id = manifest.get("id")
             if not isinstance(pack_id, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}", pack_id):
                 raise ValueError("The pack id must be a short name with letters, digits and dashes.")
             title = _text(manifest, "title", 80)
             version = str(manifest.get("version", 1))[:20]
+            scope = _scope(manifest.get("retrieval_scope", "general"))
+            if (manifest["format"] == NAMED_FORMAT) != (scope == "named"):
+                raise ValueError("Named reference packs require format version 2 and named retrieval scope.")
+            aliases = _aliases(manifest.get("aliases", []))
+            if aliases and scope != "named":
+                raise ValueError("Study aliases are for named reference packs only.")
+            if scope == "named" or any(p["retrieval_scope"] == "named" for _, p in saved(application)):
+                proposed = _names({"id": pack_id, "title": title, "aliases": aliases})
+                for _, existing in saved(application):
+                    if existing["id"] != pack_id and proposed & _names(existing):
+                        raise ValueError("Study pack name or alias overlaps an installed pack.")
             about = _about({"author": manifest.get("author"), "origin": manifest.get("source_document"),
                             "date": manifest.get("date"), "checked_by": manifest.get("verification")})
             about["version"] = version
@@ -120,7 +160,8 @@ def install(application, raw):
     before = next((p["about"].get("version", "1") for path, p in saved(application) if path == target), None)
     temporary = target.with_suffix(".tmp")  # so a failed write can't damage the copy you have
     temporary.write_text(json.dumps(
-        {"id": pack_id, "title": title, "about": about, "knowledge": knowledge, "speech": speech},
+        {"id": pack_id, "title": title, "about": about, "knowledge": knowledge, "speech": speech,
+         "retrieval_scope": scope, "aliases": aliases},
         ensure_ascii=False, indent=1), encoding="utf-8")
     temporary.replace(target)
     application.clear_session_references("packs", "pack_narration")
@@ -128,7 +169,8 @@ def install(application, raw):
     action = "I added" if before is None else f"I replaced version {before} with version {version} of"
     return (f"{action} the knowledge pack {title}: {len(knowledge) - held} entries I can use"
             + (f", {held} held back for review" if held else "")
-            + f". Say 'tell me about {title}' to hear about it.")
+            + (f". Say 'Study {pack_id}: topic' to consult the named pack."
+               if scope == "named" else f". Say 'tell me about {title}' to hear about it."))
 
 
 # Too everyday to mean someone is asking about a book
@@ -136,7 +178,7 @@ EVERYDAY = {"cook", "cooking", "food", "eat", "eating", "make", "dinner", "meal"
 CURE = re.compile(r"\b(cure[sd]?|treat(s|ment|ed)?|heal(s|ed|ing)?)\b", re.I)
 
 
-def search(application, message, limit=3, agent_id=None, *, session_id=None):
+def search(application, message, limit=3, agent_id=None, *, session_id=None, selected_pack=None):
     """(pack title, entry) pairs that bear on the message, best first. Never review entries."""
     context = application.session_references(agent_id, session_id) if agent_id else None
     wanted = documents._words(message) - EVERYDAY
@@ -146,6 +188,10 @@ def search(application, message, limit=3, agent_id=None, *, session_id=None):
         return []
     scored = []
     for _, pack in saved(application):
+        if selected_pack is None and pack["retrieval_scope"] == "named":
+            continue
+        if selected_pack is not None and pack["id"] != selected_pack:
+            continue
         for entry in pack["knowledge"]:
             if entry["review"]:
                 continue
@@ -154,10 +200,10 @@ def search(application, message, limit=3, agent_id=None, *, session_id=None):
             if score >= 2:  # one passing word is not enough to bring a book into the talk
                 scored.append((score, pack["title"], entry))
     scored.sort(key=lambda item: item[0], reverse=True)
-    if scored and CURE.search(message):
+    if scored and selected_pack is None and CURE.search(message):
         # A question about curing something gets the author's own "what it did and didn't do" first
         scored = [(0, pack["title"], e) for _, pack in saved(application) for e in pack["knowledge"]
-                  if e["status"] == "author_account" and not e["review"] and re.search(r"\bcure\b", e["text"])
+                  if pack["retrieval_scope"] != "named" and e["status"] == "author_account" and not e["review"] and re.search(r"\bcure\b", e["text"])
                   and pack["title"] == scored[0][1]][-1:] + scored
     found = [(title, entry) for _, title, entry in scored[:limit]]
     if context is not None:
@@ -201,6 +247,19 @@ def handle(application, agent_id, prompt, *, session_id=None):
         return ("These pack entries were looked up for your last question:\n"
                 + "\n".join(_origin(application, t, e) for t, e in used)
                 + "\nMOCHI has not checked them itself.")
+    study = _STUDY.fullmatch(command)
+    if study:
+        name, query = study.groups()
+        matches = [p for _, p in packs if p["retrieval_scope"] == "named" and name.strip() in _names(p)]
+        if context is not None:
+            context.pop("packs", None)
+        if len(matches) != 1:
+            return "I couldn't identify one named study pack. Type 'packs' to list installed packs."
+        found = search(application, query, limit=1, agent_id=agent_id,
+                       session_id=session_id, selected_pack=matches[0]["id"])
+        if not found:
+            return "I don't have a usable matching reference in that named pack. Try a more specific topic."
+        return describe(*found[0])
     found = re.fullmatch(r"pack info (.+)", command)
     if found:
         for number, (_, pack) in enumerate(packs, 1):
@@ -212,7 +271,8 @@ def handle(application, agent_id, prompt, *, session_id=None):
                 return "\n".join(
                     [pack["title"]] + [f"{k.replace('_', ' ').capitalize()}: {v}" for k, v in about.items()]
                     + [f"{count} entries: {LABELS[kind]}" for kind, count in kinds.items()]
-                    + [f"Held for review: {sum(e['review'] for e in pack['knowledge'])}"])
+                    + [f"Held for review: {sum(e['review'] for e in pack['knowledge'])}",
+                       f"Retrieval scope: {pack['retrieval_scope']}"])
         return "There's no pack with that name. Type 'packs'."
     if command in ("packs", "knowledge packs", "show packs"):
         return "\n".join(f"{n}. {p['title']}" for n, (_, p) in enumerate(packs, 1)) \
@@ -247,6 +307,8 @@ def handle(application, agent_id, prompt, *, session_id=None):
         for _, pack in packs:
             if asked in (pack["title"].lower(), pack["id"]):
                 return _speak(context, pack, 0)
+            if pack["retrieval_scope"] == "named":
+                continue  # only its exact title or ID may start narration
             for position, chunk in enumerate(pack["speech"]):
                 if asked in [plain(n) for n in [chunk["title"]] + chunk["keywords"]]:
                     return _speak(context, pack, position)

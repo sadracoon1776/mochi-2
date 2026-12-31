@@ -141,6 +141,17 @@ science, and entries marked `review` are never used. Say `packs`, `tell me about
 `pack review` or `remove pack <title>`. Packs stay in `data` on your computer. The format is checked in
 `mochi_model/packs.py`.
 
+Large curricula use `"format": "mochi-knowledge-pack/2"` and
+`"retrieval_scope": "named"` and up to eight
+lowercase study aliases in their manifest. Ordinary chat and model context
+do not search these packs. Type `Study pack-id: topic` (or a declared alias)
+to read a labeled reference from that pack only; `where did that come from?`
+shows the source. The reference is not automatically verified, trained into
+weights, or saved as personal memory. Existing general packs retain their
+previous behavior. Older runtimes reject version 2 rather than searching
+a named pack accidentally. Held entries stay out of study answers.
+
+
 Say `where did that come from` after an answer to see which entries were looked up, or `pack info 1`
 for a pack's author, version and checks. A manifest may give `author`, `source_document`, `date`,
 `verification` and `version`; an entry may give `author`, `origin`, `date`, `checked_by` and

@@ -108,6 +108,47 @@ class PackTests(unittest.TestCase):
         for name in ("packs/paleozoic-diet/knowledge.jsonl", "packs/x/y.zip", "packs/../run.zip", "data/packs/x.zip"):
             self.assertFalse(update.wanted(name), name)
 
+    def test_named_pack_is_opt_in_persistent_and_attributed(self):
+        manifest={**MANIFEST,"format":packs.NAMED_FORMAT,"retrieval_scope":"named","aliases":["bee study"],"author":"Example author"}
+        self.assertIn("Study bee-book", packs.install(self.app,pack(manifest=manifest)))
+        self.assertEqual(packs.search(self.app,"Bees dance to show where flowers are?"),[])
+        self.assertNotIn("Bees dance"," ".join(brain.teachings(self.app,"mochi-local","Bees dance to show where flowers are?")))
+        self.assertIn("Bees dance",self.say("Study bee study: bee dance"))
+        self.assertIn("not independently checked",self.say("Study bee-book: how bees find flowers"))
+        self.assertIn("Example author",self.say("where did that come from"))
+        self.assertNotIn("cure every",self.say("Study bee study: cures for illness"))
+        self.assertIn("don't have a usable",self.say("Study bee study: quantum neutrino"))
+        self.assertIn("didn't look",self.say("where did that come from"))
+        self.assertIn("couldn't identify",self.say("Study unknown: bees"))
+        new=MochiApplication(build_runtime(Path(self.folder.name)))
+        self.assertEqual(packs.search(new,"Bees dance"),[])
+        self.assertIn("Bees dance",packs.handle(new,"mochi-local","Study bee study: bees"))
+        self.assertIn("Removed Bee Book",self.say("remove pack bee-book"))
+        self.assertIn("couldn't identify",self.say("Study bee study: bees"))
+
+    def test_named_pack_does_not_match_unnamed_narration_or_legacy(self):
+        manifest={**MANIFEST,"format":packs.NAMED_FORMAT,"retrieval_scope":"named"}
+        packs.install(self.app,pack(manifest=manifest))
+        self.assertIsNone(packs.handle(self.app,"mochi-local","tell me about the hive"))
+        self.assertIn("Part one",self.say("tell me about bee book"))
+        with self.assertRaises(ValueError):
+            packs.install(self.app,pack(manifest={**MANIFEST,"retrieval_scope":"named"}))
+        with self.assertRaises(ValueError):
+            packs.install(self.app,pack(manifest={**MANIFEST,"format":packs.NAMED_FORMAT}))
+        self.assertEqual(packs.saved(self.app)[0][1]["retrieval_scope"],"named")
+
+    def test_named_scope_rejects_invalid_or_ambiguous_aliases(self):
+        manifest={**MANIFEST,"format":packs.NAMED_FORMAT,"retrieval_scope":"named","aliases":["bee study"]}
+        for aliases in (["UPPER"],["same","same"],["bad:alias"],"bee",[" leading"]):
+            with self.assertRaises(ValueError):
+                packs.install(self.app,pack(manifest={**manifest,"aliases":aliases}))
+        packs.install(self.app,pack(manifest=manifest))
+        with self.assertRaises(ValueError):
+            packs.install(self.app,pack(manifest={**manifest,"id":"other","title":"Other"}))
+        with self.assertRaises(ValueError):
+            packs.install(self.app,pack(manifest={**MANIFEST,"id":"bee study","title":"Other"}))
+        self.assertEqual(len(packs.saved(self.app)),1)
+
     def test_bad_packs_are_refused_whole(self):
         for raw in (b"not a zip", pack(manifest={"format": "other"}),
                     pack(manifest={**MANIFEST, "id": "../escape"}),
