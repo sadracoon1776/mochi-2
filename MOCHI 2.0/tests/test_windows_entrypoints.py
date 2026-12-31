@@ -118,7 +118,7 @@ class WindowsCmdAcceptanceTests(unittest.TestCase):
             result=run_batch("UPDATE.bat --archive fixture.zip --yes")
             self.assertEqual(result[0],2,result)
             self.assertEqual(probe.read_bytes(),b"# original\n")
-            sig.write_bytes(key.sign(archive.read_bytes()))
+            sig.write_bytes(key.sign(update.signing_message(archive.read_bytes())))
             try:
                 with (root/"launch.log").open("wb") as log:
                     start(log)
@@ -132,6 +132,7 @@ class WindowsCmdAcceptanceTests(unittest.TestCase):
                     self.assertEqual(run_batch("MOCHI.bat --offline --skip-dependencies",timeout=20)[0],0)
                     blocked=run_batch("UPDATE.bat --archive fixture.zip --yes")
                     self.assertEqual(blocked[0],2,blocked)
+                    self.assertIn("already running or being updated",blocked[1])
                     self.assertEqual(probe.read_bytes(),b"# original\n")
                     stop_tree(proc);proc=None
                 anchor=(app/update.PUBLIC_KEY_NAME).read_bytes()
