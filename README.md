@@ -369,6 +369,30 @@ to perform the calculation. A prior active exchange can still be closed
 under the existing protection rules. Owner approval, version retirement,
 rollback, and reviewed source support remain intact.
 
+### Compact a dated backup, not the active memory bank
+
+`Back up` still creates the familiar local dated folder. It now also displays a
+short backup reference (a selector, not a password). To make a separate,
+lossless cold archive of that completed copy, type `Compress backup CODE` using
+the displayed code. Use `List cold backups` to see recent copies and archive
+references, then `Verify compressed backup CODE` to recheck every included
+file and the complete archive checksum without creating a new conversation.
+
+The archive uses the standard-library ZIP/DEFLATE format, requires at least 25%
+byte reduction including the manifest, and is published atomically only after
+bounded verification. An identical repeated request rechecks the same archive
+rather than writing another file. A changed copy, unsafe path, damaged archive,
+or insufficient compression is withheld. The original dated folder remains
+intact; the active data directory is never compressed or automatically restored.
+
+The archive does not add encryption. Keep it private, and remember that an old
+backup can still contain notes you later forget. After verifying, extract its
+`data/` directory into a **separate** folder first and check its contents.
+Close MOCHI before any manual restoration of an installation. Retain a current
+backup before replacing anything. The optional cold archive is not a live
+transaction snapshot, a signed update, or an automatic merge of personal
+memory.
+
 ### Inner comprehension, writing and recovery
 
 MOCHI's core still owns intent routing, reviewed knowledge, memory, task

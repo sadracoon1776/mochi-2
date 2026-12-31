@@ -205,6 +205,9 @@ class InterfaceHandler(Base):
                 # touch its latches, or save any candidate text.
                 reply=consolidation_panel.lifecycle_handle(self.application,server.AGENT_ID,prompt,session_id)
                 return self._send_json(200, {"text":reply})
+            if backup.archive_readonly_command(prompt):
+                self.application.validate_readonly_session(server.AGENT_ID,session_id)
+                return self._send_json(200, {"text":backup.handle(self.application,prompt)})
             # Panel-first lookup must not bind a new conversation for a
             # read-only skill calculation. The chat boundary still checks
             # identity, protection, and the exact approved procedure.
