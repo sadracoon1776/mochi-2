@@ -1,0 +1,16 @@
+{
+  "format": "mochi-knowledge-pack/2",
+  "id": "collective-research-supplement",
+  "title": "MOCHI Collective Research Supplement",
+  "author": "Arthur Godrick; AI-assisted paraphrase",
+  "version": "1.2",
+  "source_document": "Owner-directed experimental architecture and linked research",
+  "date": "2026-12-30",
+  "verification": "Curated educational summaries; source names retained without links; not independently verified by MOCHI",
+  "retrieval_scope": "named",
+  "aliases": [
+    "research supplement",
+    "collective research",
+    "mochi research"
+  ]
+}

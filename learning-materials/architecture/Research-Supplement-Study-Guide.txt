@@ -1,7 +1,7 @@
 MOCHI Collective Research Supplement — named reference pack
-Version 1.1 • 56 cards; 54 available on explicit study, 2 held for review
+Version 1.2 • 56 cards; 54 available on explicit study, 2 held for review
 
-This is a supplement to the four existing private doctrine packs, not a replacement.
+This is a supplement to the four existing doctrine packs, not a replacement.
 In the running MOCHI HTML interface, click Add document and select the ZIP named
 collective-research-supplement.zip. Do not extract it first.
 
@@ -44,3 +44,5 @@ all passed. No provider calls or training runs were used. This does not install 
 pack on your live computer or modify core code.
 
 Version 1.1 preserves all prior 36 records and adds 20 source-named summaries from the later blurbs (connectomes, language, quantitative measurement, hardware, reconstitution and speech), without URLs in the added material. Use Study research supplement: researchcard37 through researchcard56. Keep the earlier archive for rollback if needed.
+
+Version 1.2 retains the lesson text, source labels, holdback and speech, but replaces older URL strings with descriptive source-name provenance.

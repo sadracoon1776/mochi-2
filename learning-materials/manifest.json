@@ -15,7 +15,7 @@
     "collective-research-supplement": {
       "available": 54,
       "held": 2,
-      "sha256": "8fbdd7b3592ecccf433ef43e7267f94374722f7a0118178b4d958a0706bf4a92"
+      "sha256": "ac849b7ee6d5263b7398bc96a96ca89f731b15e9f95602e38ddb95e6a236252e"
     },
     "mochi-academy": {
       "available": 95,
@@ -61,8 +61,8 @@
     },
     {
       "path": "MOCHI 2.0/packs/collective-research-supplement.zip",
-      "sha256": "8fbdd7b3592ecccf433ef43e7267f94374722f7a0118178b4d958a0706bf4a92",
-      "bytes": 20951
+      "sha256": "ac849b7ee6d5263b7398bc96a96ca89f731b15e9f95602e38ddb95e6a236252e",
+      "bytes": 20771
     },
     {
       "path": "MOCHI 2.0/packs/collective-journey-doctrine.zip",
@@ -141,8 +141,8 @@
     },
     {
       "path": "learning-materials/architecture/Research-Supplement-Study-Guide.txt",
-      "sha256": "29a744582063bf9188adeee6033d23d969a947b156e66ac3adeace34ca7cc9d1",
-      "bytes": 2868
+      "sha256": "f7b76df9a20f98d9c9f7ec6365f78b2ba86c75b25d364ee0cb803e27efaf01bc",
+      "bytes": 3006
     },
     {
       "path": "evaluation/doctrines/academy-evaluation.jsonl",

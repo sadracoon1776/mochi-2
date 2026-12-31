@@ -1,0 +1,15 @@
+{
+  "format": "mochi-knowledge-pack/2",
+  "id": "mochi-academy",
+  "title": "MOCHI Academy",
+  "author": "Arthur Godrick",
+  "version": "1.0",
+  "source_document": "MOCHI Academy Foundational Manual 1.0",
+  "date": "2026-12-30",
+  "verification": "Owner-authorized reference; source integrity checked only",
+  "retrieval_scope": "named",
+  "aliases": [
+    "academy",
+    "mochi academy"
+  ]
+}
