@@ -399,7 +399,10 @@ class RehabilitationManager:
         data["events"].append(event)
 
     def verify_audit(self) -> dict[str, Any]:
-        data = self._load()
+        return self._verify_audit_snapshot(self._load())
+
+    def _verify_audit_snapshot(self, data: dict[str, Any]) -> dict[str, Any]:
+        """Verify the exact loaded snapshot; never cache or skip a check."""
         try:
             self._assert_artifacts_healthy(data)
             self._assert_validations_healthy(data)
@@ -427,9 +430,9 @@ class RehabilitationManager:
 
     def repair_attempt_status(self, case_id: str) -> dict[str, Any]:
         """Derive a case-wide stop gate from verified, persistent evidence."""
-        if not self.verify_audit().get("valid"):
-            raise ValueError("Case audit integrity failed; repair is blocked.")
         data = self._load()
+        if not self._verify_audit_snapshot(data).get("valid"):
+            raise ValueError("Case audit integrity failed; repair is blocked.")
         case = self._case(data, case_id)
         failed = [e["details"] for e in data["events"]
                   if e.get("case_id") == case_id and e.get("kind") == "validation_recorded"

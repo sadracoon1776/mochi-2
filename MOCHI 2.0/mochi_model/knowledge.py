@@ -7,7 +7,7 @@ import re
 from typing import NamedTuple
 
 from mochi import retrieval
-from mochi.knowledge_reconciliation import _possible_conflict
+from mochi.knowledge_reconciliation import _conflict_features, _conflict_from_features
 
 REASON = "Decided by the user in chat."
 WORDS = {
@@ -146,7 +146,20 @@ def scrutinize_response(question, proposed, context="", *, claims=None):
     if not rows:
         return tuple(issues)
     sentences = re.split(r"(?<=[.!?])\s+|\n+", proposed[:8000])
-    if any(_possible_conflict(statement, sentence) for statement, _, _ in rows for sentence in sentences[:60]):
+    # Reuse the current claim's pure features across the sentence scan.
+    # Retain the existing short-circuit order without building a feature bank.
+    bounded_sentences = sentences[:60]
+    conflict = False
+    for statement, _, _ in rows:
+        left = _conflict_features(statement)
+        for sentence in bounded_sentences:
+            if _conflict_from_features(left, _conflict_features(sentence)):
+                conflict = True
+                break
+        if conflict:
+            break
+    del left, bounded_sentences, sentences
+    if conflict:
         issues.append("The draft may contradict a relevant reviewed claim. Reconcile or state the disagreement.")
     certainty = any(not re.search(r"\b(?:not|never|hardly|isn't|aren't)\b[^.!?\n]{0,18}$",
                                     proposed[max(0, match.start() - 30):match.start()], re.I)

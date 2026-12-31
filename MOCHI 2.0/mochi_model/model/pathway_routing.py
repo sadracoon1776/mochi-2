@@ -786,7 +786,8 @@ def intent_hint(text):
     # once, so repeating a word does not artificially amplify the path.
     scores={}
     for label,row in counts.items():
-        scores[label]=sum(math.log((row[w]+1)/(sum(row.values())+len(vocabulary))) for w in tokens)
+        denominator=sum(row.values())+len(vocabulary)
+        scores[label]=sum(math.log((row[w]+1)/denominator) for w in tokens)
     top=sorted(scores,key=lambda name:(-scores[name],name))
     peak=scores[top[0]]
     prob=1/sum(math.exp(v-peak) for v in scores.values())

@@ -139,9 +139,45 @@ def setup(data):
             _clean_setup_stage(folder, expected)
 
 
+def _recognizer(data, rate, vosk):
+    global _model, _model_path
+    # Each recording gets an independent recognizer. Share only the selected,
+    # installed immutable Vosk model, never a recording or its speech state.
+    path = (Path(data) / NAME).resolve()
+    with _model_lock:
+        if _model is None or _model_path != path:
+            vosk.SetLogLevel(-1)
+            try:
+                model = vosk.Model(str(path))
+            except Exception as error:
+                raise ValueError("Could not load the local Vosk model; check its installed files.") from error
+            _model, _model_path = model, path
+        model = _model
+    return vosk.KaldiRecognizer(model, rate)
+
+
+def _transcribe_large(data, sound, rate, count, vosk):
+    # The input is immutable bytes. Verify the final declared sample before
+    # loading the recognizer, then feed the same exact bounded PCM blocks.
+    sound.setpos(count - 1)
+    if len(sound.readframes(1)) != 2:
+        raise ValueError("That recording is incomplete.")
+    sound.rewind()
+    listener = _recognizer(data, rate, vosk)
+    parts = []
+    for start in range(0, count, 4000):
+        length = min(4000, count - start)
+        block = sound.readframes(length)
+        if len(block) != length * 2:
+            raise ValueError("That recording is incomplete.")
+        if listener.AcceptWaveform(block):
+            parts.append(json.loads(listener.Result()).get("text", ""))
+    parts.append(json.loads(listener.FinalResult()).get("text", ""))
+    return numbers(" ".join(p for p in parts if p))
+
+
 def transcribe(data, audio):
     """Turn a 16-bit mono WAV recording into text."""
-    global _model, _model_path
     if not ready(data):
         raise ValueError("Voice isn't set up yet. Type: set up voice")
     if not isinstance(audio, bytes) or not 0 < len(audio) <= MAX_RECORDING_BYTES:
@@ -154,26 +190,15 @@ def transcribe(data, audio):
             rate, count = sound.getframerate(), sound.getnframes()
             if not 8000 <= rate <= 48000 or not 0 < count <= rate * MAX_RECORDING_SECONDS:
                 raise ValueError("The recording must be 8–48 kHz and at most 80 seconds.")
+            if count * 2 > 512 * 1024:
+                return _transcribe_large(data, sound, rate, count, vosk)
+            # Short recordings keep the established fast path.
             frames = sound.readframes(count)
             if len(frames) != count * 2:
                 raise ValueError("That recording is incomplete.")
     except (wave.Error, EOFError):
         raise ValueError("That wasn't a readable recording.")
-    # Vosk model initialization is expensive. Parallel requests share one
-    # model per selected model directory, but each recording gets an
-    # independent recognizer. Loading for a different store cannot silently
-    # reuse a stale model. Keep a local strong reference while recognizing.
-    path = (Path(data) / NAME).resolve()
-    with _model_lock:
-        if _model is None or _model_path != path:
-            vosk.SetLogLevel(-1)
-            try:
-                model = vosk.Model(str(path))
-            except Exception as error:
-                raise ValueError("Could not load the local Vosk model; check its installed files.") from error
-            _model, _model_path = model, path
-        model = _model
-    listener = vosk.KaldiRecognizer(model, rate)
+    listener = _recognizer(data, rate, vosk)
     parts = []
     for start in range(0, len(frames), 8000):
         if listener.AcceptWaveform(frames[start:start + 8000]):
