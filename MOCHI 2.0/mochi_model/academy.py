@@ -172,7 +172,80 @@ def _question(prompt):
     return " ".join(re.findall(r"[a-z0-9]+", prompt.casefold()))
 
 
+def definition_subject(prompt):
+    """Recognize only complete literal definition demands; preserve domain qualifiers."""
+    if not isinstance(prompt, str) or len(prompt) > 140 or "\n" in prompt:
+        return None
+    q=prompt.strip().casefold().replace("’","'").rstrip(".?! ")
+    q=re.sub(r"^(?:(?:could|can|would) you (?:tell me|explain)|please (?:tell me|explain)|do you know) ", "", q)
+    phrase=r"([a-z][a-z0-9 '-]{0,79})"
+    patterns=(rf"what(?: is|'s) meant by {phrase}", rf"what(?: is|'s) the (?:definition|meaning) of (?:the (?:word|term|phrase) )?{phrase}",
+              rf"what does (?:the (?:word|term|phrase) )?{phrase} mean", rf"what {phrase} means",
+              rf"(?:(?:could|can|would) you |please )?define:? {phrase}", rf"what(?: is|'s) {phrase}")
+    for pattern in patterns:
+        m=re.fullmatch(pattern,q)
+        if not m:
+            continue
+        subject=re.sub(r"^(?:a|an|the) ","",m[1])
+        if (re.search(r"\b(?:my|your|their|our|his|her|its|not|never|if|unless|maybe|would|could|versus|instead|today|tomorrow|yesterday|currently|now|here|there)\b",subject)
+                or re.match(r"^(?:difference between|subject of|safe internal cooking temperature|meaning of|definition of|cause of|capital of|function of)\b",subject)):
+            return None
+        return _question(subject)
+    return None
+
+
+def _definition_rows(question, rows):
+    subject=definition_subject(question)
+    if subject is None:
+        return []
+    # Existing definitional lesson headings are the index; no keyword,
+    # ontology or fuzzy match may introduce a new claim or named-only pack.
+    return [r for r in rows if re.match(r"^What is ",r["question"],re.I) and
+            definition_subject(r["question"]) == subject]
+
+
+def definition_reference_question(question):
+    """The actual canonical Academy question for a unique defined subject."""
+    if definition_subject(question) is None:
+        return None
+    matches=_definition_rows(question,lessons())
+    return matches[0]["question"] if len(matches)==1 else None
+
+
+def _verified_definition(question, expected_question):
+    """Verify only the used opening assets; no cached stale lesson or prose."""
+    from . import reference_preflight as preflight
+    app_root=ROOT.parent.parent
+    pins=preflight.parse(preflight.local_bytes(app_root,preflight.MANIFEST,32_000))
+    prefix="mochi_model/academy_data/"
+    def read(name,limit=100_000):
+        path=prefix+name
+        raw=preflight.local_bytes(app_root,path,limit)
+        preflight.verify_bytes(path,raw,pins[path])
+        return raw
+    rows=json.loads(read("lessons.json"))
+    matches=_definition_rows(question,rows)
+    if len(matches)!=1 or matches[0]["question"]!=expected_question:
+        raise ValueError("Ambiguous or changed Academy definition.")
+    row=matches[0]
+    book_id=row["book"]
+    books=json.loads(read("catalog.json"))["books"]
+    selected=[b for b in books if b["id"]==book_id]
+    if len(selected)!=1:
+        raise ValueError("Ambiguous Academy source.")
+    book=selected[0]
+    if book["kind"].startswith("fiction") or not isinstance(row["answer"],str) or not row["answer"].strip() or web_url_count(row["answer"]):
+        raise ValueError("That entry is not a usable definition.")
+    raw=read(book["file"],MAX_BOOK_BYTES)
+    if _sha(raw)!=book["sha256"] or len(raw)!=book["bytes"]:
+        raise ValueError("Academy source differs from its catalog.")
+    return row,book
+
+
 def direct_question(prompt):
+    # A whole quoted sentence is not an owner's definition request.
+    if not isinstance(prompt,str) or prompt.lstrip().startswith(('"', "“", "'", "‘")):
+        return None
     # Only exact curated questions or explicitly mapped paraphrases bypass
     # the model; historical prose and fiction are not generic fact retrieval.
     key = _question(prompt)
@@ -242,15 +315,28 @@ def direct_question(prompt):
         aliases[dish + " recipe"] = target
         aliases["recipe for " + dish] = target
     key = aliases.get(key, key)
-    if not key.startswith(("what ", "how ", "why ", "can ", "does ", "do ", "is ", "are ", "should ", "define ")):
+    if (not key.startswith(("what ", "how ", "why ", "can ", "does ", "do ", "is ", "are ", "should ", "define "))
+            and definition_subject(prompt) is None):
         return None
-    for row in lessons():
+    rows=lessons()
+    for row in rows:
         if key == _question(row["question"]) or key in {_question(a) for a in row.get("aliases", ())}:
             title = catalog()[row["book"]]["title"]
             answer = row["answer"]
             if _question(prompt) == "what are the six senses":
                 answer = "The traditional five are sight, hearing, touch, smell and taste. " + answer + " Human sensory systems are not limited to six."
             return f"{answer}\n[Local Academy reference: {title}; Book: {row['book']} 1]"
+    # A narrow defined subject may have a different literal question frame.
+    # Do not use broad lexical stems or named-only study packs as facts.
+    definitions=_definition_rows(prompt,rows)
+    if len(definitions)>1:
+        return "My local Academy has competing definitions for that exact subject. Ask a more specific question."
+    if len(definitions)==1:
+        try:
+            row,book=_verified_definition(prompt,definitions[0]["question"])
+        except (OSError, ValueError, TypeError, KeyError):
+            return "I couldn't verify that local Academy definition. I won't guess from a changed source."
+        return f"{row['answer']}\n[Local Academy reference: {book['title']}; Book: {row['book']} 1]"
     return None
 
 

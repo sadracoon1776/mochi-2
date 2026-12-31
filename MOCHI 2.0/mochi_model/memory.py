@@ -472,6 +472,33 @@ def matching_lessons(application, agent_id, question):
     return [(record, taught, answer) for record, taught, answer in lessons(application, agent_id)
             if consolidation.question_signature(taught) == signature]
 
+def recall_lesson_matches(application, agent_id, question):
+    """Read Academy-defined subject aliases without merging or rewriting lessons."""
+    all_lessons=lessons(application,agent_id)
+    signature=consolidation.question_signature(question)
+    matches=[row for row in all_lessons if consolidation.question_signature(row[1])==signature]
+    from . import academy
+    subject=academy.definition_subject(question)
+    if subject is None:
+        return matches
+    # Only look at existing owner reports first: don't load the Academy
+    # catalog on each ordinary question. Save/revision identity is unchanged.
+    seen={r["memory_id"] for r,_,_ in matches}
+    related=[row for row in all_lessons
+             if row[0]["memory_id"] not in seen and academy.definition_subject(row[1])==subject]
+    if not related:
+        return matches
+    try:
+        canonical=academy.definition_reference_question(question)
+        if canonical is None:
+            return matches
+        academy._verified_definition(question,canonical)
+    except (OSError, ValueError, TypeError, KeyError):
+        return matches
+    # Preserve both wordings and conflicting values; no new evidence.
+    return matches+related
+
+
 
 def _lesson_reference(question):
     from . import academy
@@ -554,7 +581,7 @@ def lesson_answer(application, agent_id, question):
     Similar question wording can be evidence for recall, but is not enough
     to substitute an answer for a distinct question.
     """
-    matches = matching_lessons(application, agent_id, question)
+    matches = recall_lesson_matches(application, agent_id, question)
     if not matches:
         return None
     answers = {consolidation.statement_normalized(answer) for _, _, answer in matches}
@@ -582,7 +609,7 @@ def check_lesson(application, agent_id, question, proposed):
     if not question or not proposed or len(question) > 500 or len(proposed) > 500:
         return "Use Check lesson: question = proposed answer (up to 500 characters each)."
     value = consolidation.statement_normalized(proposed)
-    matches = matching_lessons(application, agent_id, question)
+    matches = recall_lesson_matches(application, agent_id, question)
     answers = list(dict.fromkeys(answer for _, _, answer in matches))
     lines = ["Local lesson cross-check (read-only):"]
     for answer in answers[:5]:

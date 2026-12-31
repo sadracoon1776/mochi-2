@@ -164,7 +164,7 @@ def handle(application, owner, text):
             # A direct Academy answer must not silently hide a taught answer.
             # Explicit book commands stay on the Academy path.
             if (reference is academy.handle and "\n[Local Academy reference:" in result
-                    and memory.matching_lessons(application, owner, text)):
+                    and memory.recall_lesson_matches(application, owner, text)):
                 return None
             if reference is academy.handle:
                 return packs.reference_view(result, "academy")
