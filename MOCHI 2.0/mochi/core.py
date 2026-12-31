@@ -626,6 +626,7 @@ class MemoryStore:
         source: str = "local_experience",
         tags: list[str] | None = None,
         trust: str = "local",
+        supersede_ids: list[str] | None = None,
     ) -> dict[str, Any]:
         """Store a memory with explicit ownership, trust, and provenance."""
         if not isinstance(content, str) or not content.strip() or len(content.strip()) > MAX_MEMORY_CONTENT_CHARS:
@@ -653,7 +654,17 @@ class MemoryStore:
             "updated_at": utc_now(),
             "trust": trust,
         }
+        prior = {}
+        if supersede_ids:
+            if category != "note" or trust != "local":
+                raise PermissionError("Only local owner notes can be revised.")
+            selected = {row.get("memory_id"): row for row in records if row.get("agent_id") == agent_id and row.get("category") == "note" and row.get("trust") == "local"}
+            if any(value not in selected for value in supersede_ids):
+                raise KeyError("Active local owner note required.")
+            prior = {value: dict(selected[value]) for value in supersede_ids}
         records.append(item)
+        if supersede_ids:
+            self._mark_superseded(records, agent_id, item["memory_id"], supersede_ids)
         try:
             atomic_json_write(self.path, records)
         except OSError:
@@ -669,9 +680,16 @@ class MemoryStore:
         except (OSError,ValueError):
             raise MemoryWriteFailure(None) from None
         matches=[row for row in observed if row.get("memory_id")==item["memory_id"]]
-        if matches == [item]:
+        if not prior:
+            if matches == [item]:
+                return json.loads(json.dumps(item, ensure_ascii=False))
+            raise MemoryWriteFailure(False if not matches else None)
+        observed_by_id = {row.get("memory_id"): row for row in observed if row.get("memory_id") in prior}
+        expected = {row.get("memory_id"): row for row in records if row.get("memory_id") in prior}
+        if matches == [item] and observed_by_id == expected:
             return json.loads(json.dumps(item, ensure_ascii=False))
-        raise MemoryWriteFailure(False if not matches else None)
+        unchanged = observed_by_id == prior
+        raise MemoryWriteFailure(False if not matches and unchanged else None)
 
     def records_for_agent(self, agent_id: str) -> list[dict[str, Any]]:
         """Return a detached view of all memories owned by one agent for local retrieval.
@@ -853,6 +871,11 @@ class MemoryStore:
         if current_id in previous_ids:
             raise ValueError("A memory cannot supersede itself.")
         records = self._records(self.path)
+        self._mark_superseded(records, agent_id, current_id, previous_ids)
+        atomic_json_write(self.path,records)
+
+    @staticmethod
+    def _mark_superseded(records, agent_id, current_id, previous_ids):
         owned = {row.get("memory_id"):row for row in records if row.get("agent_id")==agent_id}
         if current_id not in owned or any(value not in owned for value in previous_ids):
             raise KeyError("Every memory revision must belong to the same owner.")
@@ -871,7 +894,6 @@ class MemoryStore:
         current.update(replaces_ids=lineage,tags=tags,updated_at=updated)
         for value in previous_ids:
             owned[value].update(category="superseded",updated_at=updated)
-        atomic_json_write(self.path,records)
 
     @state_write_transaction
     def forget_lineage(self, memory_id: str, *, agent_id: str) -> int:

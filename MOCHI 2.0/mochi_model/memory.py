@@ -66,6 +66,57 @@ def pet_group(text):
     return kind.casefold(), count, names
 
 
+def pet_color(text):
+    """Exact owner report; name and descriptive color are separate slots."""
+    from mochi.claim_exchange import COLORS
+    clean = re.sub(r"^actually,? ", "", text.strip(), flags=re.I).rstrip(".! ")
+    m = re.fullmatch(rf"my ({_PET_KIND})(?: ([A-Za-z'-]{{1,30}}))? is (?:now )?({COLORS})", clean, re.I)
+    if not m or m[3] != m[3].casefold() or (m[2] and not re.fullmatch(_PROPER,m[2])):
+        return None
+    return m[1].casefold(), (m[2] or "").casefold(), "gray" if m[3]=="grey" else m[3]
+
+
+def ambiguous_pet_color(records, kind, name):
+    if name:
+        return False
+    named=set()
+    for content in records:
+        if (group:=pet_group(content)) and group[0]==kind:
+            if group[1]>1:
+                return True
+            named.update(n.casefold() for n in group[2])
+        if (color:=pet_color(content)) and color[0]==kind and color[1]:
+            named.add(color[1])
+    # Don't silently equate a named animal with an unnamed older report.
+    return bool(named)
+
+
+def revise_pet_color(application, agent_id, content):
+    from mochi.core import atomic_write_lease
+    if agent_id!="mochi-local" or application.runtime.consent_ledger is not None:
+        raise PermissionError("Local owner note revision requires authorized access.")
+    application.runtime.get_agent_record(agent_id,include_memories=False)
+    kind,name,value=pet_color(content)
+    store=application.runtime.memory
+    with atomic_write_lease(store.path.parent):
+        saved=notes(application,agent_id)
+        if ambiguous_pet_color([row["content"] for row in saved],kind,name):
+            return "Which "+kind+" do you mean? I haven't changed your notes."
+        related=[(row,pet_color(row["content"])) for row in saved]
+        same=[row for row,parsed in related if parsed and parsed[:2]==(kind,name)]
+        old=[row for row in same if pet_color(row["content"])[2]!=value]
+        matching=[row for row in same if pet_color(row["content"])[2]==value]
+        if not old and matching:
+            return f"You already told me your {kind} is {value}. Nothing was rewritten."
+        if matching:
+            store.supersede_owned(agent_id, matching[-1]["memory_id"], [row["memory_id"] for row in old])
+        else:
+            store.remember(content,category="note",agent_id=agent_id,source="chat_command",trust="local",
+                           supersede_ids=[row["memory_id"] for row in old])
+        subject=kind+(" "+name.title() if name else "")
+        return f"You told me your {subject} is {value}."+(" The earlier color report is preserved in history, not active." if old else "")
+
+
 def _same(a, b):
     tidy = lambda text: " ".join(text.lower().replace("’", "'").split()).rstrip(".! ")
     return tidy(a) == tidy(b)
@@ -311,7 +362,7 @@ def natural_note(text):
     clean = re.sub(r"^actually,? ", "", text.strip(), flags=re.I).rstrip(".! ")
     if not clean or re.search(r"\b(is not|is no longer|isn't|are not|are no longer|aren't)\b", clean, re.I):
         return None
-    if work_note(clean) or family_residence(clean) or family_name(clean) or pet_group(clean):
+    if work_note(clean) or family_residence(clean) or family_name(clean) or pet_group(clean) or pet_color(clean):
         return clean
     signature = consolidation.note_signature(clean)
     if signature[0] in {"stored-at-scope", "reported-placement"}:

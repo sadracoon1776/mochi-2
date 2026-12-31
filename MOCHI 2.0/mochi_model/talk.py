@@ -1256,6 +1256,12 @@ def _respond(application, agent_id, prompt, session_id):
         if re.search(SAFETY, prompt.lower().replace("’", "\u0027")):
             return {"text": SAFETY_REPLY, "session_id": session_id}
         return {**documents.analyze(application, agent_id, prompt), "session_id": session_id}
+    if (agent_id=="mochi-local" and application.runtime.consent_ledger is None
+            and len(prompt)<=140 and re.match(r"^(?:my |actually,? |remember\b)",prompt,re.I)):
+        candidate = memory_conflicts.incoming(prompt) or memory.natural_note(prompt)
+        if candidate and memory.pet_color(candidate) and not consent.sensitive(candidate) and not re.search(SAFETY,prompt.lower()):
+            STATE["asked"] = STATE["missed"] = None
+            return {"text": memory.revise_pet_color(application,agent_id,candidate), "session_id":session_id}
     if len(prompt) <= 8000 and (proposal := memory_conflicts.propose_new(application, agent_id, session_id, prompt)):
         # The opening assertion and proposed decision are not written to
         # chat history until an explicit answer. Sensitive saves have already

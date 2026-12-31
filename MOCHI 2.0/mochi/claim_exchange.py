@@ -32,6 +32,26 @@ def color_relation(text):
     return None
 
 
+HOUSEHOLD = r"dog|cat|rabbit|hamster|bird"
+
+def household_color(text):
+    """A scoped conversational report, not an assertion about external evidence."""
+    if not isinstance(text,str) or len(text)>120 or "\n" in text or "?" in text:
+        return None
+    clean=re.sub(r"^actually,? ","",text.strip(),flags=re.I).rstrip(".! ")
+    m=re.fullmatch(rf"the ({HOUSEHOLD}) is (?:now |actually )?({COLORS})",clean,re.I)
+    if m and m[2]==m[2].casefold():
+        return "household-reported-color",m[1].casefold(),"gray" if m[2]=="grey" else m[2]
+    return None
+
+def household_demand(text):
+    q=normalized(text)
+    m=re.fullmatch(rf"what colo[u]?r is the ({HOUSEHOLD})",q)
+    if not m:
+        m=re.fullmatch(rf"is the ({HOUSEHOLD}) (?:{COLORS})(?: or (?:{COLORS}))?",q)
+    return ("household-reported-color",m[1]) if m else None
+
+
 def color_demand(text):
     q = normalized(text)
     m = re.fullmatch(rf"(?:what colo[u]?r (?:is|are)|what is the colo[u]?r of) (?:the )?({SUBJECT})", q)
@@ -82,7 +102,9 @@ def checked(data):
                 raise ValueError("invalid claim event")
             kind,value=event
             # Reparse the canonical value through the same exact grammar.
-            if relation=="reported-color":
+            if relation=="household-reported-color":
+                sig=household_color(f"the {subject} is {value}")
+            elif relation=="reported-color":
                 sig=color_relation(f"{subject} is {value}")
             elif relation=="open-closed":
                 sig=frame(f"{subject} is {value}")
@@ -146,6 +168,15 @@ def transition(data, previous, command, sig=None):
     draft["current"]=None
     if command=="assert":
         assert_value(draft,sig)
+    elif command=="latest-household-report":
+        if sig is None or sig[0]!="household-reported-color":
+            raise ValueError("wrong household report scope")
+        row=row_for(draft,sig[:2])
+        for value in sorted(active_values(row) if row else set()):
+            if value!=sig[2]:
+                retract_value(draft,(*sig[:2],value))
+        assert_value(draft,sig)
+        draft["current"]=None
     elif command=="retract":
         if not retract_value(draft,sig):
             return None

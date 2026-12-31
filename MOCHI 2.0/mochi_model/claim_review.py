@@ -66,6 +66,8 @@ def handle(application,owner,session,text):
     correction=_CORRECTION.fullmatch(prompt) if len(prompt)<=240 and "\n" not in prompt else None
     # Ordinary claims are deliberately limited to the color frame, with no
     # pronouns, emotions, instructions, personal preferences or arbitrary prose.
+    household=journal.household_color(prompt)
+    household_query=journal.household_demand(prompt) if prompt.endswith("?") else None
     natural=journal.color_relation(prompt) if re.search(r"\bare\b",prompt,re.I) else None
     if owner!="mochi-local" or application.runtime.consent_ledger is not None:
         if command or correction:
@@ -74,9 +76,40 @@ def handle(application,owner,session,text):
     try:
         data=journal.checked(application.claim_exchange_state(owner,session))
     except (ValueError,KeyError,TypeError,PermissionError):
-        if command or correction or natural:
+        if command or correction or natural or household:
             return _result("The claim journal needs review. No claim was accepted or changed.","claim_review_failed")
         return None
+    if household or household_query:
+        if consent.sensitive(prompt):
+            return _result("No report was saved.","claim_permission_required")
+        try:
+            key=household[:2] if household else household_query
+            row=journal.row_for(data,key)
+            if household:
+                if row is None or journal.active_values(row)!={household[2]}:
+                    draft=journal.transition(data,None,"latest-household-report",household)
+                    application.save_claim_exchange(owner,session,draft)
+                    row=journal.row_for(draft,key)
+                elif data["current"] is not None:
+                    application.clear_claim_latch(owner,session)
+            elif row is None:
+                # Preserve the existing reviewed/public claim route; an
+                # absent conversation report must never hide reviewed facts.
+                explicit=journal.row_for(data,("reported-color",key[1]))
+                application.clear_claim_latch(owner,session)
+                if explicit is not None:
+                    return _review(application,owner,explicit,"Reviewing the exact claim topic.","claim_unverified")
+                if checked:=offline_reasoning.reviewed_answer(application,owner,prompt):
+                    return checked
+                return _result("You haven't told me a color for that animal in this conversation.","claim_unverified")
+            elif data["current"] is not None:
+                application.clear_claim_latch(owner,session)
+            values=journal.active_values(row)
+            if len(values)!=1:
+                return _result("Which animal or color report is current?","claim_scope_required")
+            return _result(f"Your latest report in this conversation is that the {key[1]} is {next(iter(values))}. I haven't independently verified it.","claim_unverified")
+        except (ValueError,KeyError,TypeError,OSError,PermissionError,RecursionError):
+            return _result("I couldn't safely update the report. Nothing was promoted to knowledge.","claim_review_failed")
     previous=tuple(data["current"]) if data["current"] else None
     if not (data["topics"] or command or correction or natural):
         return None

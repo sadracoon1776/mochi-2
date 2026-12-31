@@ -814,6 +814,18 @@ def _from_notes(store, agent_id, question):
     # Name and descriptive color are separate roles; a pet named Orange is
     # not evidence for an orange coat.
     from mochi.claim_exchange import COLORS
+    pet_q = re.fullmatch(rf"what colo[u]?r is my ({memory._PET_KIND})(?: ([a-z'-]+))?", personal_q)
+    if not pet_q:
+        pet_q = re.fullmatch(rf"is my ({memory._PET_KIND})(?: ([a-z'-]+))? (?:{COLORS})(?: or (?:{COLORS}))?", personal_q)
+    if pet_q:
+        kind,name=pet_q[1],pet_q[2] or ""
+        if memory.ambiguous_pet_color(facts,kind,name):
+            return f"Which {kind} do you mean?"
+        values={parsed[2] for fact in facts if (parsed:=memory.pet_color(fact)) and parsed[:2]==(kind,name)}
+        if len(values)==1:
+            return "You told me your "+kind+(" "+name.title() if name else "")+" is "+next(iter(values))+"."
+        if len(values)>1:
+            return "Your saved color descriptions differ: "+", ".join(sorted(values))+". Which is current?"
     color_q=re.fullmatch(r"what color (?:is|are) my ([a-z][a-z -]{1,40})",personal_q)
     if color_q:
         pattern=re.compile(rf"my {re.escape(color_q[1])} (?:is|are) ({COLORS})",re.I)
