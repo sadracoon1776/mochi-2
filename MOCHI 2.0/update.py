@@ -215,8 +215,8 @@ def newer_files(data: bytes) -> dict[str, bytes]:
             elif len(parts) == 3 and parts[1] == FOLDER and wanted(parts[2]):
                 name = parts[2]
                 # Knowledge packs may be user-installed or customized; only add missing packs.
-                if name.startswith("packs/") and name.removeprefix("packs/") not in full_books.ORIGINAL_ARCHIVES and (HERE / name).exists() and (
-                        not opening_manifest or name not in references.PATHS):
+                if name.startswith("packs/") and name.removeprefix("packs/") not in full_books.ORIGINAL_ARCHIVES and name != references.DATA_PACK_PATH and (HERE / name).exists() and (
+                        not opening_manifest or name not in references.PATHS | {references.DATA_PACK_PATH}):
                     continue
             else:
                 continue
@@ -227,7 +227,7 @@ def newer_files(data: bytes) -> dict[str, bytes]:
                 if (HERE / name).exists() or (HERE / name).is_symlink() or root_sample.exists() or root_sample.is_symlink():
                     continue
             key = name.casefold()
-            companion_paths = references.FOUNDATIONS_FILES | {references.PREFLIGHT_PATH, references.TAXONOMY_PATH}
+            companion_paths = references.FOUNDATIONS_FILES | {references.PREFLIGHT_PATH, references.TAXONOMY_PATH, references.DATA_PACK_PATH}
             if key in {p.casefold() for p in companion_paths} and name not in companion_paths:
                 raise ValueError("Refusing a noncanonical case variant of a pinned companion path.")
             if key in seen:
@@ -258,6 +258,10 @@ def newer_files(data: bytes) -> dict[str, bytes]:
                 incoming_preflight = new
             if name == references.TAXONOMY_PATH:
                 references.verify_bytes(name, new, references.TAXONOMY_ROW)
+            if name == references.DATA_PACK_PATH:
+                references.verify_bytes(name, new, references.DATA_PACK_ROW)
+                if old is not None and old != new:
+                    raise ValueError("Existing Data study archive differs from the shipped version; back it up before restoring.")
             if name == references.MANIFEST:
                 incoming_manifest = references.parse(new)
             if opening_manifest and name in references.PATHS:
@@ -284,6 +288,8 @@ def newer_files(data: bytes) -> dict[str, bytes]:
             references.verify_bytes(name, incoming_references[name], row)
         if references.TAXONOMY_PATH.casefold() not in seen:
             raise ValueError("Signed release is missing the pinned noun taxonomy.")
+        if references.DATA_PACK_PATH.casefold() not in seen:
+            raise ValueError("Signed release is missing the pinned Star Trek Data companion.")
         if incoming_originals != set(full_books.ORIGINAL_ARCHIVES):
             raise ValueError("Signed release is missing a complete original reference archive.")
     pin = (references.foundation_code_pin(incoming_preflight) if incoming_preflight is not None
@@ -377,6 +383,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Opening foundational Academy cards verified: {size:,} bytes.")
             size = references.verify_taxonomy(HERE)
             print(f"Opening local noun taxonomy verified: {size:,} bytes.")
+            size = references.verify_data_pack(HERE)
+            print(f"Opening Star Trek Data study pack verified: {size:,} bytes.")
             full_books.report_full_books(HERE)
             full_books.report_academy_originals(HERE)
             return 0

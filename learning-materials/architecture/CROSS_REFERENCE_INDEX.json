@@ -30,6 +30,10 @@
       "entries": 112,
       "sha256": "10231add5216d8298d604affc0730c1875c505b6191cf74adc53c48e102b1d36"
     },
+    "star-trek-data": {
+      "entries": 189,
+      "sha256": "2a6672fbe31c65bb1e8fedca505c4ee5e0c1d319ef68a6495f4cd2052e5fdff9"
+    },
     "universal-musical-language": {
       "entries": 58,
       "sha256": "ff1c3b14d5fc26569b68e1ccc6a94891a73803324650a6b62f2397caa5a726dd"
@@ -422,6 +426,64 @@
         "body_sha256": "776b0ff92396fbcd223b202aa1425e6d8c85f20b9c3f785a2799a0deac09aa57"
       }
     ],
+    "fictional character study and existing project doctrine": [
+      {
+        "pack": "star-trek-data",
+        "line": 34,
+        "topic": "The Measure of a Man",
+        "source": "TNG S02E09; Paramount+ episode guide; TechRadar/TVLine cast-appearance reporting",
+        "body_sha256": "8dcf2fd304e2f9c820e192b8a3b25c84e24fbc00da98b98571bdf548e845a7be"
+      },
+      {
+        "pack": "star-trek-data",
+        "line": 134,
+        "topic": "The Quality of Life",
+        "source": "TNG S06E09; Paramount+ episode guide; TechRadar/TVLine cast-appearance reporting",
+        "body_sha256": "29d18d1f7041d888e6defa3eeb4ee4d7f15155c2fde9d7abba50eefbfcfcef9b"
+      },
+      {
+        "pack": "star-trek-data",
+        "line": 28,
+        "topic": "Elementary, Dear Data",
+        "source": "TNG S02E03; Paramount+ episode guide; TechRadar/TVLine cast-appearance reporting",
+        "body_sha256": "fd7b69b0058219ff0f31e6e8011b45a2ca079a03b0e3f7d19c6a4728dcaaa079"
+      },
+      {
+        "pack": "star-trek-data",
+        "line": 46,
+        "topic": "Peak Performance",
+        "source": "TNG S02E21; Paramount+ episode guide; TechRadar/TVLine cast-appearance reporting",
+        "body_sha256": "86c41ca04795fe8e2d2b0357e1467317cab431dabd6d7705f384ac60fb3dd8f2"
+      },
+      {
+        "pack": "star-trek-data",
+        "line": 76,
+        "topic": "Brothers",
+        "source": "TNG S04E03; Paramount+ episode guide; TechRadar/TVLine cast-appearance reporting",
+        "body_sha256": "720f025b3150e1966937c6a677329f398bbaeb31efee5aa9d4a677c20f7be9e5"
+      },
+      {
+        "pack": "star-trek-data",
+        "line": 185,
+        "topic": "Surrender",
+        "source": "Picard S3E8; StarTrek.com, Paramount+; cast listings where applicable",
+        "body_sha256": "87a62e15ce3584b94c387cc7abba22f7f63c94fc1785b29f034ea1c7f984a4d0"
+      },
+      {
+        "pack": "collective-journey-doctrine",
+        "line": 13,
+        "topic": "Knowledge is not identity",
+        "source": "Journey lesson J13 — Learning and memory",
+        "body_sha256": "141c0420792e93373bbea58c010805ac5869ba975717192f03f0600eda4b7f5c"
+      },
+      {
+        "pack": "collective-journey-doctrine",
+        "line": 36,
+        "topic": "Release evidence",
+        "source": "Journey lesson J36 — Empirical improvement",
+        "body_sha256": "5589ef8d25c8118fd8a7b4ea4ad18a306f840812e79862e91d8c81d327ada55c"
+      }
+    ],
     "voice and expression": [
       {
         "pack": "collective-research-supplement",
@@ -491,7 +553,7 @@
     ]
   },
   "audit": {
-    "entries": 913,
+    "entries": 1102,
     "exact_normalized_body_duplicate_rows": 0,
     "reused_normalized_heading_groups": 70,
     "cross_pack_heading_groups": 1,

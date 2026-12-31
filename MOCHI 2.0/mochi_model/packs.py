@@ -58,6 +58,8 @@ BUNDLED_PACKS = {
         "01da2e91c96af6ac80f3a8a297b36826e4ac8d5e1ea0dac2a7fcc9b2cd1ae730"),
     "sonic-architecture": ("GodrickMusics Sonic Architecture", ("sonic architecture", "sonic architectural theory", "godrickmusics"),
         "10231add5216d8298d604affc0730c1875c505b6191cf74adc53c48e102b1d36"),
+    "star-trek-data": ("Star Trek Data Study Index", ("star trek data", "data study", "commander data"),
+        "2a6672fbe31c65bb1e8fedca505c4ee5e0c1d319ef68a6495f4cd2052e5fdff9"),
     "universal-musical-language": ("Universal Musical Language", ("universal musical language", "music language", "northern resonance"),
         "ff1c3b14d5fc26569b68e1ccc6a94891a73803324650a6b62f2397caa5a726dd"),
 }
@@ -458,6 +460,12 @@ def search(application, message, limit=3, agent_id=None, *, session_id=None, sel
                 if context is not None:
                     context["packs"] = found
                 return found[:limit]
+            # Episode titles and codes are a closed catalog, not fuzzy general
+            # knowledge. Shared words such as "episode" cannot identify a title.
+            if selected_pack == "star-trek-data":
+                if context is not None:
+                    context.pop("packs", None)
+                return []
     else:
         snapshot = None
     wanted = documents._words(message) - EVERYDAY

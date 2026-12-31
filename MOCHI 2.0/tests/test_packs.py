@@ -99,9 +99,19 @@ class PackTests(unittest.TestCase):
         for zipped in folder.glob("*.zip"):
             with self.subTest(zipped.name):
                 with zipfile.ZipFile(zipped) as bundle:
-                    for name in bundle.namelist():
-                        source = (folder / zipped.stem / name).read_bytes().replace(b"\r\n", b"\n")
-                        self.assertEqual(bundle.read(name).replace(b"\r\n", b"\n"), source, name)
+                    if zipped.stem == "star-trek-data":
+                        # New owner-directed companion has one canonical ZIP; do not
+                        # manufacture an unpacked mirror merely to satisfy this test.
+                        from mochi_model import reference_preflight as refs
+                        self.assertFalse((folder / zipped.stem).exists())
+                        self.assertEqual(refs.verify_data_pack(), zipped.stat().st_size)
+                        self.assertEqual(set(bundle.namelist()), {
+                            "manifest.json", "knowledge.jsonl", "speech_chunks.jsonl"})
+                        self.assertIsNone(bundle.testzip())
+                    else:
+                        for name in bundle.namelist():
+                            source = (folder / zipped.stem / name).read_bytes().replace(b"\r\n", b"\n")
+                            self.assertEqual(bundle.read(name).replace(b"\r\n", b"\n"), source, name)
                 self.assertIn("I added the knowledge pack", packs.install(self.app, zipped.read_bytes()))
 
     def test_the_updater_fetches_pack_zips_only(self):

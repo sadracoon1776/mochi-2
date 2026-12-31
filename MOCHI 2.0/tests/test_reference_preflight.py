@@ -17,10 +17,11 @@ class OpeningReferencesTests(unittest.TestCase):
         count, size = references.verify(root)
         self.assertEqual(count, 45)
         self.assertGreater(size, 8_000_000)
-        self.assertEqual(set(references.PACK_IDS), set(packs.BUNDLED_PACKS))
+        self.assertEqual(set(references.PACK_IDS) | {"star-trek-data"}, set(packs.BUNDLED_PACKS))
         self.assertEqual({row["file"] for row in academy.catalog().values()} |
                          {"catalog.json", "lessons.json", "training_qa.txt"},
                          set(references.ACADEMY_NAMES))
+        self.assertEqual(references.verify_data_pack(root), references.DATA_PACK_ROW[0])
         for name in references.PATHS:
             self.assertTrue(update.wanted(name), name)
 
@@ -53,6 +54,11 @@ class OpeningReferencesTests(unittest.TestCase):
                 if tamper == references.TAXONOMY_PATH:
                     raw += b"tampering"
                 z.writestr("repo/MOCHI 2.0/" + references.TAXONOMY_PATH, raw)
+            if omit != references.DATA_PACK_PATH:
+                raw = (root / references.DATA_PACK_PATH).read_bytes()
+                if tamper == references.DATA_PACK_PATH:
+                    raw += b"tampering"
+                z.writestr("repo/MOCHI 2.0/" + references.DATA_PACK_PATH, raw)
             for companion in references.FOUNDATIONS_FILES - {omit}:
                 raw = (root / companion).read_bytes()
                 if tamper == companion:
@@ -72,7 +78,7 @@ class OpeningReferencesTests(unittest.TestCase):
             (root / "data/memory.json").write_bytes(b"owner memory")
             archive = self.archive()
             changed = update.newer_files(archive)
-            self.assertEqual(set(changed), references.PATHS | {references.MANIFEST, references.TAXONOMY_PATH} | references.FOUNDATIONS_FILES | {"packs/"+name for name in packs.ORIGINAL_ARCHIVES})
+            self.assertEqual(set(changed), references.PATHS | {references.MANIFEST, references.TAXONOMY_PATH, references.DATA_PACK_PATH} | references.FOUNDATIONS_FILES | {"packs/"+name for name in packs.ORIGINAL_ARCHIVES})
             update.install_files(changed)
             self.assertEqual(references.verify(root)[0], 45)
             self.assertEqual(update.newer_files(archive), {})
@@ -93,6 +99,8 @@ class OpeningReferencesTests(unittest.TestCase):
                             self.archive(omit="packs/"+packs.ACADEMY_ORIGINAL_ARCHIVE),
                             self.archive(omit=references.TAXONOMY_PATH),
                             self.archive(tamper=references.TAXONOMY_PATH),
+                            self.archive(omit=references.DATA_PACK_PATH),
+                            self.archive(tamper=references.DATA_PACK_PATH),
                             self.archive(omit=references.FOUNDATIONS_PATH),
                             self.archive(tamper=references.FOUNDATIONS_PATH),
                             self.archive(omit=references.FOUNDATIONS_MANIFEST),

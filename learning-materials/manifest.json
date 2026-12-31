@@ -36,6 +36,11 @@
       "available": 415,
       "held": 0,
       "sha256": "4a98dd19922cce71f4f16f4473bc6258d6ce53d865af5a88f12009fb76bc58ff"
+    },
+    "star-trek-data": {
+      "available": 189,
+      "held": 0,
+      "sha256": "2a6672fbe31c65bb1e8fedca505c4ee5e0c1d319ef68a6495f4cd2052e5fdff9"
     }
   },
   "evaluation_public_regression_counts": {
@@ -186,8 +191,13 @@
     },
     {
       "path": "learning-materials/architecture/CROSS_REFERENCE_INDEX.json",
-      "sha256": "1d858659732b09af3d04e367bd4b3b90c029babd5271dc9cf0f4d82bb747757e",
-      "bytes": 19720
+      "sha256": "fbc59047881e72066633107b9c6d6fbea4dd42620c93de5284a95fe0ba58ce06",
+      "bytes": 22277
+    },
+    {
+      "path": "MOCHI 2.0/packs/star-trek-data.zip",
+      "bytes": 11304,
+      "sha256": "2a6672fbe31c65bb1e8fedca505c4ee5e0c1d319ef68a6495f4cd2052e5fdff9"
     }
   ]
 }

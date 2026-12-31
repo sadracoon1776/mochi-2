@@ -71,7 +71,7 @@ class BundledPackTests(unittest.TestCase):
                 self.assertEqual(manifest["title"], title)
                 self.assertEqual(tuple(manifest.get("aliases", [])), aliases)
                 count += 1
-        self.assertEqual(count, 8)
+        self.assertEqual(count, 9)
 
     def test_unrelated_dispatch_never_opens_installed_reference_packs(self):
         for pack_id in packs.BUNDLED_PACKS:
@@ -83,14 +83,14 @@ class BundledPackTests(unittest.TestCase):
                 self.assertIsNone(packs.handle(self.app, "mochi-local", prompt))
             self.assertIn("Bundled local reference packs", packs.handle(self.app, "mochi-local", "bundled packs"))
         self.assertIn("rhythm", packs.handle(self.app, "mochi-local", "Study musical glossary: rhythm").lower())
-        self.assertEqual(len(packs.saved(self.app)), 8)
+        self.assertEqual(len(packs.saved(self.app)), 9)
 
     def test_fresh_boot_and_explicit_study_install(self):
         self.assertEqual(packs.saved(self.app), [])
         self.assertIn("bundled original; direct study", self.ask("packs"))
         catalog = self.ask("bundled packs")
         self.assertIn("collective-research-supplement", catalog)
-        self.assertEqual(catalog.count("direct read; no installed copy"), 8)
+        self.assertEqual(catalog.count("direct read; no installed copy"), 9)
         self.assertIn("MOCHI Collective Journey Doctrine",
                       self.ask("Study journey doctrine: reconstitution"))
         self.assertEqual(packs.saved(self.app), [])
@@ -113,15 +113,49 @@ class BundledPackTests(unittest.TestCase):
         self.assertEqual(target.read_bytes(), saved)
         self.calls.assert_not_called()
 
-    def test_all_eight_import_by_explicit_id_preserving_scope_and_holds(self):
+    def test_all_nine_import_by_explicit_id_preserving_scope_and_holds(self):
         for pack_id in packs.BUNDLED_PACKS:
             self.assertIn("I added the knowledge pack",
                           self.ask(f"Install bundled pack {pack_id}"), pack_id)
         rows = {p["id"]: p for _, p in packs.saved(self.app)}
         self.assertEqual(set(rows), set(packs.BUNDLED_PACKS))
-        self.assertEqual(sum(not e["review"] for p in rows.values() for e in p["knowledge"]), 890)
+        self.assertEqual(sum(not e["review"] for p in rows.values() for e in p["knowledge"]), 1079)
         self.assertEqual(sum(e["review"] for p in rows.values() for e in p["knowledge"]), 23)
         self.assertEqual([p_id for p_id, p in rows.items() if p["retrieval_scope"] == "general"], ["paleozoic-diet"])
+        self.calls.assert_not_called()
+
+    def test_star_trek_data_is_local_named_fiction_not_training(self):
+        data = packs._bundled_pack("star-trek-data")
+        self.assertEqual(len(data["knowledge"]), 189)
+        self.assertEqual(data["retrieval_scope"], "named")
+        self.assertEqual(len({e["text"] for e in data["knowledge"]}), 189)
+        self.assertTrue(all("http://" not in e["text"] and "https://" not in e["text"]
+                            for e in data["knowledge"]))
+        self.assertEqual(sum(e["source"].startswith("TNG S") for e in data["knowledge"]), 176)
+        self.assertEqual(sum("reported absent" in e["text"] for e in data["knowledge"]), 1)
+        before = self.app.runtime.memory.export_archive(agent_id=server.AGENT_ID)
+        for query, expected in (
+            ("The Measure of a Man", "proposed disassembly"),
+            ("The Quality of Life", "experimental devices"),
+            ("Family", "reported absent"),
+            ("Datalore", "Lore"),
+            ("Nemesis", "backup is not proof"),
+            ("Fully Dilated", "alternate-universe"),
+            ("These Are the Voyages...", "voice cameo"),
+            ("Surrender", "fictional merging"),
+            ("S01E02", "Encounter At Farpoint"),
+            ("S07E26", "All Good Things"),
+        ):
+            with self.subTest(query=query):
+                result = self.ask_payload("Study star trek data: " + query)
+                self.assertIn(expected, result["display_text"])
+                self.assertIn("Fictional", result["display_text"])
+        for unknown in ("nonexistent episode 9999", "season 12 episode 8", "unknown data adventure"):
+            self.assertIn("don't have a usable matching reference", self.ask("Study star trek data: " + unknown))
+        self.assertEqual(packs.saved(self.app), [])
+        self.assertEqual(self.app.runtime.memory.export_archive(agent_id=server.AGENT_ID), before)
+        self.assertEqual(packs.search(self.app, "The Measure of a Man"), [])
+        self.assertNotIn("Star Trek Data Study Index", self.ask("What is data?"))
         self.calls.assert_not_called()
 
     def test_glossary_exact_terms_and_clean_viewer_text(self):

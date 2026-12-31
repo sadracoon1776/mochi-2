@@ -4,7 +4,7 @@ These are owner-directed educational materials authored or curated by Arthur God
 
 ## Available offline study packs
 
-The seven named ZIP files live in the application's [packs folder](../MOCHI%202.0/packs). The existing Paleozoic Diet pack remains unchanged.
+The eight named ZIP files live in the application's [packs folder](../MOCHI%202.0/packs). The existing Paleozoic Diet pack remains unchanged.
 
 | Pack | Available entries | Held for review | Study alias |
 | --- | ---: | ---: | --- |
@@ -15,8 +15,9 @@ The seven named ZIP files live in the application's [packs folder](../MOCHI%202.
 | [GodrickMusics Sonic Architecture](../MOCHI%202.0/packs/sonic-architecture.zip) | 112 | 0 | sonic architecture |
 | [Universal Musical Language](../MOCHI%202.0/packs/universal-musical-language.zip) | 58 | 0 | universal musical language |
 | [MOCHI Musical Glossary](../MOCHI%202.0/packs/musical-glossary.zip) | 415 | 0 | musical glossary |
+| [Star Trek Data Study Index](../MOCHI%202.0/packs/star-trek-data.zip) | 189 | 0 | star trek data |
 
-**Total: 832 available reference entries and 22 held for review.** The reference packs are named-scope format 2. Type **bundled packs** in Mochi’s HTML chat and **Install bundled pack PACK-ID** for one verified shipped ZIP (existing local copies are preserved), or use the **Add document** button. Ask **Study sonic architecture: rhythm**, **Study music language: pitch**, or **Study journey doctrine: progressive disagreement**. Use **packs**, **where did that come from**, and **pack review**. Named packs are not searched by ordinary chat: they remain opt-in study resources and cannot independently authorize actions, add personal memories, or change model weights. Existing pack data remains separate; importing the same ID intentionally replaces that pack version.
+**Total: 1,021 available named reference entries and 22 held for review.** The reference packs are named-scope format 2. Type **bundled packs** in Mochi’s HTML chat and **Install bundled pack PACK-ID** for one verified shipped ZIP (existing local copies are preserved), or use the **Add document** button. Ask **Study sonic architecture: rhythm**, **Study music language: pitch**, or **Study journey doctrine: progressive disagreement**. Use **packs**, **where did that come from**, and **pack review**. Named packs are not searched by ordinary chat: they remain opt-in study resources and cannot independently authorize actions, add personal memories, or change model weights. Existing pack data remains separate; importing the same ID intentionally replaces that pack version.
 
 ## Source books and lessons
 
@@ -26,8 +27,10 @@ The seven named ZIP files live in the application's [packs folder](../MOCHI%202.
 - [Project-journey cross-reference index](architecture/CROSS_REFERENCE_INDEX.json): exact source pointers across the older study packs. It contains no copied lesson bodies, no automatic training and no runtime writes. Similar themes are navigation links, not grounds for merging distinct material.
 - [Evaluation only](../evaluation/doctrines/): 62 regression scenarios across the Academy, music and journey collections. They are deliberately outside the application, import packs, and automatic training sources.
 
+The Star Trek Data study index contains 176 streaming episode listings (two combined double-length episodes; Family is explicitly excluded as an appearance), four films, seven Picard episodes, one Enterprise vocal cameo and one Lower Decks alternate-universe appearance. Its 40 short original discussion prompts link to existing Journey and Research principles, not copied scripts or asserted real-world facts. Use `Study star trek data: The Measure of a Man`. Titles and appearance scope are cross-checked against Paramount+ season guides, StarTrek.com articles and recaps, TVLine, TechRadar, TVmaze and cast listings. Scene-by-scene appearance verification is not claimed.
+
 The musical glossary covers standard terminology and production vocabulary, including signs, abbreviations, contextual distinctions and original plain-language definitions. Its source TSV is `music/MUSICAL_GLOSSARY.tsv`. Scope references: Glossary of music terminology (Wikipedia), Open Music Theory, and the owner-supplied terminology notes. No source passages or web links were copied into glossary answers. Classical directions are contextual, not fixed universal rules.
 
 Source documentation and examples are preserved as author-provided educational reference, including source review labels and uncertainties. Read original source books here, or use the compatible curated ZIP for study in MOCHI. Do not import duplicate source formats into retrieval or treat held items as established facts. Evaluation answers are not study material. Once published, they are public regression fixtures; use fresh, unseen questions to assess transfer.
 
-No runtime code, checkpoint, user profile, private memory, API key or signing key is included in this collection. The runtime export includes the seven named import ZIPs, not these source datasets or evaluation guides. Main can be archived independently on a flash drive; a production signed update remains a separate owner operation.
+No runtime code, checkpoint, user profile, private memory, API key or signing key is included in this collection. The runtime export includes the eight named import ZIPs, not these source datasets or evaluation guides. Main can be archived independently on a flash drive; a production signed update remains a separate owner operation.

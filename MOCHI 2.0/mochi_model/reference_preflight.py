@@ -181,3 +181,12 @@ def verify_foundations(root=ROOT):
     row = foundation_local_row(root)
     verify_bytes(FOUNDATIONS_PATH, local_bytes(root, FOUNDATIONS_PATH, FOUNDATIONS_MAX), row)
     return row[0]
+
+
+# Independent named-fiction companion; leave the legacy 45-row manifest compatible.
+DATA_PACK_PATH = "packs/star-trek-data.zip"
+DATA_PACK_ROW = (11304, "2a6672fbe31c65bb1e8fedca505c4ee5e0c1d319ef68a6495f4cd2052e5fdff9")
+
+def verify_data_pack(root=ROOT):
+    verify_bytes(DATA_PACK_PATH, local_bytes(root, DATA_PACK_PATH, 100_000), DATA_PACK_ROW)
+    return DATA_PACK_ROW[0]

@@ -355,6 +355,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Opening foundational Academy cards verified: {size:,} bytes.")
         size = reference_preflight.verify_taxonomy(ROOT)
         print(f"Opening local noun taxonomy verified: {size:,} bytes.")
+        size = reference_preflight.verify_data_pack(ROOT)
+        print(f"Opening Star Trek Data study pack verified: {size:,} bytes.")
         from mochi_model import packs
         packs.report_full_books(ROOT)
         packs.report_academy_originals(ROOT)
