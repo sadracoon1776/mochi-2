@@ -13,6 +13,8 @@ from .tokenizer import from_checkpoint
 
 MAX_PROMPT_CHARS = 20_000
 MAX_GENERATED_TOKENS = 400
+MAX_INDEXED_CORPUS_CHARS = 256 * 1024
+MAX_INDEXED_PAIRS = 4096
 
 class ModelProviderError(RuntimeError):
     """The local model could not load or generate a valid response."""
@@ -91,6 +93,28 @@ class LocalModelAdapter:
     def generate(self, *, system_prompt: str, message: str) -> str:
         return self.generate_with_source(system_prompt=system_prompt, message=message)[0]
 
+    def _reference_index(self):
+        """Reuse only a bounded, unchanged reference corpus; never cache replies."""
+        corpus = self.corpus
+        cached = getattr(self, "_cached_reference_index", None)
+        if cached is not None and cached[0] is corpus:
+            return cached[1]
+        known = {}
+        ambiguous = set()
+        for q, a in re.findall(r"^Q: (.+)\nA: (.+)$", corpus, re.M):
+            normalized = _clean(q)
+            if normalized in known and _clean(known[normalized][1]) != _clean(a):
+                ambiguous.add(normalized)
+            known.setdefault(normalized, (q, a.strip()))
+        for conflicting in ambiguous:
+            known.pop(conflicting, None)
+        index = (known, frozenset(ambiguous), tuple((k, len(k)) for k in known))
+        if len(corpus) <= MAX_INDEXED_CORPUS_CHARS and len(known) + len(ambiguous) <= MAX_INDEXED_PAIRS:
+            self._cached_reference_index = (corpus, index)
+        else:
+            self._cached_reference_index = None
+        return index
+
     def generate_with_source(self, *, system_prompt: str, message: str) -> tuple[str, str]:
         """Same guarded product answer, plus honest diagnostic attribution."""
         if not isinstance(system_prompt, str) or not system_prompt.strip() or len(system_prompt) > MAX_PROMPT_CHARS:
@@ -102,20 +126,17 @@ class LocalModelAdapter:
         # A nested marker remains literal user text, never a new question.
         if "CURRENT USER MESSAGE:" in question:
             return "I don't know that yet.", "abstention"
-        known = {}
-        ambiguous = set()
-        for q, a in re.findall(r"^Q: (.+)\nA: (.+)$", self.corpus, re.M):
-            normalized = _clean(q)
-            if normalized in known and _clean(known[normalized][1]) != _clean(a):
-                ambiguous.add(normalized)
-            known.setdefault(normalized, (q, a.strip()))
+        known, ambiguous, keys = self._reference_index()
         key = _clean(question)
         if key in ambiguous:
             return "I don't know that yet.", "abstention"
-        for conflicting in ambiguous:
-            known.pop(conflicting, None)
         if key not in known:
-            match = difflib.get_close_matches(key, list(known), n=1, cutoff=0.85)
+            # SequenceMatcher cannot reach the cutoff if even the theoretical
+            # maximum ratio for these two lengths is below it.
+            candidates = [k for k, length in keys
+                          if not (len(key) + length) or
+                          2.0 * min(len(key), length) / (len(key) + length) >= 0.85]
+            match = difflib.get_close_matches(key, candidates, n=1, cutoff=0.85)
             return (f"Did you mean: {known[match[0]][0]}", "suggestion") if match else ("I don't know that yet.", "abstention")
         trained_question, reference = known[key]
         try:
