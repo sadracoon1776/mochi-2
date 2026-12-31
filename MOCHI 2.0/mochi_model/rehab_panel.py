@@ -144,7 +144,7 @@ def self_check(application, owner):
         f"Own memory control blocked by credential guard: {counts['memory_control_guard_collision']}.",
         f"Memory write not saved: {counts['memory_write_not_saved']}.",
         f"Memory write outcome unverified: {counts['memory_write_unverified']}.",
-        f"Last dictionary cache observation: {balance['cache']}; storage pressure: {balance['pressure']}.",
+        f"Last dictionary cache observation: {balance['cache']}; Latin: {balance.get('latin_cache','unchecked')}; storage pressure: {balance['pressure']}.",
         "Synthetic memory-control/credential calibration: " + ("PASS" if calibration else "FAIL") + ".",
     ]
     if counts["memory_control_guard_collision"] or not calibration:

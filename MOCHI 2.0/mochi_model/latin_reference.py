@@ -6,10 +6,11 @@ import hashlib
 import lzma
 import re
 import sqlite3
-import tempfile
+import errno
+import threading
 import unicodedata
 from pathlib import Path
-from . import bilingual
+from . import bilingual, reference_cache
 
 SOURCE = "Lewis & Short, A Latin Dictionary (1879); Perseus Digital Library, CC BY-SA 4.0"
 PACK = "MOCHI-Latin-Lewis-Short.sqlite3.xz"
@@ -18,6 +19,9 @@ ARCHIVE_SHA256 = "4b56f460ea385a42ea6affc980e47ee2b1f6ee1c38e8b337af2349eba46f63
 DB_BYTES = 31952896
 DB_SHA256 = "6ff861bbe9e9753a436be3a911f71a68a44f660833b60aafb29a0151289c7232"
 MAX_RESULTS=4
+LOCK=threading.RLock()
+_cache_stamp=None
+_cache_path=None
 
 def normalize(term):
     return "".join(c for c in unicodedata.normalize("NFD",term.casefold()) if unicodedata.category(c)!="Mn").strip()
@@ -31,14 +35,30 @@ def _unpack(path,mtime_ns):
     raw=path.read_bytes()
     if hashlib.sha256(raw).hexdigest()!=ARCHIVE_SHA256:
         raise ValueError("Reference integrity mismatch")
-    decoder=lzma.LZMADecompressor(memlimit=128*1024*1024)
-    db=decoder.decompress(raw,max_length=DB_BYTES+1)
-    if not decoder.eof or decoder.unused_data or len(db)!=DB_BYTES or hashlib.sha256(db).hexdigest()!=DB_SHA256:
-        raise ValueError("Reference database integrity mismatch")
-    directory=tempfile.TemporaryDirectory(prefix="mochi-latin-")
-    target=Path(directory.name)/"latin.sqlite3"
-    target.write_bytes(db)
-    return directory,target
+    def build(target):
+        decoder=lzma.LZMADecompressor(memlimit=128*1024*1024)
+        db=decoder.decompress(raw,max_length=DB_BYTES+1)
+        if not decoder.eof or decoder.unused_data or len(db)!=DB_BYTES or hashlib.sha256(db).hexdigest()!=DB_SHA256:
+            raise ValueError("Reference database integrity mismatch")
+        target.write_bytes(db)
+    target=reference_cache.materialize("latin",size=DB_BYTES,digest=DB_SHA256,build=build)
+    global _cache_stamp, _cache_path
+    _cache_stamp=reference_cache.file_stamp(target)
+    _cache_path=target
+    return None,target
+
+def cache_status():
+    """Check only the currently opened disposable bank; never unpack on a scan."""
+    with LOCK:
+        if not _unpack.cache_info().currsize:
+            return "cold"
+        try:
+            if _cache_path is not None and reference_cache.file_stamp(_cache_path)==_cache_stamp:
+                return "ready"
+        except OSError:
+            pass
+        _unpack.cache_clear()
+        return "invalidated"
 
 def _known_lemmas(term):
     # Exact grammatical mappings from the in-house grammar, not guesses at
@@ -56,7 +76,19 @@ def lookup(root,term):
     if not re.fullmatch(r"[a-z]{1,40}[0-9]{0,2}",term):
         raise ValueError("Enter one Latin word or numbered lemma.")
     path=Path(root)/"reference"/PACK
-    _,db=_unpack(path,path.stat().st_mtime_ns)
+    with LOCK:
+        return _lookup_locked(path,term)
+
+def _lookup_locked(path,term):
+    mtime=path.stat().st_mtime_ns
+    _,db=_unpack(path,mtime)
+    try:
+        valid=reference_cache.file_stamp(db)==_cache_stamp
+    except OSError:
+        valid=False
+    if not valid:
+        _unpack.cache_clear()
+        _,db=_unpack(path,mtime)
     con=sqlite3.connect(db.as_uri()+"?mode=ro&immutable=1",uri=True)
     try:
         con.execute("PRAGMA query_only=ON")
@@ -81,7 +113,11 @@ def lookup_result(root,text):
     try: rows=lookup(root,match[1])
     except FileNotFoundError:
         return fail(f"The optional Latin dictionary is not installed. Place {PACK} in MOCHI's data/reference folder. Nothing was downloaded.","not_installed")
-    except (OSError,ValueError,sqlite3.Error,lzma.LZMAError):
+    except OSError as exc:
+        if exc.errno in {errno.ENOSPC,getattr(errno,"EDQUOT",-1)}:
+            return fail("Not enough temporary storage for the offline Latin dictionary. Free space or choose a writable temporary drive; nothing was downloaded.","storage_pressure")
+        return fail("The local Latin dictionary could not be safely checked. I will not use unverified reference data.","integrity_or_lookup_failure")
+    except (ValueError,sqlite3.Error,lzma.LZMAError):
         return fail("The local Latin dictionary could not be safely checked. I will not use unverified reference data.","integrity_or_lookup_failure")
     if not rows:
         return fail("I found no exact Latin headword or supported inflection. I won't invent a definition.","no_exact_entry")

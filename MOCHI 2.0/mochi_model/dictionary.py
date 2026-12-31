@@ -1,7 +1,7 @@
 """MOCHI's bundled, offline English lexical reference (Princeton WordNet 3.0).
 
 No external API, dependency download, or model inference is involved. The data
-are unpacked lazily into a private temporary directory and queried read-only.
+are unpacked lazily into a fixed private temporary bank and queried read-only.
 Dictionary lookups are reference knowledge, not neural generation.
 """
 from __future__ import annotations
@@ -25,6 +25,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from mochi import retrieval
+from mochi_model import reference_cache
 
 ROOT = Path(__file__).with_name("lexicon")
 MAX_DB = 64 * 1024 * 1024
@@ -75,8 +76,8 @@ def _manifest(root=ROOT):
     return manifest
 
 
-def unpack(root, destination):
-    """Integrity-check the shipped asset before opening its database."""
+def _verified_compressed(root):
+    """Verify original chunks and licence, whether or not a cache exists."""
     manifest = _manifest(root)
     license_file = root / "LICENSE.txt"
     if license_file.stat().st_size > 32_000 or _sha(license_file.read_bytes()) != manifest["license_sha256"]:
@@ -97,6 +98,12 @@ def unpack(root, destination):
             raise DictionaryError("Compressed dictionary exceeds limit.")
     if len(compressed) != manifest["compressed_bytes"] or _sha(compressed) != manifest["compressed_sha256"]:
         raise DictionaryError("Compressed dictionary integrity check failed.")
+    return manifest, compressed
+
+
+def unpack(root, destination):
+    """Integrity-check the shipped asset before opening its database."""
+    manifest, compressed = _verified_compressed(root)
     decoder = lzma.LZMADecompressor(memlimit=128 * 1024 * 1024)
     raw = decoder.decompress(compressed, max_length=manifest["database_bytes"] + 1)
     if (not decoder.eof or decoder.unused_data or len(raw) != manifest["database_bytes"]
@@ -109,9 +116,7 @@ def unpack(root, destination):
 
 
 def _stamp(path):
-    st = path.stat()
-    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
-
+    return reference_cache.file_stamp(path)
 
 def _space_error():
     return DictionaryError("Not enough temporary storage for the offline dictionary. "
@@ -125,19 +130,18 @@ def _available():
 @functools.lru_cache(maxsize=1)
 def _database():
     global _cache_stamp
-    required = _manifest()["database_bytes"] + SPACE_RESERVE
-    if _available() < required:
-        raise _space_error()
-    temp = tempfile.TemporaryDirectory(prefix="mochi-lexicon-")
-    path = Path(temp.name) / "wordnet.sqlite3"
+    manifest, _ = _verified_compressed(ROOT)
     try:
-        unpack(ROOT, path)
-        _cache_stamp = _stamp(path)
-    except Exception:
-        temp.cleanup()
+        path = reference_cache.materialize("english", size=manifest["database_bytes"],
+            digest=manifest["database_sha256"], build=lambda target: unpack(ROOT, target),
+            available=_available)
+    except OSError as exc:
+        if exc.errno in {errno.ENOSPC, getattr(errno, "EDQUOT", -1)}:
+            raise _space_error() from exc
         raise
-    # Keep directory alive for this process, including on Windows.
-    return temp, path
+    _cache_stamp = _stamp(path)
+    # The fixed disposable copy is reused after a process restart.
+    return None, path
 
 
 def _validate_cached():
@@ -158,19 +162,21 @@ def balance_snapshot(*, inspect_cache=True):
     global _pressure, _balance_checks, _last_balance
     with LOCK:
         cache = _validate_cached() if inspect_cache else "unchecked"
+        from . import latin_reference
+        latin_cache = latin_reference.cache_status() if inspect_cache else "unchecked"
         _balance_checks += 1
         try:
             available = _available()
             required = _manifest()["database_bytes"] + SPACE_RESERVE
         except (OSError, ValueError, TypeError, KeyError, DictionaryError):
-            _last_balance = {"cache": cache, "pressure": "unknown", "checks": _balance_checks}
+            _last_balance = {"cache": cache, "latin_cache": latin_cache, "pressure": "unknown", "checks": _balance_checks}
             return dict(_last_balance)
         # Separate entry/recovery thresholds avoid repeated state changes.
         if available < required:
             _pressure = True
         elif available >= 2 * required:
             _pressure = False
-        _last_balance = {"cache": cache, "pressure": "low" if _pressure else "normal",
+        _last_balance = {"cache": cache, "latin_cache": latin_cache, "pressure": "low" if _pressure else "normal",
                          "checks": _balance_checks}
         return dict(_last_balance)
 

@@ -290,3 +290,12 @@ larger disposable caches, but should never decide the lifetime of knowledge,
 identity, personality or personal memory. The rehabilitator observes the
 latest local resource status, while the owning process performs its bounded
 recovery. No broad temporary-directory cleanup, extra model or service.
+
+A process-local cache limit alone does not bound disk use across sudden process
+termination. Use one private fixed working copy per reference family, with a
+fixed staging name and an OS-released rebuild lease. Reuse only a copy whose
+size and full digest match the pinned original; atomically publish a rebuilt
+copy after verification. A failed or interrupted write can leave at most one
+known stage per bank, which is reclaimed under that lease. Read-only lookups
+never create new copies after the bank is warm. Do not apply memory deduplication
+rules to files, or treat shared subject matter as independent evidence.

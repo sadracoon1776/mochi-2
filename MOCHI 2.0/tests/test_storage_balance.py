@@ -1,13 +1,22 @@
 """Storage pressure is isolated from durable knowledge and owner identity."""
 import errno
+import tempfile
+from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from mochi_model import dictionary
+from mochi_model import dictionary, reference_cache
 
 
 class StorageBalanceTest(unittest.TestCase):
     def setUp(self):
+        folder=tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root=Path(folder.name)/"cache"
+        root.mkdir(mode=0o700)
+        fixture=patch.object(reference_cache,"_root",return_value=root)
+        fixture.start()
+        self.addCleanup(fixture.stop)
         dictionary._database.cache_clear()
         dictionary._pressure = False
         dictionary._balance_turns = 0

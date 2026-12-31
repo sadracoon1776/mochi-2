@@ -636,7 +636,7 @@ def respond(application, agent_id, prompt, session_id=None):
             return {"text": "Local owner storage status is unavailable here.", "session_id": session_id,
                     "private_turn": True, "history_retained": False}
         report = dictionary.balance_snapshot()
-        return {"text": (f"Temporary dictionary cache: {report['cache']}; storage pressure: {report['pressure']}. "
+        return {"text": (f"Temporary English dictionary cache: {report['cache']}; Latin cache: {report['latin_cache']}; storage pressure: {report['pressure']}. "
                          "Saved memories, personality, original sources, settings and models are untouched. "
                          "Only a missing or changed temporary dictionary copy is rebuilt when needed."),
                 "session_id": session_id, "private_turn": True, "history_retained": False,
