@@ -2316,6 +2316,8 @@ class ReviewedChain:
     fingerprint:tuple=()
     graph_steps:int=0
     basis_size:int=0
+    basis_roots:tuple=()
+    basis_shape:dict|None=None
 
 def reviewed_chain(application,owner,question):
     import os
@@ -2425,12 +2427,20 @@ def reviewed_chain(application,owner,question):
         # Select one complete minimal support set from the kernel's actual bases.
         basis=sorted(snap.support[target],key=lambda b:(len(b),b))[0]
         if len(basis)!=len(hops):return stop("missing",fp,snap.evaluations)
-        claims_at_root={p[2] for p in basis}
-        source_rows=tuple(sorted((r for r in live.values() if r.claim_key in claims_at_root),
-            key=lambda row:(hops.index(_chain_parse(row.statement)[0]), row.source_url, row.claim_id)))
-        # Canonical value follows from original source records; source review is not truth.
-        # Keep exact full statements and revision receipts on the host.
-        if len(source_rows)<len(hops):return stop("missing",fp,snap.evaluations)
-        return ReviewedChain("supported",kind,subject,value,source_rows,fp,snap.evaluations,len(basis))
+        # Match the actual content/revision/claim triple, not just the
+        # statement key. Alternate/copy rows remain in the source archive;
+        # carry one exact representative per selected proof root.
+        selected_roots=set(basis)
+        representatives={}
+        for row in sorted(live.values(),key=lambda r:(hops.index(_chain_parse(r.statement)[0]),r.source_url,r.claim_id)):
+            root=("content:"+row.content_hash,row.content_hash,row.claim_key)
+            if root in selected_roots:
+                representatives.setdefault(root,row)
+        if set(representatives)!=selected_roots:
+            return stop("missing",fp,snap.evaluations)
+        source_rows=tuple(representatives.values())
+        # Counts describe support dependencies only, not independent proof.
+        return ReviewedChain("supported",kind,subject,value,source_rows,fp,snap.evaluations,
+                             len(basis),basis,snap.support_shape(target))
     except (ValueError,KeyError,TypeError,OSError,PermissionError):
         return stop("failed")

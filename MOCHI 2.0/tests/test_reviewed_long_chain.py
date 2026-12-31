@@ -72,6 +72,45 @@ class ReviewedLongChainTests(unittest.TestCase):
         self.start()
         self.assertEqual(answer, self.ask(q))
 
+    def test_exact_basis_roots_compact_duplicate_sources_without_removing_archive(self):
+        self.add("The Snowdrop district lies in the Hazel region.","district")
+        sources=[("The silver engravings are stored at the Cedar Archive.","objects"),
+                 ("The Cedar Archive is in the Snowdrop district.","archive"),
+                 ("The Snowdrop district lies in the Hazel region.","district")]
+        for statement,slug in sources:
+            for i in range(3):
+                self.add(statement,f"{slug}-copy-{i}")
+        q="Which region contains the archive storing the silver engravings?"
+        before=self.app.knowledge_confidence.archive_fingerprint()
+        memory=self.app.runtime.memory.records_for_agent("mochi-local")
+        proof=offline_reasoning.reviewed_chain(self.app,"mochi-local",q)
+        self.assertEqual(proof.status,"supported")
+        self.assertEqual(len(proof.source_rows),3)
+        self.assertEqual(set(proof.basis_roots),{("content:"+r.content_hash,r.content_hash,r.claim_key) for r in proof.source_rows})
+        self.assertEqual(proof.basis_shape["proof_bases"],1)
+        self.assertEqual(proof.basis_shape["shared_origin_count"],3)
+        self.assertFalse(proof.basis_shape["has_disjoint_origin_sets"])
+        self.assertIn("the region is Hazel",self.ask(q))
+        self.assertEqual(before,self.app.knowledge_confidence.archive_fingerprint())
+        self.assertEqual(memory,self.app.runtime.memory.records_for_agent("mochi-local"))
+
+    def test_alternative_content_retains_basis_shape_and_exact_selected_root(self):
+        statement="The Snowdrop district lies in the Hazel region."
+        self.add(statement,"district")
+        self.app.knowledge_ledger.ingest(source_url="https://alternate.fixture.example/ref",
+                                         content=statement+" Additional context for this fixture.")
+        n=len(self.app.knowledge_ledger.list_observations())
+        self.assertIn("Trusted",self.ask(f"trust source {n}"))
+        self.assertIn("Fact saved",self.ask(f"fact from {n} = {statement}"))
+        proof=offline_reasoning.reviewed_chain(self.app,"mochi-local",
+                    "Which region contains the archive storing the silver engravings?")
+        self.assertEqual(proof.status,"supported")
+        self.assertEqual(len(proof.source_rows),3)
+        self.assertEqual(proof.basis_shape["proof_bases"],2)
+        self.assertEqual(proof.basis_shape["shared_origin_count"],2)
+        self.assertFalse(proof.basis_shape["has_disjoint_origin_sets"])
+        self.assertEqual(set(proof.basis_roots),{("content:"+r.content_hash,r.content_hash,r.claim_key) for r in proof.source_rows})
+
     def test_region_and_province_never_interchangeable(self):
         self.add("The Snowdrop district is in the Hazel region.", "region")
         q = "According to my reviewed sources, in which province is the archive that stores the silver engravings?"

@@ -441,6 +441,31 @@ class ReasonSnapshot:
         return "unknown"
 
 
+    def support_shape(self, claim: str) -> dict[str, Any] | None:
+        """Compact description of current support, not independent truth.
+
+        Distinct root triples can share the same origin. Count minimal origin
+        sets and detect shared dependencies without repeating proof traversal.
+        Disjoint origin sets do not establish epistemic independence.
+        """
+        if self.status(claim) != "supported":
+            return None
+        bases = self.support.get(claim, ())
+        if not 1 <= len(bases) <= 16 or any(not basis or len(basis)>128 for basis in bases):
+            return None
+        origin_sets = {frozenset(root[0] for root in basis) for basis in bases}
+        minimal = [group for group in origin_sets if not any(other < group for other in origin_sets)]
+        common = set.intersection(*(set(group) for group in minimal))
+        return {
+            "proof_bases": len(bases),
+            "minimal_origin_sets": len(minimal),
+            "min_origins": min(map(len,minimal)),
+            "shared_origin_count": len(common),
+            "has_disjoint_origin_sets": any(not left & right for i,left in enumerate(minimal)
+                                            for right in minimal[i+1:]),
+        }
+
+
 def reason_snapshot(scope: str, premises: tuple[ReviewedPremise, ...],
                     current_revisions: dict[str, str],
                     justifications: tuple[Justification, ...],
