@@ -117,13 +117,14 @@ def export(ref: str, output: Path, source_sha: str | None) -> dict:
     required = {APP+"MOCHI.bat", APP+"UPDATE.bat", "Mochi-2 Interface.html",
                 APP+"mochi_model/build/mochi_tiny_v1.pt", APP+"mochi_model/build/corpus.txt",
                 APP+"mochi_model/speech.js", APP+"mochi_model/portrait_poke.js"}
-    required.update(APP + name for name in references.PATHS | {references.MANIFEST})
+    required.update(APP + name for name in references.PATHS | {references.MANIFEST, references.TAXONOMY_PATH})
     by_path = {path: (sha, size) for path, sha, size in files}
     if not required <= set(by_path):
         raise ValueError("Selected commit lacks required runtime assets.")
     rows = references.parse(git("cat-file", "blob", by_path[APP + references.MANIFEST][0]))
     for name, row in rows.items():
         references.verify_bytes(name, git("cat-file", "blob", by_path[APP + name][0]), row)
+    references.verify_bytes(references.TAXONOMY_PATH, git("cat-file", "blob", by_path[APP + references.TAXONOMY_PATH][0]), references.TAXONOMY_ROW)
     records = []
     temporary = output.with_name(output.name + ".partial")
     if temporary.exists():

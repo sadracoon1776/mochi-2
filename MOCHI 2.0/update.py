@@ -247,6 +247,8 @@ def newer_files(data: bytes) -> dict[str, bytes]:
                 if old is not None:
                     full_books.verify_original_archive(old, original_archive)
                     continue  # already available; no rewrite
+            if name == references.TAXONOMY_PATH:
+                references.verify_bytes(name, new, references.TAXONOMY_ROW)
             if name == references.MANIFEST:
                 incoming_manifest = references.parse(new)
             if opening_manifest and name in references.PATHS:
@@ -258,7 +260,7 @@ def newer_files(data: bytes) -> dict[str, bytes]:
                     if pinned is None or (len(old), hashlib.sha256(old).hexdigest()) != pinned:
                         raise ValueError(f"Existing reference archive differs from the shipped version: {name}. "
                                          "Back up your local archive before restoring the verified release.")
-            if name in references.PATHS:
+            if name in references.PATHS or name == references.TAXONOMY_PATH:
                 same = old == new
             elif old is not None and target.suffix.lower() in {".py", ".json", ".html", ".js", ".txt", ".bat"}:
                 same = old.replace(b"\r\n", b"\n") == new.replace(b"\r\n", b"\n")
@@ -271,6 +273,8 @@ def newer_files(data: bytes) -> dict[str, bytes]:
             raise ValueError("Signed release is missing opening reference assets.")
         for name, row in incoming_manifest.items():
             references.verify_bytes(name, incoming_references[name], row)
+        if references.TAXONOMY_PATH.casefold() not in seen:
+            raise ValueError("Signed release is missing the pinned noun taxonomy.")
         if incoming_originals != set(full_books.ORIGINAL_ARCHIVES):
             raise ValueError("Signed release is missing a complete original reference archive.")
     return changed
@@ -351,6 +355,8 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("--verify-references cannot be combined with update options")
         try:
             references.report(HERE)
+            size = references.verify_taxonomy(HERE)
+            print(f"Opening local noun taxonomy verified: {size:,} bytes.")
             full_books.report_full_books(HERE)
             full_books.report_academy_originals(HERE)
             return 0

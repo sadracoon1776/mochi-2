@@ -351,6 +351,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         from mochi_model import reference_preflight
         reference_preflight.report(ROOT)
+        size = reference_preflight.verify_taxonomy(ROOT)
+        print(f"Opening local noun taxonomy verified: {size:,} bytes.")
         from mochi_model import packs
         packs.report_full_books(ROOT)
         packs.report_academy_originals(ROOT)

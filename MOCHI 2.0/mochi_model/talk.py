@@ -813,6 +813,34 @@ def _respond_turn(application, agent_id, prompt, session_id=None):
                 "history_retained":False,"communication":speech,
                 "decision":{"code":"communication_context","action":speech["kind"],
                             "reason":"The response follows the apparent speech target and context; it does not infer motive or change evidence, permissions, or memory."}}
+    # A lexical category request is read-only and cannot teach a fact or
+    # create an owner classification record. Only explicit listed items
+    # enter this bounded reference route.
+    from . import taxonomy
+    saved_list_label = taxonomy.saved_list_query(prompt)
+    if saved_list_label is not None:
+        STATE["private"]=True
+        STATE["modelled"]=False
+        STATE["asked"]=STATE["missed"]=None
+        application.clear_claim_latch(agent_id,session_id)
+        for pending in ("held","memory_conflict","recipe_source","recall_progress","draft"):
+            STATE.pop(pending,None)
+        result, answer = taxonomy.saved_list(application,agent_id,saved_list_label)
+        return {"text":answer,"session_id":session_id,"history_retained":False,
+                "taxonomy":result,"decision":{"code":"saved_list_classification","action":"read_only"}}
+    if agent_id=="mochi-local":
+        if (classification:=taxonomy.classification_demand(prompt)) is not None:
+            STATE["private"]=True
+            STATE["modelled"]=False
+            STATE["asked"]=STATE["missed"]=None
+            application.clear_claim_latch(agent_id,session_id)
+            for pending in ("held","memory_conflict","recipe_source","recall_progress","draft"):
+                STATE.pop(pending,None)
+            if application.runtime.consent_ledger is not None:
+                return {"text":"Local classification needs authorized owner access.","session_id":session_id}
+            result=taxonomy.classify(classification.items,scope=classification.scope)
+            return {"text":taxonomy.reply(result),"session_id":session_id,"history_retained":False,
+                    "taxonomy":result,"decision":{"code":"lexical_classification","action":"read_only"}}
     from . import background
     if (background_demand := background.command(prompt)) is not None:
         STATE["private"] = True

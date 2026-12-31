@@ -95,3 +95,15 @@ def report(root=ROOT):
     print(f"Opening local references verified: {count} files, {size:,} bytes "
           f"({len(PACK_IDS)} knowledge packs, Academy books, English dictionary/pronunciation).")
     return count, size
+
+
+# Independently pinned extension, not a 46th row in the legacy manifest.
+# Keeping PATHS exactly unchanged preserves signed update compatibility.
+TAXONOMY_PATH = "mochi_model/lexicon/noun-hypernyms.json"
+TAXONOMY_ROW = (270310, "ed6f1799bea12ea1ae34d3ac0b299670f55e59466c6436f941588359610e7212")
+
+
+def verify_taxonomy(root=ROOT):
+    """Check only bounded stored bytes; do not unpack the graph or dictionary."""
+    verify_bytes(TAXONOMY_PATH, local_bytes(root, TAXONOMY_PATH, 400_000), TAXONOMY_ROW)
+    return TAXONOMY_ROW[0]

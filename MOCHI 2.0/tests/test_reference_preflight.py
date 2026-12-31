@@ -48,6 +48,11 @@ class OpeningReferencesTests(unittest.TestCase):
                     for ident in records:
                         books.writestr(records[ident][0],packs._full_book_bytes(ident))
                 z.writestr("repo/MOCHI 2.0/packs/"+archive_name,full.getvalue())
+            if omit != references.TAXONOMY_PATH:
+                raw = (root / references.TAXONOMY_PATH).read_bytes()
+                if tamper == references.TAXONOMY_PATH:
+                    raw += b"tampering"
+                z.writestr("repo/MOCHI 2.0/" + references.TAXONOMY_PATH, raw)
             z.writestr("repo/MOCHI 2.0/" + references.MANIFEST, json.dumps(rows))
             z.writestr("repo/MOCHI 2.0/data/memory.json", b"do not install")
             z.writestr("repo/MOCHI 2.0/packs/custom.zip", b"new custom")
@@ -62,7 +67,7 @@ class OpeningReferencesTests(unittest.TestCase):
             (root / "data/memory.json").write_bytes(b"owner memory")
             archive = self.archive()
             changed = update.newer_files(archive)
-            self.assertEqual(set(changed), references.PATHS | {references.MANIFEST} | {"packs/"+name for name in packs.ORIGINAL_ARCHIVES})
+            self.assertEqual(set(changed), references.PATHS | {references.MANIFEST, references.TAXONOMY_PATH} | {"packs/"+name for name in packs.ORIGINAL_ARCHIVES})
             update.install_files(changed)
             self.assertEqual(references.verify(root)[0], 45)
             self.assertEqual(update.newer_files(archive), {})
@@ -80,7 +85,9 @@ class OpeningReferencesTests(unittest.TestCase):
         name = "mochi_model/academy_data/fables.txt.gz"
         with tempfile.TemporaryDirectory() as d, patch.object(update, "HERE", Path(d)):
             for archive in (self.archive(omit=name), self.archive(tamper=name),
-                            self.archive(omit="packs/"+packs.ACADEMY_ORIGINAL_ARCHIVE)):
+                            self.archive(omit="packs/"+packs.ACADEMY_ORIGINAL_ARCHIVE),
+                            self.archive(omit=references.TAXONOMY_PATH),
+                            self.archive(tamper=references.TAXONOMY_PATH)):
                 with self.assertRaises(ValueError):
                     update.newer_files(archive)
                 self.assertEqual(list(Path(d).iterdir()), [])
