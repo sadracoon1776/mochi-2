@@ -673,6 +673,7 @@ def handle(application, agent_id, prompt):
                 "Teach: question = answer\nCheck lesson: question = proposed answer\nWhat did I teach you?\nForget lesson: question\n"
                 "Reasoning feedback: useful / wrong (after a local proof)\nReasoning feedback status\n"
                 "Interpret: request (advisory intent only)\nWrite a story about ...\nMake it shorter / Write the opposite\n"
+                "Background: Write a long story about ...\nBackground status / Background result / Background cancel\n"
                 "Draft an email to NAME: your supplied text\nTask alternatives PLAN:STEP\nEmotional guidance protocol\n"
                 "Deferred recall / Deferred history\nRecheck deferred ID / Discard deferred ID\n"
                 "Scrutinize source N: claim (read-only evidence and framing check)\n"

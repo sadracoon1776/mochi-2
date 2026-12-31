@@ -302,6 +302,29 @@ selected installed local writer can compose more general drafts on request.
 Its output is a proposal, not executed, sent, or factual verification.
 The strict offline lock never connects to the optional writer.
 
+For an **experimental** separate writing job, type `Background: Write a long story about a lantern in a storm`
+(or an explicit draft/edit request). MOCHI immediately acknowledges the job.
+You can keep chatting, calculate, and recall notes while the draft runs.
+Use `Background status`, `Background result`, or `Background cancel` in
+the same conversation. There is one job slot, not a second assistant identity
+or a second loaded language model. While that slot is processing, foreground
+chat uses the existing native/local paths rather than queuing behind Ollama.
+
+Long free-form drafts need an explicitly selected installed local writer.
+Small models can still miss instructions or become incoherent; repetitive,
+truncated or otherwise rejected drafts are withheld rather than retried
+without permission. A completed draft still needs the owner’s review.
+Native offline mode supports only the existing bounded fiction, literal
+drafts and excerpts; it does not pretend to generate a long research report.
+The background worker receives the explicit writing request and a frozen
+presentation guide only, not private memories, live tools or chat history.
+The result is a **draft**, not independent factual verification or a completed
+action. It is delivered once on request, not automatically inserted into
+saved history. Restart, forget, cancellation, provider selection changes,
+or expiry discard it. Cancellation prevents delivery even if the running
+local request still needs time to return. No new provider is downloaded
+and the offline lock remains in force.
+
 When a recorded task is blocked or a result lacks current independent
 verification, `Task alternatives PLAN:STEP` (or
 `What alternatives are there for the task TITLE?`) proposes bounded recovery

@@ -592,7 +592,8 @@ def respond(application, agent_id, prompt, session_id=None):
         text=consolidation_panel.lifecycle_handle(application,agent_id,prompt,session_id)
         return {"text":text,"session_id":session_id,"private_turn":True,"history_retained":False,
                 "decision":{"code":"memory_lifecycle_view","action":"read_only"}}
-    with brain.provider_turn():
+    from . import background
+    with brain.provider_turn(native_only=background.busy(application)):
         result = _respond_turn(application, agent_id, prompt, session_id=session_id)
     from . import claim_review
     result = claim_review.annotate(result)
@@ -610,7 +611,7 @@ def respond(application, agent_id, prompt, session_id=None):
     decision = result.get("decision")
     code = decision.get("code") if isinstance(decision,dict) else None
     protected = (consent.sensitive(prompt) or consent.sensitive(result.get("text",""))
-                 or code in {"credential_protected","internal_details_withheld","possible_self_harm","possible_harm_to_others","communication_context"}
+                 or code in {"credential_protected","internal_details_withheld","possible_self_harm","possible_harm_to_others","communication_context","background_work"}
                  or (state is not None and state.get("modelled") and result.get("history_retained") is False))
     return {**result,"private_turn":bool(protected)}
 
@@ -661,6 +662,8 @@ def _respond_turn(application, agent_id, prompt, session_id=None):
             session_id, _ = application._session(agent_id, None)
         else:
             session_id = application._validate_text(session_id, "session_id", 80)
+        from . import background
+        background.cancel_session(application, agent_id, session_id)
         try:
             application.forget_session(agent_id, session_id)
         finally:
@@ -728,6 +731,20 @@ def _respond_turn(application, agent_id, prompt, session_id=None):
                 "history_retained":False,"communication":speech,
                 "decision":{"code":"communication_context","action":speech["kind"],
                             "reason":"The response follows the apparent speech target and context; it does not infer motive or change evidence, permissions, or memory."}}
+    from . import background
+    if (background_demand := background.command(prompt)) is not None:
+        STATE["private"] = True
+        STATE["modelled"] = False
+        STATE["asked"] = STATE["missed"] = None
+        application.clear_claim_latch(agent_id, session_id)
+        for key in ("held", "memory_conflict", "recipe_source", "recall_progress", "draft", "last_public_turn"):
+            STATE.pop(key, None)
+        if agent_id != "mochi-local" or application.runtime.consent_ledger is not None:
+            return {"text": "Background writing is available only to the authorized local owner.", "session_id": session_id,
+                    "history_retained": False, "decision": {"code": "background_work", "action": "denied"}}
+        text, status = background.manager(application).handle(application, agent_id, session_id, background_demand)
+        return {"text": text, "session_id": session_id, "history_retained": False,
+                "decision": {"code": "background_work", "action": status}}
     if agent_id=="mochi-local" and (diagnosis:=_memory_diagnostic(prompt)) is not None:
         STATE["private"]=True
         STATE["asked"]=STATE["missed"]=None

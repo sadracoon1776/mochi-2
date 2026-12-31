@@ -80,14 +80,17 @@ LAST_ERROR = None  # why the bigger model last failed, for "status"
 # A roster is a fresh observation scoped to one chat turn, not a cached
 # answer or permission. Outside chat, status/selection always rechecks.
 _turn_roster = ContextVar("mochi_provider_roster", default=None)
+_native_foreground = ContextVar("mochi_native_foreground", default=False)
 
 
 @contextmanager
-def provider_turn():
+def provider_turn(*, native_only=False):
     token = _turn_roster.set({})
+    lane = _native_foreground.set(bool(native_only))
     try:
         yield
     finally:
+        _native_foreground.reset(lane)
         _turn_roster.reset(token)
 
 
@@ -136,12 +139,16 @@ def _choose(choice=None):
 
 def model(application=None, agent_id="mochi-local"):
     """The optional local Ollama model, or None for the native brain."""
+    if _native_foreground.get():
+        return None
     adapter = _adapter(application, agent_id) if application is not None else None
     return _choose(adapter.choice if adapter else None)[0]
 
 
 def status(application=None, agent_id="mochi-local"):
     """Which model answers; cloud is never an automatic normal-chat route."""
+    if _native_foreground.get():
+        return "Brain: native foreground while a local background draft is running."
     adapter = _adapter(application, agent_id) if application is not None else None
     name, why = _choose(adapter.choice if adapter else None)
     if not name:
@@ -173,6 +180,9 @@ def select(application, agent_id, name=None):
         adapter.pending_cloud = None
         adapter.pending_reference = None
     adapter.history = []
+    jobs = getattr(application, "_background_drafts", None)
+    if jobs:
+        jobs.cancel_owner(agent_id)
     return status(application, agent_id)
 
 
@@ -675,7 +685,7 @@ class BrainAdapter:
 
     def generate(self, *, system_prompt, message):
         history, self.history = self.history, []
-        name = _choose(self.choice)[0]
+        name = None if _native_foreground.get() else _choose(self.choice)[0]
         reply = None
         # Freeze the same context at the host boundary regardless of generator.
         # Neither reviewer can fetch new data, execute tasks or write lessons.

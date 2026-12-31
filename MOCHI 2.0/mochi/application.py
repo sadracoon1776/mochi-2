@@ -505,6 +505,9 @@ class MochiApplication:
                 raise ConversationForgetFailure(None) from None
         if record is not None and record.get("agent_id") != owner:
             raise PermissionError("A conversation session belongs to a different agent.")
+        jobs = getattr(self, "_background_drafts", None)
+        if jobs:
+            jobs.cancel_session(owner, key)
         self._sessions.pop(key, None)
         self._session_epochs.pop(key, None)
         self._session_references.pop((owner, key), None)
