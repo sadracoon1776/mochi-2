@@ -31,6 +31,77 @@ def statement_normalized(text):
     return " ".join(text.casefold().replace("’", "'").split()).rstrip(".! ")
 
 
+def speaker_frame(text):
+    """Bind the grammatical subject and speech act of a simple clause.
+
+    The sender of this input is the owner; I/you refer to owner/assistant
+    respectively. This is a local routing cue, not factual evidence or
+    permission. Quotes, composite instructions and unknown syntax fall through.
+    """
+    if not isinstance(text,str) or not 0<len(text.strip())<=120:
+        return None
+    raw = text.strip()
+    q = normalized(raw).replace("i'm ", "i am ")
+    q = re.sub(r"^(?:mochi,? |hey mochi,? )", "", q)
+    if match := re.fullmatch(r"(?:(where|what|when|how) )?(do|did) (i|you) ([a-z]{2,20})(?: (.+))?",q):
+        if match[5] and not _plain_object(match[5]):
+            return None
+        field = ("past_" if match[2]=="did" else "") + (match[1] or "yes_no")
+        if match[5]:
+            field += ":" + match[5]
+        return ("owner" if match[3]=="i" else "assistant","question",match[4],field)
+    if match := re.fullmatch(r"are you ([a-z]{2,20}ing)(?: right now| now)?",q):
+        return ("assistant","question",match[1],"activity")
+    if match := re.fullmatch(r"i am ([a-z]{2,20}ing)",q):
+        if not raw.endswith("?"):
+            return ("owner","report",match[1],"activity")
+    if match := re.fullmatch(r"(i|you) ([a-z]{2,20})(?: (.+))?",q):
+        # The simple verb slot must not be an auxiliary or negator. Keep a
+        # bounded argument as a cue, never an inferred entity or fact.
+        if match[2] in {"am","are","is","was","were","do","does","did","can","could","would","will","should","may","might","must","not"}:
+            return None
+        if match[3] and not _plain_object(match[3]):
+            return None
+        act="question" if raw.endswith("?") else "report"
+        return ("owner" if match[1]=="i" else "assistant",act,match[2],"simple"+(":"+match[3] if match[3] else ""))
+    return None
+
+
+_PERSONAL_PREDICATES = frozenset({"work","working","live","study","sleep","eat","drink","read","travel","exercise","drive","like","love","enjoy"})
+_PERSONAL_ARGUMENT_PREDICATES = frozenset({"work","live","like","love","enjoy"})
+
+
+def personal_speaker_frame(text):
+    """An explicit personal-role cue, not a factual or general-knowledge query."""
+    frame=speaker_frame(text)
+    return frame if (frame and frame[2] in _PERSONAL_PREDICATES
+                     and (":" not in frame[3] or frame[2] in _PERSONAL_ARGUMENT_PREDICATES)) else None
+
+
+def assistant_personal_target(text):
+    """Recognized assistant-directed personal queries, not owner recall.
+
+    The boundary protects retrieval rather than answering an unknown fact.
+    Do not use it for requests about the owner's records or general knowledge.
+    """
+    if not isinstance(text,str) or len(text)>160:
+        return None
+    q=normalized(text)
+    if re.search(r"\b(?:my|me|i|our)\b",q):
+        return None
+    frame=personal_speaker_frame(text)
+    if frame and frame[0]=="assistant" and frame[1]=="question":
+        return ("assistant",frame[2])
+    if re.fullmatch(r"do you have (?:a |any )?(?:cats?|dogs?|pets?|birds?|rabbits?|hamsters?)",q):
+        return ("assistant","pets")
+    if re.fullmatch(r"what (?:is|are) your (?:hobbies|hobby|pastime|pastimes|interests|favorite .+)",q):
+        return ("assistant","preference")
+    if match:=re.fullmatch(r"(?:where (?:is|are) your|where do you (?:keep|store) your) (.+)",q):
+        if _plain_object(match[1]):
+            return ("assistant","possession",match[1])
+    return None
+
+
 def _plain_object(value):
     """Allow modest simple phrases, not conjunctions, quotes, or negated clauses."""
     return bool(re.fullmatch(r"[a-z0-9][a-z0-9 '-]{0,79}", value)
@@ -59,10 +130,76 @@ def scoped_storage_note(text):
     if re.search(r"\b"+_STORAGE_SCOPE+r"\b",m[2]) or re.search(r"\b"+_STORAGE_SCOPE+r"\b",m[4]):return None
     return ("stored-at-scope",_storage_scope(m[1]),m[2],m[3]+" "+m[4])
 
+def placement_note(text):
+    """An explicit reported past placement, distinct from a standing habit."""
+    q = statement_normalized(text)
+    if q.endswith("?") or re.search(r"\b(?:then|later|because|said|asked|thought|would|should|could|might|imagine|suppose)\b", q):
+        return None
+    phrase = r"i (?:left|put|placed) ((?:my|the) .+?) (inside|in|under|on|by|near|at) (.+?)"
+    frame = r"(" + _STORAGE_SCOPE + r")"
+    prefix = re.fullmatch(frame + r", " + phrase, q)
+    suffix = re.fullmatch(phrase + r" " + frame, q)
+    plain = re.fullmatch(phrase, q)
+    if prefix:
+        scope, subject, prep, location = prefix.groups()
+    elif suffix:
+        subject, prep, location, scope = suffix.groups()
+    elif plain:
+        subject, prep, location = plain.groups()
+        scope = ""
+    else:
+        return None
+    if not all(_storage_plain(v) and not re.search(r"\b"+_STORAGE_SCOPE+r"\b", v) for v in (subject, location)):
+        return None
+    return ("reported-placement", _storage_scope(scope), subject, prep + " " + location)
+
+
+def placement_question(text):
+    """Exact object and optional scope; no assumption about the current world."""
+    q = normalized(text)
+    q = re.sub(r"^(?:(?:can|could|would) you (?:tell me|remind me)|do you (?:remember|recall)|please tell me|remind me) ", "", q)
+    q = re.sub(r"^where did i (?:say|tell you) i (?:left|put|placed) ", "where did i leave ", q)
+    phrase = r"where (?:(?:did i|i) (?:leave|left|put|place|placed)|(?:is|are)) ((?:my|the) .+?)"
+    frame = r"(" + _STORAGE_SCOPE + r")"
+    # A live-time suffix changes the confidence caveat, not the object.
+    q = re.sub(r" (?:" + _STORAGE_NOW + r")$", "", q)
+    q = re.sub(r" (?:" + _STORAGE_NOW + r") (?=" + _STORAGE_SCOPE + r"$)", " ", q)
+    suffix = re.fullmatch(phrase + r" " + frame, q)
+    prefix = re.fullmatch(frame + r", " + phrase, q)
+    plain = re.fullmatch(phrase, q)
+    if suffix:
+        subject, scope = suffix.groups()
+    elif prefix:
+        scope, subject = prefix.groups()
+    elif plain:
+        subject, scope = plain[1], ""
+    else:
+        return None
+    if not _storage_plain(subject) or re.search(r"\b"+_STORAGE_SCOPE+r"\b",subject):
+        return None
+    return ("reported-placement", _storage_scope(scope), subject)
+
+
 def scoped_storage_question(text):
     q=normalized(text)
     q=re.sub(r"^(?:(?:could|can|would) you tell me|please tell me|do you know) ","",q)
     demand=r"where (?:do i|i) (?:(?:usually|normally) )?(?:keep|store) ((?:my|the) .+?)"
+    # A time qualifier is a request about live state, not permission to turn
+    # a saved habit into a verified observation. Keep an explicit situation
+    # alongside it so the caller can retrieve the relevant historical note.
+    if re.search(r"\b"+_STORAGE_NOW+r"\b",q):
+        live_demand=r"where (?:(?:do i|i) (?:(?:usually|normally) )?(?:keep|store)|is|are) ((?:my|the) .+?)"
+        scoped_live=(
+            (re.fullmatch(r"("+_STORAGE_SCOPE+r"), "+live_demand+r" ("+_STORAGE_NOW+r")",q), (1,2,3)),
+            (re.fullmatch(live_demand+r" ("+_STORAGE_SCOPE+r") ("+_STORAGE_NOW+r")",q), (2,1,3)),
+            (re.fullmatch(live_demand+r" ("+_STORAGE_NOW+r") ("+_STORAGE_SCOPE+r")",q), (3,1,2)),
+        )
+        for match, (si,oi,ti) in scoped_live:
+            if match and _storage_plain(match[oi]) and not re.search(r"\b"+_STORAGE_SCOPE+r"\b",match[oi]):
+                return ("stored-at-live",match[ti],match[oi],_storage_scope(match[si]))
+        live_only=re.fullmatch(live_demand+r" ("+_STORAGE_NOW+r")",q)
+        if live_only and _storage_plain(live_only[1]) and not re.search(r"\b"+_STORAGE_SCOPE+r"\b",live_only[1]):
+            return ("stored-at-live",live_only[2],live_only[1])
     frame=r"("+_STORAGE_SCOPE+"|"+_STORAGE_NOW+")"
     prefix=re.fullmatch(frame+r", "+demand,q)
     suffix=re.fullmatch(demand+r" "+frame,q)
@@ -79,6 +216,7 @@ def scoped_storage_question(text):
 def note_signature(text):
     s = statement_normalized(text)
     if scoped:=scoped_storage_note(text):return scoped
+    if placed:=placement_note(text):return placed
     if s.endswith("?"):
         return ("literal", s)  # an open question is not an asserted fact
     for pattern in (r"i (?:like|enjoy) (.+)", r"(.+) is something i (?:like|enjoy)"):
@@ -240,10 +378,16 @@ def compatible(a, b):
     if a["category"] == "lesson":
         aq, sep, aa = left.partition(" = ")
         bq, bsep, ba = right.partition(" = ")
+        sa,sb=speaker_frame(aq),speaker_frame(bq)
+        if sa and sb and (sa[0]!=sb[0] or sa[1]!=sb[1]):
+            return False
         return bool(sep and bsep and statement_normalized(aa) == statement_normalized(ba))
+    sa,sb=speaker_frame(left),speaker_frame(right)
+    if sa and sb and (sa[0]!=sb[0] or sa[1]!=sb[1]):
+        return False
     x, y = note_signature(left), note_signature(right)
     # Don't join known contradictory relation values even via a reviewed bridge.
-    if "stored-at-scope" in {x[0],y[0]} and x!=y:
+    if {"stored-at-scope", "reported-placement"} & {x[0],y[0]} and x!=y:
         return False
     if x[0] == y[0] and x[0] in {"favorite", "named", "capital-of", "stored-at"} and x[1] == y[1] and x[2] != y[2]:
         return False

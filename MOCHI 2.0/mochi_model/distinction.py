@@ -2,6 +2,7 @@
 from __future__ import annotations
 import re
 from decimal import Decimal
+from mochi.consolidation import speaker_frame
 
 
 _KEYWORD_ALIASES={
@@ -94,6 +95,29 @@ _TIMES={"yesterday","today","tomorrow","formerly","previously","currently","now"
 def _normalized(text):
     return " ".join(text.casefold().replace("’","'").strip().rstrip(".?! ").split())
 
+
+def work_exchange(text):
+    """The start of a speaker-aware dialogue, using the shared syntax cue."""
+    frame=speaker_frame(text)
+    if frame == ("owner","report","work","simple"):
+        return ("owner","report","employment")
+    if frame == ("owner","report","working","activity"):
+        return ("owner","report","activity")
+    if frame and frame[0]=="assistant" and frame[2] in {"work","working"}:
+        if frame[3] in {"where","what"} or frame[3].startswith(("yes_no:", "past_")):
+            return ("assistant","question","employment")
+        if frame[3] in {"activity","yes_no","simple"}:
+            return ("assistant","question","function")
+    if not isinstance(text,str) or len(text)>120:
+        return None
+    q=_normalized(text)
+    if re.fullmatch(r"(?:what do you do for work|do you have a job|what is your job|what's your job)",q):
+        return ("assistant","question","employment")
+    if re.fullmatch(r"(?:do you work|you work|you working)(?: right now| now)",q):
+        return ("assistant","question","function")
+    return None
+
+
 def _tokens(text):
     return re.findall(r"[a-z][a-z0-9'-]*|[+-]?\d+(?:\.\d+)?",text)
 
@@ -112,6 +136,11 @@ def compare(left,right):
     def result(kind,reason,features=()):
         return {"classification":kind,"reason":reason,"features":list(features),
                 "source":"house_distinction_reviewer","authority":"none"}
+    sa,sb=speaker_frame(left),speaker_frame(right)
+    if sa and sb and sa[2]==sb[2] and sa[0]!=sb[0]:
+        return result("speaker_subject_difference","The action matches, but the owner and assistant are different subjects. Do not transfer facts between them.",(sa[0],sb[0],sa[2]))
+    if sa and sb and sa[0]==sb[0] and sa[2]==sb[2] and sa[1]!=sb[1]:
+        return result("speech_act_difference","One clause asks and another reports. A question is not an asserted fact.",(sa[1],sb[1],sa[2]))
     if a==b:
         return result("same_wording","The normalized wording matches. This does not verify the underlying claim.")
     if definition:=_CONCEPT_PAIRS.get(frozenset((a,b))):

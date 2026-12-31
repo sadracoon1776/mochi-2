@@ -181,7 +181,7 @@ def evidence_page(application, owner, question, *, seen=()):
     The caller retains only shown concept keys, not a stale copy of evidence.
     """
     seen = frozenset(seen)
-    if owner != "mochi-local":
+    if owner != "mochi-local" or consolidation.assistant_personal_target(question):
         return None
     runtime = application.runtime
     # The ordinary chat endpoint has no explicit strict-mode memory consent

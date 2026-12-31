@@ -1157,6 +1157,11 @@ class MochiApplication:
 
     def _memory_context(self, runtime: MochiRuntime, agent_id: str, message: str, *, context_filter=None) -> list[str]:
         """Use the shared retrieval pipeline without allowing protected rows to fill its slots."""
+        from . import consolidation
+        # A question about the assistant's own personal properties must not
+        # be filled with the owner's correlated notes or linked skills.
+        if consolidation.assistant_personal_target(message):
+            return []
         records=None
         if context_filter is not None:
             records=[r for r in retrieval.owned(runtime.memory,agent_id)

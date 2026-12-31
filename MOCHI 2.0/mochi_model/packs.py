@@ -385,7 +385,9 @@ _PERSONAL_LOOKUP = re.compile(
 def search(application, message, limit=3, agent_id=None, *, session_id=None, selected_pack=None, _selected_snapshot=None):
     """(pack title, entry) pairs that bear on the message, best first. Never review entries."""
     context = application.session_references(agent_id, session_id) if agent_id else None
-    if selected_pack is None and _PERSONAL_LOOKUP.search(" ".join(message.strip().replace("’", "'").split())):
+    from mochi.consolidation import personal_speaker_frame, assistant_personal_target
+    if selected_pack is None and (_PERSONAL_LOOKUP.search(" ".join(message.strip().replace("’", "'").split()))
+                                  or personal_speaker_frame(message) or assistant_personal_target(message)):
         if context is not None:
             context.pop("packs", None)
         return []

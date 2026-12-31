@@ -1331,6 +1331,47 @@ def chat(application, agent_id, prompt, session_id=None):
         if future and int(future[1]) > local_clock.clock_for(application).local().year:
             STATE["asked"] = STATE["missed"] = None
             return say(f"{future[1]} is still in the future according to my local clock. I can't know its winner.")
+    if agent_id == "mochi-local":
+        from . import distinction
+        if work := distinction.work_exchange(text):
+            STATE["asked"] = STATE["missed"] = None
+            subject, act, field = work
+            if subject == "owner":
+                if field == "employment" and application.runtime.consent_ledger is None:
+                    memory.save(application, agent_id, "I work")
+                    reply = "I'll remember that you work. Where do you work?"
+                else:
+                    reply = "Where do you work?" if field == "employment" else "What are you working on?"
+            elif field == "employment":
+                reply = "I don't have a human job. I work here on your computer as your local assistant."
+            else:
+                reply = "Yes, I'm responding normally. Would you like me to run a local verification? Say 'Lab self-check' to run it."
+            return {**say(reply), "decision": {"code": "speaker_role",
+                "action": "clarify" if subject == "owner" else "answer",
+                "subject": subject, "speech_act": act, "predicate": "work"}}
+        if target := consolidation.assistant_personal_target(text):
+            # Answer only the assistant role that is established by its
+            # local software identity, never substitute the owner's facts.
+            field=target[1]
+            if field == "pets":
+                return say("I don't have pets of my own; I'm your local assistant.")
+            if field == "preference" and re.fullmatch(r"what (?:is|are) your (?:hobbies|hobby|pastime|pastimes|interests)",q):
+                return say("I don't have human hobbies. I'm a program, but I can help you explore yours.")
+            if field == "possession" and not re.search(r"\b(?:files?|sources?|memories|memory|data|database|notes?|settings|config(?:uration)?|code|model|weights?|logs?|documents?|tools?|backups?|checkpoint|program|folder|directory|archive|records?|reference)\b",target[2]):
+                return say("I don't have personal physical belongings; I run as software on your computer.")
+        # A location fragment only belongs to an immediately preceding public
+        # question about the owner's work. Don't promote it into a durable
+        # fact or reuse another conversation's referent.
+        prior = application.last_public_exchange(agent_id, session_id)
+        if (prior and distinction.work_exchange(prior[0]) == ("owner","report","employment")
+                and prior[1] == "I'll remember that you work. Where do you work?"
+                and application.runtime.consent_ledger is None
+                and (place := memory.work_note("I work " + text.strip()))
+                and place[0] == "location" and not consent.sensitive("I work " + text)):
+            STATE["asked"] = STATE["missed"] = None
+            fragment=text.strip().rstrip(".! ")
+            memory.save(application, agent_id, "I work " + fragment[0].lower() + fragment[1:])
+            return say("I'll remember that. What kind of work do you do there?")
     if agent_id=="mochi-local" and (dialogue:=_direct_dialogue(q)):
         STATE["asked"]=STATE["missed"]=None
         if re.search(r"\b(?:listen|hear me out|advice)\b",q):

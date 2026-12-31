@@ -71,12 +71,64 @@ def _same(a, b):
     return tidy(a) == tidy(b)
 
 
+def work_note(text):
+    """A user's explicitly reported work status or workplace; never AI facts."""
+    q=consolidation.statement_normalized(text)
+    if q=="i work":
+        return ("status",True)
+    if q in {"i don't work","i do not work"}:
+        return ("status",False)
+    match=re.fullmatch(r"i work (at|in|for) (.+)",q)
+    if match and consolidation._storage_plain(match[2]) and not re.search(r"\b(?:part time|full time|then|because|said|would|should|could)\b",match[2]):
+        return ("location",match[1],match[2])
+    return None
+
+
+def work_answer(application, agent_id, question):
+    q=consolidation.normalized(question)
+    q=re.sub(r"^(?:do you remember |can you tell me |could you remind me |remind me )","",q)
+    location=q in {"where do i work","where i work","where did i say i work","where did i tell you i work"}
+    status=q in {"do i work","did i tell you i work","did i say i work","whether i work"}
+    candidate=re.fullmatch(r"do i work (at|in|for) (.+)",q)
+    if candidate and not consolidation._storage_plain(candidate[2]):
+        candidate=None
+    if not (location or status or candidate) or agent_id!="mochi-local" or application.runtime.consent_ledger is not None:
+        return None
+    from . import consent
+    evidence=[(work_note(r["content"]),r["content"]) for r in notes(application,agent_id)
+              if not consent.protected_memory_text(r["content"])]
+    states={row[1] if row[0]=="status" else True for row,_ in evidence if row}
+    locations={row[1:]:wording for row,wording in evidence if row and row[0]=="location"}
+    if len(states)>1:
+        return "Your saved work statements disagree. Do you currently work?"
+    if not states:
+        return "You haven't told me whether you work."
+    if states=={False}:
+        return "You told me you don't work."
+    if candidate:
+        if tuple(candidate.groups()) in locations:
+            return "Yes, you told me you work " + candidate[1] + " " + candidate[2] + "."
+        if locations:
+            return "You told me: " + "; ".join(locations.values()) + ". You haven't told me you work " + candidate[1] + " " + candidate[2] + "."
+        return "You told me you work, but haven't told me where."
+    if not location:
+        return "Yes, you told me you work." + (" Where do you work?" if not locations else "")
+    if not locations:
+        return "You told me you work, but haven't told me where. Where do you work?"
+    if len(locations)>1:
+        return "You told me about multiple workplaces: "+"; ".join(locations.values())+". Which do you mean?"
+    place=next(iter(locations))
+    return "You told me you work "+place[0]+" "+place[1]+"."
+
+
 def slot_value(content):
     """Identify a configured single-value fact without rewriting its wording.
 
     Only known slot spelling aliases are canonicalized; values are compared
     separately. Same-value phrasings may coexist, changed values supersede.
     """
+    if (work := work_note(content)) and work[0]=="status":
+        return ("my work status", "i work" if work[1] else "i do not work")
     if resident := family_residence(content):
         role, name, city = resident
         return (f"my {role} {name.casefold()} residence", city.casefold())
@@ -182,9 +234,14 @@ def natural_note(text):
     clean = re.sub(r"^actually,? ", "", text.strip(), flags=re.I).rstrip(".! ")
     if not clean or re.search(r"\b(is not|is no longer|isn't|are not|are no longer|aren't)\b", clean, re.I):
         return None
-    if family_residence(clean) or family_name(clean) or pet_group(clean):
+    if work_note(clean) or family_residence(clean) or family_name(clean) or pet_group(clean):
         return clean
     signature = consolidation.note_signature(clean)
+    if signature[0] in {"stored-at-scope", "reported-placement"}:
+        # A complete, explicitly situated owner habit or reported placement is durable, just like
+        # an explicit preference. Questions, uncertain claims and hypotheticals
+        # are rejected by the existing grammar and consent pipeline.
+        return clean
     if signature[0] in {"liking", "not-liking"}:
         # Preserve the user's wording (including safe reversed aliases), but
         # avoid automatically recording casual praise addressed to the agent.
@@ -388,6 +445,38 @@ def check_lesson(application, agent_id, question, proposed):
     return "\n".join(lines)
 
 
+def reported_placement(application, agent_id, question):
+    """Recall a reported past placement; never equate it to a live location."""
+    from . import consent
+    request = consolidation.placement_question(question)
+    if request is None:
+        return None
+    if agent_id != "mochi-local" or application.runtime.consent_ledger is not None:
+        return None  # preserve other agents' existing recall paths
+    _, scope, subject = request
+    matching = {}
+    other_scope = False
+    for record in notes(application, agent_id):
+        wording = record["content"]
+        if consent.protected_memory_text(wording):
+            continue
+        claim = consolidation.placement_note(wording)
+        if claim is not None and claim[2] == subject:
+            if not scope or scope == claim[1]:
+                matching[(claim[1], claim[3])] = wording
+            else:
+                other_scope = True
+    if not matching:
+        if other_scope:
+            return "I don't have a saved placement report for that item in that situation. I can't verify its current location."
+        return None
+    if len(matching) == 1:
+        return ("You told me: " + next(iter(matching.values())).rstrip(".! ") +
+                ". That's your reported past location, not a verified current location.")
+    return ("I have more than one saved placement report for that item: " +
+            "; ".join(matching.values()) + ". Which report do you mean? I can't verify its current location.")
+
+
 def stored_location(application, agent_id, question):
     """Read-only exact owner storage recall, with explicit situation boundaries."""
     signature = consolidation.question_signature(question)
@@ -396,7 +485,32 @@ def stored_location(application, agent_id, question):
     if agent_id != "mochi-local" or application.runtime.consent_ledger is not None:
         return "Storage recall requires authorized local owner memory access."
     if signature[0]=="stored-at-live":
-        return "I can recall a saved storage habit, but I can't verify the item's location for that time."
+        # Recall the exact saved assertion independently of current-world
+        # verification. Never infer which situation applies or hide an
+        # unambiguous note just because a question mentions today.
+        situation = signature[3] if len(signature) == 4 else None
+        subject = signature[2]
+        matches = {}
+        from . import consent
+        for record in notes(application, agent_id):
+            wording = record["content"]
+            if consent.protected_memory_text(wording):
+                continue
+            claim = consolidation.note_signature(wording)
+            if claim[0] == "stored-at-scope" and claim[2] == subject:
+                if situation is None or claim[1] == situation:
+                    matches[(claim[1], claim[3])] = wording
+            elif claim[0] == "stored-at" and claim[1] == subject and situation is None:
+                matches[(None, claim[2])] = wording
+        caveat = "I can't verify the item's location for that time."
+        if len(matches) == 1:
+            return "Your saved note says: " + next(iter(matches.values())).rstrip(".! ") + ". " + caveat
+        scopes = {scope for scope, _ in matches}
+        if len(scopes) > 1:
+            return caveat + " I have notes for different situations. Which situation do you mean: " + ", ".join(sorted(scope or "unspecified" for scope in scopes)) + "?"
+        if len(matches) > 1:
+            return caveat + " I have conflicting saved locations for that situation. I won't choose one: " + "; ".join(matches.values()) + "."
+        return "I don't have a matching saved storage habit. " + caveat
     matching, scopes = {}, set()
     for record in notes(application, agent_id):
         claim = consolidation.note_signature(record["content"])

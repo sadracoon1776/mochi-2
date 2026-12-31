@@ -137,3 +137,40 @@ multiple eligible interpretations actually require ordering, rather than
 spending that work on a sole recognized path or an unrecognized input.
 An advisory score has no evidentiary authority. Ambiguous and contradictory
 candidates still undergo complete checks; no paths are rewarded automatically.
+
+## Speaker, intent and contextual recall
+
+An utterance can contain similar words but refer to different people or
+perform a different communicative act. In direct owner chat, first-person
+self-reports concern the owner; second-person questions concern the local
+assistant. A statement can supply a remembered assertion, while a question
+cannot supply its own answer. Quoted speech, conditionals, mixed clauses
+and unresolved pronouns need separate interpretation. Bind the subject,
+predicate, speech act and explicit argument or situation before comparing
+records, retrieving reference passages, or selecting a response.
+
+This design is inspired by semantic frames and dialogue-act annotation.
+It borrows the separation of participant roles from communicative
+functions, but is not an implementation of FrameNet or the ISO 24617-2
+annotation standard. The house-built syntax cue is bounded and advisory.
+Unsupported wording falls through instead of being forced into a role.
+No new model weights, external provider, or independent corroboration
+result from this cue.
+
+A past reported placement, a standing storage habit and a current
+observation are different evidence types. A useful answer can recover an
+exact saved assertion while explicitly declining to verify present-world
+state. A situation stated in the source is already part of that assertion;
+don't ask for other situations unnecessarily. When more than one relevant
+record conflicts, ask only for the missing distinction. Keep the original
+records and their provenance; don't transform a remembered report into
+an independent observation or mistake a reference author's experience
+for the current user's or the assistant's own history.
+
+A short conversational follow-up can fill a missing role only when it is
+bound to the immediately preceding owner-scoped public question. A
+different session, interrupted turn, sensitive input or uncertain role
+must not silently complete a stored assertion. An assistant's status
+response may offer a local check, but cannot claim optimal performance
+without actually verifying the relevant function. Tests and scoring
+examples remain outside the runtime learning materials.

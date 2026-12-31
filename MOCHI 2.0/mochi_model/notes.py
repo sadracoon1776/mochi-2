@@ -926,5 +926,7 @@ def handle(application, agent_id, prompt):
             return "I updated that lesson. Before, the answer was: " + "; ".join(result["previous"]) + result["review"]
         return "Thanks, I learned that." + result["review"]
     return (memory.lesson_answer(application, agent_id, text)
+            or memory.work_answer(application, agent_id, text)
+            or memory.reported_placement(application, agent_id, text)
             or memory.stored_location(application, agent_id, text)
             or memory.pastimes(application, agent_id, text) or _from_notes(store, agent_id, text))

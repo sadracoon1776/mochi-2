@@ -174,7 +174,13 @@ class HouseholdLearningTests(unittest.TestCase):
         self.start()
         self.assertIn("window seat", self.say("Where is my sketchbook usually stored?"))
         self.assertIn("window seat", self.say("Where do I normally keep my sketchbook?"))
-        for question in ("Where is my sketchbook now?", "Where is my sketchbook currently stored?",
+        # An explicit live-location question can recall the reported habit,
+        # but must identify it as a saved note, not a current observation.
+        current = memory.stored_location(self.app, self.owner, "Where is my sketchbook now?")
+        self.assertIn("Your saved note says", current)
+        self.assertIn("window seat", current)
+        self.assertIn("can't verify", current)
+        for question in ("Where is my sketchbook currently stored?",
                          "Where is my sketchbook not stored?", "Where is my sketchbook sometimes stored?"):
             with self.subTest(question=question):
                 self.assertIsNone(memory.stored_location(self.app, self.owner, question))
