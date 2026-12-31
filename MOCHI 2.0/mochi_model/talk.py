@@ -1281,6 +1281,10 @@ def chat(application, agent_id, prompt, session_id=None):
         STATE["prior_reviewed_demand"] = {"application": id(application), "expires": time.monotonic() + 180,
                                           "question": text, "supported": reviewed["reasoning"]["status"] == "supported"}
         return {**reviewed, "session_id": session_id}
+    if (alias_result := offline_reasoning.scoped_alias_answer(application, agent_id, text)) is not None:
+        STATE["asked"] = STATE["missed"] = None
+        STATE["private"] = True
+        return {**alias_result, "session_id": session_id}
     if q in ("emotional guidance", "emotional guidance protocol"):
         STATE["private"] = True
         STATE["asked"] = STATE["missed"] = None

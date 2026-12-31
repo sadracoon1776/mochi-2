@@ -43,6 +43,136 @@ def _matches(a, b):
     return 0.0
 
 
+# Explicit alias recall distinguishes a named navigation route from a claim.
+# This is intentionally not a general entity resolver, nor an alias learner.
+_ALIAS_QUESTION = re.compile(
+    r"(?:(?:after (?:a |our |the )?restart),\s*)?(?:using|under) (?:the )?"
+    r"(?P<alias>[a-z][a-z0-9 -]{0,55}?) alias,\s*"
+    r"(?P<question>(?:what|which|where|when|who|how|is|are|does|do|can)\b[^?\r\n]{1,160})\?",
+    re.I,
+)
+_ALIAS_DECLARATION = re.compile(
+    r"(?P<alias>[a-z][a-z0-9 -]{0,55}?) is (?:a|an|the)(?: current)? alias for (?:the )?"
+    r"(?P<target>[a-z][a-z0-9 -]{1,80})[.!]?", re.I,
+)
+_ALIAS_NOISE = {"alias", "current", "actual", "require", "required",
+                "apply", "use", "need", "go", "put", "tell", "know"}
+
+
+def scoped_alias_answer(application, owner, question):
+    """Re-read explicitly linked current owner notes, never let an alias guess.
+
+    A related pointer is not proof. Only a verbatim bounded owner note with
+    a named matching scope and a relevant question term may be shown. Preserve
+    temporal/exception qualifiers and reviewed disagreement, and don't send
+    speculative alias demands to a generative model.
+    """
+    from mochi import links
+    from . import consent
+    found = _ALIAS_QUESTION.fullmatch(question.strip()) if isinstance(question, str) else None
+    if found is None:
+        return None
+    if owner != "mochi-local" or application.runtime.consent_ledger is not None:
+        return {"text": "Saved alias recall needs authorized local owner access.",
+                "decision": {"code": "alias_access_unavailable", "action": "withhold_conclusion"}}
+    def protected(value):
+        return (consent.sensitive(value) or consent.credential_request(value)
+                or consent.internal_surface(value))
+    if protected(question):
+        return {"text": "I can't use a protected alias request in ordinary recall.",
+                "decision": {"code": "alias_access_unavailable", "action": "withhold_conclusion"}}
+    def gap(message):
+        return {"text": message, "decision": {"code": "alias_evidence_gap", "action": "request_evidence"},
+                "alias_recall": {"status": "unresolved", "authority": "owner_records_only"}}
+    store = application.runtime.memory
+    wanted = " ".join(found["alias"].casefold().split())
+    records = {row["memory_id"]: row for row in retrieval.owned(store, owner)
+               if consolidation.eligible(row, owner) and row["category"] == "note"
+               and len(row["content"]) <= 1200 and not protected(row["content"])
+               and not protected(str(row.get("source", "")))}
+    declarations = {}
+    for mid, row in records.items():
+        d = _ALIAS_DECLARATION.fullmatch(row["content"].strip())
+        if d and " ".join(d["alias"].casefold().split()) == wanted:
+            target = " ".join(d["target"].casefold().split())
+            declarations[mid] = target
+    if not declarations:
+        return gap("I don't have an authorized current mapping for that exact alias. Give me its full name or a reviewed link; I won't guess.")
+    if len(set(declarations.values())) != 1:
+        return gap("I have conflicting current mappings for that alias. Which scope should I use? I won't choose one by recency.")
+    target = next(iter(declarations.values()))
+    # Require the target's name in order, not just words scattered across a note.
+    # A trailing generic record type is optional, but the name itself is not.
+    stem = re.sub(r"\s+(?:workflow|process|procedure|project|route|system)$", "", target)
+    if not stem:
+        return gap("The saved alias has no distinct target name.")
+    scope = re.compile(r"^(?:(?:for|in) )?(?:the )?" + re.escape(stem) + r"\b", re.I)
+    terms = _terms(found["question"]) - _ALIAS_NOISE - retrieval.words(stem)
+    if not terms:
+        return gap("I know the alias mapping, but I need the particular fact or rule you want checked.")
+    years = set(re.findall(r"\b(?:19|20)\d{2}\b", found["question"]))
+    active = links.active(store, owner)
+    endpoints = set()
+    for link in active:
+        d = link["data"]
+        if d["type"] not in {"related_to", "depends_on", "supports"}:
+            continue
+        a,b = d["a"],d["b"]
+        if a in declarations and b in records:
+            endpoints.add(b)
+        if b in declarations and a in records:
+            endpoints.add(a)
+    # No use of a retired/unapproved navigation path; even other live notes
+    # with the same words do not become alias evidence.
+    def matches(mid):
+        row = records[mid]
+        value = " ".join(row["content"].split())
+        if not scope.match(value) or not terms & _terms(value):
+            return False
+        if years and not years <= set(re.findall(r"\b(?:19|20)\d{2}\b", value)):
+            return False
+        if not years and re.search(r"\b(?:retired|obsolete|superseded|historical|previous|formerly|pilot ended)\b", value, re.I):
+            return False
+        return True
+    selected = {mid for mid in endpoints if matches(mid)}
+    if not selected:
+        return gap("That alias has no active linked owner note matching the requested scope and topic. I won't infer a rule from similar words.")
+    # Disagreement is a typed owner-approved relationship, not word overlap.
+    # Include its other relevant, current endpoint even if the alias only
+    # points directly at one side. Limit the result and refuse overflow.
+    disputes = []
+    for link in active:
+        d = link["data"]
+        if d["type"] != "contradicts":
+            continue
+        a,b = d["a"],d["b"]
+        if a not in records or b not in records:
+            continue
+        if (a in selected or b in selected) and matches(a) and matches(b):
+            disputes.append((a,b))
+    for a,b in disputes:
+        selected.update((a,b))
+    if len(selected) > 3:
+        return gap("Several current linked records match, and I can't safely select a small set. Please narrow the scope.")
+    # Do not slice within a qualification. Preserve complete notes and
+    # explicit source/memory IDs; no promotion, synthesis, or extra API call.
+    ordered = sorted(selected, key=lambda mid: (-(len(terms & _terms(records[mid]["content"]))), mid))
+    evidence = [f"- [Owner note; {records[mid].get('source', 'local')}; {mid}] {records[mid]['content']}"
+                for mid in ordered]
+    if sum(len(x) for x in evidence)>2200:
+        return gap("The linked notes are too long to quote without losing qualifiers. Ask a more specific question.")
+    header = ("These current owner notes have a recorded disagreement. I can't choose a winner:"
+              if disputes else "The saved alias points to these current matching owner notes:")
+    result = header+"\n"+"\n".join(evidence)+"\nThese are source records, not an independently verified conclusion."
+    if protected(result):
+        return gap("The linked information includes protected material. I can't display it in ordinary recall.")
+    return {"text":result,
+            "decision":{"code":"alias_conflicting_evidence" if disputes else "alias_source_records",
+                        "action":"withhold_conclusion" if disputes else "read_only"},
+            "alias_recall":{"status":"conflicting" if disputes else "source_records",
+                            "authority":"owner_records_only","memory_ids":ordered}}
+
+
 def evidence_page(application, owner, question, *, seen=()):
     """Snapshot one bounded page of relevant original evidence.
 
