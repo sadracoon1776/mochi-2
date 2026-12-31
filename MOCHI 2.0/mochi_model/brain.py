@@ -1012,6 +1012,14 @@ def writing_demand(text):
     if thanks and not re.search(r"\b(?:not|might|maybe|could|will|would|if|unless)\b",thanks[2],re.I):
         return {"kind":"thanks","recipient":thanks[1],"topic":thanks[2].rstrip(".!? "),"format":"note"}
     edit = re.fullmatch(r"(?:shorten|make shorter)(?: this)?\s*:\s*(.+)", stripped, re.I | re.S)
+    if not edit:
+        # A clear edit request with an explicit payload is a composition task,
+        # not an instruction to learn, save or execute the payload.
+        edit = re.fullmatch(
+            r"(?:(?:could|can|would) you |please )?"
+            r"(?:shorten (?:this|the following) (?:paragraph|text|draft)|"
+            r"make (?:this|the following) (?:paragraph|text|draft) shorter)"
+            r"\s*:\s*(.+)", stripped, re.I | re.S)
     if edit:
         return {"kind":"shorten", "topic":edit[1]}
     # Exact user-supplied message body can be formatted wholly offline,
@@ -1030,6 +1038,10 @@ def writing_followup(text):
         return None
     q=" ".join(text.strip().casefold().rstrip(".?! ").split())
     return {"make it shorter":"shorter", "shorten it":"shorter",
+            "make the previous paragraph shorter":"shorter",
+            "shorten the previous paragraph":"shorter",
+            "make the previous draft shorter":"shorter",
+            "shorten the previous draft":"shorter",
             "try another version":"another", "write another version":"another",
             "write the opposite":"opposite", "make it the opposite":"opposite",
             "write a polar opposite story":"opposite", "tell me the opposite story":"opposite",
