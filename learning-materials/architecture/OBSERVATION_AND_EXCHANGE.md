@@ -84,3 +84,22 @@ separate. The full dataset is large, so use small reviewed annotation
 samples for research only, not automatic ingestion or a claim of language
 translation. Suzuki and Sugita (2024) also studied an apparent directed
 wing gesture, illustrating why context matters across modalities.
+
+Source-bound meaning: Suzuki and Matsumoto's 2022 Japanese tit playback
+experiment changed the apparent origin of the two calls while holding their
+timing constant; the response differed. The authors interpret this as
+evidence for core-Merge. The stronger linguistic interpretation has been
+debated (Beckers et al., 2024); the observed source/order distinction is
+enough to inspire a software test. Suzuki's 2018 alarm-call experiment
+found a selective response to snake-like movement, not to every movement.
+A retrieval hint can prioritize a relevant representation, but a predicted
+object is not an independently verified observation.
+
+For Mochi, an explicit report binds subject, state, tense, and named source;
+a reported state does not establish the real-world state. Explicit event
+order can identify the final state of the supplied sequence, without
+asserting that the sequence describes the current world. Missing identity,
+uncertain wording, mismatched objects, unrelated state axes and conflicting
+reports must not be silently fused. Test reversed order and changed speaker
+independently, alongside abstention controls. Do not import bird audio,
+external model weights, or test answers as training material.

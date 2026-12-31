@@ -1155,6 +1155,40 @@ def _context_state(parts):
     return _context_verdict("context_state",parts,assumptions,[],[(target,opposite)],target,opposite)
 
 
+
+# Meaning is scoped to the explicitly named source and the final event in
+# a sequence. These signatures assert only what the supplied text reports.
+# They cannot establish a world fact, execute a request or store a lesson.
+_CONTEXT_STATE_WORDS="|".join(_CONTEXT_OPPOSITES)
+_CONTEXT_ANONYMOUS={"i","you","he","she","we","they","it","me","them"}
+
+def _context_state_sequence(parts):
+    if len(parts)!=2 or " then " not in parts[0].lower():return None
+    states=_CONTEXT_STATE_WORDS
+    q=re.fullmatch(r"is ("+_OBJECT+r") ("+states+r")\?",parts[-1],re.I)
+    m=re.fullmatch(r"("+_OBJECT+r") (?:is|was) ("+states+r"),? then (?:became |was |is )?("+states+r")",parts[0],re.I)
+    if not q or not m:return None
+    entity=_object_key(m[1])
+    if entity in _CONTEXT_ANONYMOUS or not _plain_object_ref(m[1]) or entity!=_object_key(q[1]):return None
+    first,last,want=(x.lower() for x in (m[2],m[3],q[2]))
+    if first not in (last,_CONTEXT_OPPOSITES[last]) or want not in (last,_CONTEXT_OPPOSITES[last]):return None
+    return _supported("context_state_sequence",("Yes" if want==last else "No")+", at the end of the stated sequence.",parts)
+
+def _context_reported_state(parts):
+    if not parts[-1].lower().startswith("what did "):return None
+    q=re.fullmatch(r"what did ("+_ENTITY+r") (?:say|report|state)\?",parts[-1],re.I)
+    if not q:return None
+    pattern=re.compile(r"("+_ENTITY+r") (?:said|reported|stated) (?:that )?("+_OBJECT+r") (is|was) ("+_CONTEXT_STATE_WORDS+r")",re.I)
+    rows=[pattern.fullmatch(p) for p in parts[:-1]]
+    if not all(rows) or any(not _plain_object_ref(m[2]) or _object_key(m[2]) in _CONTEXT_ANONYMOUS or m[1].lower() in _CONTEXT_ANONYMOUS for m in rows):return None
+    selected=[m for m in rows if m[1].lower()==q[1].lower()]
+    if not selected:return _unknown("context_speaker",parts)
+    unique={(m[2].lower(),m[3].lower(),m[4].lower()) for m in selected}
+    if len(unique)!=1:return _unknown("context_speaker",parts)
+    m=selected[0]
+    return _supported("context_speaker",f"{m[1]} reported that {m[2]} {m[3].lower()} {m[4].lower()}.",parts)
+
+
 def _context_membership(parts):
     # Simple explicit class rules, not noun similarity or general world knowledge.
     q=re.fullmatch(r"is ("+_ENTITY+r") (?:a|an) ("+_ENTITY+r")\?",parts[-1],re.I)
@@ -1250,7 +1284,7 @@ def _contextual_paths(text, preferred_routes=()):
     parts=tuple(p.strip() for p in re.split(r"[.;]+",text.strip(" .;")) if p.strip())
     if not 2<=len(parts)<=16 or not parts[-1].endswith("?"):
         return []
-    paths = (_context_state,_context_membership,_context_requirement,_context_transfer)
+    paths = (_context_state,_context_membership,_context_requirement,_context_transfer,_context_state_sequence,_context_reported_state)
     priority = {name:i for i,name in enumerate(preferred_routes)}
     ordered=sorted(paths,key=lambda fn:priority.get(fn.__name__,len(priority)))
     return [r for fn in ordered if (r:=fn(parts)) is not None]
