@@ -1240,7 +1240,7 @@ _EVENT_FORMS = {"arrived": "arrive", "departed": "depart",
                 "left": "leave", "returned": "return"}
 
 def _temporal_order(text):
-    if len(text) > 1000 or not re.search(r"\b(?:before|after)\b", text, re.I):
+    if len(text) > 1000 or not re.search(r"\b(?:before|after|earlier than|later than)\b", text, re.I):
         return None
     parts = tuple(p.strip() for p in re.split(r"[.;]+", text.strip(" .;")) if p.strip())
     if not 2 <= len(parts) <= 13:
@@ -1248,22 +1248,35 @@ def _temporal_order(text):
     past = "|".join(_EVENT_FORMS)
     present = "|".join(_EVENT_FORMS.values())
     extreme = re.fullmatch(rf"(?:who|which person) ({past}) (?:the )?(first|last|earliest|latest)\?", parts[-1], re.I)
-    pair = re.fullmatch(rf"did ({_ENTITY}) ({present}) (before|after) ({_ENTITY})\?", parts[-1], re.I)
+    relations = {"before": True, "earlier than": True, "after": False, "later than": False}
+    rel = "|".join(relations)
+    pair = re.fullmatch(rf"did ({_ENTITY}) ({present}) ({rel}) ({_ENTITY})\?", parts[-1], re.I)
     if not (extreme or pair):
         return None
     event = extreme[1].casefold() if extreme else next(k for k,v in _EVENT_FORMS.items() if v == pair[2].casefold())
-    facts = [re.fullmatch(rf"({_ENTITY}) ({past}) (before|after) ({_ENTITY})", p, re.I) for p in parts[:-1]]
-    if not all(facts) or any(m[2].casefold() != event for m in facts):
+    facts = []
+    for clause in parts[:-1]:
+        direct = re.fullmatch(rf"({_ENTITY}) ({past}) ({rel}) ({_ENTITY})", clause, re.I)
+        relative = re.fullmatch(rf"({_ENTITY}) ({past}) ({rel}) ({_ENTITY}), who ({past}) ({rel}) ({_ENTITY})", clause, re.I)
+        if direct:
+            facts.append(direct.groups())
+        elif relative:
+            # "who" can attach only to the immediately named right-hand actor
+            # in this complete, unambiguous two-clause grammar.
+            facts.extend((relative.groups()[:4], (relative[4], *relative.groups()[4:])))
+        else:
+            return None
+    if len(facts)>12 or any(m[1].casefold()!=event for m in facts):
         return None
-    if not all(_named_context_actor(m[j]) and m[j][0].isupper() for m in facts for j in (1,4)):
+    if not all(_named_context_actor(m[j]) and m[j][0].isupper() for m in facts for j in (0,3)):
         return None
     if pair and not all(_named_context_actor(pair[j]) and pair[j][0].isupper() for j in (1,4)):
         return None
     edges, names = {}, {}
     for m in facts:
-        a,b=m[1].casefold(),m[4].casefold()
-        names.setdefault(a,m[1]); names.setdefault(b,m[4])
-        earlier,later=(a,b) if m[3].casefold()=="before" else (b,a)
+        a,b=m[0].casefold(),m[3].casefold()
+        names.setdefault(a,m[0]); names.setdefault(b,m[3])
+        earlier,later=(a,b) if relations[m[2].casefold()] else (b,a)
         edges.setdefault(earlier,set()).add(later)
         edges.setdefault(later,set())
     closure={name:_reachable(edges,name) for name in names}
@@ -1271,7 +1284,7 @@ def _temporal_order(text):
         return _unknown("temporal_order",parts,conflict=True)
     if pair:
         a,b=pair[1].casefold(),pair[4].casefold()
-        earlier,later=(a,b) if pair[3].casefold()=="before" else (b,a)
+        earlier,later=(a,b) if relations[pair[3].casefold()] else (b,a)
         if later in closure.get(earlier,()): return _supported("temporal_order","Yes.",parts)
         if earlier in closure.get(later,()): return _supported("temporal_order","No.",parts)
         return _unknown("temporal_order",parts)
@@ -1289,7 +1302,7 @@ def _categorical_logic(text):
     Each 'some' premise introduces its own existential witness. Do not merge
     separate witnesses or assert existence from 'all'. Never use world facts.
     """
-    if len(text)>1200 or not re.search(r"\b(?:all|some|no|every)\b",text,re.I):
+    if len(text)>1200 or not re.search(r"\b(?:all|some|no|none|every)\b",text,re.I):
         return None
     parts=tuple(p.strip() for p in re.split(r"[.;]+",text.strip(" .;")) if p.strip())
     if not 2<=len(parts)<=13:
@@ -1314,13 +1327,21 @@ def _categorical_logic(text):
     edges={}; exclusions=set(); witnesses=[]; classes={left,right}
     for p in parts[:-1]:
         m=re.fullmatch(rf"(all|no|some) ({_ENTITY}) are (not )?({_ENTITY})",p,re.I)
-        if not m or not cls(m[2]) or not cls(m[4]):
+        every=re.fullmatch(rf"every member of the ({_ENTITY}) group belongs to ({_ENTITY})",p,re.I)
+        none=re.fullmatch(rf"none of the ({_ENTITY}) are ({_ENTITY})",p,re.I)
+        if m:
+            kind,a,neg,b=m[1].casefold(),m[2].casefold(),bool(m[3]),m[4].casefold()
+        elif every or none:
+            relation=every or none
+            kind,a,neg,b=("all" if every else "no"),relation[1].casefold(),False,relation[2].casefold()
+        else:
             return None
-        kind,a,neg,b=m[1].casefold(),m[2].casefold(),bool(m[3]),m[4].casefold()
+        if not cls(a) or not cls(b):
+            return None
         classes.update((a,b))
         if kind=="all":
-            if neg: exclusions.add(frozenset((a,b)))
-            else:edges.setdefault(a,set()).add(b)
+            if neg: return None  # ambiguous natural-language quantifier/negation scope
+            edges.setdefault(a,set()).add(b)
         elif kind=="no":
             if neg:return None
             exclusions.add(frozenset((a,b)))

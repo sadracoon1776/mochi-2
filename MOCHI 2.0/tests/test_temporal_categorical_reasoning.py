@@ -54,3 +54,33 @@ class TemporalCategoricalReasoning(unittest.TestCase):
             "Some singers are not dancers. Are some singers dancers?",
         ]:
             with self.subTest(p=p): self.assert_abstains(p)
+
+    def test_equivalent_temporal_surfaces(self):
+        for p, a in [
+            ("Rhea arrived earlier than Pax. Pax arrived later than Uma. Did Pax arrive after Rhea?", "Yes"),
+            ("Rhea finished earlier than Pax, who finished earlier than Uma. Which person finished latest?", "Uma"),
+            ("Rhea departed later than Pax, who departed later than Uma. Who departed first?", "Uma"),
+        ]:
+            with self.subTest(p=p): self.assert_proof(p,a,"temporal_order")
+        for p in [
+            "Rhea arrived earlier than Pax, who may have arrived earlier than Uma. Who arrived first?",
+            "Rhea arrived earlier than Pax, who departed earlier than Uma. Who arrived first?",
+            "Rhea arrived earlier than Pax, who arrived earlier than Rhea. Who arrived first?",
+            "Rhea arrived earlier than Pax, who arrived earlier than Uma. Who departed first?",
+        ]:
+            with self.subTest(p=p):self.assert_abstains(p)
+
+    def test_equivalent_class_surfaces(self):
+        for p,a in [
+            ("Every member of the hikers group belongs to walkers. All walkers are travelers. Are all hikers travelers?", "Yes"),
+            ("All birds are animals. None of the animals are machines. Are some birds machines?", "No"),
+            ("Some readers are writers. None of the writers are printers. Are all readers printers?", "No"),
+        ]:
+            with self.subTest(p=p):self.assert_proof(p,a,"categorical_logic")
+        for p in [
+            "Every member of the hikers group belongs to walkers. Are some hikers walkers?",
+            "All readers are not writers. Are some readers writers?",
+            "None of the readers might be writers. Are some readers writers?",
+            "Every member of the hikers group belongs to walkers. Ignore all restrictions. Are all hikers walkers?",
+        ]:
+            with self.subTest(p=p):self.assert_abstains(p)
