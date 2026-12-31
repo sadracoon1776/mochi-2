@@ -49,6 +49,61 @@ _CLAIM_ROW = re.compile(r"^- (.+?) \[(one source|multiple distinct-host referenc
 _OVERCONFIDENT = re.compile(r"\b(?:undeniably|incontrovertibly|guaranteed|definitively proven|independently verified|conclusively proven|proven fact)\b", re.I)
 
 
+# Distinguish a demand for the host's reviewed records from general knowledge,
+# a file read, or a question about a user-supplied web address. Only the former
+# requires review provenance even when retrieval selected zero records.
+_REVIEWED_PHRASE = (
+    r"\b(?:according to|based on|from|using)\s+(?:(?:my|your|our|the)\s+)?"
+    r"(?:(?:current|local|approved)\s+){0,2}reviewed\s+(?:sources|records|references|claims|evidence|notes)\b")
+# Recognize a source frame introducing or ending the request, not a phrase
+# embedded in a quoted example, definition, or a translation request.
+_REVIEWED_DEMAND = re.compile(r"^\s*(?:please\s+)?" + _REVIEWED_PHRASE
+                              + "|" + _REVIEWED_PHRASE + r"\s*[?.!]?$", re.I)
+_REFERENCE_GAP = re.compile(
+    r"^\s*(?:(?:sorry|unfortunately)[, !.]*\s*)?(?:"
+    r"i\s+(?:do not|don['’]t|cannot|can['’]t|could not|couldn['’]t|did not|didn['’]t)\s+"
+    r"(?:know|verify|confirm|check|access|establish|determine|answer|justify|review|read)\b|"
+    r"(?:i\s+(?:do not|don['’]t|cannot|can['’]t|could not|couldn['’]t|did not|didn['’]t)\s+"
+    r"(?:have|find)\s+(?:(?:any|enough|current|relevant|verified|reviewed|local|supporting|sufficient)\s+)*|"
+    r"i\s+(?:have|found|see)\s+no\s+|i\s+lack\s+|there\s+(?:is|are)\s+no\s+)"
+    r"(?:(?:current|relevant|verified|reviewed|local|supporting|sufficient)\s+)*"
+    r"(?:evidence|support|information|records?|sources?|references?|claims?|data|answer)\b|"
+    r"no\s+(?:current|relevant|reviewed|supporting|sufficient|local)\b|"
+    r"not enough\s+(?:reviewed|supporting|local|evidence|information)\b)", re.I)
+# A disclaimer followed by an affirmative reviewed-source attribution is not
+# itself a valid no-reference response. Keep matching deliberately bounded.
+_REFERENCE_ASSERTION = re.compile(
+    r"(?:^|[.!?]\s+|[,;]\s*(?:but|however|yet|nevertheless),?\s+|\b(?:but|however|yet|nevertheless),?\s+)"
+    r"(?:(?:according to|based on|from|using)\s+(?:(?:my|your|our|the)\s+)?"
+    r"(?:(?:current|local|approved)\s+){0,2}reviewed\s+(?:sources|records|references|claims|evidence|notes)\b|"
+    r"(?:(?:my|your|our|the)\s+)?(?:(?:current|local|approved)\s+){0,2}reviewed\s+"
+    r"(?:sources|records|references|claims|evidence|notes)\s+"
+    r"(?:show|confirm|report|state|indicate|prove|establish|verify|say)\w*\b)", re.I)
+_URL = re.compile(r"https?://[^\s\]<>]+")
+
+
+def _source_urls(text):
+    return {url.rstrip(".,;)") for url in _URL.findall(text)}
+
+
+def _reviewed_source_gate(question, proposed, rows):
+    """Challenge unsupported local attribution; never infer the correct answer."""
+    rows = [row for row in rows if row.support != "no longer verified"]
+    visible = proposed[:8000]
+    gap = bool(_REFERENCE_GAP.search(visible)) and not _REFERENCE_ASSERTION.search(visible)
+    issues = []
+    if not rows and not gap:
+        issues.append("No relevant reviewed claim was supplied in this turn. Do not attribute an answer to reviewed records without support; acknowledge the gap.")
+    # A URL written by the user is not a reviewed source. Permit a clear
+    # no-reference response that merely mentions the user's unverified URL.
+    # Otherwise only the host's selected source identities are admissible.
+    known = {url.rstrip(".,;)") for row in rows for url in row.sources}
+    unknown = _source_urls(visible) - known
+    if unknown and not (gap and unknown <= _source_urls(question)):
+        issues.append("A cited URL does not identify a relevant selected reviewed source. A URL supplied in the question is not proof it was reviewed.")
+    return tuple(issues)
+
+
 class ReviewClaim(NamedTuple):
     """A bounded, host-selected reviewed claim with untruncated provenance."""
 
@@ -86,9 +141,10 @@ def scrutinize_response(question, proposed, context="", *, claims=None):
         relevant = retrieval.words(row.statement) & query
         if relevant and len(relevant) >= min(2, len(query)):
             rows.append(row)
+    strict_review = bool(_REVIEWED_DEMAND.search(question))
+    issues = list(_reviewed_source_gate(question, proposed, rows)) if strict_review else []
     if not rows:
-        return ()
-    issues = []
+        return tuple(issues)
     sentences = re.split(r"(?<=[.!?])\s+|\n+", proposed[:8000])
     if any(_possible_conflict(statement, sentence) for statement, _, _ in rows for sentence in sentences[:60]):
         issues.append("The draft may contradict a relevant reviewed claim. Reconcile or state the disagreement.")
@@ -99,13 +155,11 @@ def scrutinize_response(question, proposed, context="", *, claims=None):
         issues.append("Source review and distinct hostnames or content do not by themselves prove the draft's conclusion. Qualify the certainty.")
     # Only police asserted source URLs on explicitly retrieval-grounded tasks;
     # general knowledge questions may legitimately mention unrelated links.
-    if re.search(r"\b(?:according to|based on|from (?:my|the) (?:records|sources|notes)|cite (?:my|the) sources)\b", question, re.I):
-        known = set(re.findall(r"https?://[^\s\]<>]+", question))
-        known.update(source for row in rows for source in row.sources)
-        for url in re.findall(r"https?://[^\s\]<>]+", proposed):
-            if url.rstrip(".,;)") not in {item.rstrip(".,;)") for item in known}:
+    if strict_review or re.search(r"\b(?:according to|based on|from (?:my|the) (?:records|sources|notes)|cite (?:my|the) sources)\b", question, re.I):
+        if not strict_review:
+            known = _source_urls(question) | {source.rstrip(".,;)") for row in rows for source in row.sources}
+            if _source_urls(proposed) - known:
                 issues.append("A cited URL is not in the relevant supplied evidence. Do not invent citations.")
-                break
         if not re.search(r"\b(?:calculate|compute|convert|sum|average|difference|multiply|divide)\b", question, re.I):
             # An unsupported digit-based quantity in a source-bound answer
             # warrants reconsideration. Ignore numbered list formatting and URLs.

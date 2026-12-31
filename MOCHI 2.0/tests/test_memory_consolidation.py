@@ -243,3 +243,60 @@ class LiveHostTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ConditionalStorageRecallTests(unittest.TestCase):
+    def test_exact_context_preserves_source_and_never_promotes_current_location(self):
+        from mochi_model import server
+        with tempfile.TemporaryDirectory() as tmp, patch.dict("os.environ",{"MOCHI_OFFLINE_LOCK":"1","MOCHI_BRAIN":"off"}), patch.object(server,"build_runtime",lambda:build_runtime(Path(tmp))):
+            app=server.build_application()
+            talk.STATES.clear()
+            owner=server.AGENT_ID
+            def ask(q):
+                return talk.respond(app,owner,q,session_id="context-storage-001")["text"]
+            for note in ("At work, I keep my ruler in the drawer.",
+                         "At home, I store my ruler on the shelf.",
+                         "On weekends, I store my ruler in the pouch."):
+                self.assertIn("remember",ask("Remember: "+note).lower())
+            store=app.runtime.memory
+            store.remember("At work, I keep my ruler in the trunk.",category="note",agent_id="other")
+            store.remember("At work, I keep my ruler in the suitcase.",category="note",agent_id=owner,trust="untrusted")
+            before=store.export_archive(agent_id=owner)
+            app=server.build_application()
+            for question,included,excluded in (
+                ("Where do I keep my ruler at work?","drawer",("shelf","pouch","trunk","suitcase")),
+                ("At home, where do I store my ruler?","shelf",("drawer","pouch")),
+                ("Where do I keep my ruler on weekends?","pouch",("drawer","shelf")),
+                ("Where do I keep my ruler at school?","don't have",("drawer","shelf","pouch")),
+                ("Where do I keep my ruler today?","can't verify",("drawer","shelf","pouch")),
+                ("Where do I keep my ruler?","Which situation",("drawer","shelf","pouch")),
+            ):
+                with self.subTest(question=question):
+                    reply=ask(question)
+                    self.assertIn(included,reply)
+                    for value in excluded:self.assertNotIn(value,reply)
+            self.assertEqual(before,app.runtime.memory.export_archive(agent_id=owner))
+            self.assertIn("remember",ask("Remember: At work, I keep my ruler in the locker.").lower())
+            reply=ask("Where do I keep my ruler at work?")
+            self.assertIn("won't choose",reply);self.assertIn("drawer",reply);self.assertIn("locker",reply);self.assertNotIn("shelf",reply)
+
+    def test_context_variants_never_merge_across_scope_or_value(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store=MemoryStore(Path(tmp)/"memory.json")
+            rows=[]
+            for note in ("At work, I keep my ruler in the drawer.",
+                         "At work, I store my ruler in the drawer.",
+                         "At home, I keep my ruler in the drawer.",
+                         "At work, I keep my ruler on the shelf.",
+                         "I keep my ruler in the drawer."):
+                rows.append(store.remember(note,category="note",agent_id="mochi-local"))
+            self.assertEqual(sorted(c.variant_count for c in consolidation.compile_owned(store,"mochi-local")),[1,1,1,2])
+            for other in rows[2:]:
+                self.assertFalse(consolidation.compatible(rows[0],other))
+            self.assertTrue(consolidation.compatible(rows[0],rows[1]))
+            self.assertEqual(consolidation.question_signature("Where do I keep my ruler at work?"),("stored-at-scope","at work","my ruler"))
+            for text in ("At work, I might keep my ruler in a drawer.",
+                         "At work, I keep my ruler in the drawer today.",
+                         "At home, I keep my ruler in the drawer and the cupboard.",
+                         "At work, I keep my ruler in the drawer?"):
+                self.assertIsNone(consolidation.scoped_storage_note(text))

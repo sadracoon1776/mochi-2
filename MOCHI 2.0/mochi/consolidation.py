@@ -37,8 +37,48 @@ def _plain_object(value):
                 and not re.search(r"\b(?:but|not|never|except|unless|if|or|and|without|no)\b", value))
 
 
+
+# Explicit context tags only; an observed word or calendar clock is not
+# proof that a person currently occupies that context. No schema or record
+# rewrite, and no inference from adjacent unrelated notes.
+_STORAGE_SCOPE = r"(?:at home|at work|at school|on weekdays?|on weekends?|in the morning|in the afternoon|in the evening|at night)"
+_STORAGE_NOW = r"(?:today|yesterday|tomorrow|right now|currently|now)"
+def _storage_scope(s):
+    return {"on weekday":"on weekdays","on weekend":"on weekends"}.get(s,s)
+
+def _storage_plain(value):
+    return _plain_object(value) and not re.search(
+        r"\b(?:today|yesterday|tomorrow|currently|now|maybe|probably|possibly|might|could|always|sometimes|usually|normally|when|while|before|after)\b",value)
+
+def scoped_storage_note(text):
+    s=statement_normalized(text)
+    if s.endswith("?"):return None
+    m=re.fullmatch(r"("+_STORAGE_SCOPE+r"), i (?:keep|store) ((?:my|the) .+?) (in|on|at) (.+)",s)
+    if not m or not all(_storage_plain(v) for v in (m[2],m[4])):return None
+    # Do not concatenate independent situational conditions into one value.
+    if re.search(r"\b"+_STORAGE_SCOPE+r"\b",m[2]) or re.search(r"\b"+_STORAGE_SCOPE+r"\b",m[4]):return None
+    return ("stored-at-scope",_storage_scope(m[1]),m[2],m[3]+" "+m[4])
+
+def scoped_storage_question(text):
+    q=normalized(text)
+    q=re.sub(r"^(?:(?:could|can|would) you tell me|please tell me|do you know) ","",q)
+    demand=r"where (?:do i|i) (?:(?:usually|normally) )?(?:keep|store) ((?:my|the) .+?)"
+    frame=r"("+_STORAGE_SCOPE+"|"+_STORAGE_NOW+")"
+    prefix=re.fullmatch(frame+r", "+demand,q)
+    suffix=re.fullmatch(demand+r" "+frame,q)
+    if prefix:
+        scope,subject=prefix[1],prefix[2]
+    elif suffix:
+        subject,scope=suffix[1],suffix[2]
+    else:return None
+    if not _storage_plain(subject) or re.search(r"\b"+_STORAGE_SCOPE+r"\b",subject):return None
+    return ("stored-at-live" if re.fullmatch(_STORAGE_NOW,scope) else "stored-at-scope",
+            _storage_scope(scope),subject)
+
+
 def note_signature(text):
     s = statement_normalized(text)
+    if scoped:=scoped_storage_note(text):return scoped
     if s.endswith("?"):
         return ("literal", s)  # an open question is not an asserted fact
     for pattern in (r"i (?:like|enjoy) (.+)", r"(.+) is something i (?:like|enjoy)"):
@@ -73,6 +113,7 @@ def note_signature(text):
 
 
 def question_signature(text):
+    if scoped:=scoped_storage_question(text):return scoped
     original = normalized(text)
     # Strip only an explicit polite question wrapper, not arbitrary words
     # or subject spelling. Unknown forms still retain the exact original.
@@ -120,7 +161,8 @@ def meaning_match(question, record):
         return bool(sep and question_signature(question) == question_signature(taught))
     if record.get("category") == "note":
         query, statement = question_signature(question), note_signature(target)
-        return query[0] in {"capital-of", "stored-at"} and statement[:2] == query
+        return ((query[0] in {"capital-of", "stored-at"} and statement[:2] == query)
+                or (query[0]=="stored-at-scope" and statement[:3]==query))
     return False
 
 
@@ -201,6 +243,8 @@ def compatible(a, b):
         return bool(sep and bsep and statement_normalized(aa) == statement_normalized(ba))
     x, y = note_signature(left), note_signature(right)
     # Don't join known contradictory relation values even via a reviewed bridge.
+    if "stored-at-scope" in {x[0],y[0]} and x!=y:
+        return False
     if x[0] == y[0] and x[0] in {"favorite", "named", "capital-of", "stored-at"} and x[1] == y[1] and x[2] != y[2]:
         return False
     if {x[0], y[0]} == {"liking", "not-liking"}:

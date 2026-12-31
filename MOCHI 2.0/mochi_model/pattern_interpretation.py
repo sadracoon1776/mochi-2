@@ -227,10 +227,15 @@ def proposals(text,preferred=()):
         if found is not None:
             evidence=original if found.route=="motif_analogy" else original[:-1]
             candidates.append(Proposal(found.route,found.canonical,evidence))
+    # With zero or one complete proposal, a sequence rank cannot alter its
+    # position. All motif verifiers have already run; do not infer needlessly.
+    if len(candidates)<2:
+        return tuple(candidates)
+    from .model.pathway_routing import resolve_order
     hints=sequence_hint(text) or {}
     labels=hints.get("labels",[])
     expected={"motif_containment":"location","motif_comparison":"comparison","motif_analogy":"relationship"}
-    rank={name:i for i,name in enumerate(preferred)}
+    rank={name:i for i,name in enumerate(resolve_order(preferred))}
     # Never filter competing candidates by a probability or an owner vote.
     return tuple(sorted(candidates,key=lambda p:(rank.get(p.route,len(rank)),-labels.count(expected[p.route]),p.route)))
 

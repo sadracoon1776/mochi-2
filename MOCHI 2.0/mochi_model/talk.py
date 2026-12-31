@@ -1040,7 +1040,7 @@ def _respond_turn(application, agent_id, prompt, session_id=None):
         expanded = pattern_interpretation.containment_followup(prior_proof["reasoning"].get("evidence",()),prompt)
         if expanded is not None:
             from .model import pathway_routing
-            result=offline_reasoning.solve(expanded,pathway_routing.preferred_routes(application,agent_id))
+            result=offline_reasoning.solve(expanded,pathway_routing.turn_route_order(application,agent_id))
             if result is not None:
                 STATE["private"]=True
                 STATE["asked"]=STATE["missed"]=None
@@ -1369,7 +1369,7 @@ def chat(application, agent_id, prompt, session_id=None):
     reasoning_question = detail_request[1] if detail_request else text
     from .model import pathway_routing
     if agent_id == "mochi-local" and (deduction := offline_reasoning.solve(
-            reasoning_question, pathway_routing.preferred_routes(application,agent_id))) is not None:
+            reasoning_question, pathway_routing.turn_route_order(application,agent_id))) is not None:
         STATE["asked"] = STATE["missed"] = None
         STATE["private"] = True
         detail = deduction.detail()

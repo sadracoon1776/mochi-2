@@ -1,7 +1,8 @@
 """Tiny, in-house sparse MLP route selector; Python only, no runtime weight training.
 
-It only proposes which existing deterministic parser to try first. A parser
-must still understand the complete question and independently verify its result.
+It only proposes the ordering of competing deterministic interpretations.
+Every existing parser must still check the complete question and independently
+verify its result before a learned score matters.
 """
 from __future__ import annotations
 
@@ -465,6 +466,25 @@ def preferred_routes(application, owner):
         return ()
 
 
+def turn_route_order(application, owner):
+    """A turn-local lazy snapshot of advisory owner/reviewed route ranking.
+
+    A proof route's output is independent of these scores. Only competing
+    recognized candidates need the ranking; a turn with zero or one
+    candidate need not read the reward ledger at all. No prompt or answer
+    is cached, and no ranking snapshot is shared across turns.
+    """
+    @lru_cache(maxsize=1)
+    def order():
+        return preferred_routes(application, owner)
+    return order
+
+
+def resolve_order(preferred):
+    """Accept the original tuple or the lazy turn-order callback."""
+    return preferred() if callable(preferred) else preferred
+
+
 def record_feedback(application, owner, operation, outcome):
     if not _feedback_allowed(application,owner) or operation not in FEEDBACK_OPERATIONS or outcome not in {"useful","wrong"}:
         return False
@@ -494,7 +514,7 @@ def feedback_status(application, owner):
         if not routes:
             return "No local reasoning feedback yet. After a supported local proof, say Reasoning feedback: useful or Reasoning feedback: wrong."
         lines=[f"- {name}: {r['useful']} useful, {r['wrong']} wrong (owner feedback)" for name,r in sorted(routes.items())]
-        return "Local path relevance feedback:\n"+"\n".join(lines)+"\nThese counts affect route order only; all candidate checks still run. They are not factual verification."
+        return "Local path relevance feedback:\n"+"\n".join(lines)+"\nThese counts affect competing route order only; all candidate checks still run. They are not factual verification."
     except (ValueError,KeyError,TypeError,OSError):
         return "I couldn't safely read local path feedback. Default routing remains available."
 

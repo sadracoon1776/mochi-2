@@ -103,3 +103,37 @@ uncertain wording, mismatched objects, unrelated state axes and conflicting
 reports must not be silently fused. Test reversed order and changed speaker
 independently, alongside abstention controls. Do not import bird audio,
 external model weights, or test answers as training material.
+
+## Conditional activation and independent review
+
+Selective recall is not the same as finding similar words. The existing
+memory compiler recognizes explicitly stated storage situations (such as
+work, home, and named habitual periods), keeping the subject, circumstance
+and original value distinct. Exact scoped recall can request clarification
+when context is missing, refuse to infer an item's current location, or show
+the unresolved same-scope disagreement. The saved records and ownership
+boundaries remain unchanged. Neither a common keyword nor repetition gives
+a record independent evidentiary support.
+
+A request expressly grounded in reviewed local evidence requires relevant
+host-selected records. A URL in the user's question is not a completed
+review and cannot authorize an invented citation. The existing independent
+draft reviewer can challenge unsupported attribution even when retrieval
+found no matching reviewed claim. The ordinary generation pathway remains
+separate; a quotation or a candid statement of a gap is not evidence of
+misconduct. This is a bounded check, not a general proof of correctness.
+
+Dependency recovery uses only current reviewed support to activate a
+downstream typed branch. A stale former root must not lead to a conflict
+or budget exhaustion in an unrelated surviving branch. Every live competing
+path remains subject to the original conflict and proof checks. Exact
+conflict screening can avoid expensive provenance validation of records that
+cannot affect a targeted answer; any preflight proof is scoped to one
+authorized turn and must be rechecked against the current archive before use.
+
+Demand-driven routing keeps every applicable original verifier. Advisory
+MLP, sequence-model and reviewed-feedback ordering are evaluated when
+multiple eligible interpretations actually require ordering, rather than
+spending that work on a sole recognized path or an unrecognized input.
+An advisory score has no evidentiary authority. Ambiguous and contradictory
+candidates still undergo complete checks; no paths are rewarded automatically.

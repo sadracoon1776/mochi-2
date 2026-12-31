@@ -389,22 +389,36 @@ def check_lesson(application, agent_id, question, proposed):
 
 
 def stored_location(application, agent_id, question):
-    """Answer recognized storage queries only from explicitly saved notes."""
+    """Read-only exact owner storage recall, with explicit situation boundaries."""
     signature = consolidation.question_signature(question)
-    if signature[0] != "stored-at":
+    if signature[0] not in {"stored-at","stored-at-scope","stored-at-live"}:
         return None
     if agent_id != "mochi-local" or application.runtime.consent_ledger is not None:
         return "Storage recall requires authorized local owner memory access."
-    matching = {}
+    if signature[0]=="stored-at-live":
+        return "I can recall a saved storage habit, but I can't verify the item's location for that time."
+    matching, scopes = {}, set()
     for record in notes(application, agent_id):
         claim = consolidation.note_signature(record["content"])
-        if claim[:2] == signature:
-            matching[claim[2]] = record["content"]
+        if signature[0]=="stored-at-scope" and claim[:3]==signature:
+            matching[claim[3]]=record["content"]
+        elif signature[0]=="stored-at":
+            if claim[:2]==signature:
+                matching[claim[2]]=record["content"]
+            elif claim[0]=="stored-at-scope" and claim[2]==signature[1]:
+                scopes.add(claim[1])
+    if scopes:
+        return ("You saved situation-specific notes for that item. Which situation do you mean: "
+                + ", ".join(sorted(scopes)) + "?")
     if not matching:
+        if signature[0]=="stored-at-scope":
+            return "I don't have a saved storage location for that item in that situation."
         return None
     if len(matching) > 1:
-        return ("You saved more than one location for that item. I won't choose one: " +
-                "; ".join(matching.values()) + ". Use Correct note to update a saved location.")
+        return ("You saved more than one location for that item" +
+                (" in that situation" if signature[0]=="stored-at-scope" else "") +
+                ". I won't choose one: " + "; ".join(matching.values()) +
+                ". Use Correct note to update a saved location.")
     return "You told me: " + next(iter(matching.values())).rstrip(".! ") + "."
 
 

@@ -86,6 +86,17 @@ def main():
                     assert 'Princeton WordNet' not in replies.last.inner_text()
                     say('What passage is this?','Princeton WordNet')
 
+                    # Context-bound recall and attributed reports must stay distinct.
+                    say('Remember: At work, I keep my sketchpad in the locker.','remember')
+                    say('Remember: At home, I keep my sketchpad on the shelf.','remember')
+                    say('Where do I keep my sketchpad at work?','locker')
+                    assert 'shelf' not in replies.last.inner_text()
+                    say('At home, where do I store my sketchpad?','shelf')
+                    assert 'locker' not in replies.last.inner_text()
+                    say('Where do I keep my sketchpad today?',"can't verify")
+                    say('Tala said the gate was open. Rami said the gate is closed. What did Tala say?','Tala reported that the gate was open.')
+                    say('The lamp was off, then became on. Is the lamp on?','Yes, at the end of the stated sequence.')
+
                     say('Lab self-check','Synthetic memory-control/credential calibration: PASS')
                     assert 'Memory write not saved: 0' in replies.last.inner_text()
                     assert 'No changes applied' in replies.last.inner_text()

@@ -853,30 +853,31 @@ def _solve_existing(question, preferred_routes=()):
         return None  # bounded premise count, even on short inputs
     paths = (_ordering,_containment,_counting,_sequence,_state,_deduce,_universal_subsets,_literal,_ownership,_constraints,_propositional,_requirement_match,
              _quantity_change,_functional_match,_weekday_offset)
-    # Neural routing is advisory only. Every existing parser remains available,
-    # and no score can turn an unsupported conclusion into evidence.
-    from .model.pathway_routing import suggest
-    preferred = suggest(text)
-    first = next((path for path in paths if path.__name__ == "_"+str(preferred)), None)
-    # Feedback may adjust the order of *existing* checks, not the checks
-    # themselves or the conclusion. Unknown names are ignored.
-    priority = {name:i for i,name in enumerate(preferred_routes)}
-    ordered = tuple(sorted(paths, key=lambda path: (priority.get(path.__name__,len(priority)),
-                                                  path is not first, paths.index(path))))
+    # Every existing verifier runs over the same bounded input. Learned
+    # routing is advisory: only competing recognized results need ordering.
+    # Avoid inference and opening the reward ledger when order cannot matter.
     recognized = []
-    for path in ordered:
+    for index, path in enumerate(paths):
         result = path(text)
         if result is not None:
-            recognized.append(result)
+            recognized.append((index,path,result))
     if not recognized:
         return None
-    # Similarity activates candidates, not truth. The lightweight parsers
-    # all operate on the same bounded prompt. Agreement is not independent
-    # corroboration; a conflicting competing branch is a reason to abstain.
-    if len({(r.status, r.answer) for r in recognized}) > 1:
-        evidence = tuple(dict.fromkeys(item for r in recognized for item in r.evidence))
+    if len(recognized)==1:
+        return recognized[0][2]
+    from .model.pathway_routing import suggest, resolve_order
+    preferred = suggest(text)
+    first = next((path for path in paths if path.__name__ == "_"+str(preferred)), None)
+    priority = {name:i for i,name in enumerate(resolve_order(preferred_routes))}
+    # Keep the prior tie-breaking and evidence order exactly, including when
+    # candidate verifiers disagree. Scores can never remove a contradiction.
+    recognized.sort(key=lambda entry:(priority.get(entry[1].__name__,len(priority)),
+                                      entry[1] is not first, entry[0]))
+    results=[entry[2] for entry in recognized]
+    if len({(r.status, r.answer) for r in results}) > 1:
+        evidence = tuple(dict.fromkeys(item for r in results for item in r.evidence))
         return _unknown("path_disagreement", evidence)
-    return recognized[0]
+    return results[0]
 
 
 @dataclass(frozen=True)
@@ -1285,9 +1286,12 @@ def _contextual_paths(text, preferred_routes=()):
     if not 2<=len(parts)<=16 or not parts[-1].endswith("?"):
         return []
     paths = (_context_state,_context_membership,_context_requirement,_context_transfer,_context_state_sequence,_context_reported_state)
-    priority = {name:i for i,name in enumerate(preferred_routes)}
-    ordered=sorted(paths,key=lambda fn:priority.get(fn.__name__,len(priority)))
-    return [r for fn in ordered if (r:=fn(parts)) is not None]
+    results=[(fn,r) for fn in paths if (r:=fn(parts)) is not None]
+    if len(results)>1:
+        from .model.pathway_routing import resolve_order
+        priority = {name:i for i,name in enumerate(resolve_order(preferred_routes))}
+        results.sort(key=lambda entry:priority.get(entry[0].__name__,len(priority)))
+    return [r for _,r in results]
 
 # A thin live Infinity Chess path. Deterministic demand signatures activate
 # only matching reviewed references; a graph proof follows the read-only
@@ -1783,6 +1787,8 @@ def reviewed_chain(application,owner,question):
         application.runtime._assert_audit_healthy()
         fp=conf.archive_fingerprint()
         claims=conf.reconciliation.list_claims()
+        claim_map={row["claim_id"]:row for row in claims}
+        if len(claim_map)!=len(claims):return stop("failed",fp)
         parsed={}
         for row in claims:
             if row.get("lifecycle_status")!="active" or consent.protected_memory_text(row["statement"]) or consent.sensitive(row["statement"]):continue
@@ -1790,19 +1796,25 @@ def reviewed_chain(application,owner,question):
             if relation:parsed[row["claim_id"]]=relation
         initial=tuple(cid for cid,(r,a,b) in parsed.items() if r==first and a==subject)
         if not initial:return stop("missing",fp) if explicit else None
-        # Select a bounded, typed frontier before validation. A later hop is
-        # eligible only if the preceding one names its left-hand entity.
-        frontier={subject}; ids=[]
+        # Expand each typed frontier only through current reviewed roots.
+        # Superseded/outdated predecessors remain archived but may not activate
+        # their former descendants (or their conflicts). Preserve the same
+        # total raw candidate budget and never omit a live competing branch.
+        scope="private-proof:"+hashlib.sha256(repr((kind,subject)).encode()).hexdigest()
+        frontier={subject}; ids=[]; live={}; premises=set(); revisions={}
+        state=conf._reference_state()
         for relation in hops:
             selected=tuple(cid for cid,(r,a,b) in parsed.items() if r==relation and a in frontier)
+            if not selected:break
             ids.extend(selected)
             if len(ids)>32:return stop("bounded",fp)
-            frontier={parsed[cid][2] for cid in selected}
-        ids=tuple(ids)
-        scope="private-proof:"+hashlib.sha256(repr((kind,subject)).encode()).hexdigest()
-        projection=conf.reviewed_focus(scope,ids,operator_authorized=True)
+            projection=conf._project_reviewed(scope,selected,claim_map,state)
+            live.update((r.claim_id,r) for r in projection.lineage)
+            premises.update(projection.premises)
+            revisions.update(projection.revisions)
+            frontier={parsed[r.claim_id][2] for r in projection.lineage}
+            if not frontier:break
         if conf.archive_fingerprint()!=fp:return stop("changed")
-        live={r.claim_id:r for r in projection.lineage}
         # Do not ignore contradictions merely because their wording is
         # outside this narrow positive grammar. Reuse the existing reviewed
         # confidence assessment for all current roots; heuristic conflict
@@ -1851,7 +1863,8 @@ def reviewed_chain(application,owner,question):
             frontier=following
             if not frontier:return stop("missing",fp)
         possible={key:value for value,key in frontier.items()}
-        snap=reason_snapshot(scope,projection.premises,dict(projection.revisions),tuple(rules),tuple(pairs),focus=tuple(possible))
+        snap=reason_snapshot(scope,tuple(sorted(premises,key=lambda r:(r.claim,r.origin))),
+                             revisions,tuple(rules),tuple(pairs),focus=tuple(possible))
         if not snap.complete:return stop("bounded",fp,snap.evaluations)
         # A disputed contributing route is not a license to choose another.
         # Report a gap or disagreement; do not infer author's intent.

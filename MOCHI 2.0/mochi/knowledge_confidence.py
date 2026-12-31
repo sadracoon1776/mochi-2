@@ -120,11 +120,22 @@ class KnowledgeConfidence:
     def _assessment_state(self):
         before = self.archive_fingerprint()
         claims = self.reconciliation.list_claims()
-        if len({row["claim_id"] for row in claims}) != len(claims):
+        by_id = {row["claim_id"]: row for row in claims}
+        if len(by_id) != len(claims):
             raise ValueError("Ambiguous curated claim IDs.")
         state = self._reference_state()
-        evidence = {claim["claim_id"]: self._evidence(claim, state) for claim in claims}
-        return before, claims, evidence, state[-1]
+        # Full archive structure, revisions and reviews are loaded and bound
+        # to the fresh fingerprint. Only expensive per-claim evidence checks
+        # (including content hashing) are deferred; every matching statement
+        # and possible conflicting wording is still checked by _assess_claim.
+        # This mapping lives only inside one assessment.
+        assessor = self
+        class FreshEvidence(dict):
+            def __missing__(self, claim_id):
+                detail = assessor._evidence(by_id[claim_id], state)
+                self[claim_id] = detail
+                return detail
+        return before, claims, FreshEvidence(), state[-1]
 
     def assess(self, claim_id: str) -> dict[str, Any]:
         before, claims, evidence, clock = self._assessment_state()
@@ -203,6 +214,24 @@ class KnowledgeConfidence:
         if len(claims) != len(all_claims):
             raise ValueError("Ambiguous curated claim IDs.")
         state = self._reference_state()
+        projection = self._project_reviewed(scope, claim_ids, claims, state)
+        if self.archive_fingerprint() != before:
+            raise ValueError("Reviewed source state changed during projection; retry without using these results.")
+        return projection
+
+    def _project_reviewed(self, scope, claim_ids, claims, state):
+        """Internal projection from one already authorized, fingerprint-bound archive.
+
+        The public reviewed_focus verifies authority, bounds and unchanged
+        bytes. The host typed-chain path applies those same checks while
+        projecting a sequence of live frontiers without reloading the ledger
+        for each hop. Never use the partial result without the outer check.
+        """
+        if (not isinstance(scope, str) or not 0 < len(scope) <= 128 or not scope.strip()
+                or not isinstance(claim_ids, tuple) or not 1 <= len(claim_ids) <= 32
+                or not all(isinstance(x, str) and 0 < len(x) <= 128 for x in claim_ids)
+                or len(set(claim_ids)) != len(claim_ids)):
+            raise ValueError("Select 1–32 distinct explicit curated claim IDs in a bounded scope.")
         lineage = []
         withheld = []
         premises = set()
@@ -235,8 +264,6 @@ class KnowledgeConfidence:
             lineage.append(ReferenceLineage(claim_id, claim_key, statement, url,
                 observation_id, evidence["source_revision"], content_hash,
                 claim["review_id"], claim["proposal_id"]))
-        if self.archive_fingerprint() != before:
-            raise ValueError("Reviewed source state changed during projection; retry without using these results.")
         return ReviewedRootProjection(scope, tuple(sorted(premises, key=lambda row: (row.claim, row.origin))),
             tuple(sorted(revisions.items())), tuple(lineage), tuple(withheld), tuple(dict.fromkeys(wanted)))
 
@@ -300,11 +327,13 @@ class KnowledgeConfidence:
         for other in claims:
             if other["claim_id"] == claim["claim_id"]:
                 continue
-            # Stale or otherwise invalid evidence must not be presented as an
-            # active conflicting source.
-            if evidence["outdated"] or not evidence_by_id[other["claim_id"]]["valid"] or evidence_by_id[other["claim_id"]]["outdated"]:
+            # Wording is a necessary condition, never proof of conflict.
+            # Scan the entire claim set, but validate provenance only for a
+            # possible conflict. Stale/invalid evidence never becomes active.
+            if evidence["outdated"] or not _conflict_from_features(features(claim["statement"]), features(other["statement"])):
                 continue
-            if _conflict_from_features(features(claim["statement"]), features(other["statement"])):
+            detail = evidence_by_id[other["claim_id"]]
+            if detail["valid"] and not detail["outdated"]:
                 conflicts.append(other["claim_id"])
 
         if conflicts and not outdated:

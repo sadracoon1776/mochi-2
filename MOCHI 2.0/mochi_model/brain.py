@@ -88,8 +88,8 @@ def _call(path, body=None, timeout=2):
 LAST_ERROR = None  # why the bigger model last failed, for "status"
 
 
-# A roster is a fresh observation scoped to one chat turn, not a cached
-# answer or permission. Outside chat, status/selection always rechecks.
+# Fresh observations/proof preflight are scoped to one chat turn, not cached
+# answers or permissions. Outside chat, status/selection always rechecks.
 _turn_roster = ContextVar("mochi_provider_roster", default=None)
 _native_foreground = ContextVar("mochi_native_foreground", default=False)
 
@@ -348,6 +348,22 @@ def select_review_context(application, question, history, budget):
     header = _FACT_HEADER + ":"
     if cap <= len(header):
         return "", ()
+    # A host-checked chain never uses the generic claim-context ranking.
+    # Preflight it inside the same authorized application/runtime turn and
+    # hand the immutable proof to the existing expression callback exactly
+    # once. The callback rechecks scope, permission and current archive bytes.
+    # On no recognized result the ordinary full context path is unchanged.
+    turn = _turn_roster.get()
+    active = application._context_session.get()
+    adapter = _adapter(application, "mochi-local")
+    if (turn is not None and active and active[0] == "mochi-local"
+            and adapter is not None and adapter.reference_expression is not None):
+        from . import offline_reasoning
+        if offline_reasoning.reviewed_chain_demand(question):
+            proof = offline_reasoning.reviewed_chain(application, "mochi-local", question)
+            if proof is not None:
+                turn["chain_preflight"] = (application, adapter, question, proof)
+                return "", ()
     query = retrieval.words(evidence_question(question, history))
     if not query:
         return "", ()
@@ -741,7 +757,25 @@ def _reference_expression(application, owner, question, adapter):
     def report(route,text):
         reference_route_observation(route)
         return text
-    proof=offline_reasoning.reviewed_chain(application, owner, question)
+    turn=_turn_roster.get()
+    preflight=turn.pop("chain_preflight",None) if turn is not None else None
+    if (preflight and preflight[0] is application and preflight[1] is adapter
+            and preflight[2]==question and owner=="mochi-local"):
+        # A preflight does not authorize expression. Recheck the same owner,
+        # consent, environment and audit gates before using it; the current()
+        # hash verification below additionally refuses any source revision.
+        if (application.runtime.consent_ledger is not None
+                or os.environ.get("MOCHI_REVIEWED_REASONING","on").lower()!="on"
+                or consent.sensitive(question) or consent.protected_memory_text(question)):
+            return report("reference_chain_withheld","The reviewed reference pathway is no longer available.")
+        try:
+            application.runtime._require_operator_session(None,"knowledge.review",legacy_authorized=True)
+            application.runtime._assert_audit_healthy()
+        except (ValueError,KeyError,TypeError,OSError,PermissionError):
+            return report("reference_chain_withheld","I couldn't safely verify the reference chain.")
+        proof=preflight[3]
+    else:
+        proof=offline_reasoning.reviewed_chain(application, owner, question)
     if proof is None:
         return None
     def current():
