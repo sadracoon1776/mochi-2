@@ -19,6 +19,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 VENV_DIR = ROOT / ".venv"
 OLLAMA_URL = "http://127.0.0.1:11434/api/tags"
+STARTER_MODEL = "qwen2.5:0.5b"
 
 
 def _http_ready(url: str, timeout: float = 0.6) -> bool:
@@ -39,8 +40,11 @@ def _existing_mochi(port: int) -> bool:
         if (not isinstance(payload, dict) or payload.get("status") != "ready"
                 or payload.get("agent") != "mochi-local" or payload.get("protocol") != "MOCHI/1.0"):
             return False
-        if os.environ.get("MOCHI_OFFLINE_LOCK") == "1" and not payload.get("offline_locked"):
-            raise RuntimeError("MOCHI is already running without the offline lock. Close that instance first.")
+        if os.environ.get("MOCHI_OFFLINE_LOCK") == "1":
+            local_only = os.environ.get("MOCHI_ALLOW_LOCAL_OLLAMA") == "1"
+            if (not payload.get("offline_locked")
+                    or bool(payload.get("local_ollama_allowed")) != local_only):
+                raise RuntimeError("MOCHI is already running in a different network/provider mode. Close that instance first.")
         print(f"MOCHI is already running at http://127.0.0.1:{port}")
         if not os.environ.get("MOCHI_NO_BROWSER"):
             webbrowser.open(f"http://127.0.0.1:{port}")
@@ -49,12 +53,63 @@ def _existing_mochi(port: int) -> bool:
         return False
 
 
+def _ollama_executable():
+    executable = shutil.which("ollama")
+    if executable:
+        return executable
+    if os.name == "nt" and os.environ.get("LOCALAPPDATA"):
+        # WinGet's user-scope official installer may not refresh this process's PATH.
+        candidate = Path(os.environ["LOCALAPPDATA"]) / "Programs" / "Ollama" / "ollama.exe"
+        if candidate.is_file():
+            return str(candidate)
+    return None
+
+
+def _ollama_environment():
+    env = dict(os.environ)
+    env.pop("OLLAMA_API_KEY", None)
+    env.update(OLLAMA_NO_CLOUD="1", OLLAMA_HOST="127.0.0.1:11434")
+    return env
+
+
+def _setup_ollama():
+    """Explicit online setup only; never download during an ordinary launch."""
+    executable = _ollama_executable()
+    if not executable:
+        winget = shutil.which("winget") if os.name == "nt" else None
+        if not winget:
+            raise RuntimeError("Install Ollama from https://ollama.com/download, then rerun the same setup. Windows setup can use WinGet when available.")
+        print("Installing the official user-scope Ollama package via WinGet. Review its prompts.", flush=True)
+        subprocess.run([winget, "install", "--id", "Ollama.Ollama", "--exact", "--source", "winget", "--scope", "user"],
+                       cwd=ROOT, check=True, timeout=1800, env=_ollama_environment())
+        executable = _ollama_executable()
+        if not executable:
+            raise RuntimeError("Ollama was not found after installation. Reopen Command Prompt and rerun setup.")
+    process = _start_ollama()
+    try:
+        if not _http_ready(OLLAMA_URL):
+            raise RuntimeError("The local Ollama service did not become ready.")
+        from mochi_model import brain
+        if STARTER_MODEL not in brain._available_local_names():
+            print("Downloading the optional local starter model (about 398 MB).", flush=True)
+            subprocess.run([executable, "pull", STARTER_MODEL], cwd=ROOT, env=_ollama_environment(),
+                           check=True, timeout=1800)
+        if STARTER_MODEL not in brain._available_local_names():
+            raise RuntimeError("The expected local model is not available after setup.")
+        print("Local Ollama starter model ready.", flush=True)
+        return process
+    except BaseException:
+        _stop_owned_process(process)
+        raise
+
+
 def _start_ollama(disabled: bool = False):
     """Start a local Ollama server only when installed and not already running."""
     mode = os.environ.get("MOCHI_BRAIN", "").strip().lower()
     selected = os.environ.get("MOCHI_OLLAMA_MODEL", "").strip()
     # Normal MOCHI launch does not even probe Ollama until it is selected.
-    if (disabled or mode == "off" or os.environ.get("MOCHI_OFFLINE_LOCK") == "1"
+    if (disabled or mode == "off" or (os.environ.get("MOCHI_OFFLINE_LOCK") == "1"
+                and os.environ.get("MOCHI_ALLOW_LOCAL_OLLAMA") != "1")
             or (mode != "ollama" and not selected)
             or os.environ.get("MOCHI_MODEL_PROVIDER", "local").strip().lower() == "remote"):
         print("Ollama startup skipped.")
@@ -62,7 +117,7 @@ def _start_ollama(disabled: bool = False):
     if _http_ready(OLLAMA_URL):
         print("Ollama is already running.")
         return None
-    executable = shutil.which("ollama")
+    executable = _ollama_executable()
     if not executable:
         print("Ollama isn't installed; MOCHI will use its bundled local model.")
         return None
@@ -78,7 +133,7 @@ def _start_ollama(disabled: bool = False):
         process = subprocess.Popen(
             [executable, "serve"], cwd=ROOT,
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL, env={**os.environ, "OLLAMA_NO_CLOUD": "1"}, **options,
+            stderr=subprocess.DEVNULL, env=_ollama_environment(), **options,
         )
     except OSError as error:
         print(f"Couldn't start Ollama ({error}); the bundled model remains available.")
@@ -133,6 +188,10 @@ def _enter_venv(args) -> int | None:
     command = [str(python), str(Path(__file__).resolve()), "--skip-update"]
     if args.skip_dependencies:
         command.append("--skip-dependencies")
+    if args.setup_all:
+        command.append("--setup-all")
+    if args.local_ollama:
+        command.append("--local-ollama")
     if args.no_ollama:
         command.append("--no-ollama")
     if args.offline:
@@ -193,7 +252,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--skip-update", action="store_true")
     parser.add_argument("--update", action="store_true", help="Explicitly check for signed updates.")
-    parser.add_argument("--offline", action="store_true", help="Lock provider routing offline, disallow update and dependency downloads.")
+    parser.add_argument("--offline", action="store_true", help="Native-only lock; no network setup, updates or cloud providers.")
+    parser.add_argument("--setup-all", action="store_true", help="Explicit one-time online setup: dependencies, Piper, Vosk, optional local Ollama and starter model; then launch locally.")
+    parser.add_argument("--local-ollama", action="store_true", help="Run installed local Ollama without web, cloud, updates or downloads; native fallback stays available.")
     parser.add_argument("--skip-dependencies", action="store_true")
     parser.add_argument("--wheelhouse", type=Path, help="Install required dependencies only from a local wheel directory (no package index).")
     parser.add_argument("--offline-kit", type=Path, help="Install the verified Windows x64 CPython 3.13 offline kit.")
@@ -209,6 +270,22 @@ def main(argv: list[str] | None = None) -> int:
         print("MOCHI requires Python 3.10 or newer.")
         return 2
 
+    if args.setup_all and (args.local_ollama or args.offline or args.offline_kit or args.wheelhouse
+                           or args.skip_dependencies or args.no_ollama or args.update or args.retrain
+                           or args.setup_piper or args.setup_openvoice
+                           or os.environ.get("MOCHI_OFFLINE_LOCK") == "1"):
+        print("--setup-all requires an explicit online setup; do not combine it with other setup/offline/update modes.")
+        return 2
+    if args.local_ollama:
+        if args.no_ollama or args.setup_piper or args.setup_openvoice or args.update or args.retrain:
+            print("--local-ollama accepts only prepared local dependencies and models.")
+            return 2
+        args.offline = True
+        os.environ.update(MOCHI_ALLOW_LOCAL_OLLAMA="1", MOCHI_BRAIN="ollama",
+                          MOCHI_OLLAMA_MODEL=os.environ.get("MOCHI_OLLAMA_MODEL") or STARTER_MODEL,
+                          MOCHI_MODEL_PROVIDER="local")
+    elif args.offline or args.offline_kit or args.wheelhouse:
+        os.environ.pop("MOCHI_ALLOW_LOCAL_OLLAMA", None)
     # Resolve a user's relative directory before changing working directory or
     # entering the venv. A wheelhouse implies fully offline provider routing.
     if args.wheelhouse is not None:
@@ -233,7 +310,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if args.offline:
         os.environ["MOCHI_OFFLINE_LOCK"] = "1"
-    if args.no_ollama or args.offline:
+    if args.no_ollama or (args.offline and not args.local_ollama):
         os.environ["MOCHI_BRAIN"] = "off"
     try:
         port = int(os.environ.get("MOCHI_LOCAL_PORT", "8000"))
@@ -245,15 +322,15 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         if _existing_mochi(port):
-            if args.setup_openvoice or args.setup_piper:
-                print("Close the existing MOCHI window before installing local speech.")
+            if args.setup_openvoice or args.setup_piper or args.setup_all:
+                print("Close the existing MOCHI window before running setup.")
                 return 2
             return 0
     except RuntimeError as error:
         print(error)
         return 2
 
-    if not args.offline and not args.skip_update and (args.update or os.environ.get("MOCHI_AUTO_UPDATE") == "1"):
+    if not args.setup_all and not args.offline and not args.skip_update and (args.update or os.environ.get("MOCHI_AUTO_UPDATE") == "1"):
         try:
             # Prefer the existing isolated interpreter: it has the verifier even
             # when the system Python does not. Never install unverified code.
@@ -269,6 +346,7 @@ def main(argv: list[str] | None = None) -> int:
         except (OSError, ValueError, RuntimeError) as error:
             print(f"Update check skipped: {error}")
 
+    ollama_process = None
     try:
         venv_result = _enter_venv(args)
         if venv_result is not None:
@@ -278,15 +356,25 @@ def main(argv: list[str] | None = None) -> int:
             offline_bundle.install(args.offline_kit, ROOT / "data")
         elif not args.skip_dependencies:
             _ensure_dependencies(offline=args.offline, wheelhouse=args.wheelhouse)
-        if args.setup_openvoice or args.setup_piper:
+        if args.setup_openvoice or args.setup_piper or args.setup_all:
             from mochi.core import DATA_DIR
             from mochi_model import neural_voice
-            neural_voice.setup(neural_voice.directory_for(DATA_DIR), piper_only=args.setup_piper)
-    except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+            neural_voice.setup(neural_voice.directory_for(DATA_DIR), piper_only=args.setup_piper or args.setup_all)
+        if args.setup_all:
+            from mochi_model import voice
+            from mochi.core import DATA_DIR
+            voice.setup(DATA_DIR / "voice")
+            os.environ.update(MOCHI_BRAIN="ollama", MOCHI_OLLAMA_MODEL=STARTER_MODEL, MOCHI_MODEL_PROVIDER="local")
+            ollama_process = _setup_ollama()
+            # Only downloads in the explicit preparation stage. The actual chat is locked.
+            os.environ.update(MOCHI_OFFLINE_LOCK="1", MOCHI_ALLOW_LOCAL_OLLAMA="1")
+    except (OSError, ValueError, RuntimeError, KeyError, TypeError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
         print(f"Dependency setup failed: {error}")
+        _stop_owned_process(ollama_process)
         return 2
 
-    ollama_process = _start_ollama(args.no_ollama)
+    if ollama_process is None:
+        ollama_process = _start_ollama(args.no_ollama)
     command = [sys.executable, "-m", "mochi_model.launch", "--steps", str(args.steps)]
     if args.retrain:
         command.append("--retrain")

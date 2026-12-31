@@ -81,6 +81,18 @@ all 15 binary parts, dictionary lookup and handmade speech synthesis, while
 preserving synthetic owner memory and an existing local checkpoint. This
 does not publish a release or prove installation on every Windows machine.
 
+## One launcher: complete setup and local model
+
+For a trusted GitHub checkout, run `MOCHI.bat --setup-all` once online to
+prepare the approved Piper/Vosk voice stack and optional local starter model.
+Then run `MOCHI.bat --local-ollama` for an offline-locked local-provider
+session (or `MOCHI.bat --offline` for strictly native inference).
+MOCHI-owned Ollama binds loopback and runs with cloud disabled; an already
+running local service remains operator-owned and should be configured with
+`OLLAMA_NO_CLOUD=1`. No public release or model checkpoint is silently
+downloaded or replaced on ordinary launches. The separate updater still
+requires a trusted signature.
+
 ## Prepare a fresh offline installation
 
 Python and the CPU dependency wheels for the target OS, Python version and

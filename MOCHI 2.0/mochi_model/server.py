@@ -363,7 +363,7 @@ class MochiHandler(BaseHTTPRequestHandler):
             return self._send_json(200, neural_voice.status(neural_voice.directory_for(data)))
         if path == "/health":
             return self._send_json(200, {"status": "ready", "agent": AGENT_ID,
-                "model": self.application.model_info["model"], "provider": self.application.model_info["provider"], "protocol": "MOCHI/1.0", "offline_locked": brain._locked()})
+                "model": self.application.model_info["model"], "provider": self.application.model_info["provider"], "protocol": "MOCHI/1.0", "offline_locked": brain._locked(), "local_ollama_allowed": brain._local_ollama_allowed()})
         try:
             if path == "/status": return self._send_json(200, self.application.status())
             if path == "/plans": return self._send_json(200, {"plans": self.application.list_plans(AGENT_ID)})

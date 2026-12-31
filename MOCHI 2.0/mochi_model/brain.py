@@ -50,10 +50,19 @@ def _locked():
     return os.environ.get("MOCHI_OFFLINE_LOCK", "").strip() == "1"
 
 
+def _local_ollama_allowed():
+    # Explicit offline session exception for installed loopback inference only.
+    return _locked() and os.environ.get("MOCHI_ALLOW_LOCAL_OLLAMA") == "1"
+
+
+def _native_only():
+    return _locked() and not _local_ollama_allowed()
+
+
 def _environment_choice():
     mode = os.environ.get("MOCHI_BRAIN", "").strip().lower()
     wanted = os.environ.get("MOCHI_OLLAMA_MODEL", "").strip()
-    if _locked() or mode == "off":
+    if _native_only() or mode == "off":
         return "tiny", None
     if mode == "ollama" or wanted:
         return "local", wanted or None
@@ -121,7 +130,7 @@ def _available_local_names():
 def _choose(choice=None):
     """Determine a selected installed local model. Never select cloud implicitly."""
     mode, wanted = choice if choice is not None else _environment_choice()
-    if _locked() or mode == "tiny":
+    if _native_only() or mode == "tiny":
         why = ("it is turned off by MOCHI_BRAIN=off" if os.environ.get("MOCHI_BRAIN", "").lower() == "off"
                else "offline mode is selected")
         return None, why
@@ -166,7 +175,7 @@ def select(application, agent_id, name=None):
     adapter = _adapter(application, agent_id)
     if adapter is None:
         raise ValueError("This agent is not using MOCHI's native brain adapter.")
-    if _locked() and name:
+    if _native_only() and name:
         raise PermissionError("This instance was launched with the offline lock.")
     if name:
         if cloud_name(name) or not MODEL_NAME.fullmatch(name):
@@ -199,8 +208,9 @@ def connector_status(application, owner="mochi-local"):
         raise ValueError("This agent has no local provider adapter.")
     mode, model_name = adapter.choice if adapter.choice is not None else _environment_choice()
     locked = _locked()
-    return {"offline_locked": locked, "ordinary_mode": "tiny" if locked else mode,
-            "local_model": model_name if not locked and mode == "local" else None,
+    return {"offline_locked": locked, "local_ollama_allowed": _local_ollama_allowed(),
+            "ordinary_mode": "tiny" if _native_only() else mode,
+            "local_model": model_name if not _native_only() and mode == "local" else None,
             "api_enabled": bool(not locked and adapter._api_key),
             "environment_key_available": bool(_valid_api_key(os.environ.get("OLLAMA_API_KEY"))),
             "api_host": "ollama.com", "api_credentials_persisted": False}
@@ -565,7 +575,7 @@ def _observed_local_chat(body, *, review):
 def ask(name, system_prompt, message, history=(), *, review=False, max_tokens=None):
     """Return the model's answer, or None if it couldn't give one."""
     global LAST_ERROR
-    if _locked() or cloud_name(name) or not MODEL_NAME.fullmatch(name):
+    if _native_only() or cloud_name(name) or not MODEL_NAME.fullmatch(name):
         LAST_ERROR = "Normal chat accepts selected local models only."
         return None
     token_limit = REVIEW_GENERATION_TOKENS if review else CHAT_GENERATION_TOKENS
@@ -1051,7 +1061,7 @@ def draft_with_selected_writer(application, owner, instruction, *, context="", r
     """Selected local prose provider, no dispatch, filesystem, memory mutation,
     action execution, cloud request, or implicit provider selection.
     """
-    if owner!="mochi-local" or application.runtime.consent_ledger is not None or _locked():
+    if owner!="mochi-local" or application.runtime.consent_ledger is not None or _native_only():
         return None
     name=model(application,owner)
     if not name:

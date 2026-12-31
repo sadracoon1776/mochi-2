@@ -31,8 +31,38 @@ something; it says so rather than inventing knowledge. Ollama is optional.
 
 1. Download this repository (Code > Download ZIP) and extract it.
 2. Install Python 3.10 or newer.
-3. Double-click `MOCHI 2.0\MOCHI.bat`. It prepares an isolated environment (the first dependency installation may need the internet) and loads or trains the native model.
+3. Double-click `MOCHI 2.0\MOCHI.bat`. It prepares an isolated environment (the first dependency installation may need the internet), verifies the bundled native model and opens MOCHI. Normal startup does not train or replace the model.
 4. The main `Mochi-2 Interface.html` chat page opens at http://127.0.0.1:8000
+
+For the complete optional local setup (internet once), open Command Prompt in
+`MOCHI 2.0` and run:
+
+```bat
+MOCHI.bat --setup-all
+```
+
+This uses the same launcher (or `python bootstrap.py --setup-all`) to prepare
+Python dependencies, the approved Piper voice and Vosk microphone recognizer,
+and Ollama plus the local Qwen2.5 0.5B starter model (~398 MB). On Windows, if
+Ollama is missing, the launcher uses the official WinGet package
+`Ollama.Ollama` when WinGet is available; review its installer prompts.
+If WinGet is unavailable, install Ollama from https://ollama.com/download
+and run the same setup again. No API key is needed. Other platforms require
+Ollama to be installed first. Downloading components requires internet.
+After setup MOCHI starts in local-only mode, with cloud/web disabled.
+All original HTML, portraits, wardrobe, animations and native model stay in
+the checkout. The optional offline Windows kit contains prepared speech and
+dependency assets; Ollama and its model are separately downloaded by setup.
+
+For subsequent sessions:
+
+- `MOCHI.bat` opens the native model by default.
+- `MOCHI.bat --offline` enforces the native-only offline lock.
+- `MOCHI.bat --local-ollama` starts the installed local provider, disables
+  web/cloud/downloads/updates, and falls back to native MOCHI if unavailable.
+- Settings → Connectors lets you select an installed local model or native
+  MOCHI in the local-Ollama session; cloud fields are disabled.
+- `UPDATE.bat` remains the sole updater. It never installs an unsigned release.
 
 Normal launches do not check for updates. Use **`MOCHI.bat` to launch** and **`UPDATE.bat` to update** after closing MOCHI. The older `MOCHI.bat --update` flag remains a compatibility route into the same updater. For local signed offline updates from Command Prompt, run `UPDATE.bat --archive mochi-update.zip --yes`. Both batch entry points preserve their exit codes; set `MOCHI_NO_PAUSE=1` for unattended CMD runs. Updates require a locally trusted public key and a signed release; if either is unavailable, MOCHI keeps the installed version. See [RELEASING.md](RELEASING.md) for the setup and signing procedure. Your notes in `data` are not touched.
 

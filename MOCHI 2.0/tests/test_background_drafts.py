@@ -102,6 +102,17 @@ class BackgroundDraftTests(unittest.TestCase):
         self.assertNotIn("silver fox",json.dumps(self.app._sessions))
         self.assertEqual(len(self.calls),1)
 
+    def test_offline_local_ollama_keeps_background_and_native_foreground(self):
+        with patch.dict(os.environ, {"MOCHI_OFFLINE_LOCK":"1", "MOCHI_ALLOW_LOCAL_OLLAMA":"1"}):
+            self.assertIn("fixture",self.ask("Brain models")["text"])
+            self.start()
+            self.assertEqual(self.ask("Calculate 7/8 of 64")["text"],"56")
+            self.assertEqual(self.ask("Tell me about a ceramic bowl.")["text"],"Native foreground reply.")
+            self.release.set()
+            self.assertEqual(self.wait_ready()["decision"]["action"],"ready")
+            self.assertIn(self.output,self.ask("Background result")["text"])
+            self.assertEqual(len(self.calls),1)
+
     def test_cancel_and_forget_discard_pending_output_and_block_second_worker(self):
         self.start()
         result=self.ask("Background cancel")

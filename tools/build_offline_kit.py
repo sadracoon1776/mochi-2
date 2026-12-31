@@ -39,6 +39,9 @@ Extract this entire archive to a normal local NTFS folder; do not run it from in
    UPDATE.bat stays separate and accepts only signed update archives.
    Keep the kit folder for one-click offline boot, or move it aside after
    installation and use MOCHI.bat --offline for subsequent launches.
+   Optional Ollama: with internet, run MOCHI.bat --setup-all once to prepare
+   Ollama and its starter model; afterwards use MOCHI.bat --local-ollama.
+   This personal kit does not redistribute Ollama or its model weights.
 
 This is a private personal-use preparation, not a public distribution of
 third-party speech weights. The Amy model card is bundled; its training-data

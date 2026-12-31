@@ -31,7 +31,7 @@ def command(text):
 
 def _route(application, owner):
     adapter = brain._adapter(application, owner)
-    return (adapter.choice if adapter and adapter.choice is not None else brain._environment_choice(), brain._locked())
+    return (adapter.choice if adapter and adapter.choice is not None else brain._environment_choice(), brain._locked(), brain._local_ollama_allowed())
 
 
 @dataclass(frozen=True)
@@ -63,7 +63,7 @@ def _draft(spec):
             return greeting + body + ending, "native_literal_draft"
         return None, "native_unavailable"
     name = spec.model
-    if brain._locked() or not brain.MODEL_NAME.fullmatch(name) or brain.cloud_name(name):
+    if brain._native_only() or not brain.MODEL_NAME.fullmatch(name) or brain.cloud_name(name):
         return None, "local_writer_unavailable"
     # The selected model's local-only roster was observed at submission.
     # This bounded read-only provider request does not share BrainAdapter state.

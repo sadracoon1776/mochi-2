@@ -164,7 +164,7 @@ def handle(application, owner, text):
             return "Unsaved consultation reference discarded. No new request sent."
         return "Pending cloud consultation discarded. Nothing sent."
     if lower == "brain models":
-        if brain._locked():
+        if brain._native_only():
             raise PermissionError("This instance was launched with the offline lock.")
         try:
             items = brain._call("/api/tags")["models"]

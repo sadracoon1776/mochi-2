@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import urllib.request
 import wave
@@ -60,15 +61,43 @@ def setup(data):
     target = Path(data)
     if not (target / NAME).is_dir():
         target.mkdir(parents=True, exist_ok=True)
-        archive, unpacked = target / "voice.zip", target / "voice.tmp"
-        with urllib.request.urlopen(URL, timeout=60) as response, open(archive, "wb") as out:
-            shutil.copyfileobj(response, out)
-        shutil.rmtree(unpacked, ignore_errors=True)
-        with zipfile.ZipFile(archive) as bundle:
-            bundle.extractall(unpacked)
-        (unpacked / NAME).replace(target / NAME)  # only a complete model gets the real name
-        shutil.rmtree(unpacked, ignore_errors=True)
-        archive.unlink()
+        # The same checked model assets that the offline kit already trusts.
+        # Extract only exact pinned filenames into a disposable directory;
+        # never execute or restore untrusted ZIP paths or replace personal data.
+        from . import offline_bundle
+        prefix = "assets/voice/" + NAME + "/"
+        expected = {row["file"].removeprefix("assets/voice/"): row
+                    for row in offline_bundle._manifest() if row["file"].startswith(prefix)}
+        if not expected:
+            raise ValueError("No pinned Vosk model files were found.")
+        with tempfile.TemporaryDirectory(prefix=".vosk-setup-", dir=target) as temp:
+            folder = Path(temp)
+            archive = folder / "voice.zip"
+            received = 0
+            with urllib.request.urlopen(URL, timeout=60) as response, archive.open("wb") as out:
+                while block := response.read(1024 * 1024):
+                    received += len(block)
+                    if received > 80 * 1024 * 1024:
+                        raise ValueError("Vosk archive exceeds its download limit.")
+                    out.write(block)
+            with zipfile.ZipFile(archive) as bundle:
+                files = [info for info in bundle.infolist() if not info.is_dir()]
+                if len(files) != len(expected) or {info.filename for info in files} != set(expected):
+                    raise ValueError("Unexpected or missing Vosk archive files.")
+                for info in files:
+                    row = expected[info.filename]
+                    if info.file_size != row["bytes"]:
+                        raise ValueError("Vosk file size differs from the pinned manifest.")
+                    output = folder.joinpath(*info.filename.split("/"))
+                    output.parent.mkdir(parents=True, exist_ok=True)
+                    with bundle.open(info) as source, output.open("xb") as out:
+                        shutil.copyfileobj(source, out, length=1024 * 1024)
+                    if offline_bundle._digest(output) != row["sha256"]:
+                        raise ValueError("Vosk file failed its pinned integrity check.")
+            if (target / NAME).exists():
+                raise ValueError("The recognizer directory appeared during setup; not replacing it.")
+            (folder / NAME).rename(target / NAME)
+
 
 
 def transcribe(data, audio):

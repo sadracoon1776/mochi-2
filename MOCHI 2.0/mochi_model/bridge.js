@@ -164,12 +164,12 @@
     let config = null, busySettings = false;
     function render(value) {
       config = value;
-      status.textContent = value.offline_locked ? 'Offline lock active. Native brain only.' :
+      status.textContent = value.offline_locked && !value.local_ollama_allowed ? 'Offline lock active. Native brain only.' :
         ('Ordinary chat: ' + (value.ordinary_mode === 'local' ? 'local Ollama' + (value.local_model ? ' · ' + value.local_model : '') : 'native MOCHI') +
-         '. Direct cloud API: ' + (value.api_enabled ? 'enabled (key configured, not verified)' : 'disabled') + '.');
+         '. Direct cloud API: ' + (value.api_enabled ? 'enabled (key configured, not verified)' : 'disabled') + (value.local_ollama_allowed ? '. Offline local Ollama mode; web and cloud disabled.' : '.'));
       if (value.local_model && !model.value) model.value = value.local_model;
-      const locked = value.offline_locked || busySettings;
-      model.disabled = local.disabled = key.disabled = enable.disabled = locked;
+      model.disabled = local.disabled = (value.offline_locked && !value.local_ollama_allowed) || busySettings;
+      key.disabled = enable.disabled = value.offline_locked || busySettings;
       native.disabled = disable.disabled = refreshButton.disabled = busySettings;
     }
     function report(error) {
