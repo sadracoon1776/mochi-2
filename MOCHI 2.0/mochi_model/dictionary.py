@@ -104,8 +104,56 @@ def _verified_compressed(root):
     return manifest, compressed
 
 
-def unpack(root, destination):
-    """Integrity-check the shipped asset before opening its database."""
+def _write_verified_stage(manifest, compressed, destination):
+    """Decode into the existing private, leased cache stage in bounded chunks.
+
+    The caller has verified the pinned compressed chunks. The cache's atomic
+    publisher independently validates the completed stage again. No partial
+    destination is published and no second temporary bank is introduced.
+    """
+    limit=manifest["database_bytes"]
+    decoder=lzma.LZMADecompressor(memlimit=128 * 1024 * 1024)
+    digest=hashlib.sha256()
+    total=0
+    prefix=b""
+    with destination.open("wb") as output:
+        for offset in range(0,len(compressed),65536):
+            if decoder.eof:
+                raise DictionaryError("Unexpected trailing dictionary input.")
+            data=memoryview(compressed)[offset:offset+65536]
+            while True:
+                chunk=decoder.decompress(data,max_length=min(256*1024,limit-total+1))
+                data=b""
+                total+=len(chunk)
+                if total>limit:
+                    raise DictionaryError("Dictionary database exceeds its verified size.")
+                if len(prefix)<16:
+                    prefix=(prefix+chunk[:16])[:16]
+                digest.update(chunk)
+                output.write(chunk)
+                if decoder.eof:
+                    if decoder.unused_data or offset+65536<len(compressed):
+                        raise DictionaryError("Unexpected trailing dictionary input.")
+                    break
+                if decoder.needs_input:
+                    break
+                if not chunk:
+                    raise DictionaryError("Dictionary decompression made no progress.")
+        if (not decoder.eof or total!=limit or digest.hexdigest()!=manifest["database_sha256"]
+                or not prefix.startswith(b"SQLite format 3\x00")):
+            raise DictionaryError("Dictionary database integrity check failed.")
+    return manifest
+
+
+def unpack(root, destination, *, _verified_stage=None):
+    """Integrity-check the shipped asset before opening its database.
+
+    Ordinary callers retain the verify-before-write behavior. Only the
+    cache's private leased stage uses its already verified immutable input.
+    """
+    if _verified_stage is not None:
+        manifest, compressed = _verified_stage
+        return _write_verified_stage(manifest, compressed, destination)
     manifest, compressed = _verified_compressed(root)
     decoder = lzma.LZMADecompressor(memlimit=128 * 1024 * 1024)
     raw = decoder.decompress(compressed, max_length=manifest["database_bytes"] + 1)
@@ -133,10 +181,10 @@ def _available():
 @functools.lru_cache(maxsize=1)
 def _database():
     global _cache_stamp
-    manifest, _ = _verified_compressed(ROOT)
+    manifest, compressed = _verified_compressed(ROOT)
     try:
         path = reference_cache.materialize("english", size=manifest["database_bytes"],
-            digest=manifest["database_sha256"], build=lambda target: unpack(ROOT, target),
+            digest=manifest["database_sha256"], build=lambda target: unpack(ROOT, target, _verified_stage=(manifest, compressed)),
             available=_available)
     except OSError as exc:
         if exc.errno in {errno.ENOSPC, getattr(errno, "EDQUOT", -1)}:
