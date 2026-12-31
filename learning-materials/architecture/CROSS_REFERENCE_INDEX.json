@@ -484,6 +484,117 @@
         "body_sha256": "5589ef8d25c8118fd8a7b4ea4ad18a306f840812e79862e91d8c81d327ada55c"
       }
     ],
+    "biological network analogies and selective routing": [
+      {
+        "pack": "collective-research-supplement",
+        "line": 32,
+        "topic": "Neural and mycelial analogies",
+        "source": "Owner research synthesis",
+        "body_sha256": "b3fa96c8c0699bd89892a9cb3b464d183d27abefc93610d297a0b52456b5802a"
+      },
+      {
+        "pack": "collective-research-supplement",
+        "line": 4,
+        "topic": "Selective workload cleavage",
+        "source": "Owner research synthesis",
+        "body_sha256": "c4ba49b16f3aae5efe6e30debe28792cdfcf67c781da228215c204b0622030a8"
+      },
+      {
+        "pack": "collective-research-supplement",
+        "line": 44,
+        "topic": "Connectome-inspired source graph",
+        "source": "Research extension R44: Owner design synthesis from Virtual Fly Brain and FlyWire",
+        "body_sha256": "95de38274f959ce31fef7ef806b3b99227e66a0d3bca85d4049e88e8a6974625"
+      },
+      {
+        "pack": "collective-research-supplement",
+        "line": 39,
+        "topic": "Directed connection salience",
+        "source": "Research extension R39: Virtual Fly Brain Circuit Browser guide",
+        "body_sha256": "be920fd3abab89f22f420162918d78aba4340f5782e95395387cdfd533329d22"
+      },
+      {
+        "pack": "collective-research-supplement",
+        "line": 38,
+        "topic": "Stable connectome identifiers and retirement",
+        "source": "Research extension R38: Virtual Fly Brain data versioning and deprecation guides",
+        "body_sha256": "abcfa3534afe73160709fb956794db048423df2c6aec34c2a18bc0ff0ed9ceae"
+      }
+    ],
+    "physical measurements versus inference and analogy": [
+      {
+        "pack": "collective-research-supplement",
+        "line": 40,
+        "topic": "Confidence scale separation",
+        "source": "Research extension R40: Virtual Fly Brain confidence values and annotations guides",
+        "body_sha256": "80ea9f9e0edfa9a396c3a94c92c1088539386dc2631b395fc051cbbd3aae9695"
+      },
+      {
+        "pack": "collective-research-supplement",
+        "line": 43,
+        "topic": "Separate structure from functional prediction",
+        "source": "Research extension R43: Shiu et al., fly brain model research; Google Research ZAPBench; zebrafish activity-prediction r",
+        "body_sha256": "14c9121f31a13b6733a95ecb2415aa99a0b8a0be8d046ff17648e2ce10a2c9cc"
+      },
+      {
+        "pack": "collective-research-supplement",
+        "line": 49,
+        "topic": "Quantitative and qualitative measurement",
+        "source": "Research extension R49: NNLM quantitative data glossary; owner quantitative-data references",
+        "body_sha256": "870125eeba3ecde9399284b331def5383c3bd0bf7f4d83a734daf4cec553ec0b"
+      },
+      {
+        "pack": "academy-master",
+        "line": 9,
+        "topic": "Measurement and uncertainty",
+        "source": "MASTER-3.3 · part 1 · EDUCATIONAL REFERENCE",
+        "body_sha256": "f5ba38166b0c4b29c569ecd33dff07c118899e9171c3e9a1dad468e6d807cd30"
+      }
+    ],
+    "data compaction and immutable answer provenance": [
+      {
+        "pack": "collective-research-supplement",
+        "line": 11,
+        "topic": "Truth maintenance and dependency revision",
+        "source": "Named reference; excerpt or background only",
+        "body_sha256": "17450d596769011e2ee8d046cf8c4462fd0edb79aebce31aaf8c7b96b2a1d095"
+      },
+      {
+        "pack": "collective-research-supplement",
+        "line": 17,
+        "topic": "DataOps and metadata",
+        "source": "Named reference; excerpt or background only",
+        "body_sha256": "daf7826abe83f74d24dd3d39906839c37a88658e0477269461c4b3c012ba457e"
+      },
+      {
+        "pack": "collective-research-supplement",
+        "line": 5,
+        "topic": "Continuity is not repetition",
+        "source": "Owner research synthesis",
+        "body_sha256": "81a1c247f2c1c3f0450e37ac317127d4e0f919becaa0e5bb42060da30c46cda7"
+      },
+      {
+        "pack": "collective-research-supplement",
+        "line": 6,
+        "topic": "Reconstitution with provenance",
+        "source": "Owner research synthesis",
+        "body_sha256": "eca5e8f9e068637d49549a62bacd99aa3ee6599994c98b79921d01383c3324bf"
+      },
+      {
+        "pack": "collective-research-supplement",
+        "line": 16,
+        "topic": "Source provenance and translation",
+        "source": "Owner research synthesis",
+        "body_sha256": "5305a64a7e2b9f1b2a0124c53ad63ea473d2fc7ae49645139310b98e7d6784f7"
+      },
+      {
+        "pack": "collective-research-supplement",
+        "line": 53,
+        "topic": "Temporal scope and memory aging",
+        "source": "Research extension R53: Owner reconstitution and memory-distortion research synthesis",
+        "body_sha256": "f83be1c06674354a490accc65707b5b254bd3960d331500190ac86edfb068217"
+      }
+    ],
     "voice and expression": [
       {
         "pack": "collective-research-supplement",

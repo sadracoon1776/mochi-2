@@ -365,6 +365,7 @@ def _bundled_pack(pack_id):
         pack = _decode_pack(_read_bundled_bytes(pack_id))
         if pack["id"] != pack_id or pack["title"] != BUNDLED_PACKS[pack_id][0]:
             return None
+        pack["_archive_sha256"] = BUNDLED_PACKS[pack_id][2]
         return pack
     except (OSError, ValueError, TypeError, KeyError):
         return None
@@ -434,6 +435,18 @@ def _phrase_key(value):
     return " ".join(words)
 
 
+def _source_snapshot(pack, entry):
+    """A small answer-time receipt; copy only metadata, never the book."""
+    # The old reply already holds the exact passage. Capture edition/identity
+    # now; hash those immutable retained bytes only if the viewer asks.
+    receipt = {
+        "pack_id": pack["id"],
+        "about": {**pack["about"], **entry.get("about", {})},
+        "archive_sha256": pack.get("_archive_sha256"),
+    }
+    return {**entry, "_source_snapshot": receipt}
+
+
 def search(application, message, limit=3, agent_id=None, *, session_id=None, selected_pack=None, _selected_snapshot=None):
     """(pack title, entry) pairs that bear on the message, best first. Never review entries."""
     context = application.session_references(agent_id, session_id) if agent_id else None
@@ -458,7 +471,7 @@ def search(application, message, limit=3, agent_id=None, *, session_id=None, sel
             if len(exact) == 1:
                 found = [(selected["title"], exact[0])]
                 if context is not None:
-                    context["packs"] = found
+                    context["packs"] = [(selected["title"], _source_snapshot(selected, exact[0]))][:limit]
                 return found[:limit]
             # Episode titles and codes are a closed catalog, not fuzzy general
             # knowledge. Shared words such as "episode" cannot identify a title.
@@ -500,27 +513,36 @@ def search(application, message, limit=3, agent_id=None, *, session_id=None, sel
                     continue
             score = 2 * len(overlap) + len(wanted & documents._words(entry["text"]))
             if score >= 2:  # one passing word is not enough to bring a book into the talk
-                scored.append((score, pack["title"], entry))
+                scored.append((score, pack, entry))
     scored.sort(key=lambda item: item[0], reverse=True)
     if scored and selected_pack is None and CURE.search(message):
         # A question about curing something gets the author's own "what it did and didn't do" first
-        scored = [(0, pack["title"], e) for _, pack in saved(application) for e in pack["knowledge"]
+        scored = [(0, pack, e) for _, pack in saved(application) for e in pack["knowledge"]
                   if pack["retrieval_scope"] != "named" and e["status"] == "author_account" and not e["review"] and re.search(r"\bcure\b", e["text"])
-                  and pack["title"] == scored[0][1]][-1:] + scored
-    found = [(title, entry) for _, title, entry in scored[:limit]]
+                  and pack["id"] == scored[0][1]["id"]][-1:] + scored
+    selected_rows = scored[:limit]
+    found = [(pack["title"], entry) for _, pack, entry in selected_rows]
     if context is not None:
-        context["packs"] = found
+        context["packs"] = [(pack["title"], _source_snapshot(pack, entry))
+                            for _, pack, entry in selected_rows]
     return found
 
 
 def _origin(application, title, entry):
     """Where one entry came from, entry details first, then the pack's."""
-    pack = next((p for _, p in saved(application) if p["title"] == title), None)
-    if pack is None:
-        pack = _bundled_pack(_bundled_id(title.casefold())) or {"about": {}}
-    about = {**pack["about"], **entry.get("about", {})}
-    lines = [f"- {title} (version {about.get('version', '?')}), {entry['source']}",
+    snapshot = entry.get("_source_snapshot")
+    # Never attach current pack metadata to an older answer. A legacy entry
+    # without a receipt has no verifiable edition at answer time.
+    about = snapshot["about"] if snapshot is not None else entry.get("about", {})
+    version = about.get("version", "?") if snapshot is not None else "not captured"
+    lines = [f"- {title} (version {version}), {entry['source']}",
              f"  Kind: {LABELS[entry['status']]}"]
+    if snapshot is not None:
+        lines.extend((f"  Pack ID at lookup: {snapshot['pack_id']}",
+                      f"  Passage SHA-256: {hashlib.sha256(entry['text'].encode('utf-8')).hexdigest()}"))
+        if snapshot["archive_sha256"]:
+            lines.append(f"  Bundled archive SHA-256: {snapshot['archive_sha256']}")
+        lines.append("  Receipt captured when the passage was looked up; not a claim about the current file.")
     for key, label in (("author", "Author"), ("origin", "Original source"), ("date", "Date"),
                        ("checked_by", "Checked, according to the pack"), ("confidence", "Confidence, per the pack")):
         if about.get(key):
