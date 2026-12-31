@@ -592,7 +592,8 @@ def respond(application, agent_id, prompt, session_id=None):
         text=consolidation_panel.lifecycle_handle(application,agent_id,prompt,session_id)
         return {"text":text,"session_id":session_id,"private_turn":True,"history_retained":False,
                 "decision":{"code":"memory_lifecycle_view","action":"read_only"}}
-    result = _respond_turn(application, agent_id, prompt, session_id=session_id)
+    with brain.provider_turn():
+        result = _respond_turn(application, agent_id, prompt, session_id=session_id)
     from . import claim_review
     result = claim_review.annotate(result)
     state = STATES.get((agent_id, result.get("session_id")))
@@ -996,9 +997,9 @@ def _respond_turn(application, agent_id, prompt, session_id=None):
             "code":"credential_protected","action":"withhold_and_do_not_save"}}
     proof = result.get("reasoning")
     if proof is None and agent_id == "mochi-local":
-        percentage = notes.percentage_proof(prompt)
-        if percentage and result.get("text") == percentage[0]:
-            proof = percentage[1]
+        calculation = notes.percentage_proof(prompt) or notes.arithmetic_proof(prompt)
+        if calculation and calculation[1] and result.get("text") == calculation[0]:
+            proof = calculation[1]
             result = {**result, "reasoning": proof}
     if (isinstance(proof, dict) and proof.get("source") == "local_deterministic"
             and proof.get("status") == "supported" and isinstance(proof.get("explanation"), str)

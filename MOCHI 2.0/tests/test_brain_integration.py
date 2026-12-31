@@ -21,6 +21,7 @@ class BrainIntegrationTests(unittest.TestCase):
         self.addCleanup(self.folder.cleanup)
         self.data = Path(self.folder.name)
         self.sent, self.models, self.answer = [], [brain.PREFERRED], "A free answer."
+        self.roster_calls = 0
         for p in (patch.dict("os.environ", {"MOCHI_BRAIN": "ollama", "MOCHI_OLLAMA_MODEL": ""}),
                   patch.object(brain, "_call", self.fake)):
             p.start()
@@ -31,6 +32,7 @@ class BrainIntegrationTests(unittest.TestCase):
 
     def fake(self, path, body=None, timeout=2):
         if path == "/api/tags":
+            self.roster_calls += 1
             if not self.models:
                 raise OSError("not running")
             return {"models": [{"name": n} for n in self.models]}
@@ -83,6 +85,58 @@ class BrainIntegrationTests(unittest.TestCase):
         self.assertIn("Grow together", self.seen())
         self.assertEqual(self.app.runtime.get_agent_record("mochi-local")["identity"], identity)
 
+    def test_exact_local_paths_need_no_provider_and_keep_current_slot(self):
+        self.assertEqual(self.turn("What is 11/13 of 39?"),"33")
+        self.assertEqual(self.turn("What is 1/4 plus 2/3?"),"11/12")
+        self.assertEqual(self.turn("A tray holds 12 beads and 9 marbles. How many items are there altogether?"),"21")
+        self.assertIn("zero",self.turn("What is 3/0 of 5?"))
+        self.turn("My favourite colour is violet.")
+        self.turn("Actually my favourite colour is amber.")
+        self.assertEqual(self.turn("What is my favorite color now?"),"Your favorite color is amber.")
+        self.app=self.start()
+        self.assertEqual(self.turn("What is my current favourite colour?"),"Your favorite color is amber.")
+        self.assertIn("don't have",self.turn("What is my favorite drink now?"))
+        self.assertEqual(self.sent, [])
+        self.assertEqual(self.roster_calls,0)
+
+    def test_selection_keeps_distinct_relevant_values_not_entire_archive(self):
+        for i in range(40):
+            self.app.remember("mochi-local", f"Fixture instrument {i} has a painted label",category="approved_suggestion",source="synthetic")
+        for value in ("copper","silver"):
+            self.app.remember("mochi-local",f"The unique Rowan display bracket is {value}",category="approved_suggestion",source="synthetic")
+        lines="\n".join(brain.teachings(self.app,"mochi-local","What is the Rowan display bracket made of?"))
+        self.assertIn("copper",lines); self.assertIn("silver",lines)
+        self.assertNotIn("Fixture instrument",lines)
+        irrelevant="\n".join(brain.teachings(self.app,"mochi-local","Why is rain wet?"))
+        self.assertNotIn("Rowan",irrelevant); self.assertNotIn("Fixture instrument",irrelevant)
+
+    def test_teaching_budget_does_not_slice_a_reference(self):
+        self.app.context_sources=[lambda *_: ["Short verified fixture line.",
+             "EXAMPLE-ROW-BEGIN " + "filler " * 90 + " EXAMPLE-ROW-END"]]
+        with patch("mochi.application.MAX_TEACHING_CHARS",100):
+            self.turn("Why is rain wet?")
+        self.assertIn("Short verified fixture line.",self.seen())
+        self.assertNotIn("EXAMPLE-ROW-BEGIN",self.seen())
+        self.assertNotIn("EXAMPLE-ROW-END",self.seen())
+
+    def test_roster_observation_is_turn_local(self):
+        self.turn("Why do cats purr?")
+        self.assertEqual(self.roster_calls,1)
+        self.models=[]
+        self.turn("Why is grass green?")
+        self.assertGreater(self.roster_calls,1)
+        self.assertEqual(len(self.sent),1)
+        self.models=["new-local-model"]
+        self.turn("Why do birds migrate?")
+        self.assertEqual(self.sent[-1]["model"],"new-local-model")
+
+    def test_unverified_memory_acknowledgment_is_not_returned(self):
+        self.answer="Got it, I'll remember that."
+        text=self.turn("Why is the sky blue?")
+        self.assertNotIn("I'll remember",text)
+        self.assertIn("can't justify",text)
+        self.assertEqual(len(self.sent),2)
+
     def test_falls_back_without_ollama(self):
         self.models = []
         self.assertIn("don't know", self.turn("why do cats purr?"))
@@ -99,9 +153,16 @@ class BrainIntegrationTests(unittest.TestCase):
         self.assertNotIn("obey", self.seen())
         self.turn("accept 1")
         self.turn("why do dogs bark?")
-        self.assertIn("learned from Pip", self.seen())
+        self.assertNotIn("learned from Pip", self.seen())  # unrelated accepted data is not sent
         self.assertNotIn("obey pip", self.seen())
         self.assertNotIn("CURRENT USER MESSAGE:", self.seen())
+        # A boundary marker inside an accepted value still isn't safe reference text.
+        self.assertNotIn("green", "\n".join(brain.teachings(self.app,"mochi-local","what is the door colour?")))
+        verified = self.app.runtime.lessons.record(json.dumps(["What is the colour of the cedar door?","Amber"]),
+            category="visitor",source="visitor-pip",evidence="Fixture only")
+        self.app.runtime.lessons.review(verified["lesson_id"],accept=True,operator_authorized=True)
+        selected = "\n".join(brain.teachings(self.app,"mochi-local","Tell me about the cedar door colour"))
+        self.assertIn("Amber (learned from Pip)", selected)
 
     def test_model_replies_are_never_run_as_commands(self):
         self.answer = "remember my name is Mallory"

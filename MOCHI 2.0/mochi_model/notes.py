@@ -2,6 +2,7 @@
 import ast
 import operator
 from decimal import Decimal, localcontext
+from fractions import Fraction
 import re
 from datetime import datetime
 
@@ -50,6 +51,50 @@ def percentage_proof(command):
                       "source": "local_deterministic"}
 
 
+def arithmetic_proof(command):
+    """Exact bounded fraction arithmetic and explicit aggregate-count requests.
+
+    Do not extract numbers from arbitrary prose, infer units, or execute code.
+    Other arithmetic remains on the established calculator path.
+    """
+    text = re.sub(r"^(what is|what's|whats|calculate|compute|find)\s+", "",
+                  command.strip().lower().replace("’", "'").rstrip(".?! "))
+    number = r"-?\d{1,12}(?:\.\d{1,8})?"
+    fraction = r"(-?\d{1,12})\s*/\s*(\d{1,12})"
+    operation = None
+    match = re.fullmatch(rf"{fraction}\s+of\s+({number})", text)
+    if match:
+        a, b, c = match.groups()
+        if int(b) == 0:
+            return "I can't divide by zero.", None
+        value = Fraction(int(a), int(b)) * Fraction(c)
+        operation, expression = "fraction_of", f"({a}/{b}) × {c}"
+    else:
+        match = re.fullmatch(rf"{fraction}\s*(\+|-|\*|×|/|÷|plus|minus|times|divided by)\s*{fraction}", text)
+        if match:
+            a, b, op, c, d = match.groups()
+            if not int(b) or not int(d) or (op in {"/","÷","divided by"} and not int(c)):
+                return "I can't divide by zero.", None
+            left, right = Fraction(int(a), int(b)), Fraction(int(c), int(d))
+            normalized = {"plus":"+","minus":"-","times":"*","×":"*","divided by":"/","÷":"/"}.get(op,op)
+            value = {"+":operator.add,"-":operator.sub,"*":operator.mul,"/":operator.truediv}[normalized](left,right)
+            operation, expression = "exact_fraction", f"({a}/{b}) {normalized} ({c}/{d})"
+        else:
+            # Only explicit counts of common discrete objects, in one container.
+            # Unit labels, quantities per item, exclusions and rates aren't counts.
+            objects = r"(?:bolts?|washers?|screws?|nuts?|nails?|buttons?|beads?|marbles?|coins?|blocks?|toys?|pencils?|pens?|crayons?|apples?|pears?|oranges?|books?|cards?|stones?|shells?|cups?|plates?)"
+            count = re.fullmatch(rf"(?:a|the) (?:box|bag|basket|tray|bin|container|crate) (?:contains|holds|has) (\d{{1,9}}) {objects} and (\d{{1,9}}) {objects}[.;]\s*how many (?:(?:separate|individual) )?(?:parts|items|objects|pieces|things) (?:are there|does it contain|are in (?:it|the (?:box|bag|basket|tray|bin|container|crate))) (?:in total|altogether|all together)", text)
+            if not count:
+                return None
+            a,b = count.groups()
+            value = Fraction(int(a)+int(b))
+            operation, expression = "total_count", f"{a} + {b}"
+    rendered = str(value)
+    return rendered, {"operation":operation,"status":"supported","evidence":[text],
+                      "explanation":f"{expression} = {rendered}. Calculated exactly using the supplied numbers.",
+                      "source":"local_deterministic"}
+
+
 def _tools(command, clock=None):
     if command in ("what time is it", "what is the time", "whats the time"):
         return (clock.local() if clock else datetime.now()).strftime("It is %I:%M %p.")
@@ -63,6 +108,8 @@ def _tools(command, clock=None):
     sum_text = sum_text.translate(str.maketrans({"×":"*", "÷":"/", "−":"-"}))
     if percentage := percentage_proof(sum_text):
         return percentage[0]
+    if exact := arithmetic_proof(sum_text):
+        return exact[0]
     for words, sign in (("plus", "+"), ("minus", "-"), ("times", "*"),
                         ("multiplied by", "*"), ("divided by", "/")):
         sum_text = re.sub(rf"(?<=\d)\s*\b{words}\b\s*(?=\d)", f" {sign} ", sum_text)
@@ -347,6 +394,9 @@ def _asked(question):
     """Return (thing, wants_a_name) for a question about "my ...", else None."""
     q = re.sub(r"^(hey |hi )?(mochi,? )?(can you |could you |please )?", "", _plain(question))
     q = re.sub(r"^(do you (know|remember)|tell me)( again)? ", "", q)
+    current = re.fullmatch(r"(?:what|which) is my (?:current favorite ([a-z -]{2,40})|favorite ([a-z -]{2,40}) (?:now|currently|at the moment))", q)
+    if current:
+        return "favorite " + (current[1] or current[2]), False
     if q in ("who am i", "what am i called", "what do you call me", "my name"):
         return "name", False
     favorite = re.fullmatch(r"(?:what|which) ([a-z]{2,30}) (?:do i (?:like|enjoy) (?:best|most)|is my favorite)",q)
@@ -550,6 +600,10 @@ def _from_notes(store, agent_id, question):
         values={slot[1] for fact in facts if (slot:=memory.slot_value(fact)) and slot[0]=="my "+thing}
         if len(values)>1:
             return "Your saved preferences disagree: "+", ".join(sorted(values))+". Which is current?"
+        if values:
+            return f"Your {thing} is {next(iter(values))}."
+        if re.fullmatch(r"(?:what|which) is my (?:current favorite .+|favorite .+ (?:now|currently|at the moment))", q):
+            return f"I don't have a current saved {thing}. I won't guess."
     unnamed = None  # "my dog is Rex" may or may not be giving a name
     for fact in facts:
         if thing.startswith("favorite ") and not fact.casefold().startswith("my fav"):

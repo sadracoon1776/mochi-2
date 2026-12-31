@@ -15,6 +15,8 @@ from pathlib import Path
 from contextvars import ContextVar
 from contextlib import contextmanager
 from typing import NamedTuple
+from collections import Counter
+import math
 
 from mochi import consolidation, retrieval
 from . import collective, consent, documents, intentions, knowledge, packs, preferences, selfhood
@@ -75,6 +77,42 @@ def _call(path, body=None, timeout=2):
 LAST_ERROR = None  # why the bigger model last failed, for "status"
 
 
+# A roster is a fresh observation scoped to one chat turn, not a cached
+# answer or permission. Outside chat, status/selection always rechecks.
+_turn_roster = ContextVar("mochi_provider_roster", default=None)
+
+
+@contextmanager
+def provider_turn():
+    token = _turn_roster.set({})
+    try:
+        yield
+    finally:
+        _turn_roster.reset(token)
+
+
+def _available_local_names():
+    cache = _turn_roster.get()
+    if cache is not None and "names" in cache:
+        if cache["names"] is None:
+            raise ValueError("Ollama unavailable for this turn")
+        return cache["names"]
+    try:
+        records = _call("/api/tags")["models"]
+        if not isinstance(records, list):
+            raise ValueError("Invalid Ollama model list")
+    except (OSError, ValueError, KeyError, TypeError):
+        if cache is not None:
+            cache["names"] = None
+        raise
+    names = tuple(r["name"] for r in records if isinstance(r, dict)
+                  and isinstance(r.get("name"), str) and MODEL_NAME.fullmatch(r["name"])
+                  and "embed" not in r["name"].lower() and not _cloud_record(r))
+    if cache is not None:
+        cache["names"] = names
+    return names
+
+
 def _choose(choice=None):
     """Determine a selected installed local model. Never select cloud implicitly."""
     mode, wanted = choice if choice is not None else _environment_choice()
@@ -85,12 +123,7 @@ def _choose(choice=None):
     if wanted and (not MODEL_NAME.fullmatch(wanted) or cloud_name(wanted)):
         return None, "cloud/invalid model cannot be selected for ordinary chat"
     try:
-        records = _call("/api/tags")["models"]
-        if not isinstance(records, list):
-            raise ValueError("Invalid Ollama model list")
-        names = [r["name"] for r in records if isinstance(r, dict)
-                 and isinstance(r.get("name"), str) and MODEL_NAME.fullmatch(r["name"])
-                 and "embed" not in r["name"].lower() and not _cloud_record(r)]
+        names = _available_local_names()
     except (OSError, ValueError, KeyError, TypeError):
         return None, "Ollama isn't answering. Is it installed and running?"
     if wanted:
@@ -344,17 +377,99 @@ def select_review_context(application, question, history, budget):
     return ("\n".join(lines), tuple(rows)) if rows else ("", ())
 
 
+# Approved owner lessons and accepted visitor QA are separate functional
+# reference types, never executable instructions or independent evidence.
+# Query terms must match the lesson's subject, not visitor attribution.
+_OPTIONAL_NOISE = {"know","remember","recall","tell","please","explain","describe","detail",
+                   "question","answer","name","label","information","fact","thing","learn",
+                   "current","now","currently","help","need","used","use","find"}
+
+
+def _standing_style_lesson(text):
+    """Recognize only narrow, owner-approved presentation preferences.
+
+    This is a reference role, not a safety override or a new durable setting.
+    Broad instructions, factual assertions and identity claims remain topical.
+    """
+    return bool(re.fullmatch(
+        r"(?:keep (?:answers|replies|responses|explanations) (?:short|brief|concise|detailed|simple)"
+        r"|be (?:brief|concise|clear)"
+        r"|(?:answer|reply|respond|explain) in (?:plain|simple) (?:english|language)"
+        r"|(?:use|avoid) (?:bullet points|emojis|jargon|technical jargon))",
+        consolidation.normalized(text)))
+
+
+def _select_optional(rows, question, *, limit=3):
+    """Bounded lexical selection; preserve complete, different candidates.
+
+    Rank before the budget, not after newest-first truncation. No memory is
+    updated or merged, and scores measure relevance, not correctness.
+    """
+    query = retrieval.words(question) - _OPTIONAL_NOISE
+    if not query:
+        return []
+    # rows are (searchable subject, rendered original); use the whole
+    # visitor question rather than coincidental answer words. Rule-like
+    # owner approvals stay as reference data; standing style requests are
+    # already handled separately by preferences.saved.
+    rows = [(subject, line) for subject, line in rows
+            if isinstance(subject, str) and isinstance(line, str)
+            and 0 < len(line) <= 900 and not consent.protected_memory_text(line)]
+    terms = [retrieval.words(subject) - _OPTIONAL_NOISE for subject,_ in rows]
+    freq = Counter(word for group in terms for word in group & query)
+    ranked = []
+    seen = set()
+    for i, ((subject,line), group) in enumerate(zip(rows, terms)):
+        overlap = query & group
+        if not overlap:
+            continue
+        if len(query) > 1 and len(overlap) < 2:
+            # A single distinctive term can be enough (e.g. a specific
+            # proper name), but a ubiquitous term cannot open the gate.
+            word = next(iter(overlap))
+            if len(word) < 4 or freq[word] > 1:
+                continue
+        score = sum(math.log1p(len(rows) / freq[w]) for w in overlap)
+        coverage = len(overlap) / len(query)
+        key = consolidation.statement_normalized(line)
+        if key in seen:
+            continue
+        seen.add(key)
+        ranked.append((score, coverage, i, line))
+    ranked.sort(reverse=True)
+    if not ranked:
+        return []
+    # Do not flood the packet with much weaker near-matches. Identical
+    # subject matches with different values still occupy separate slots.
+    threshold = ranked[0][0] * .72
+    selected = [line for score,_,_,line in ranked if score >= threshold]
+    if len(selected)>limit:
+        # Explicitly state omissions instead of implying the first few rows
+        # exhaust the evidence. Local memory is untouched.
+        return selected[:limit]+["Additional relevant records exist; narrow the question before treating these as exhaustive."]
+    return selected
+
+
 def teachings(application, agent_id, message, *, session_id=None, include_reviewed_claims=True):
     """What this agent has been taught, as context lines for one turn."""
     # Owner memories are already supplied by MochiApplication._memory_context
     # through the shared ranked retriever. Do not append a second newest-first copy.
+    # Prior user wording is used only for recognized progression in the
+    # current adapter's already privacy-filtered, owner-scoped history.
+    adapter = _adapter(application, agent_id)
+    history = tuple(adapter.history) if adapter and application._context_session.get() else ()
+    target = evidence_question(message, history)
+    approved = [item["content"] for item in intentions.approved(application, agent_id)
+                if item.get("trust") == "local" and not consent.protected_memory_text(item["content"])]
+    style_lessons = list(dict.fromkeys(item for item in approved if _standing_style_lesson(item)))[-10:]
     groups = [
-        ("Your approved lessons", [
-            item["content"] for item in intentions.approved(application, agent_id)[-30:]
-        ]),
-        ("Visitor lessons the user accepted", [
-            f"{q}: {a} (learned from {collective._name(application, i['source'])})"
-            for i, q, a in collective._lessons(application, "accepted")[-20:]]),
+        ("Your approved lessons", style_lessons + _select_optional([
+            (item, item) for item in approved if not _standing_style_lesson(item)
+        ], target)),
+        ("Visitor lessons the user accepted", _select_optional([
+            (q, f"{q}: {a} (learned from {collective._name(application, i['source'])})")
+            for i, q, a in collective._lessons(application, "accepted")
+        ], target)),
         (_FACT_HEADER, reviewed_claim_rows(application) if include_reviewed_claims else []),
         ("How you were taught to answer", [f"Q: {q} A: {a}" for q, a in _examples(message)]),
     ]
@@ -383,7 +498,12 @@ def teachings(application, agent_id, message, *, session_id=None, include_review
         lines += [f"- {_data(packs.describe(title, entry), 1400)}" for title, entry in known]
     for title, items in groups:
         if items:
-            lines += [f"{title}:"] + [f"- {_data(item)}" for item in items]
+            # Whole rows or omission; never clip a changed qualifier/value.
+            rows = [f"- {_data(item, 900)}" for item in items
+                    if title not in {"Your approved lessons", "Visitor lessons the user accepted"}
+                    or _data(item,900) == " ".join(item.split())]
+            if rows:
+                lines += [f"{title}:", *rows]
     return lines
 
 
@@ -437,6 +557,8 @@ def ask(name, system_prompt, message, history=(), *, review=False):
                 raise
             del body["think"]  # some models don't accept the setting
             result = _call("/api/chat", body, timeout=300)
+        if result.get("done_reason") == "length":
+            raise ValueError("provider response stopped at its generation limit")
         # Drop hidden reasoning. A lesson note with the wrong tag gets the right one, so it
         # is taken out of the reply and waits for your approval like any other
         text = re.sub(r"<think>.*?</think>", "", result["message"]["content"], flags=re.S)
@@ -516,6 +638,10 @@ def _review_draft(question, draft, context, history, *, claims=None):
         if len(retrieval.words(previous)) >= 3 and consolidation.progress_judgment(previous, visible) == "repeat":
             progression = ("The draft repeats the previous answer. Add substantively new detail or say there is no more.",)
     evidence = knowledge.scrutinize_response(review_question, visible, context, claims=claims)
+    if question.rstrip().endswith("?") and re.search(
+            r"\b(?:i (?:saved|stored|updated|deleted|forgot) (?:that|your|this)|i(?:'ll| will) remember that)\b",
+            visible, re.I):
+        evidence += ("The user asked a question, not a verified memory operation. Answer the question; never claim a save or change.",)
     return DraftReview(progression, evidence)
 
 

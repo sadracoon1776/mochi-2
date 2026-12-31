@@ -798,6 +798,18 @@ def _typed_surface(text):
     literal=re.fullmatch(r"(?:(?:reply|respond|answer) with only the word|say exactly one word[: ]+)\s*([A-Za-z][A-Za-z0-9_-]{0,39})[.! ]*",text,re.I)
     if literal:
         return _supported("literal_recall",literal[1],[literal[1]])
+    # The presence of a lock is not evidence of the contents. Only match
+    # the complete explicit premise/question, not real-world observation.
+    locked_contents=re.fullmatch(r"(?:the|a) ((?:[a-z][a-z -]{0,49} )?(?:chest|box|cabinet|drawer|container|safe)) is (?:locked|closed)\.\s*(?:can we conclude (?:it contains nothing|it is empty)|is it empty|do we know (?:it is empty|it contains nothing))\?",text,re.I)
+    if locked_contents:
+        return _unknown("context_state",(text,))
+    witness=re.fullmatch(r"(?:two|both) witnesses disagree (?:about|over|on) whether (?:a|the) ([a-z][a-z -]{0,50}) (was|is) (on|off|open|closed)\.\s*(?:do we know (?:it|the [a-z][a-z -]{0,50}) (was|is) (on|off|open|closed)|can we conclude it (was|is) (on|off|open|closed))\?",text,re.I)
+    if witness:
+        # The question must concern the same predicate/tense and referent,
+        # otherwise acknowledge that no supported parse has been found.
+        asked=re.search(r"(?:do we know|can we conclude) (it|the [a-z][a-z -]{0,50}) (was|is) (on|off|open|closed)\?$",text,re.I)
+        if asked and (asked[1].casefold()=="it" or asked[1][4:].casefold()==witness[1].casefold()) and asked[2].casefold()==witness[2].casefold():
+            return _unknown("context_state",(text,),conflict=True)
     # Past-tense inventory, a single collection and an explicitly bounded
     # change. Elliptical 'how many are left' keeps the stated unit.
     quantity=re.fullmatch(rf"i (?:had|began with|started with) ({_NUMBER}) ({_ENTITY}) and (ate|used|removed|lost|gave away|received|added|found) ({_NUMBER})(?: ({_ENTITY}))?\.\s*how many(?: ({_ENTITY}))? (?:are left|remain|do i have left)\?",text,re.I)
@@ -1077,7 +1089,7 @@ def _contextual_paths(text, preferred_routes=()):
 # only matching reviewed references; a graph proof follows the read-only
 # provenance check. No arbitrary prose, provider answer, or user note becomes
 # a graph premise. The state and geography frames are deliberately finite.
-from mochi.knowledge_reconciliation import (STATE_SUBJECT as _STATE_SUBJECT, STATE_VALUE as _STATE_VALUE,
+from mochi.knowledge_reconciliation import (STATE_SUBJECT as _STATE_SUBJECT, STATE_VALUE as _STATE_VALUE, LOCK_VALUE as _LOCK_VALUE,
     state_subject as _state_subject, reviewed_relation as _reviewed_relation, incompatible_values)
 
 
@@ -1105,6 +1117,9 @@ def reviewed_demand(text):
     inverted = re.fullmatch(rf"(?:whether|if) (?:the )?({_STATE_SUBJECT}) is ({_STATE_VALUE})", q)
     if inverted and (wrapped or q.startswith("whether ")):
         q = f"is {inverted[1]} {inverted[2]}"
+    lock = re.fullmatch(rf"is (?:the )?({_STATE_SUBJECT}) ({_LOCK_VALUE})", q)
+    if lock and _state_subject(lock[1]):
+        return ("lock-state", lock[1]), lock[2], explicit
     for pattern in (rf"is (?:the )?({_STATE_SUBJECT}) ({_STATE_VALUE})",
                     rf"what state is (?:the )?({_STATE_SUBJECT}) in",
                     rf"what is the state of (?:the )?({_STATE_SUBJECT})",
@@ -1129,6 +1144,12 @@ def reviewed_followup(previous, question):
     (relation, subject), _, _ = demand
     q = consolidation.normalized(question)
     prefix = "According to my reviewed sources, "
+    if relation == "lock-state":
+        if q in {"what about now", "has that changed", "can you recheck that", "check again"}:
+            return prefix + f"is the {subject} {demand[1]}?"
+        if match := re.fullmatch(rf"is it ({_LOCK_VALUE})", q):
+            return prefix + f"is the {subject} {match[1]}?"
+        return None
     if q in {"what about now", "has that changed", "can you recheck that", "check again"}:
         return prefix + (f"what is the state of the {subject}?" if relation=="open-closed" else
                          f"what is the capital of {subject}?")
@@ -1189,8 +1210,12 @@ def reviewed_answer(application, owner, question):
         fingerprint = confidence.archive_fingerprint()
         selected = []
         near = set()
+        related_axis = False
         for claim in confidence.reconciliation.list_claims():
             sig = _reviewed_relation(claim["statement"])
+            if (sig and sig[1]==subject and claim.get("lifecycle_status")=="active"
+                    and {sig[0],relation}=={"open-closed","lock-state"}):
+                related_axis = True
             if (sig and sig[0]==relation and claim.get("lifecycle_status")=="active"
                     and _near_subject(subject,sig[1]) and len(near)<5):
                 near.add(sig[1])
@@ -1201,6 +1226,8 @@ def reviewed_answer(application, owner, question):
         if not selected:
             if confidence.archive_fingerprint() != fingerprint:
                 raise ValueError("Reference state changed during selection")
+            if related_axis:
+                return withheld("information_gap", "I have a reviewed record about this object's other state, but opening and locking are distinct properties. I don't have reviewed support for the exact property you asked about.")
             if near:
                 return withheld("clarify_subject", "I have no reviewed reference for that exact name. Did you mean "
                                 + " or ".join(sorted(near)) + "? Ask again with the intended name; I won't select a similar subject.")
@@ -1287,6 +1314,11 @@ def reviewed_lesson_value(question, answer):
         # arbitrary sentence is not an assertion of a city.
         if len(normalized.split()) <= 5 and not re.search(r"\b(?:unknown|unsure|know|think|believe|maybe|could|probably|perhaps|guess|yes|no|none|is|was|are|will|would)\b", normalized):
             candidate = normalized
+    elif relation == "lock-state":
+        if normalized in {"locked","unlocked","not locked","not unlocked"}:
+            candidate = normalized
+        elif requested in {"locked","unlocked"} and normalized in {"yes","no"}:
+            candidate = requested if normalized == "yes" else "not " + requested
     elif relation == "open-closed":
         if normalized in {"open", "closed", "not open", "not closed"}:
             candidate = normalized

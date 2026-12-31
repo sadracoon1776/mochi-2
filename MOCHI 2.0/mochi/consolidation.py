@@ -126,7 +126,8 @@ def meaning_match(question, record):
 
 def asks_for_progress(text):
     return normalized(text) in {
-        "tell me more", "tell me more about that", "what else", "anything else",
+        "tell me more", "tell me more about that", "tell me more about that without repeating yourself",
+        "tell me more without repeating yourself", "what else", "anything else",
         "go on", "continue", "explain further", "can you elaborate",
         "what else do you know", "more evidence", "show more evidence",
     }

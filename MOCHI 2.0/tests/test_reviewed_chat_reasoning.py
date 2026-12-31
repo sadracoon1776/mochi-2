@@ -67,6 +67,22 @@ class ReviewedChatTests(unittest.TestCase):
         self.app.decide_learning_proposal(proposal["proposal_id"], "approve_for_manual_use", reason="Fixture approval", operator_authorized=True)
         return self.app.admit_learning_proposal(proposal["proposal_id"], operator_authorized=True)
 
+    def test_separate_lock_axis_and_missing_premises(self):
+        self.admit("The Juniper gate is open.","https://fixture.example/open")
+        result=self.ask("Is the Juniper gate unlocked?")
+        self.assertEqual(result["reasoning"]["status"],"information_gap")
+        self.assertIn("distinct properties",result["text"])
+        self.admit("The Juniper gate is locked.","https://fixture.example/lock")
+        result=self.ask("Is the Juniper gate locked?")
+        self.assertEqual(result["reasoning"]["status"],"supported")
+        self.assertEqual(result["reasoning"]["relation_values"],["locked"])
+        self.assertEqual(self.ask("Is the Juniper gate open?")["reasoning"]["relation_values"],["open"])
+        self.admit("The Juniper gate is unlocked.","https://fixture.example/other")
+        self.assertEqual(self.ask("Is the Juniper gate unlocked?")["reasoning"]["status"],"conflicting_evidence")
+        self.assertEqual(self.ask("The tool cabinet is locked. Can we conclude it contains nothing?")["reasoning"]["status"],"insufficient")
+        self.assertEqual(self.ask("Two witnesses disagree about whether a light was off. Do we know it was off?")["reasoning"]["status"],"contradictory")
+        self.assertEqual(self.adapter.calls,0)
+
     def test_actual_chat_rephrasing_and_no_memory_write(self):
         claim = self.admit("The orchard valve is open.", "https://fixture.example/orchard")
         self.admit("The garage door is closed.", "https://fixture.example/garage")
@@ -105,7 +121,9 @@ class ReviewedChatTests(unittest.TestCase):
         self.assertIn("cedar gate",typo["text"])
         for q in ("Is the Cedar gate unlocked?", "Is the Cedar gate open yesterday?",
                   "Is the Cedar or Maple gate open?", "Is the Birch gate open?"):
-            if "Birch" not in q:
+            if "unlocked" in q:
+                self.assertEqual(offline_reasoning.reviewed_demand(q)[0][0],"lock-state")
+            elif "Birch" not in q:
                 self.assertIsNone(offline_reasoning.reviewed_demand(q))
             result=self.ask(q)
             self.assertNotEqual(result.get("reasoning",{}).get("status"),"supported")

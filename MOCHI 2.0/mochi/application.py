@@ -1302,11 +1302,15 @@ class MochiApplication:
             self._context_session.reset(context_token)
         # Complete selected evidence comes first and isn't clipped; the
         # remaining teaching context fits within the original shared cap.
+        remaining_budget = max(0, teaching_budget - len(review_text) - (1 if review_text else 0))
+        # Cut at an original line boundary, never within a claim/qualifier.
+        # Preserve priority ordering and don't orphan later rows by skipping
+        # their preceding section headers.
+        if len(taught) > remaining_budget:
+            cut = taught.rfind("\n", 0, remaining_budget + 1)
+            taught = taught[:cut] if cut >= 0 else ""
         if review_text:
-            remaining_budget = max(0, teaching_budget - len(review_text) - 1)
-            taught = "\n".join(part for part in (review_text, taught[:remaining_budget]) if part)
-        else:
-            taught = taught[:teaching_budget]
+            taught = "\n".join(part for part in (review_text, taught) if part)
         context_budget = max(0, context_budget - len(taught) - 1)
         if len(bounded_context) > context_budget:
             bounded_context = bounded_context[-context_budget:] if context_budget else ""

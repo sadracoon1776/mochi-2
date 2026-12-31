@@ -170,6 +170,9 @@ def existing(application, owner, session_id, prompt):
     recall = re.fullmatch(r"recall:\s*(.+)", q)
     likes = memory.likes_query(prompt)
     topic = memory.preference_topic(prompt)
+    # Canonical current-favorite wording follows the same conflict gate.
+    q = re.sub(r"^(what is my) current favorite ", r"\1 favorite ", q)
+    q = re.sub(r"^(what is my favorite [a-z -]+?) (?:now|currently|at the moment)$", r"\1", q)
     slot_query = re.fullmatch(r"(?:what|who) is my (.+)", q)
     if not (recall or likes or topic or slot_query):
         return None

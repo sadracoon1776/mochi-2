@@ -37,6 +37,7 @@ def _tokens(value: str) -> set[str]:
 # Shared exact relation frames used by local chat and reviewed skill checks.
 STATE_SUBJECT = r"(?:[a-z][a-z0-9-]* ){0,5}(?:valve|door|window|gate)"
 STATE_VALUE = r"open|closed|not open|not closed"
+LOCK_VALUE = r"locked|unlocked|not locked|not unlocked"
 
 
 def state_subject(value):
@@ -57,6 +58,9 @@ def reviewed_relation(statement):
     match = re.fullmatch(rf"(?:the )?({STATE_SUBJECT}) is ({STATE_VALUE})", statement_normalized(statement))
     if match and state_subject(match[1]):
         return "open-closed", match[1], match[2]
+    lock = re.fullmatch(rf"(?:the )?({STATE_SUBJECT}) is ({LOCK_VALUE})", statement_normalized(statement))
+    if lock and state_subject(lock[1]):
+        return "lock-state", lock[1], lock[2]
     report = re.fullmatch(r"report ([a-f0-9]{12}) (?:is|was) (fictional|a real incident)", statement_normalized(statement))
     if report and not _qualified(statement):
         return "report-kind", report[1], "fictional" if report[2] == "fictional" else "real"
@@ -67,7 +71,8 @@ def incompatible_values(relation, a, b):
     if a == b:
         return False
     return relation in {"capital-of", "report-kind", "reported-color"} or (relation == "open-closed" and {a,b} in (
-        {"open", "closed"}, {"open", "not open"}, {"closed", "not closed"}))
+        {"open", "closed"}, {"open", "not open"}, {"closed", "not closed"})) or (relation == "lock-state" and {a,b} in (
+        {"locked", "unlocked"}, {"locked", "not locked"}, {"unlocked", "not unlocked"}))
 
 
 def _possible_conflict(left: str, right: str) -> bool:
