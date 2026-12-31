@@ -23,14 +23,14 @@ def _clean(text):
 # convention or a malformed list. Strip separators only after an operand
 # has passed the complete numeric grammar.
 _INTEGER_DIGITS = r"(?:[1-9][0-9]{0,2}(?:,[0-9]{3}){1,3}|\d{1,12})"
-_NUMBER_DIGITS = rf"-?{_INTEGER_DIGITS}(?:\.\d{{1,8}})?"
+_NUMBER_DIGITS = rf"-?(?:{_INTEGER_DIGITS}(?:\.\d{{1,8}})?|\.\d{{1,8}})"
 _LITERAL_DIGITS = rf"(?:{_INTEGER_DIGITS}(?:\.[0-9]{{0,8}})?|\.[0-9]{{1,8}})"
 _ONES = dict(zip("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(), range(20)))
 _TENS = dict(zip("twenty thirty forty fifty sixty seventy eighty ninety".split(), range(20, 100, 10)))
 
 
 def _number_operand(text):
-    """Digits or unambiguous English integers through 999,999,999,999.
+    """Digits or unambiguous English integers/decimals below 10**12.
 
     Group magnitudes must strictly descend. No inference from dates, units,
     identifiers, unbounded expressions or malformed hyphen sequences.
@@ -38,6 +38,12 @@ def _number_operand(text):
     text = text.strip()
     if re.fullmatch(_NUMBER_DIGITS, text):
         return text.replace(",", "")
+    if decimal := re.fullmatch(r"(?:(negative|minus) )?([a-z -]+?) point ((?:[a-z]+ ){0,7}[a-z]+)", text):
+        whole = _number_operand(decimal[2])
+        digits = decimal[3].split()
+        if whole is None or not whole.isdigit() or any(d not in _ONES or _ONES[d]>9 for d in digits):
+            return None
+        return ("-" if decimal[1] else "") + whole + "." + "".join(str(_ONES[d]) for d in digits)
     scales = {"billion": 10**9, "million": 10**6, "thousand": 10**3}
     # Conventional compact numeric notation, only as an exact operand.
     if compact := re.fullmatch(rf"({_NUMBER_DIGITS}) (billion|million|thousand)", text):
@@ -105,15 +111,89 @@ def _number_operand(text):
     return str(-total if negative else total)
 
 
+def _math_body(command):
+    text = command.strip().lower().replace("’", "'").rstrip(".?! ")
+    # Only anchored request wrappers; the remainder must still be an entire
+    # recognized mathematical expression.
+    text = re.sub(r"^(?:please |(?:can|could|would) you (?:please )?)", "", text)
+    return re.sub(r"^(?:what is the result of|what is|what's|whats|how much is|calculate|compute|find|evaluate|work out|tell me)\s*:?\s+", "", text)
+
+
+def _directed_arithmetic(text):
+    if len(text)>150 or not text.startswith(("add ","subtract ","multiply ","divide ","sum ","product ","the sum ","the product ")):
+        return None
+    for verb, glyph, reverse in (
+        ("add", "+", False),
+        ("subtract", "-", True),
+        ("multiply", "×", False),
+        ("divide", "÷", False),
+        ("sum", "+", False),
+        ("product", "×", False),
+    ):
+        if not re.match(r"^(?:the )?"+verb+r" ",text):
+            continue
+        # Try every connector (a spoken integer may itself contain "and").
+        matches=[]
+        connector = {"add":r" and | to ", "subtract":r" from ", "multiply":r" by ", "divide":r" by ", "sum":r" and ", "product":r" and "}[verb]
+        for m in re.finditer(connector,text):
+            a = re.sub(r"^(?:the )?"+verb+r"(?: of)? ", "", text[:m.start()])
+            b = text[m.end():]
+            if (left:=_number_operand(a)) is not None and (right:=_number_operand(b)) is not None:
+                matches.append((a,b,left,right))
+        if len(matches)!=1:
+            return None
+        a,b,left,right=matches[0]
+        if reverse:
+            a,b,left,right=b,a,right,left
+        if glyph=="÷" and not Fraction(right):
+            return "I can't divide by zero.", None
+        value={"+":operator.add,"-":operator.sub,"×":operator.mul,"÷":operator.truediv}[glyph](Fraction(left),Fraction(right))
+        rendered=_exact_render(value)
+        numeric=f"{left} {glyph} {right}"
+        return rendered, {"operation":"word_arithmetic","status":"supported","evidence":[text],
+            "operand_twins":[{"wording":a,"number":left},{"wording":b,"number":right}],
+            "operator_twin":{"wording":verb,"symbol":glyph},"numeric_expression":numeric,
+            "explanation":f"{numeric} = {rendered}. Calculated exactly.","source":"local_deterministic"}
+    return None
+
+
 def percentage_proof(command):
     """One exact arithmetic operation; no guessed units or external model."""
-    value_text = re.sub(r"^(what is|what's|whats|calculate|compute|find)\s+", "",
-                        command.strip().lower().replace("’", "'").rstrip(".?! "))
-    if len(value_text) > 120:
+    value_text = _math_body(command)
+    if len(value_text) > 120 or ("%" not in value_text and "per" not in value_text):
         return None
     match = re.fullmatch(r"(.+?)(?:\s*%|\s+per\s*cent|(?<=\d)per\s*cent)\s+of\s+(.+)", value_text)
-    if not match:
-        return None
+    ratio = re.fullmatch(r"(?:what percent(?:age)? of (.+?) is (.+)|(.+?) is what percent(?:age)? of (.+))",value_text)
+    if not match or ratio:
+        change = re.fullmatch(r"(increase|decrease|reduce) (.+?) by (.+?)(?:\s*%|\s+per\s*cent)",value_text)
+        if change:
+            verb, base, percent = change.groups()
+            left,right = _number_operand(base),_number_operand(percent)
+            if left is None or right is None or Fraction(left)<0 or Fraction(right)<0:
+                return None
+            sign = "+" if verb=="increase" else "-"
+            value = Fraction(left)*(1 + (1 if sign=="+" else -1)*Fraction(right)/100)
+            rendered=_exact_render(value)
+            expression=f"{left} × (1 {sign} {right}/100)"
+            operation="percentage_change"
+            raws=(base,percent)
+        elif ratio:
+            base,amount = (ratio[1],ratio[2]) if ratio[1] else (ratio[4],ratio[3])
+            left,right = _number_operand(base),_number_operand(amount)
+            if left is None or right is None:
+                return None
+            if not Fraction(left):
+                return "I can't divide by zero.", None
+            rendered=_exact_render(Fraction(right)*100/Fraction(left))+"%"
+            expression=f"{right} ÷ {left} × 100"
+            operation="percentage_ratio"
+            raws=(base,amount)
+        else:
+            return None
+        return rendered, {"operation":operation,"status":"supported","evidence":[value_text],
+            "operand_twins":[{"wording":raw,"number":norm} for raw,norm in zip(raws,(left,right))],
+            "numeric_expression":expression,"explanation":f"{expression} = {rendered}. Calculated exactly.",
+            "source":"local_deterministic"}
     left, right = (_number_operand(v) for v in match.groups())
     if left is None or right is None:
         return None
@@ -466,8 +546,7 @@ def arithmetic_proof(command):
     Do not extract numbers from arbitrary prose, infer units, or execute code.
     Other arithmetic remains on the established calculator path.
     """
-    text = re.sub(r"^(what is|what's|whats|calculate|compute|find)\s+", "",
-                  command.strip().lower().replace("’", "'").rstrip(".?! "))
+    text = _math_body(command)
     if comparison := _pressure_equality(text):
         return comparison
     if linear:=linear_equation_proof(text):
@@ -481,6 +560,8 @@ def arithmetic_proof(command):
             return checked
     if word_calculation := _word_arithmetic(text):
         return word_calculation
+    if directed := _directed_arithmetic(text):
+        return directed
     number = _NUMBER_DIGITS
     fraction = rf"(-?{_INTEGER_DIGITS})(?:\s*/\s*|\s+over\s+)({_INTEGER_DIGITS})"
     operation = None
@@ -1203,13 +1284,16 @@ def handle(application, agent_id, prompt):
                 return "I can't verify that arithmetic result. "+calculated[0]+" Nothing saved."
             if calculated and calculated[1] and calculated[1].get("operation")=="linear_equation":
                 return "This equation is handled by my exact local proof. "+calculated[1]["explanation"]+" Nothing saved."
-            if calculated and calculated[1] and calculated[1].get("operation") in {"word_arithmetic", "percentage", "exact_fraction", "fraction_of", "exact_expression", "total_count"}:
-                proposed = _number_operand(lesson[2].strip().lower().rstrip(".?! "))
+            if calculated and calculated[1] and calculated[1].get("operation") in {"word_arithmetic", "percentage", "exact_fraction", "fraction_of", "exact_expression", "total_count", "percentage_change", "percentage_ratio"}:
+                answer_text=lesson[2].strip().lower().rstrip(".?! ")
+                if calculated[1]["operation"]=="percentage_ratio":
+                    answer_text=re.sub(r"(?:%|\s+per\s*cent)$","",answer_text).strip()
+                proposed = _number_operand(answer_text)
                 if proposed is None:
-                    explicit_fraction = re.fullmatch(rf"(-?{_INTEGER_DIGITS})\s*/\s*({_INTEGER_DIGITS})", lesson[2].strip())
+                    explicit_fraction = re.fullmatch(rf"(-?{_INTEGER_DIGITS})\s*/\s*({_INTEGER_DIGITS})", answer_text)
                     if explicit_fraction and int(explicit_fraction[2].replace(",","")):
                         proposed = str(Fraction(*(int(v.replace(",","")) for v in explicit_fraction.groups())))
-                if proposed is None or Fraction(proposed) != Fraction(calculated[0]):
+                if proposed is None or Fraction(proposed) != Fraction(calculated[0].rstrip("%")):
                     return f"I won't learn an incorrect or unverified arithmetic answer. {calculated[1]['explanation']} Nothing saved."
                 return f"That result is already verified by local arithmetic. {calculated[1]['explanation']} Nothing saved."
         if not lesson or not (result := memory.save_lesson(application, agent_id, lesson[1], lesson[2])):

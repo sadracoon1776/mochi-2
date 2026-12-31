@@ -791,6 +791,106 @@ def _quantity_change(text):
     return _supported("quantity_change", current, parts)
 
 
+def _quantity_story(text):
+    """A chronological inventory story, not a number extractor."""
+    if len(text)>500 or "how many" not in text.lower():
+        return None
+    from .notes import _number_operand
+    parts=[p.strip() for p in re.split(r"[.;]+",text.strip(" .;")) if p.strip()]
+    if not 3<=len(parts)<=8:
+        return None
+    start=re.fullmatch(r"("+_ENTITY+r") (?:has|had|started with|starts with) (.+)",parts[0],re.I)
+    if not start:
+        return None
+    actor=start[1].casefold()
+    if actor in {"he","she","they","we","you","it","there"}:
+        return None
+    units=("apple pear orange pencil pen crayon book card coin bead marble ticket sticker box bottle cup plate screw bolt nut button block toy stone shell stamp token").split()
+    canonical={u:u for u in units}
+    canonical.update({u+("es" if u=="box" else "s"):u for u in units})
+    def amount(raw, require_unit=False):
+        raw=raw.casefold()
+        found=re.fullmatch(r"(.+?) ("+"|".join(sorted(canonical,key=len,reverse=True))+r")",raw)
+        number=_number_operand(found[1] if found else raw.removesuffix(" more"))
+        if number is None or (require_unit and not found):
+            return None
+        from fractions import Fraction
+        value=Fraction(number)
+        if value.denominator!=1 or not 0<=value<=10**9:
+            return None
+        return int(value),canonical[found[2]] if found else None
+    initial=amount(start[2],True)
+    if not initial:
+        return None
+    current,unit=initial
+    pronoun=None
+    def same_actor(name):
+        nonlocal pronoun
+        name=name.casefold()
+        if name==actor:
+            return True
+        if actor!="i" and name in {"he","she","they"} and (pronoun is None or pronoun==name):
+            pronoun=name
+            return True
+        return False
+    positive=r"add(?:s|ed)?|get(?:s)?|got|buy|buys|bought|receive(?:s|d)?|find(?:s)?|found"
+    negative=r"remove(?:s|d)?|lose(?:s)?|lost|use(?:s|d)?|eat(?:s)?|ate|give(?:s)? away|gave away|sell(?:s)?|sold"
+    verbs=positive+"|"+negative
+    actions=[]
+    for sentence in parts[1:-1]:
+        steps=re.split(r"\s+and (?:then )?(?=(?:"+_ENTITY+r" )?(?:"+verbs+r") )|,(?![0-9])\s*(?:then )?(?=(?:"+_ENTITY+r" )?(?:"+verbs+r") )",sentence,flags=re.I)
+        for i,step in enumerate(steps):
+            m=re.fullmatch(r"(?:(?:then )?("+_ENTITY+r") )?(?:"+r"(?:then )?("+verbs+r")) (.+)",step,re.I)
+            if not m or (i==0 and not m[1]) or (m[1] and not same_actor(m[1])):
+                return None
+            value=amount(m[3])
+            if not value:
+                return None
+            count,stated=value
+            if stated and stated!=unit:
+                return _unknown("quantity_change",parts)
+            if m[2].casefold() in {"find","finds","found"} and not (stated or m[3].casefold().endswith(" more")):
+                return None
+            actions.append(count if re.fullmatch(positive,m[2],re.I) else -count)
+    if not 1<=len(actions)<=6:
+        return None
+    q=re.fullmatch(r"how many(?: ("+"|".join(sorted(canonical,key=len,reverse=True))+r"))? (?:are left|remain|are there (?:now|left)|(?:does|do) ("+_ENTITY+r") have (?:now|left))\s*\?+",parts[-1],re.I)
+    if not q or (q[2] and not same_actor(q[2])):
+        return None
+    if q[1] and canonical[q[1].casefold()]!=unit:
+        return _unknown("quantity_change",parts)
+    for delta in actions:
+        current+=delta
+        if current<0:
+            return _unknown("quantity_change",parts,conflict=True)
+    return _supported("quantity_change",current,parts)
+
+
+def _relative_chain(text):
+    """Expand only one explicit relative clause into existing graph solvers."""
+    if len(text)>400 or not re.search(r",\s*(?:who|which) is ",text,re.I):
+        return None
+    unresolved={"i","you","he","she","it","they","we","me","him","her","them","us","who","which"}
+    def explicit_refs(*refs):
+        return all(_plain_object_ref(x) and _object_key(x) not in unresolved for x in refs)
+    comparative="|".join(_COMPARATIVES)
+    pattern=r"("+_OBJECT+r") is ("+comparative+r") than ("+_OBJECT+r"),\s*who is ("+comparative+r") than ("+_OBJECT+r")[.;]\s*(.+)"
+    if m:=re.fullmatch(pattern,text,re.I):
+        a,ra,b,rb,c,q=m.groups()
+        if not explicit_refs(a,b,c):
+            return _unknown("transitive_order",[text])
+        return _ordering(f"{a} is {ra} than {b}. {b} is {rb} than {c}. {q}")
+    introduced=r"(?:(?:a|an|the) "+_ENTITY+r"(?: "+_ENTITY+r"){0,2}|"+_ENTITY+r")"
+    pattern=r"("+_OBJECT+r") is (inside|in|within) ("+introduced+r"),\s*which is (inside|in|within) ("+introduced+r")[.;]\s*(.+)"
+    if m:=re.fullmatch(pattern,text,re.I):
+        a,ra,b,rb,c,q=m.groups()
+        if not explicit_refs(a,b,c):
+            return _unknown("containment",[text])
+        middle=re.sub(r"^(?:a|an) ","the ",b,flags=re.I)
+        return _containment(f"{a} is {ra} {b}. {middle} is {rb} {c}. {q}")
+    return None
+
+
 def _functional_match(text):
     """Match explicit, uniform object relations; unsupported clauses abstain."""
     verbs = {"opens":"open", "unlocks":"unlock", "fits":"fit", "covers":"cover", "reaches":"reach"}
@@ -1135,6 +1235,8 @@ def solve(question, preferred_routes=(), *, _allow_embedded=True):
     fallback proposal. All accepted answers must re-pass a validated solver.
     An embedded question can nominate one additional verification, not recurse
     indefinitely or rewrite the supplied premises."""
+    if isinstance(question,str) and len(question)<=400 and (relative:=_relative_chain(" ".join(question.strip().split()))) is not None:
+        return Deduction(relative.operation,relative.status,relative.answer,(question,),"relative_clause")
     direct=_solve_existing(question, preferred_routes)
     if direct is not None:
         return direct
@@ -1146,6 +1248,8 @@ def solve(question, preferred_routes=(), *, _allow_embedded=True):
     text=re.sub(r"^(If today is (?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)),\s+(?=what day )",r"\1. ",text,flags=re.I)
     frames=_meaning_frames(text)
     candidates=[]
+    if result:=_quantity_story(text):
+        candidates.append(result)
     if typed := _typed_surface(text):
         candidates.append(typed)
     for frame in frames:
