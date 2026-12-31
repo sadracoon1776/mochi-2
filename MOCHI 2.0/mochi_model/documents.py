@@ -121,8 +121,32 @@ def _words(text):
     return {w.rstrip("s") for w in re.findall(r"[a-z0-9']{3,}", text.lower()) if w not in COMMON}
 
 
+def _current_cached_passages(application, entries):
+    """Recheck exact passages only when a subjectless follow-up reuses them.
+
+    An owner may edit/remove a plain-text document directly between turns.
+    A cached snippet is not an independent or enduring evidence source.
+    """
+    if not entries:
+        return []
+    wanted={title for title,_ in entries}
+    current={}
+    for path in saved(application):
+        title=_title(path)
+        if title not in wanted:
+            continue
+        try:
+            current[title]=set(_parts(path.read_text(encoding="utf-8")))
+        except (OSError,UnicodeError):
+            continue
+    return [(title,part) for title,part in entries if part in current.get(title,())]
+
+
 def follow(application, agent_id, message, *, session_id=None):
     """Keep subjectless follow-ups only within their validated conversation."""
+    from .collective import local_owner
+    if not local_owner(application,agent_id):
+        return []
     found = passages(application, message)
     context = application.session_references(agent_id, session_id)
     if context is None:
@@ -131,6 +155,12 @@ def follow(application, agent_id, message, *, session_id=None):
         context["documents"] = found
     elif _words(message):  # a new subject, so the old passages no longer apply
         context.pop("documents", None)
+    elif "documents" in context:
+        valid=_current_cached_passages(application,context["documents"])
+        if valid:
+            context["documents"]=valid
+        else:
+            context.pop("documents",None)
     return context.get("documents", [])
 
 
@@ -193,9 +223,21 @@ def install_pdf():
     subprocess.run([sys.executable, "-m", "pip", "install", "pypdf==7.4.2"], check=True)
 
 
-def handle(application, prompt):
+def owner_command(prompt):
+    command=prompt.strip().lower().rstrip(".?! ")
+    return command in {"documents","show documents","my documents"} or bool(
+        re.fullmatch(r"remove document \d{1,4}",command)
+        or re.fullmatch(r"search documents:?\s+(.+)",command))
+
+
+def handle(application, prompt, *, agent_id=None):
     """Return a reply if this is a document command, otherwise None."""
     command = prompt.strip().lower().rstrip(".?! ")
+    if not owner_command(prompt):
+        return None
+    from .collective import local_owner
+    if not local_owner(application,agent_id):
+        return "Document records require authorized local owner access."
     files = saved(application)
     if command in ("documents", "show documents", "my documents"):
         listing = "\n".join(f"{n}. {_title(f)}" for n, f in enumerate(files, 1))

@@ -10,6 +10,8 @@ import difflib
 import hashlib
 import json
 import re
+import time
+import weakref
 from pathlib import Path
 
 MAX_PACKAGE_BYTES = 200_000
@@ -46,10 +48,25 @@ def _name(application, agent_id):
     return record.get("identity", {}).get("name", agent_id)
 
 
+def matching_visitor(application,name):
+    """A storage slug is not proof of shared identity.
+
+    Preserve case/space-insensitive display labels, but do not treat different
+    punctuation or words as the same visitor merely because the slug collides.
+    """
+    record=_visitors(application).get(_visitor_id(name))
+    if record is not None:
+        existing=record.get("identity",{}).get("name")
+        canonical=lambda label:" ".join(label.split()).casefold()
+        if not isinstance(existing,str) or canonical(existing)!=canonical(name):
+            raise ValueError("That visitor name collides with a different recorded identity. Choose a distinct name.")
+    return record
+
+
 def welcome(application, name, purpose):
     """Record a visitor's introduction. This connects and runs nothing."""
     agent_id = _visitor_id(name)
-    if agent_id in _visitors(application):
+    if matching_visitor(application,name) is not None:
         return False
     application.runtime.introduce_agent(
         agent_id=agent_id, identity={"name": name, "purpose": purpose[:500] or "not stated"},
@@ -139,11 +156,47 @@ def export_package(application):
     return path, len(shared)
 
 
-def handle(application, prompt):
+def local_owner(application,agent_id):
+    """The legacy desktop chat is not an authenticated internal-agent operator."""
+    return (agent_id=="mochi-local" and application.runtime.consent_ledger is None
+            and not application.runtime.require_operator_sessions)
+
+
+def owner_command(prompt):
+    text=prompt.strip()
+    command=text.lower().rstrip(".?! ")
+    return (review_command(prompt) or command in {"visitors","inbox","export"} or bool(
+        re.fullmatch(rf"welcome ({NAME}?)\s*:\s*(.+)",text,re.I|re.S)
+        or re.fullmatch(rf"what did ({NAME}) share",command,re.I)
+        or re.fullmatch(r"share:\s*(.+)",text,re.I|re.S)))
+
+
+def review_command(prompt):
+    command=prompt.strip().lower().rstrip(".?! ")
+    return command=="pending lessons" or bool(re.fullmatch(r"(?:accept|reject) \d{1,3}",command)
+        or re.fullmatch(r"import [A-Za-z0-9_ ()-]+\.json",command,re.I))
+
+
+def _display_pending(application, state):
+    pending=_lessons(application,"pending_review")[:10]
+    if state is not None:
+        state.pop("visitor_review",None)
+        if pending:
+            state["visitor_review"]={"application":weakref.ref(application),"expires":time.monotonic()+180,
+                "entries":tuple((item["lesson_id"],application.runtime.lessons.review_digest(item))
+                                for item,_,_ in pending)}
+    lines=[f"{n}. {_name(application, i['source'])}: {q} -> {a}"
+           for n,(i,q,a) in enumerate(pending,1)]
+    return "\n".join(lines)+"\nType 'accept 1' or 'reject 1' for the displayed lesson. Review the list again after each decision." if lines else "Nothing is waiting."
+
+
+def handle(application, prompt, *, agent_id=None, review_state=None):
     """Return a reply if this is a collective command, otherwise None."""
     text = prompt.strip()
     command = text.lower().rstrip(".?! ")
     inbox = _data(application) / "inbox"
+    if owner_command(prompt) and not local_owner(application,agent_id):
+        return "Collective records require authorized local owner access."
 
     if command == "collective help":
         return HELP
@@ -156,8 +209,11 @@ def handle(application, prompt):
     greet = re.fullmatch(rf"welcome ({NAME}?)\s*:\s*(.+)", text, re.I | re.S)
     if greet:
         name = greet.group(1).strip()
-        if not welcome(application, name, greet.group(2).strip()):
-            return f"{name} has visited before. Welcome back."
+        try:
+            if not welcome(application, name, greet.group(2).strip()):
+                return f"{name} has visited before. Welcome back."
+        except ValueError as error:
+            return f"I didn't record that visitor. {error}"
         return f"Welcome, {name}. Your name and purpose are recorded as your own."
     if command == "inbox":
         inbox.mkdir(parents=True, exist_ok=True)
@@ -175,26 +231,40 @@ def handle(application, prompt):
         except (OSError, ValueError, TypeError) as error:
             return f"I didn't import it. {error}"
         return (f"{name} shared {added} new memories and {waiting} new lessons. "
-                "Type 'pending lessons' to review them, or 'cases' if they asked for help.")
+                "Type 'cases' if they asked for help.\n" + _display_pending(application,review_state))
     asked = re.fullmatch(rf"what did ({NAME}) share", command, re.I)
     if asked:
-        items = application.runtime.memory.recall_agent(_visitor_id(asked.group(1)), limit=10)
+        try:
+            record=matching_visitor(application,asked.group(1))
+        except ValueError as error:
+            return str(error)
+        if record is None:
+            return "I have nothing shared by that name."
+        items = application.runtime.memory.recall_agent(record["agent_id"], limit=10)
         if not items:
             return "I have nothing shared by that name."
         return "They shared (unverified):\n" + "\n".join(f"- {i['content'][:200]}" for i in reversed(items))
-    pending = _lessons(application, "pending_review")
     if command == "pending lessons":
-        lines = [f"{n}. {_name(application, i['source'])}: {q} -> {a}"
-                 for n, (i, q, a) in enumerate(pending[:10], 1)]
-        return "\n".join(lines) + "\nType 'accept 1' or 'reject 1'." if lines else "Nothing is waiting."
+        return _display_pending(application,review_state)
     review = re.fullmatch(r"(accept|reject) (\d{1,3})", command)
     if review:
-        number = int(review.group(2))
-        if not 1 <= number <= len(pending):
-            return "There's no pending lesson with that number."
-        item, question, _ = pending[number - 1]
-        accept = review.group(1) == "accept"
-        application.runtime.lessons.review(item["lesson_id"], accept=accept, operator_authorized=True)
+        snapshot=review_state.pop("visitor_review",None) if review_state is not None else None
+        number=int(review.group(2))
+        if (not snapshot or snapshot["application"]() is not application or time.monotonic()>=snapshot["expires"]
+                or not 1<=number<=len(snapshot["entries"])):
+            return "No current displayed lesson matches that selection. Type 'pending lessons' to review the list again. Nothing changed."
+        lesson_id,signature=snapshot["entries"][number-1]
+        candidate=next((row for row in _lessons(application,"pending_review")
+                        if row[0]["lesson_id"]==lesson_id),None)
+        if candidate is None:
+            return "That displayed lesson is no longer pending. Type 'pending lessons' to review the list again. Nothing changed."
+        item,question,_=candidate
+        accept=review.group(1)=="accept"
+        try:
+            application.runtime.lessons.review(lesson_id,accept=accept,operator_authorized=True,
+                                               expected_sha256=signature)
+        except (KeyError,ValueError,PermissionError):
+            return "That displayed lesson is no longer eligible for this review. Type 'pending lessons' again. Nothing changed."
         return f"{'Accepted' if accept else 'Rejected'}: {question}"
     share = re.fullmatch(r"share:\s*(.+)", text, re.I | re.S)
     if share:

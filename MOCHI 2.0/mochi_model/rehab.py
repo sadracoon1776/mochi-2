@@ -26,7 +26,7 @@ def _manager(application):
 
 
 def _visitor(application, name):
-    return collective._visitors(application).get(collective._visitor_id(name))
+    return collective.matching_visitor(application,name)
 
 
 def open_case(application, name, problems, *, source):
@@ -71,17 +71,32 @@ def _write_report(application, number, case):
     return path
 
 
-def handle(application, prompt):
+def owner_command(prompt):
+    text=prompt.strip()
+    command=text.lower().rstrip(".?! ")
+    return command=="cases" or bool(
+        re.fullmatch(rf"open case (?:for )?({collective.NAME}?)\s*:\s*(.+)",text,re.I|re.S)
+        or re.fullmatch(r"(case|start|check|report) (\d{1,3})",command)
+        or re.fullmatch(r"(note|step) (\d{1,3})\s*:\s*(.+)",text,re.I|re.S))
+
+
+def handle(application, prompt, *, agent_id=None):
     """Return a reply if this is a rehabilitation command, otherwise None."""
     text = prompt.strip()
     command = text.lower().rstrip(".?! ")
     if command in ("rehab", "rehab help"):
         return HELP
+    if owner_command(prompt) and not collective.local_owner(application,agent_id):
+        return "Rehabilitation records require authorized local owner access."
 
     opening = re.fullmatch(rf"open case (?:for )?({collective.NAME}?)\s*:\s*(.+)", text, re.I | re.S)
     if opening:
         name = opening.group(1).strip()
-        if not _visitor(application, name):
+        try:
+            record=_visitor(application,name)
+        except ValueError as error:
+            return f"I didn't open a case. {error}"
+        if not record:
             return f"I haven't met {name}. First type: Welcome {name}: what they are for"
         number = open_case(application, name, [opening.group(2)], source="owner")
         return f"Case {number} is open for {name}. Type 'case {number}' to see it, then 'start {number}'."

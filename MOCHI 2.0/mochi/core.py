@@ -519,6 +519,12 @@ class LessonLedger:
         atomic_json_write(self.path, records)
         return item
 
+    @staticmethod
+    def review_digest(item: dict[str, Any]) -> str:
+        """Bind a local numbered review to the exact displayed pending record."""
+        return hashlib.sha256(json.dumps(item, ensure_ascii=False, sort_keys=True,
+                                         separators=(",", ":")).encode("utf-8")).hexdigest()
+
     @_exclusive_lesson_write
     def review(
         self,
@@ -527,6 +533,7 @@ class LessonLedger:
         accept: bool,
         operator_authorized: bool,
         operator_session: Any | None = None,
+        expected_sha256: str | None = None,
     ) -> dict[str, Any]:
         if self.operator_session_authenticator is not None and operator_session is not None:
             self.operator_session_authenticator.authorize(operator_session, "lesson.review")
@@ -539,6 +546,8 @@ class LessonLedger:
             if item.get("lesson_id") == lesson_id:
                 if item.get("status") != "pending_review":
                     raise ValueError("Only pending lessons can be reviewed.")
+                if expected_sha256 is not None and expected_sha256 != self.review_digest(item):
+                    raise ValueError("The displayed lesson changed; review the current candidate.")
                 item["status"] = "accepted" if accept else "rejected"
                 item["reviewed_at"] = utc_now()
                 atomic_json_write(self.path, records)

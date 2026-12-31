@@ -120,6 +120,7 @@ def cancel_recipe_source(agent_id, session_id, application=None):
             state.pop("prior_proof", None)
             state.pop("prior_reviewed_demand", None)
             state.pop("prior_writing", None)
+            state.pop("visitor_review", None)
             state["asked"] = state["missed"] = None
             for key in ("held", "memory_conflict", "recall_progress", "last_public_turn", "prior_distinction"):
                 state.pop(key, None)
@@ -766,7 +767,7 @@ def _respond_turn(application, agent_id, prompt, session_id=None):
     if decision := safety_decision(prompt):
         application.clear_claim_latch(agent_id, session_id)
         reply, why = decision
-        for pending in ("held", "memory_conflict", "recipe_source", "recall_progress"):
+        for pending in ("held", "memory_conflict", "recipe_source", "recall_progress", "visitor_review"):
             STATE.pop(pending, None)
         STATE["game"] = STATE["asked"] = STATE["missed"] = None
         STATE["private"] = True
@@ -782,7 +783,7 @@ def _respond_turn(application, agent_id, prompt, session_id=None):
             from mochi.runtime_telemetry import observe_internal_fault
             observe_internal_fault(application, agent_id, "memory_control_guard_collision")
         application.clear_claim_latch(agent_id,session_id)
-        for pending in ("held","memory_conflict","recipe_source","recall_progress","last_public_turn","draft"):
+        for pending in ("held","memory_conflict","recipe_source","recall_progress","last_public_turn","draft","visitor_review"):
             STATE.pop(pending,None)
         STATE["game"] = STATE["asked"] = STATE["missed"] = None
         STATE["private"] = True
@@ -1496,7 +1497,7 @@ def chat(application, agent_id, prompt, session_id=None):
             return say(answer)
     # Local exact lessons, Academy and conversions already had precedence.
     # Do not let the tiny model fabricate a cooking method when no recipe matched.
-    if agent_id == "mochi-local" and application.runtime.consent_ledger is None:
+    if collective.local_owner(application,agent_id):
         if dish := kitchen.recipe_subject(text):
             STATE["asked"] = STATE["missed"] = None
             STATE["private"] = True
@@ -1521,8 +1522,11 @@ def chat(application, agent_id, prompt, session_id=None):
             "code": "explicit_self_report", "reason": "The user's stated feeling guides local expression, not evidence or permission.",
             "action": affect["intent"], "expression": affect["expression"],
             "guidance_protocol": affect["protocol"]}}
-    command = (collective.handle(application, text) or rehab.handle(application, text)
-               or _game(q) or _start(q))
+    if collective.owner_command(text) or rehab.owner_command(text) or documents.owner_command(text):
+        STATE["private"] = True
+        STATE["asked"] = STATE["missed"] = None
+    command = (collective.handle(application, text, agent_id=agent_id, review_state=STATE)
+               or rehab.handle(application,text,agent_id=agent_id) or _game(q) or _start(q))
     if command:
         STATE["asked"] = None
         return say(command)
@@ -1584,7 +1588,7 @@ def chat(application, agent_id, prompt, session_id=None):
              or preferences.handle(application, agent_id, prompt)
              or intentions.handle(application, agent_id, prompt))
     if reply is None:
-        reply = documents.handle(application, prompt)
+        reply = documents.handle(application,prompt,agent_id=agent_id)
         if reply and re.match(r"search documents:?\s+", text, re.I):
             reply = packs.reference_view(reply, "document-search")
     if reply is None:
@@ -1629,7 +1633,7 @@ def chat(application, agent_id, prompt, session_id=None):
         return say("I couldn't answer these:\n" + "\n".join(f"- {m}" for m in missed[-10:])
                    + "\nTeach me with: Teach: question = answer" if missed else "Nothing so far.")
     STATE["missed"] = None
-    reply = _save_statement(application, agent_id, text) or collective.learned(application, text)
+    reply = _save_statement(application, agent_id, text) or (collective.learned(application,text) if collective.local_owner(application,agent_id) else None)
     if reply:
         return say(reply)
     expression_context=guidance_signals(text) if agent_id=="mochi-local" else None
@@ -1654,7 +1658,7 @@ def chat(application, agent_id, prompt, session_id=None):
     if not reply:
         reply = _recall_page(application, agent_id, text)
     if not reply and not brain.model(application, agent_id):
-        hit = documents.passages(application, text, limit=1)
+        hit = documents.passages(application,text,limit=1) if collective.local_owner(application,agent_id) else []
         if hit:  # without a bigger model, show the passage instead of guessing
             reply = f"This part of {hit[0][0]} looks closest:\n{hit[0][1]}"
             reply = packs.reference_view(reply, "document-fallback")

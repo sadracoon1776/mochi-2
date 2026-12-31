@@ -497,6 +497,7 @@ def teachings(application, agent_id, message, *, session_id=None, include_review
     adapter = _adapter(application, agent_id)
     history = tuple(adapter.history) if adapter and application._context_session.get() else ()
     target = evidence_question(message, history)
+    owner_reference_access = collective.local_owner(application,agent_id)
     approved = [item["content"] for item in intentions.approved(application, agent_id)
                 if item.get("trust") == "local" and not consent.protected_memory_text(item["content"])]
     style_lessons = list(dict.fromkeys(item for item in approved if _standing_style_lesson(item)))[-10:]
@@ -506,9 +507,9 @@ def teachings(application, agent_id, message, *, session_id=None, include_review
         ], target)),
         ("Visitor lessons the user accepted", _select_optional([
             (q, f"{q}: {a} (learned from {collective._name(application, i['source'])})")
-            for i, q, a in collective._lessons(application, "accepted")
+            for i, q, a in (collective._lessons(application, "accepted") if owner_reference_access else [])
         ], target)),
-        (_FACT_HEADER, reviewed_claim_rows(application) if include_reviewed_claims else []),
+        (_FACT_HEADER, reviewed_claim_rows(application) if include_reviewed_claims and owner_reference_access else []),
         ("How you were taught to answer", [f"Q: {q} A: {a}" for q, a in _examples(message)]),
     ]
     found = documents.follow(application, agent_id, message, session_id=session_id)
