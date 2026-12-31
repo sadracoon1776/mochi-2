@@ -1,6 +1,7 @@
 """Keeping the user's notes straight: replacing, correcting and recalling them."""
 import re
 from collections import Counter
+from dataclasses import dataclass
 
 from . import documents
 from mochi import consolidation, retrieval
@@ -21,7 +22,7 @@ NATURAL = re.compile(
     r"|i live (?:in|at|on|near) [^?]{1,60})", re.I)
 
 
-_FAMILY_ROLE = r"sister|brother|mother|father|aunt|uncle|cousin"
+_FAMILY_ROLE = r"sister|brother|mother|father|aunt|uncle|cousin|grandmother|grandfather|daughter|son|niece|nephew|wife|husband|partner"
 _PET_KIND = r"cat|dog|rabbit|hamster|bird"
 _COUNT = {"a": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
           "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10}
@@ -31,11 +32,13 @@ _PROPER = r"[A-Z][A-Za-z'-]{0,29}"
 def family_residence(text):
     """Explicit named-relative residence; not a claim about current whereabouts."""
     clean = text.strip().rstrip(".! ")
-    match = re.fullmatch(rf"my ({_FAMILY_ROLE}) ([A-Za-z'-]{{1,30}}) lives in (.+)", clean, re.I)
+    match = re.fullmatch(rf"my ({_FAMILY_ROLE}) ([A-Za-z'-]{{1,30}}) (?:(?:now|currently) )?(?:lives|resides) in (.+)", clean, re.I)
     if not match:
         return None
     role, name, city = match.groups()
-    if not re.fullmatch(_PROPER, name) or not re.fullmatch(rf"{_PROPER}(?: {_PROPER}){{0,3}}", city):
+    if (not re.fullmatch(_PROPER,name) or not re.fullmatch(rf"{_PROPER}(?: {_PROPER}){{0,3}}",city)
+            or not consolidation._storage_plain(city.casefold())
+            or re.search(r"\b(?:formerly|previously|allegedly|reportedly|apparently|perhaps|supposedly|fiction|story|pretend|imaginary)\b",city,re.I)):
         return None
     return role.casefold(), name, city
 
@@ -73,11 +76,186 @@ def occupation_question(text):
 
 
 def family_name(text):
-    clean = text.strip().replace("’", "'").rstrip(".! ")
-    match = re.fullmatch(rf"my ({_FAMILY_ROLE})(?:'s name is| is (?:called|named)) ([A-Za-z'-]{{1,30}})", clean, re.I)
-    if not match or not re.fullmatch(_PROPER, match[2]):
+    if not isinstance(text,str) or len(text)>140 or "?" in text or "\n" in text:
         return None
-    return match[1].casefold(), match[2]
+    clean = text.strip().replace("’", "'").rstrip(".! ")
+    name = r"[A-Za-z'-]{1,30}"
+    direct = re.fullmatch(rf"my ({_FAMILY_ROLE})(?:'s name is| is (?:called|named)) ({name})",clean,re.I)
+    declared = re.fullmatch(rf"i have (?:a|an) ({_FAMILY_ROLE}) (?:named|called) ({name})",clean,re.I)
+    reversed_role = re.fullmatch(rf"({name}) is my ({_FAMILY_ROLE})",clean,re.I)
+    match = direct or declared or reversed_role
+    if not match:
+        return None
+    role, person = (match[2],match[1]) if reversed_role else match.groups()
+    if not re.fullmatch(_PROPER,person):
+        return None
+    # Capitalization at sentence start is not evidence of a proper name.
+    if person.casefold() in {"he","she","it","they","we","i","you","someone","anyone","nobody","everyone","this","that","maybe","perhaps","probably","apparently","unknown"}:
+        return None
+    return role.casefold(),person
+
+
+@dataclass(frozen=True)
+class OwnerFact:
+    """A bounded owner statement, not a new fact about the outside world."""
+    relation: str
+    subject: str
+    value: str
+    time_scope: str
+    situation: str = ""
+
+
+def _owned_object(raw):
+    """Exact simple object phrase; articles alone do not denote ownership."""
+    q=consolidation.statement_normalized(raw)
+    m=re.fullmatch(r"(?:a|an|the|my) ([a-z][a-z0-9 -]{0,49})",q)
+    if not m or not consolidation._storage_plain(m[1]) or len(m[1].split())>5:
+        return None
+    if re.search(r"\b(?:own|belongs|borrow|borrowed|rent|rented|lease|leased|maybe|probably|think|suppose|pretend|said|story|fiction|imaginary|wish|want|would|should|will|allegedly|reportedly|apparently|perhaps|supposedly|used|former|previous|previously|once|still|again|for|from|until|during|since|last|next|within|at|in|on|near|under|inside|outside|behind|beside|when|where|which|who|what|how)\b",m[1]):
+        return None
+    return m[1]
+
+
+def ownership_fact(text):
+    """Distinguish explicitly owned, not-owned, and previously owned objects.
+
+    Never infer from 'I have', appearance, currently using an item, place,
+    temporary possession, a report, a conditional or fictional statement.
+    """
+    if not isinstance(text,str) or len(text)>140 or "?" in text or "\n" in text:
+        return None
+    q=consolidation.statement_normalized(re.sub(r"^actually,? ","",text.strip(),flags=re.I))
+    if not q.startswith("i ") and not re.search(r" belongs to me$",q):
+        return None
+    match=re.fullmatch(r"i (?:currently |now )?(own|do not own|don't own|no longer own|used to own|owned) (.+)",q)
+    if match:
+        verb,raw=match.groups()
+        subject=_owned_object(raw)
+        if subject:
+            return OwnerFact("ownership",subject,"yes" if verb in {"own","used to own","owned"} else "no",
+                             "past" if verb in {"used to own","owned"} else "current")
+    match=re.fullmatch(r"(.+) belongs to me",q)
+    if match and (subject:=_owned_object(match[1])):
+        return OwnerFact("ownership",subject,"yes","current")
+    return None
+
+
+def owner_fact_question(text):
+    """Only complete owner-specific questions; no generic biography lookup."""
+    if not isinstance(text,str) or len(text)>160 or "\n" in text:
+        return None
+    q=consolidation.normalized(text)
+    q=re.sub(r"^(?:(?:can|could|would) you (?:tell me|remind me)|please tell me|do you remember) ","",q)
+    if m:=re.fullmatch(r"(?:do i (?:currently |still )?own|did i (?:say i )?(?:used to )?own) (.+)",q):
+        if subject:=_owned_object(m[1]):
+            # 'Did I say I own' asks about current recorded wording, while
+            # 'Did I own' asks past factual history. Do not conflate them.
+            return ("owns",subject,"current" if q.startswith(("do i ","did i say i own ")) else "past")
+    if m:=re.fullmatch(r"(?:what (?:do i own|did i say i own|did i tell you i own)|what (?:items|things|objects) do i own)",q):
+        return ("owns","","current")
+    if q in {"what did i own previously","what did i used to own","what did i use to own","what used to belong to me"}:
+        return ("owns","","past")
+    if m:=re.fullmatch(r"how is ([a-z][a-z'-]{0,29}) related to me|what is my relationship (?:with|to) ([a-z][a-z'-]{0,29})",q):
+        return ("relative",m[1] or m[2],"current")
+    # Named role disambiguation with current residence, not whereabouts.
+    if m:=re.fullmatch(rf"where does my ({_FAMILY_ROLE}) ([a-z][a-z'-]{{0,29}}) (?:live|reside)|(?:what|which) city does my ({_FAMILY_ROLE}) ([a-z][a-z'-]{{0,29}}) (?:live|reside) in",q):
+        return ("residence",(m[1] or m[3],m[2] or m[4]),"current")
+    return None
+
+
+def owner_fact_answer(application,agent_id,question):
+    request=owner_fact_question(question)
+    if request is None:
+        return None
+    if agent_id!="mochi-local" or application.runtime.consent_ledger is not None:
+        return "Personal fact recall requires authorized local owner access."
+    from . import consent
+    kind,target,scope=request
+    # Query only current own local notes and verified supersession metadata.
+    # Read-only: no history re-injection, new evidence, or inference by word overlap.
+    active=[r for r in notes(application,agent_id) if not consent.protected_memory_text(r["content"]) and not consent.sensitive(r["content"])]
+    if kind=="relative":
+        matches=set()
+        for r in active:
+            identity=family_name(r["content"]) or family_residence(r["content"]) or family_occupation(r["content"])
+            if identity and identity[1].casefold()==target:
+                matches.add((identity[0],identity[1]))
+        if not matches:
+            return "I don't have a saved family relationship for that name. I won't guess."
+        if len(matches)>1:
+            return "I have several saved relationships for that name: "+"; ".join(name+" is your "+role for role,name in sorted(matches)[:8])+". Which person do you mean?"
+        role,name=next(iter(matches))
+        return f"You told me {name} is your {role}."
+    if kind=="residence":
+        role,name=target
+        matches={row[2] for r in active if (row:=family_residence(r["content"])) and row[0]==role and row[1].casefold()==name}
+        if not matches:
+            return "I don't have a saved residence for that named relative. I won't substitute another person."
+        if len(matches)>1:
+            return "Your saved residence reports disagree: "+"; ".join(sorted(matches))+". Which is current?"
+        return f"You told me your {role} {name.title()} lives in {next(iter(matches))}. I haven't verified their current whereabouts."
+    records=[(ownership_fact(r["content"]),r) for r in active]
+    if scope=="past":
+        reports=[r["content"] for fact,r in records if fact and fact.time_scope=="past" and (not target or fact.subject==target)]
+        # A replaced claim could have been an error. Quote only the earlier
+        # wording as superseded, never treat it as a verified past event.
+        if not reports:
+            related=[r for fact,r in records if fact and fact.time_scope=="current" and (not target or fact.subject==target)]
+            ids={i for r in related for i in r.get("replaces_ids",[]) if isinstance(i,str)}
+            prior=[r["content"] for r in application.runtime.memory.records_for_agent(agent_id)
+                   if r.get("memory_id") in ids and r.get("category")=="superseded" and r.get("trust")=="local"
+                   and not consent.protected_memory_text(r["content"]) and not consent.sensitive(r["content"])
+                   and (fact:=ownership_fact(r["content"])) and (not target or fact.subject==target)]
+            if prior:
+                return "Your earlier, now superseded ownership wording: "+"; ".join(prior[:8])+". That revision does not establish that the earlier statement was true."
+            return "I don't have an explicit saved past-ownership report for that. I won't infer past ownership."
+        return "You previously told me: "+"; ".join(reports[:8])+". This is your report, not independent verification."
+    found={}
+    for fact,r in records:
+        if fact and fact.time_scope=="current" and (not target or fact.subject==target):
+            found.setdefault(fact.subject,set()).add(fact.value)
+    if not found:
+        return "I don't have a saved ownership statement for that. Possession or a saved location alone is not proof of ownership."
+    if any(len(v)>1 for v in found.values()):
+        return "Your saved ownership statements conflict. Which is current? I won't choose one."
+    if target:
+        return f"You told me you {'own' if found[target]=={'yes'} else 'do not own'} the {target}. I haven't verified whether that's still current."
+    owned=[subject for subject,values in found.items() if values=={"yes"}]
+    if not owned:
+        return "Your current saved ownership reports do not identify any objects you own. I won't infer ownership from other notes."
+    return "You told me you own: "+", ".join(owned[:8])+(f" (first 8 of {len(owned)})" if len(owned)>8 else "")+". These are your saved reports, not current-world verification."
+
+
+def ownership_location_boundary(application,agent_id,question):
+    """Only a last-resort location refusal after existing location paths.
+
+    Ownership cannot stand in for physical location. Don't intercept a real
+    saved placement/storage answer, and don't capture arbitrary where-queries.
+    """
+    if (agent_id!="mochi-local" or application.runtime.consent_ledger is not None
+            or not isinstance(question,str) or len(question)>160):
+        return None
+    q=consolidation.normalized(question)
+    q=re.sub(r"^(?:(?:can|could|would) you (?:tell me|remind me)|please tell me) ","",q)
+    m=re.fullmatch(r"where (?:is|are) (my [a-z][a-z0-9 -]{0,49}?)(?: right now| now| currently)?",q)
+    if not m or not (subject:=_owned_object(m[1])):
+        return None
+    from . import consent
+    if any((fact:=ownership_fact(r["content"])) and fact.subject==subject
+           and not consent.sensitive(r["content"]) and not consent.protected_memory_text(r["content"])
+           for r in notes(application,agent_id)):
+        # Reuse the pre-existing bounded storage/placement resolvers; never
+        # let ownership hide a separately reported habit or placement.
+        if report:=stored_location(application,agent_id,"Where do I keep my "+subject+"?"):
+            if consent.protected_memory_text(report) or consent.sensitive(report):
+                return "I have a potentially sensitive location report; I won't disclose it here."
+            return report+" That is saved storage information, not a verified current location."
+        if report:=reported_placement(application,agent_id,"Where did I put my "+subject+"?"):
+            if consent.protected_memory_text(report) or consent.sensitive(report):
+                return "I have a potentially sensitive location report; I won't disclose it here."
+            return report
+        return "I have a saved ownership report for that item, but ownership doesn't establish its location. I don't have a matching saved location report and can't verify where it is now."
+    return None
 
 
 def pet_group(text):
@@ -287,6 +465,8 @@ def slot_value(content):
     Only known slot spelling aliases are canonicalized; values are compared
     separately. Same-value phrasings may coexist, changed values supersede.
     """
+    if (owned := ownership_fact(content)) and owned.time_scope=="current":
+        return ("my ownership of "+owned.subject,owned.value)
     if (work := work_note(content)) and work[0]=="status":
         return ("my work status", "i work" if work[1] else "i do not work")
     if resident := family_residence(content):
@@ -394,7 +574,7 @@ def natural_note(text):
     clean = re.sub(r"^actually,? ", "", text.strip(), flags=re.I).rstrip(".! ")
     if not clean or re.search(r"\b(is not|is no longer|isn't|are not|are no longer|aren't)\b", clean, re.I):
         return None
-    if work_note(clean) or family_residence(clean) or family_name(clean) or family_occupation(clean) or pet_group(clean) or pet_color(clean):
+    if ownership_fact(clean) or work_note(clean) or family_residence(clean) or family_name(clean) or family_occupation(clean) or pet_group(clean) or pet_color(clean):
         return clean
     signature = consolidation.note_signature(clean)
     if signature[0] in {"stored-at-scope", "reported-placement"}:

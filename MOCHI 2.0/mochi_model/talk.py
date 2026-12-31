@@ -334,6 +334,9 @@ def _save_statement(application, agent_id, text):
     if taken_back:
         return taken_back
     if fact := memory.natural_note(text):
+        if (memory.ownership_fact(fact) or memory.family_name(fact) or memory.family_residence(fact)) and (
+                agent_id!="mochi-local" or application.runtime.consent_ledger is not None):
+            return "Personal fact capture requires authorized local owner access."
         replaced = memory.save(application, agent_id, fact)
         if replaced is None:
             return "I already have that."
@@ -1324,6 +1327,10 @@ def _respond(application, agent_id, prompt, session_id):
             answer=memory.work_answer(application,agent_id,"How long have I worked at my current job?")
             if answer:
                 return {"text":answer,"session_id":session_id}
+    if owner_report:=memory.owner_fact_answer(application,agent_id,prompt):
+        STATE["asked"]=STATE["missed"]=None
+        STATE["private"]=True
+        return {"text":owner_report,"session_id":session_id,"history_retained":False}
     if own_reply:=memory.assistant_recall(application,agent_id,session_id,prompt):
         STATE["asked"]=STATE["missed"]=None
         STATE["private"]=True  # do not reintroduce a historical quote as fresh evidence
@@ -1339,6 +1346,10 @@ def _respond(application, agent_id, prompt, session_id):
             _forget_missed(application, agent_id, taught[1])
         STATE["asked"] = STATE["missed"] = None
         return {"text": reply, "session_id": session_id}
+    if location_boundary:=memory.ownership_location_boundary(application,agent_id,prompt):
+        STATE["asked"]=STATE["missed"]=None
+        STATE["private"]=True
+        return {"text":location_boundary,"session_id":session_id,"history_retained":False}
     return chat(application, agent_id, prompt, session_id=session_id)
 
 
