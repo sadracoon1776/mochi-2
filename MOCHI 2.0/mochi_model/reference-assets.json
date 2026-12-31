@@ -13,8 +13,8 @@
     },
     {
       "path": "mochi_model/academy_data/catalog.json",
-      "bytes": 12027,
-      "sha256": "9f43959f679c9eb137d578fd90a9d6dafaf82e4337021904291b80fd8fa5eb92"
+      "bytes": 12258,
+      "sha256": "c46da557fe950cb8b4922c118400fd5ddd169a228903bdae22d7c3ef999639c3"
     },
     {
       "path": "mochi_model/academy_data/emerald-tablets.txt",
@@ -43,8 +43,8 @@
     },
     {
       "path": "mochi_model/academy_data/language-reasoning.txt",
-      "bytes": 46895,
-      "sha256": "809d466397dbddc727fd829393a65c4454e85e3f3de73d33b5383deb162afe82"
+      "bytes": 48749,
+      "sha256": "b65f48e311370fa195f31341c05bb25dbda90aeeccee2e6fcf53f36931db49b2"
     },
     {
       "path": "mochi_model/academy_data/learning-pipelines.txt",
@@ -53,8 +53,8 @@
     },
     {
       "path": "mochi_model/academy_data/lessons.json",
-      "bytes": 63340,
-      "sha256": "9fcbedfc3abe8d7c4ce292edbab333ab373c176277f5ed4fe1a0b9051f211f66"
+      "bytes": 65847,
+      "sha256": "bbdb3c78b8d825e0c218f7fee1b5d848aa7518eb33befb2569d330d71528444d"
     },
     {
       "path": "mochi_model/academy_data/liberty.txt.gz",
@@ -88,8 +88,8 @@
     },
     {
       "path": "mochi_model/academy_data/training_qa.txt",
-      "bytes": 67215,
-      "sha256": "11bff5c88ad6b24163cfcaa859634544eeec4f92c57b404b0f4041779e044177"
+      "bytes": 68866,
+      "sha256": "702951ccc27cbbef5459967c113a5338e908a392b0ee2d7fbaa98d2fd44b44f8"
     },
     {
       "path": "mochi_model/lexicon/LICENSE.txt",

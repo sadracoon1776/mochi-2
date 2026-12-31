@@ -135,10 +135,10 @@
       "source": "Original educational explanations based on owner-supplied vocabulary notes; bundled Princeton WordNet provides separate lexical entries. Quantum reference: University of Waterloo Quantum 101 glossary, https://uwaterloo.ca/institute-for-quantum-computing/outreach/quantum-101/glossary.",
       "rights": "Original educational text and examples written for MOCHI; no externally downloaded thesaurus entries or articles reproduced.",
       "file": "language-reasoning.txt",
-      "bytes": 46895,
-      "sha256": "809d466397dbddc727fd829393a65c4454e85e3f3de73d33b5383deb162afe82",
-      "raw_sha256": "809d466397dbddc727fd829393a65c4454e85e3f3de73d33b5383deb162afe82",
-      "raw_bytes": 46895,
+      "bytes": 48749,
+      "sha256": "b65f48e311370fa195f31341c05bb25dbda90aeeccee2e6fcf53f36931db49b2",
+      "raw_sha256": "b65f48e311370fa195f31341c05bb25dbda90aeeccee2e6fcf53f36931db49b2",
+      "raw_bytes": 48749,
       "gutenberg": false
     },
     {
@@ -195,7 +195,16 @@
       "sha256": "afc9c57bff4dc4a1a67c1293d17f55e7e5a835b97594cc7c6fb5923672a514c5",
       "raw_sha256": "afc9c57bff4dc4a1a67c1293d17f55e7e5a835b97594cc7c6fb5923672a514c5",
       "raw_bytes": 2705,
-      "gutenberg": false
+      "gutenberg": false,
+      "title_aliases": [
+        "emerald tablets of thoth",
+        "the emerald tablets of thoth",
+        "emerald tablets"
+      ],
+      "related_title_aliases": [
+        "book of thoth",
+        "the book of thoth"
+      ]
     },
     {
       "id": "sumerian-texts",

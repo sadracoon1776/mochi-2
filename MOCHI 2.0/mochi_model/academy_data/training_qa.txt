@@ -794,6 +794,30 @@ A: A short poetic form originating in Japan. Traditional Japanese haiku conventi
 Q: What does 5-7-5 mean in a haiku?
 A: For the usual English 5-7-5 exercise, line one has five syllables, line two has seven, and line three has five, totaling seventeen. Count spoken syllables, not words or letters. Check each line separately; meter alone does not establish poetic quality.
 
+[Source: MOCHI Academy: Language, Meaning and Reasoning]
+Q: What is the Book of Life?
+A: In biblical usage, the Book of Life is a religious image of a register associated with divine judgment and eternal life (Revelation 20:12–15). It can also be a creative work's title; a specific work needs context.
+
+[Source: MOCHI Academy: Language, Meaning and Reasoning]
+Q: What is a walk of life?
+A: A walk of life is a particular occupation, social situation or background.
+
+[Source: MOCHI Academy: Language, Meaning and Reasoning]
+Q: What are walks of life?
+A: Walks of life refers to different occupations or social backgrounds. People from all walks of life are people from many parts of society.
+
+[Source: MOCHI Academy: Language, Meaning and Reasoning]
+Q: What is the difference between Book of Life, walk of life and walks of life?
+A: Book of Life is a religious image or creative title depending on context. A walk of life is one occupation or social background; walks of life is the plural. The shared word life does not make the expressions equivalent.
+
+[Source: MOCHI Academy: Language, Meaning and Reasoning]
+Q: What is cue overload?
+A: Cue overload occurs when one retrieval cue fits too many competing records to identify the intended one reliably. More specific contextual cues can resolve competition without deleting unrelated knowledge.
+
+[Source: MOCHI Academy: Language, Meaning and Reasoning]
+Q: What is word-sense linking?
+A: Word-sense linking identifies a meaningful span in a sentence and connects it to a context-appropriate sense. Contrastive disambiguation compares candidate meanings; similar wording does not prove equivalence.
+
 [Source: MOCHI Academy deterministic unit exercises; NIST]
 Q: Convert 1 metric cup to ml.
 A: 1 metric cup = 250 ml.

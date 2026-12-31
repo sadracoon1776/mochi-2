@@ -216,3 +216,12 @@ The notation 5-7-5 states the requested counts in order: first line five syllabl
 FINAL STUDY RULES
 
 Ask what the user means when several senses fit and the choice materially changes the task. Preserve distinction between words, concepts, evidence, actions and permissions. Label assumptions, forecasts, observations, and reviewed reference material; do not turn context into facts or authority. Make meaningful progress and evaluate justification separately. Apply the existing architecture's memory, retrieval, planning, evidence and governance functions instead of inventing a new engine merely to name each concept.
+
+PHRASE IDENTITY, CUE OVERLOAD AND CONTEXTUAL RELEVANCE
+
+A phrase can identify a concept different from the meaning of its individual words.
+In biblical usage, the Book of Life is a religious image of a register associated with divine judgment and eternal life (Revelation 20:12–15). The phrase can also be a title of a particular creative work; context identifies which one. A walk of life is a person's occupation, social situation or background. Walks of life is plural: several occupations or social backgrounds. People from all walks of life means people from many parts of society. These are original paraphrases informed by Princeton WordNet and Cambridge English Dictionary, and the biblical passage just named.
+
+Related expressions are not interchangeable. Word-sense linking identifies a meaningful span and its context-appropriate sense. Multiword expression recognition treats an idiom as a unit. Cue overload is retrieval competition when many distinct memories fit an insufficiently specific cue. Contrastive disambiguation uses differences in context and meaning to separate candidates. Inhibitory retrieval gating means temporarily withholding irrelevant candidates without forgetting them. Research inspiration: Van Dyke and McElree, Retrieval Interference in Sentence Comprehension (2006); Word Sense Linking: Disambiguating Outside the Sandbox (ACL Findings, 2024); The Other Side of the Coin: Unsupervised Disambiguation of Potentially Idiomatic Expressions by Contrasting Senses (ACL Workshop, 2018).
+
+Prefer the whole phrase, the referent and the user's demand over shared words. A definition request activates one sense; a comparison request permits related but distinct senses. Never let familiarity, repetition or a shared component override the actual question. Preserve the originals and only consolidate proven equivalence.

@@ -104,7 +104,7 @@ def lessons():
     if path.stat().st_size > 100_000:
         raise ValueError("Academy lessons are too large.")
     rows = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(rows, list) or len(rows) > 200:
+    if not isinstance(rows, list) or len(rows) > 208:
         raise ValueError("Invalid Academy lesson list.")
     return rows
 
@@ -241,10 +241,10 @@ def direct_question(prompt):
         aliases[dish + " recipe"] = target
         aliases["recipe for " + dish] = target
     key = aliases.get(key, key)
-    if not key.startswith(("what ", "how ", "why ", "can ", "does ", "do ", "is ", "are ", "should ")):
+    if not key.startswith(("what ", "how ", "why ", "can ", "does ", "do ", "is ", "are ", "should ", "define ")):
         return None
     for row in lessons():
-        if key == _question(row["question"]):
+        if key == _question(row["question"]) or key in {_question(a) for a in row.get("aliases", ())}:
             title = catalog()[row["book"]]["title"]
             answer = row["answer"]
             if _question(prompt) == "what are the six senses":

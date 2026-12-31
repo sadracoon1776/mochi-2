@@ -61,6 +61,8 @@ BUNDLED_PACKS = {
         "ff1c3b14d5fc26569b68e1ccc6a94891a73803324650a6b62f2397caa5a726dd"),
 }
 _INSTALL_LOCK = threading.RLock()
+# Owner shorthand applies only while resolving a book title, not to the underlying pack.
+BOOK_TITLE_SHORTHANDS = {"paleozoic-diet": ("paleozoic",)}
 
 
 class PrivateReference(str):
@@ -382,6 +384,24 @@ _PERSONAL_LOOKUP = re.compile(
 
 
 
+def _definition_phrase(message):
+    """For explicit definition demands, preserve the whole multiword span."""
+    match = re.fullmatch(r"(?:what does (.+?) mean|what is the meaning of (.+?)|define\s*:\s*(.+?))[?.!]?",
+                         message.strip(), re.I)
+    if not match:
+        return None
+    span = next(x for x in match.groups() if x is not None)
+    key = _phrase_key(span)
+    return key if len(key.split()) >= 2 else None
+
+
+def _phrase_key(value):
+    words = re.findall(r"[a-z0-9]+", value.casefold())
+    if words and words[0] in {"a", "an", "the"}:
+        words = words[1:]
+    return " ".join(words)
+
+
 def search(application, message, limit=3, agent_id=None, *, session_id=None, selected_pack=None, _selected_snapshot=None):
     """(pack title, entry) pairs that bear on the message, best first. Never review entries."""
     context = application.session_references(agent_id, session_id) if agent_id else None
@@ -416,6 +436,7 @@ def search(application, message, limit=3, agent_id=None, *, session_id=None, sel
             context.pop("packs", None)
         return []
     scored = []
+    phrase = _definition_phrase(message) if selected_pack is None else None
     for _, pack in snapshot if snapshot is not None else saved(application):
         if selected_pack is None and pack["retrieval_scope"] == "named":
             continue
@@ -423,6 +444,9 @@ def search(application, message, limit=3, agent_id=None, *, session_id=None, sel
             continue
         for entry in pack["knowledge"]:
             if entry["review"]:
+                continue
+            if phrase is not None and not any(_phrase_key(label) == phrase for label in
+                                                [entry["topic"], *entry["keywords"]]):
                 continue
             keys = documents._words(" ".join(entry["keywords"] + [entry["topic"]]))
             overlap = wanted & keys
@@ -481,10 +505,61 @@ def study_presentation(title, entry):
     return PrivateReference(describe(title, entry), display_text=body)
 
 
+def _book_reference_request(application, command, context):
+    """Resolve an explicit book title, never substitute a vaguely related book."""
+    verb = r"(?:do you know|have you heard of|know|(?:(?:can|could) you |please )?(?:tell me about|read(?: me)?|explain))"
+    bare = re.fullmatch(verb + r" (?:a |the |this |that |my )?book", command)
+    explicit = re.fullmatch(verb + r" (?:a |the |this |that |my )?book(?: called| titled)?\s+(.+)", command)
+    if bare:
+        if context is not None:
+            context["pending_book_title"] = True
+        return PrivateReference("What's the book's title?")
+    title = explicit.group(1) if explicit else None
+    if context is not None and context.pop("pending_book_title", False) and title is None:
+        if (0 < len(command) <= 120 and len(command.split()) <= 14
+                and not re.match(r"^(?:what|why|how|when|where|who|can|could|do|does|is|are|i |you |hello|hi|okay|ok|thanks|no|yes|stop|never mind)\b", command)):
+            title = re.sub(r"^(?:the title is|title:)\s*", "", command)
+    if title is None:
+        return None
+    key = _phrase_key(title)
+    from . import academy
+    matches = []
+    try:
+        for book in academy.catalog().values():
+            direct = {_phrase_key(label) for label in (book["title"], book["id"], *book.get("title_aliases", ()))}
+            related = {_phrase_key(label) for label in book.get("related_title_aliases", ())}
+            if key in direct or key in related:
+                # Verify the actual content before reporting access.
+                academy._text(book["id"])
+                matches.append(("academy", book["title"], book["id"], key not in direct))
+    except (OSError, TypeError, ValueError, KeyError):
+        pass
+    for _,pack in saved(application):
+        aliases = BOOK_TITLE_SHORTHANDS.get(pack["id"], ())
+        if key in {_phrase_key(name) for name in (*_names(pack), *aliases)}:
+            matches.append(("pack", pack["title"], pack["id"], False))
+    if context is not None:
+        context.pop("packs", None)
+    if len(matches) == 1:
+        kind, title, ident, related = matches[0]
+        if context is not None:
+            context["book_title_selection"] = (kind, ident)
+        if related:
+            return PrivateReference(f"My local shelf has {title}, a related reference. These titles are not necessarily the same work.",
+                                    source_text=f"Local Academy reference: {title}; Book: {ident} 1")
+        return PrivateReference(f"I have {title} in my local reference library.",
+                                source_text=f"Local {kind} reference: {title}")
+    if len(matches) > 1:
+        return PrivateReference("I found more than one matching local title. Which edition or author do you mean?")
+    return PrivateReference("I haven't heard of that one in my local library.")
+
+
 def handle(application, agent_id, prompt, *, session_id=None):
     """Return a reply if this is a pack command or a request to hear a pack, otherwise None."""
     command = " ".join(prompt.strip().lower().split()).rstrip(".?! ")
     context = application.session_references(agent_id, session_id)
+    if (book_reply := _book_reference_request(application, command, context)) is not None:
+        return book_reply
     if agent_id == "mochi-local" and command in ("bundled packs", "show bundled packs"):
         return bundled_list(application)
     if agent_id == "mochi-local" and (bundled := re.fullmatch(r"install bundled pack ([^:]{1,80})", command)):
