@@ -1061,6 +1061,7 @@ def _respond_turn(application, agent_id, prompt, session_id=None):
         refs = application.session_references(agent_id, session_id)
         if refs is not None:
             refs.pop("packs", None)  # only this conversation's last look-ups
+            refs.pop("viewer_reference_source", None)
     waiting = {item["lesson_id"] for item in intentions.suggestions(application, agent_id)}
     STATE["private"] = False
     result = _confirm(application, agent_id, prompt, session_id)
@@ -1334,6 +1335,9 @@ def chat(application, agent_id, prompt, session_id=None):
         STATE["private"] = True
         STATE["prior_reviewed_demand"] = {"application": id(application), "expires": time.monotonic() + 180,
                                           "question": text, "supported": reviewed["reasoning"]["status"] == "supported"}
+        view = packs.reference_view(reviewed.get("text"), "reviewed-proof")
+        if isinstance(view, packs.PrivateReference):
+            return {**reviewed, **packs.reference_payload(application, agent_id, session_id, view), "session_id": session_id}
         return {**reviewed, "session_id": session_id}
     if (alias_result := offline_reasoning.scoped_alias_answer(application, agent_id, text)) is not None:
         STATE["asked"] = STATE["missed"] = None
@@ -1376,6 +1380,10 @@ def chat(application, agent_id, prompt, session_id=None):
         if (answer := reference(text)) is not None:
             STATE["asked"] = STATE["missed"] = None
             STATE["private"] = True  # reference/calculation, not an automatically learned lesson
+            kind = "academy" if reference is academy.handle else "dictionary" if reference is dictionary.handle else "kitchen"
+            reference_reply = packs.reference_view(answer, kind)
+            if isinstance(reference_reply, packs.PrivateReference):
+                return {**packs.reference_payload(application, agent_id, session_id, reference_reply), "session_id": session_id}
             return say(answer)
     # Local exact lessons, Academy and conversions already had precedence.
     # Do not let the tiny model fabricate a cooking method when no recipe matched.
@@ -1465,8 +1473,13 @@ def chat(application, agent_id, prompt, session_id=None):
                    else "I'm using my own tiny model. Install Ollama for freer answers.")
     reply = (selfhood.handle(application, agent_id, prompt)
              or preferences.handle(application, agent_id, prompt)
-             or intentions.handle(application, agent_id, prompt) or documents.handle(application, prompt)
-             or packs.handle(application, agent_id, prompt, session_id=session_id))
+             or intentions.handle(application, agent_id, prompt))
+    if reply is None:
+        reply = documents.handle(application, prompt)
+        if reply and re.match(r"search documents:?\s+", text, re.I):
+            reply = packs.reference_view(reply, "document-search")
+    if reply is None:
+        reply = packs.handle(application, agent_id, prompt, session_id=session_id)
     if isinstance(reply, packs.PrivateReference):
         # Keep explicit named study, held-review and attribution/narration
         # displays out of subsequent ordinary model history. The session's
@@ -1474,10 +1487,7 @@ def chat(application, agent_id, prompt, session_id=None):
         # Do not delete or claim to sanitize older saved conversations.
         STATE["private"] = True
         STATE["asked"] = STATE["missed"] = None
-        result = {**say(str(reply)), "reference_only": True, "history_retained": False}
-        if reply.display_text is not None:
-            result["display_text"] = reply.display_text
-        return result
+        return {**packs.reference_payload(application, agent_id, session_id, reply), "session_id": session_id}
     if reply:
         return say(reply)
     if q in ("openvoice status", "set up openvoice", "setup openvoice"):
@@ -1538,8 +1548,9 @@ def chat(application, agent_id, prompt, session_id=None):
         hit = documents.passages(application, text, limit=1)
         if hit:  # without a bigger model, show the passage instead of guessing
             reply = f"This part of {hit[0][0]} looks closest:\n{hit[0][1]}"
+            reply = packs.reference_view(reply, "document-fallback")
         elif found := packs.search(application, text, limit=1, agent_id=agent_id, session_id=session_id):
-            reply = packs.describe(*found[0])
+            reply = packs.study_presentation(*found[0])
     if not reply:
         question = (text.rstrip().endswith("?") or
                     bool(re.match(r"(?i)^(?:what|who|where|when|why|how|which|define|explain|calculate|is|are|does|do|can|could)\b", text)))
@@ -1562,4 +1573,9 @@ def chat(application, agent_id, prompt, session_id=None):
         return {**result, "text": reply, "decision": {"code": "information_gap",
                 "reason": "No supported local answer was identified for this wording.",
                 "action": "request_evidence"}}
+    if isinstance(reply, packs.PrivateReference):
+        ref_payload = packs.reference_payload(application, agent_id, session_id, reply)
+        # The native model may already have logged its unknown response.
+        # Do not claim deletion of existing history.
+        return {**result, **{k:v for k,v in ref_payload.items() if k != "history_retained"}}
     return {**result, "text": reply}

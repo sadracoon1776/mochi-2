@@ -432,7 +432,9 @@ def main():
                     say("Convert: 1 cup to ml", "236.588 ml")
                     say("Convert: 1 cup unknown ingredient to g", "won't guess an unknown density")
                     with patch.dict(os.environ, {"MOCHI_OFFLINE_LOCK": "1"}):
-                        say("bread recipe", "Local Academy reference")
+                        bread = say("bread recipe", "flour")
+                        assert "Local Academy reference" not in bread.inner_text()
+                        say("What passage is this?", "Local Academy reference")
                         say("rice recipe", "375–500 mL")
                         say("barley pilaf recipe", "May I check a reliable source?")
                         say("no", "won't look up or invent a recipe")

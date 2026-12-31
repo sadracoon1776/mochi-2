@@ -5,7 +5,7 @@ import re
 
 from mochi import consolidation, continuity, links, retrieval, skills
 from mochi.governance import Registry
-from . import academy, brain_panel, consolidation_panel, dictionary, kitchen, memory, rehab_panel, workspace_panel, task_memory_panel
+from . import academy, brain_panel, consolidation_panel, dictionary, kitchen, memory, packs, rehab_panel, workspace_panel, task_memory_panel
 
 REASON = "Decided by the owner in chat."
 MAX_SHOWN = 4000  # longer items can't be approved here, so you always see all of what you approve
@@ -166,7 +166,11 @@ def handle(application, owner, text):
             if (reference is academy.handle and "\n[Local Academy reference:" in result
                     and memory.matching_lessons(application, owner, text)):
                 return None
-            return result
+            if reference is academy.handle:
+                return packs.reference_view(result, "academy")
+            if reference is dictionary.handle:
+                return packs.reference_view(result, "dictionary")
+            return packs.reference_view(result, "kitchen")
     # Explicit read-only Infinity Chess projection. This is not an ordinary
     # answer route: do not turn a raw chat question into reviewed evidence.
     if re.match(r"^reason shadow(?:\s|:|$)", text.strip(), re.I):

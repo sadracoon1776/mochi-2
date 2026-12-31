@@ -318,7 +318,14 @@
     }
     if (!/^memory conflict [a-f0-9]{16} (yes|no|cancel)$/i.test(prompt)) {
       const command = await post('/panel', {prompt, session_id: session});
-      if (typeof command.text === 'string') return {text: command.text, command: true, labActions: command.lab_actions};
+      if (typeof command.text === 'string') {
+        if (command.session_id) {
+          session = command.session_id;
+          try { localStorage.setItem('mochi-session', session); } catch (e) {}
+        }
+        const visible = command.reference_only === true && typeof command.display_text === 'string' ? command.display_text : command.text;
+        return {text: visible, command: true, labActions: command.lab_actions};
+      }
     }
     // The backend accepts an old valid session ID or rejects invalid/foreign
     // IDs. Never repeat a failed write in a new session: it may already exist.

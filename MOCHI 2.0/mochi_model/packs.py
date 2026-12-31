@@ -65,11 +65,111 @@ _INSTALL_LOCK = threading.RLock()
 
 class PrivateReference(str):
     """Explicit named/held-reference display, never ordinary model history."""
-    def __new__(cls, text, *, display_text=None):
+    def __new__(cls, text, *, display_text=None, source_text=None):
         item = super().__new__(cls, text)
         item.display_text = display_text
+        item.source_text = source_text
         return item
 
+
+
+SOURCE_QUESTIONS = frozenset({"where did that come from", "what is your source", "what's your source",
+    "source for that", "sources for that", "how do you know that", "what passage is this",
+    "what passage was that", "which passage is this"})
+
+
+def source_request(prompt):
+    return " ".join(prompt.strip().casefold().replace("’", "'").split()).rstrip(".?! ") in SOURCE_QUESTIONS
+
+
+def reference_view(text, kind):
+    """Format only trusted local-reference wrapper fields, never model prose.
+
+    The transport keeps the full original text for compatibility; only the
+    presentation and spoken reply use the clean text. Meaningful caveats,
+    measurements, and uncertainty remain visible.
+    """
+    if not isinstance(text, str):
+        return text
+    display, sources = text, []
+    if kind == "academy":
+        lines = text.splitlines()
+        # Strip only wrapper fields the Academy itself generates. A quote in
+        # the middle of a book is content, even if it resembles a label.
+        if lines and lines[-1].startswith("[Local Academy reference:") and lines[-1].endswith("]"):
+            sources.append(lines.pop().strip("[]"))
+            display = "\n".join(lines).strip()
+        elif lines and lines[0] == "Local Academy lessons (attributed reference, not model generation):":
+            out = []
+            for line in lines[1:]:
+                if line.startswith("[From:") and line.endswith("]"):
+                    sources.append(line.strip("[]"))
+                else:
+                    out.append(line)
+            display = "\n".join(out).strip()
+        elif len(lines)>3 and lines[2].startswith("Reader page ") and lines[3].startswith("Source: "):
+            sources.append(lines.pop(3))
+            display = "\n".join(lines).strip()
+    elif kind == "dictionary":
+        lines = text.splitlines()
+        if lines and lines[0].startswith("Local dictionary: "):
+            sources.append(lines[0]); lines = lines[1:]
+        out = []
+        for line in lines:
+            if line == "Reference entries, not a model-generated answer.":
+                continue
+            if line.startswith("Local reference: ") and line.endswith(". No memory was changed."):
+                sources.append(line.removesuffix(" No memory was changed.")); continue
+            out.append(line)
+        display = "\n".join(out).strip()
+    elif kind == "kitchen" and text.startswith("Offline conversion (rounded display):\n"):
+        # Converter emits trusted fixed bibliography strings. Hide only those,
+        # not units, approximation, ingredient density or food safety warnings.
+        from . import kitchen
+        for citation in {kitchen.NIST, *(row[3] for row in kitchen.FOODS.values())}:
+            if citation in display:
+                sources.append(citation)
+                display = display.replace(" ("+citation+")", "").replace("["+citation+"; ", "[").replace(" ["+citation+"]", "")
+    elif kind == "reviewed-proof":
+        # Host-rendered provenance is separate from the conclusion, while
+        # conflict/uncertainty sentences and the reviewed statements stay.
+        for line in text.splitlines():
+            if line.startswith("- "):
+                match = re.search(r" \[source: [^\[\]\n]+\]$", line)
+                if match:
+                    sources.append(line)
+                    display = display.replace(line, line[:match.start()], 1)
+    elif kind == "document-search":
+        # documents.handle constructs each result from a sanitized title and
+        # a single-line passage. Retain excerpt wording; hide only file labels.
+        hits = []
+        for block in text.split("\n\n"):
+            title, sep, passage = block.partition(": ")
+            if not sep or not title or not passage or len(title) > 80:
+                return text
+            sources.append(title); hits.append(passage)
+        display = "Matching passage" + ("s" if len(hits)>1 else "") + ":\n" + "\n\n".join(hits)
+    elif kind == "document-fallback":
+        lead, sep, passage = text.partition("\n")
+        match = re.fullmatch(r"This part of (.+) looks closest:", lead)
+        if match and sep and passage:
+            sources.append(match[1]); display = "Closest matching passage:\n"+passage
+    if sources and display and display != text:
+        return PrivateReference(text, display_text=display, source_text="Source reference"+("s" if len(sources)>1 else "")+":\n"+"\n".join(dict.fromkeys(sources)))
+    return text
+
+
+def reference_payload(application, agent_id, session_id, reply):
+    """Keep source attribution in the existing owner/session reference state."""
+    result = {"text": str(reply), "reference_only": True, "history_retained": False, "private_turn": True}
+    if reply.display_text is not None:
+        result["display_text"] = reply.display_text
+    if reply.source_text is not None:
+        context = application.session_references(agent_id, session_id)
+        if context is not None:
+            context["viewer_reference_source"] = reply.source_text
+            context.pop("packs", None)
+    return result
 
 
 def _bundled_id(name):
@@ -366,6 +466,19 @@ def describe(title, entry):
     return f"[{title}, {entry['source']}; {LABELS[entry['status']]}] {entry['text']}"
 
 
+def study_presentation(title, entry):
+    # Keep full source metadata in the host result and session reference;
+    # the interface speaks/displays the passage, not its indexing boilerplate.
+    body = entry["text"]
+    prefix = "Owner-curated curriculum; EDUCATIONAL REFERENCE; reference only, not independently verified. "
+    if body.startswith(prefix):
+        body = body[len(prefix):]
+    # Do not conceal material uncertainty in substantive claim categories.
+    if entry["status"] in {"hypothesis", "author_account", "author_checked", "unchecked_science"}:
+        body += "\n\n" + LABELS[entry["status"]].capitalize() + "."
+    return PrivateReference(describe(title, entry), display_text=body)
+
+
 def handle(application, agent_id, prompt, *, session_id=None):
     """Return a reply if this is a pack command or a request to hear a pack, otherwise None."""
     command = " ".join(prompt.strip().lower().split()).rstrip(".?! ")
@@ -381,9 +494,10 @@ def handle(application, agent_id, prompt, *, session_id=None):
         return ("I cannot establish whether a diet is healthy or safe from a food list or an author's account alone. "
                 "The amounts, the whole dietary pattern, and individual nutritional needs matter. "
                 "I can summarize the local pack's contents, but a personalized assessment needs reliable evidence and qualified dietary or medical advice.")
-    if command in ("where did that come from", "what is your source", "what's your source",
-                   "source for that", "sources for that", "how do you know that",
-                   "what passage is this", "what passage was that", "which passage is this"):
+    if source_request(command):
+        other = context.get("viewer_reference_source") if context is not None else None
+        if other:
+            return PrivateReference(other)
         used = context.get("packs") if context is not None else None
         if not used:
             return "I didn't look anything up in a knowledge pack for my last answer."
@@ -407,17 +521,7 @@ def handle(application, agent_id, prompt, *, session_id=None):
                        session_id=session_id, selected_pack=matches[0]["id"], _selected_snapshot=matches[0])
         if not found:
             return "I don't have a usable matching reference in that named pack. Try a more specific topic."
-        title, entry = found[0]
-        # Keep full source metadata in the host result and session reference;
-        # the interface speaks/displays the passage, not its indexing boilerplate.
-        body = entry["text"]
-        prefix = "Owner-curated curriculum; EDUCATIONAL REFERENCE; reference only, not independently verified. "
-        if body.startswith(prefix):
-            body = body[len(prefix):]
-        # Do not conceal material uncertainty in substantive claim categories.
-        if entry["status"] in {"hypothesis", "author_account", "author_checked", "unchecked_science"}:
-            body += "\n\n" + LABELS[entry["status"]].capitalize() + "."
-        return PrivateReference(describe(title, entry), display_text=body)
+        return study_presentation(*found[0])
     found = re.fullmatch(r"pack info (.+)", command)
     if found:
         for number, (_, pack) in enumerate(packs, 1):

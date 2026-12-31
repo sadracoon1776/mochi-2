@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from . import backup, brain, consent, consolidation_panel, face, local_clock, panel, pats, portrait, rehab_panel, server, talk, wardrobe
+from . import backup, brain, consent, consolidation_panel, face, local_clock, packs, panel, pats, portrait, rehab_panel, server, talk, wardrobe
 
 PACKAGE = Path(__file__).resolve().parent
 NAME = "Mochi-2 Interface.html"
@@ -225,6 +225,19 @@ class InterfaceHandler(Base):
             return self._send_json(400, {"error": str(error)})
         except Exception:  # includes a copy that failed, such as a full disk
             return self._send_json(503, {"error": "application_request_failed"})
+        if isinstance(reply, packs.PrivateReference):
+            session_id, _ = self.application._session(server.AGENT_ID, session_id)
+            refs = self.application.session_references(server.AGENT_ID, session_id)
+            if refs is not None:
+                refs.pop("viewer_reference_source", None)
+                refs.pop("packs", None)
+            result = packs.reference_payload(self.application, server.AGENT_ID, session_id, reply)
+            return self._send_json(200, {**result, "session_id": session_id})
+        if reply is not None and session_id is not None:
+            refs = self.application.session_references(server.AGENT_ID, session_id)
+            if refs is not None:
+                refs.pop("viewer_reference_source", None)
+                refs.pop("packs", None)
         return self._send_json(200, {"text": reply})
 
 

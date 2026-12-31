@@ -45,10 +45,10 @@ class BundledPackTests(unittest.TestCase):
         self.http.server_close()
         self.thread.join(timeout=3)
 
-    def ask_payload(self, prompt):
+    def ask_payload(self, prompt, *, path="/chat", session="bundled-packs-test"):
         opener = build_opener(ProxyHandler({}))
-        req = Request(f"http://127.0.0.1:{self.http.server_port}/chat",
-            json.dumps({"prompt": prompt, "session_id": "bundled-packs-test"}).encode("utf-8"),
+        req = Request(f"http://127.0.0.1:{self.http.server_port}{path}",
+            json.dumps({"prompt": prompt, "session_id": session}).encode("utf-8"),
             {"Content-Type": "application/json"})
         with opener.open(req, timeout=10) as response:
             self.assertEqual(response.status, 200)
@@ -131,6 +131,39 @@ class BundledPackTests(unittest.TestCase):
         self.assertNotIn("Owner-curated curriculum", payload["display_text"])
         self.assertIn("UML-12", payload["text"])
         self.assertIn("Universal Musical Language", self.ask("What passage is this?"))
+        self.calls.assert_not_called()
+
+    def test_all_local_reference_viewer_paths_keep_source_on_request(self):
+        from mochi_model import documents
+        cases = [
+            ("What does 5-7-5 mean in a haiku?", "five syllables", "Local Academy reference"),
+            ("Study: proprioception", "body position", "[From:"),
+            ("Book: language-reasoning 1", "Language, Meaning and Reasoning", "Source: "),
+            ("Define: meticulous", "marked by", "Princeton WordNet"),
+            ("Convert: 250 ml flour to g", "132.1 g", "https://"),
+        ]
+        session = None
+        for prompt, answer, metadata in cases:
+            with self.subTest(prompt=prompt):
+                r = self.ask_payload(prompt, path="/panel", session=session)
+                session = r["session_id"]
+                self.assertTrue(session)
+                self.assertIn(answer, r["display_text"])
+                self.assertNotIn(metadata, r["display_text"])
+                self.assertIn(metadata, r["text"])
+                self.assertTrue(r["private_turn"])
+                source = self.ask_payload("What passage is this?", session=session)
+                self.assertIn(metadata.strip("["), source["text"])
+                self.assertNotIn(metadata.strip("["), self.ask_payload("What passage is this?", session="other-reference-test")["text"])
+        documents.add(self.app, "fixture-note.txt", b"The turquoise pebble is in the red tin.")
+        r = self.ask_payload("Search documents: turquoise pebble", session=session)
+        self.assertIn("red tin", r["display_text"])
+        self.assertNotIn("fixture-note.txt", r["display_text"])
+        self.assertIn("fixture-note.txt", self.ask_payload("What passage is this?", session=session)["text"])
+        self.ask_payload("Hello", session=session)
+        self.assertNotIn("fixture-note.txt", self.ask_payload("What passage is this?", session=session)["text"])
+        self.assertTrue(any(row["content"] == "Hello" for row in self.app._sessions[session]["messages"]))
+        self.assertFalse(any("fixture-note.txt" in row["content"] or "Local Academy reference" in row["content"] for row in self.app._sessions[session]["messages"]))
         self.calls.assert_not_called()
 
     def test_custom_or_corrupt_local_copy_is_never_overwritten(self):
