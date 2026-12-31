@@ -210,6 +210,35 @@ class ExplicitAffectTests(unittest.TestCase):
         self.assertIn("÷ 100 = 20", why["text"])
         self.assertEqual(why["reasoning"]["source"], "prior_local_deterministic")
 
+    def test_spelled_percentage_and_fraction_inputs(self):
+        cases = (("What is forty per cent of ninety?", "36"),
+                 ("Calculate seven percent of two hundred fifty", "17.5"),
+                 ("25 percent of one hundred and twenty", "30"),
+                 ("Find negative five percent of eighty", "-4"),
+                 ("25percent of 80", "20"),
+                 ("Twenty-five percent of 80", "20"),
+                 ("What is 3 over 8 of 56?", "21"),
+                 ("Compute 3 over 4 plus 2 over 5", "23/20"),
+                 ("9 over 10 minus 1/5", "7/10"))
+        for prompt, expected in cases:
+            with self.subTest(prompt=prompt):
+                answer = self.ask(prompt)
+                self.assertEqual(answer["text"], expected)
+                self.assertEqual(answer["reasoning"]["source"], "local_deterministic")
+        explanation = self.ask("Why?")
+        self.assertIn("7/10", explanation["text"])
+
+    def test_word_operands_do_not_infer_ambiguous_counts(self):
+        from mochi_model import notes
+        for text in ("I have forty percent of ninety apples", "twenty thirteen percent of four",
+                     "one hundred and percent of two", "twenty percent of ten apples",
+                     "one hundred hundred percent of four", "twentypercent of thirty",
+                     "-twenty percent of thirty", "twenty--five percent of twenty",
+                     "percent of the remaining amount", "five percent of my income",
+                     "ten percent of twenty and three"):
+            with self.subTest(text=text):
+                self.assertIsNone(notes.percentage_proof(text))
+
     def test_immediate_why_reuses_only_same_session_verified_proof(self):
         session = "session-proof-followup"
         proof = self.ask("Nia is taller than Leo. Leo is taller than Sam. Who is shortest?", session)

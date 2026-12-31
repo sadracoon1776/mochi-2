@@ -67,6 +67,19 @@ class DictionaryTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 dictionary.lookup(term)
 
+    def test_natural_dictionary_requests_and_reference_boundaries(self):
+        for text, word in (("What does meticulous mean?", "meticulous"),
+                           ("What is the meaning of resilience?", "resilience"),
+                           ("what does penguin mean", "penguin")):
+            with self.subTest(text=text):
+                self.assertIn(word, dictionary.handle(text).lower())
+        self.assertIn(dictionary.SOURCE, dictionary.handle("What does glacier mean?"))
+        self.assertIsNone(dictionary.handle("What does zzyyzziqqqq mean?"))
+        self.assertIn("won't invent", dictionary.handle("Define: zzyyzziqqqq"))
+        for text in ("what does it mean?", "what does that mean", "what does she mean?", "what is the meaning of this?",
+                     "what does the alarm mean?", "what does my friend mean?", "I wonder what does snow mean"):
+            self.assertIsNone(dictionary.handle(text), text)
+
     def test_corrupt_chunk_fails_before_database_open(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

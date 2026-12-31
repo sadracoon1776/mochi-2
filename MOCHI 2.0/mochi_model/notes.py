@@ -32,22 +32,72 @@ def _calculate(node):
     raise ValueError("not simple maths")
 
 
+# Small exact English number grammar for mathematical operands only. This
+# is not a global rewrite of speech, names, memories, or arbitrary prose.
+_NUMBER_DIGITS = r"-?\d{1,12}(?:\.\d{1,8})?"
+_ONES = dict(zip("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(), range(20)))
+_TENS = dict(zip("twenty thirty forty fifty sixty seventy eighty ninety".split(), range(20, 100, 10)))
+
+
+def _number_operand(text):
+    """Digits or unambiguous English integers from zero through 999."""
+    text = text.strip()
+    if re.fullmatch(_NUMBER_DIGITS, text):
+        return text
+    if not re.fullmatch(r"[a-z]+(?:[ -][a-z]+)*", text):
+        return None
+    words = text.replace("-", " ").split()
+    if not words or len(words) > 6:
+        return None
+    negative = words[0] in {"negative", "minus"}
+    if negative:
+        words = words[1:]
+    def below_hundred(parts):
+        if len(parts) == 1:
+            return _ONES.get(parts[0], _TENS.get(parts[0]))
+        if len(parts) == 2 and parts[0] in _TENS and parts[1] in _ONES and 1 <= _ONES[parts[1]] <= 9:
+            return _TENS[parts[0]] + _ONES[parts[1]]
+        return None
+    if len(words) >= 2 and words[1] == "hundred" and words[0] in _ONES and 1 <= _ONES[words[0]] <= 9:
+        value = _ONES[words[0]] * 100
+        rest = words[2:]
+        if rest and rest[0] == "and":
+            rest = rest[1:]
+            if not rest:
+                return None
+        if rest:
+            tail = below_hundred(rest)
+            if tail is None or tail == 0:
+                return None
+            value += tail
+    else:
+        value = below_hundred(words)
+    if value is None:
+        return None
+    return str(-value if negative else value)
+
+
 def percentage_proof(command):
-    """One exact arithmetic operation; metadata is the evaluated expression."""
-    value_text = re.sub(r"^(what is|whats|calculate)\s+", "", command.strip().lower().rstrip(".?! "))
-    number = r"-?\d{1,12}(?:\.\d{1,8})?"
-    match = re.fullmatch(rf"({number})\s*(?:%|percent)\s+of\s+({number})", value_text)
+    """One exact arithmetic operation; no guessed units or external model."""
+    value_text = re.sub(r"^(what is|what's|whats|calculate|compute|find)\s+", "",
+                        command.strip().lower().replace("’", "'").rstrip(".?! "))
+    if len(value_text) > 120:
+        return None
+    match = re.fullmatch(r"(.+?)(?:\s*%|\s+per\s*cent|(?<=\d)per\s*cent)\s+of\s+(.+)", value_text)
     if not match:
+        return None
+    left, right = (_number_operand(v) for v in match.groups())
+    if left is None or right is None:
         return None
     with localcontext() as ctx:
         ctx.prec = 50
-        value = Decimal(match[1]) * Decimal(match[2]) / Decimal(100)
+        value = Decimal(left) * Decimal(right) / Decimal(100)
     rendered = format(value, "f") if value else "0"
     if "." in rendered:
         rendered = rendered.rstrip("0").rstrip(".")
     return rendered, {"operation": "percentage", "status": "supported",
                       "evidence": [value_text],
-                      "explanation": f"{match[1]} percent means {match[1]}/100. Multiply by {match[2]}: {match[1]} × {match[2]} ÷ 100 = {rendered}.",
+                      "explanation": f"{left} percent means {left}/100. Multiply by {right}: {left} × {right} ÷ 100 = {rendered}.",
                       "source": "local_deterministic"}
 
 
@@ -60,7 +110,7 @@ def arithmetic_proof(command):
     text = re.sub(r"^(what is|what's|whats|calculate|compute|find)\s+", "",
                   command.strip().lower().replace("’", "'").rstrip(".?! "))
     number = r"-?\d{1,12}(?:\.\d{1,8})?"
-    fraction = r"(-?\d{1,12})\s*/\s*(\d{1,12})"
+    fraction = r"(-?\d{1,12})(?:\s*/\s*|\s+over\s+)(\d{1,12})"
     operation = None
     match = re.fullmatch(rf"{fraction}\s+of\s+({number})", text)
     if match:

@@ -236,18 +236,37 @@ def handle(prompt):
                     "This is a local reference, not a learned model answer.")
         except (OSError, ValueError, TypeError, KeyError, DictionaryError):
             return "Bundled dictionary is missing or damaged. No network request was made."
+    implicit = False
     match = re.fullmatch(r"(define|dictionary|synonyms)\s*:\s*(.+)", prompt.strip(), re.I)
     if not match:
         # Ordinary dictionary phrasing without commandeering other chat actions.
         match = re.fullmatch(r"(define|synonyms (?:for|of))\s+([\w'-]{1,80})[?.!]?", prompt.strip(), re.I)
         if not match:
-            return None
-    kind, term = match.groups()
+            # Exact single-term phrasing, not an instruction to explain a
+            # whole event or resolve a reference from the dialogue.
+            natural = re.fullmatch(r"(?:what does ([A-Za-z][A-Za-z'-]{0,79}) mean|what is the meaning of ([A-Za-z][A-Za-z'-]{0,79}))[?.!]?",
+                                   prompt.strip(), re.I)
+            if not natural:
+                return None
+            term = next(v for v in natural.groups() if v is not None)
+            if term.casefold() in {"i", "you", "he", "she", "it", "we", "they", "this", "that", "these", "those", "here", "there", "my", "your"}:
+                return None
+            kind = "define"
+            implicit = True
+        else:
+            kind, term = match.groups()
+    else:
+        kind, term = match.groups()
     try:
         rows = lookup(term)
     except (ValueError, DictionaryError) as exc:
         return str(exc)
     if not rows:
+        # An ordinary question about a new name or invented word must
+        # continue to the existing learning/unknown route. An explicit
+        # lookup still explains that this dictionary has no entry.
+        if implicit:
+            return None
         return f"I found no entry for {term!r} in my offline English dictionary. I won't invent one."
     lines = [f"Local dictionary: {SOURCE} — {term}"]
     for row in rows:
