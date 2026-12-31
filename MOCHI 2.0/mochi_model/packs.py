@@ -187,13 +187,26 @@ def _present_target(application, pack_id):
 
 
 def bundled_list(application):
-    rows = ["Bundled local reference packs (not automatically installed):"]
+    rows = ["Bundled local reference packs (available directly from verified originals):"]
     for pack_id, (title, _, _) in BUNDLED_PACKS.items():
-        state = "local copy present" if _present_target(application, pack_id) else "not installed"
+        state = "local copy present" if _present_target(application, pack_id) else "direct read; no installed copy"
         rows.append(f"- {title} ({pack_id}): {state}")
-    rows.append("Install one using: Install bundled pack PACK-ID.")
-    rows.append("The six named study packs stay opt-in. The Paleozoic Diet pack is a general reference with personal author accounts, not medical proof.")
+    rows.append("Use Study PACK-ID: topic, or name a book. Install bundled pack PACK-ID is optional.")
+    rows.append("Named packs require an explicit study request. The Paleozoic Diet pack preserves personal author accounts, not medical proof.")
     return "\n".join(rows)
+
+
+def _read_bundled_bytes(pack_id):
+    """Read the exact reviewed original archive; do not install a second copy."""
+    _, _, digest = BUNDLED_PACKS[pack_id]
+    source = BUNDLED_DIR / f"{pack_id}.zip"
+    if source.is_symlink() or not source.is_file():
+        raise ValueError("Missing or nonregular bundle.")
+    with source.open("rb") as handle:
+        raw = handle.read(MAX_PACK_BYTES + 1)
+    if not raw or len(raw) > MAX_PACK_BYTES or hashlib.sha256(raw).hexdigest() != digest:
+        raise ValueError("Bundled reference did not match the reviewed digest.")
+    return raw
 
 
 def install_bundled(application, name):
@@ -207,15 +220,8 @@ def install_bundled(application, name):
     with _INSTALL_LOCK:
         if _present_target(application, pack_id):
             return f"A local copy of {title} is already present. I did not replace it."
-        source = BUNDLED_DIR / f"{pack_id}.zip"
         try:
-            if source.is_symlink() or not source.is_file():
-                raise ValueError("Missing or nonregular bundle.")
-            with source.open("rb") as handle:
-                raw = handle.read(MAX_PACK_BYTES + 1)
-            if not raw or len(raw) > MAX_PACK_BYTES or hashlib.sha256(raw).hexdigest() != digest:
-                raise ValueError("Bundled reference did not match the reviewed digest.")
-            return install(application, raw, replace_existing=False)
+            return install(application, _read_bundled_bytes(pack_id), replace_existing=False)
         except (OSError, ValueError):
             return (f"I couldn't verify or install the bundled {title}. Nothing was replaced. "
                     "Use a verified source package, or explicitly add a reviewed ZIP through Add document.")
@@ -307,8 +313,8 @@ def _keys(row):
     return value
 
 
-def install(application, raw, *, replace_existing=True):
-    """Check a pack and keep a clean copy of it. Returns what to tell the user."""
+def _decode_pack(raw):
+    """Parse one bounded pack into memory without installing it."""
     if not raw or len(raw) > MAX_PACK_BYTES:
         raise ValueError("A knowledge pack must be under 5 MB and not empty.")
     try:
@@ -330,11 +336,6 @@ def install(application, raw, *, replace_existing=True):
             aliases = _aliases(manifest.get("aliases", []))
             if aliases and scope != "named":
                 raise ValueError("Study aliases are for named reference packs only.")
-            if scope == "named" or any(p["retrieval_scope"] == "named" for _, p in saved(application)):
-                proposed = _names({"id": pack_id, "title": title, "aliases": aliases})
-                for _, existing in saved(application):
-                    if existing["id"] != pack_id and proposed & _names(existing):
-                        raise ValueError("Study pack name or alias overlaps an installed pack.")
             about = _about({"author": manifest.get("author"), "origin": manifest.get("source_document"),
                             "date": manifest.get("date"), "checked_by": manifest.get("verification")})
             about["version"] = version
@@ -349,17 +350,46 @@ def install(application, raw, *, replace_existing=True):
         raise ValueError("I couldn't read that as a knowledge pack.")
     if any(k["status"] not in LABELS for k in knowledge):
         raise ValueError("Each entry's status must be one of: " + ", ".join(LABELS))
+    return {"id":pack_id,"title":title,"about":about,"knowledge":knowledge,"speech":speech,
+            "retrieval_scope":scope,"aliases":aliases}
+
+
+def _bundled_pack(pack_id):
+    """Direct-read verified source; no JSON copy or training admission."""
+    if pack_id not in BUNDLED_PACKS:
+        return None
+    try:
+        pack = _decode_pack(_read_bundled_bytes(pack_id))
+        if pack["id"] != pack_id or pack["title"] != BUNDLED_PACKS[pack_id][0]:
+            return None
+        return pack
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+
+
+def install(application, raw, *, replace_existing=True):
+    """Explicitly install reviewed pack data; identical writes are unnecessary."""
+    pack = _decode_pack(raw)
+    pack_id,title,scope,aliases = (pack[k] for k in ("id","title","retrieval_scope","aliases"))
+    knowledge,version = pack["knowledge"],pack["about"]["version"]
+    existing_packs = saved(application)
+    if scope == "named" or any(p["retrieval_scope"] == "named" for _, p in existing_packs):
+        proposed = _names(pack)
+        for _, existing in existing_packs:
+            if existing["id"] != pack_id and proposed & _names(existing):
+                raise ValueError("Study pack name or alias overlaps an installed pack.")
     with _INSTALL_LOCK:
         folder(application).mkdir(parents=True, exist_ok=True)
         target = folder(application) / f"{pack_id}.json"
         if not replace_existing and _present_target(application, pack_id):
             return f"A local copy of {title} is already present. I did not replace it."
         before = next((p["about"].get("version", "1") for path, p in saved(application) if path == target), None)
+        serialized = json.dumps(pack, ensure_ascii=False, indent=1)
+        if target.is_file() and not target.is_symlink() and target.stat().st_size <= MAX_FILE_BYTES:
+            if target.read_text(encoding="utf-8") == serialized:
+                return f"The local copy of {title} already matches. Nothing was rewritten."
         temporary = target.with_suffix(".tmp")  # so a failed write can't damage the copy you have
-        temporary.write_text(json.dumps(
-            {"id": pack_id, "title": title, "about": about, "knowledge": knowledge, "speech": speech,
-             "retrieval_scope": scope, "aliases": aliases},
-            ensure_ascii=False, indent=1), encoding="utf-8")
+        temporary.write_text(serialized, encoding="utf-8")
         temporary.replace(target)
         application.clear_session_references("packs", "pack_narration")
     held = sum(k["review"] for k in knowledge)
@@ -477,7 +507,9 @@ def search(application, message, limit=3, agent_id=None, *, session_id=None, sel
 
 def _origin(application, title, entry):
     """Where one entry came from, entry details first, then the pack's."""
-    pack = next((p for _, p in saved(application) if p["title"] == title), {"about": {}})
+    pack = next((p for _, p in saved(application) if p["title"] == title), None)
+    if pack is None:
+        pack = _bundled_pack(_bundled_id(title.casefold())) or {"about": {}}
     about = {**pack["about"], **entry.get("about", {})}
     lines = [f"- {title} (version {about.get('version', '?')}), {entry['source']}",
              f"  Kind: {LABELS[entry['status']]}"]
@@ -534,16 +566,32 @@ def _book_reference_request(application, command, context):
                 matches.append(("academy", book["title"], book["id"], key not in direct))
     except (OSError, TypeError, ValueError, KeyError):
         pass
-    for _,pack in saved(application):
+    installed = saved(application)
+    for _,pack in installed:
         aliases = BOOK_TITLE_SHORTHANDS.get(pack["id"], ())
         if key in {_phrase_key(name) for name in (*_names(pack), *aliases)}:
             matches.append(("pack", pack["title"], pack["id"], False))
+    installed_ids = {p["id"] for _,p in installed}
+    # The original bundled ZIP is already on disk. An explicit title lookup
+    # can verify its presence without installing a new JSON/cache copy.
+    for ident, (label, aliases, _) in BUNDLED_PACKS.items():
+        if ident in installed_ids or key not in {_phrase_key(n) for n in
+                (label, ident, *aliases, *BOOK_TITLE_SHORTHANDS.get(ident, ()))}:
+            continue
+        try:
+            _read_bundled_bytes(ident)
+        except (OSError, ValueError):
+            continue
+        matches.append(("bundled", label, ident, False))
     if context is not None:
         context.pop("packs", None)
     if len(matches) == 1:
         kind, title, ident, related = matches[0]
         if context is not None:
             context["book_title_selection"] = (kind, ident)
+        if kind == "bundled":
+            return PrivateReference(f"I have the verified bundled {title} reference available offline. No new copy was installed.",
+                                    source_text=f"Local bundled reference: {title}")
         if related:
             return PrivateReference(f"My local shelf has {title}, a related reference. These titles are not necessarily the same work.",
                                     source_text=f"Local Academy reference: {title}; Book: {ident} 1")
@@ -598,12 +646,11 @@ def handle(application, agent_id, prompt, *, session_id=None):
         matches = [p for _, p in packs if p["retrieval_scope"] == "named" and name.strip() in _names(p)]
         if context is not None:
             context.pop("packs", None)
+        if not matches and (pack_id := _bundled_id(name.strip())) and not _present_target(application, pack_id):
+            pack = _bundled_pack(pack_id)
+            if pack is not None:
+                matches = [pack]
         if len(matches) != 1:
-            if agent_id == "mochi-local" and not matches and (pack_id := _bundled_id(name.strip())) and pack_id != "paleozoic-diet":
-                title = BUNDLED_PACKS[pack_id][0]
-                return (f"The bundled {title} is not available for study in this profile yet. "
-                        f"Type 'Install bundled pack {pack_id}' to add the verified local ZIP, then try Study again. "
-                        "Existing local copies are never overwritten by that command.")
             return "I couldn't identify one named study pack. Type 'packs' to list installed packs."
         found = search(application, query, limit=1, agent_id=agent_id,
                        session_id=session_id, selected_pack=matches[0]["id"], _selected_snapshot=matches[0])
@@ -624,9 +671,11 @@ def handle(application, agent_id, prompt, *, session_id=None):
                        f"Retrieval scope: {pack['retrieval_scope']}"])
         return "There's no pack with that name. Type 'packs'."
     if listing:
-        return "\n".join(f"{n}. {p['title']}" for n, (_, p) in enumerate(packs, 1)) \
-            or ("No knowledge packs yet. Type 'bundled packs' to find shipped references, "
-                "or use the Add document button and choose a pack's .zip file.")
+        ids={p["id"] for _,p in packs}
+        lines=[f"- {p['title']} (installed reference)" for _,p in packs]
+        lines += [f"- {title} (bundled original; direct study)" for ident,(title,_,_) in BUNDLED_PACKS.items()
+                  if ident not in ids and not _present_target(application,ident)]
+        return "\n".join(lines) if lines else "No local knowledge packs."
     if found := removal:
         for number, (path, pack) in enumerate(packs, 1):
             if found.group(1) in (str(number), pack["id"], pack["title"].lower()):
@@ -645,11 +694,20 @@ def handle(application, agent_id, prompt, *, session_id=None):
         for _, pack in packs:
             if pack["id"] == pack_id and position + 1 < len(pack["speech"]):
                 return _speak(context, pack, position + 1)
+        if pack_id in BUNDLED_PACKS and not _present_target(application,pack_id):
+            original=_bundled_pack(pack_id)
+            if original is not None and position+1<len(original["speech"]):
+                return _speak(context,original,position+1)
         context.pop("pack_narration", None)
         return "That was the last part."
     if found := narration:
         asked = found.group(1)
         plain = lambda name: re.sub(r"^(?:the|my) ", "", name.lower())
+        ident = _bundled_id(asked)
+        if ident and not any(p["id"] == ident for _,p in packs) and not _present_target(application,ident):
+            original = _bundled_pack(ident)
+            if original is not None:
+                return _speak(context,original,0)
         for _, pack in packs:
             if asked in (pack["title"].lower(), pack["id"]):
                 return _speak(context, pack, 0)

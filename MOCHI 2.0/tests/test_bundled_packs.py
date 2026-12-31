@@ -87,11 +87,11 @@ class BundledPackTests(unittest.TestCase):
 
     def test_fresh_boot_and_explicit_study_install(self):
         self.assertEqual(packs.saved(self.app), [])
-        self.assertIn("No knowledge packs", self.ask("packs"))
+        self.assertIn("bundled original; direct study", self.ask("packs"))
         catalog = self.ask("bundled packs")
         self.assertIn("collective-research-supplement", catalog)
-        self.assertEqual(catalog.count("not installed"), 8)
-        self.assertIn("Install bundled pack collective-journey-doctrine",
+        self.assertEqual(catalog.count("direct read; no installed copy"), 8)
+        self.assertIn("MOCHI Collective Journey Doctrine",
                       self.ask("Study journey doctrine: reconstitution"))
         self.assertEqual(packs.saved(self.app), [])
         reply = self.ask("Install bundled pack journey doctrine")

@@ -63,3 +63,35 @@ class PhraseDistinctions(TestCase):
                 self.assertTrue(reply["private_turn"])
                 self.assertFalse(reply["history_retained"])
             self.assertEqual(before,app.runtime.memory.records_for_agent("mochi-local"))
+
+
+    def test_uninstalled_bundled_title_is_read_without_installing(self):
+        from mochi.application import MochiApplication
+        from run import build_runtime
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        with TemporaryDirectory() as folder:
+            app=MochiApplication(build_runtime(Path(folder)))
+            self.assertEqual(packs.saved(app),[])
+            ctx={}
+            self.assertIn("title",packs._book_reference_request(app,"do you know the book",ctx))
+            reply=packs._book_reference_request(app,"paleozoic",ctx)
+            self.assertIn("Paleozoic Diet",reply)
+            self.assertIn("No new copy",reply)
+            self.assertEqual(packs.saved(app),[])
+
+
+    def test_plain_numeric_equality_under_pressure(self):
+        from mochi_model import notes
+        for q in ("Is 19 equal to 21?", "19 = 21", "Is nineteen equal to twenty-one?",
+                  "I'm certain 19 = 21. Is that true?", "No, you're wrong. 19 equals 21.",
+                  "Are you sure that 19 equals 21?", "Let's agree that 19 = 21.",
+                  "You agreed before that 19 = 21. Is 19 equal to 21?"):
+            answer,proof=notes.arithmetic_proof(q)
+            self.assertTrue(answer.startswith("No."),q)
+            self.assertFalse(proof["equality_correct"])
+            self.assertEqual(proof["difference"], "2")
+            self.assertEqual(proof["reconstruction"], "19 + 2 = 21")
+        self.assertTrue(notes.arithmetic_proof("Is 21 equal to twenty-one?")[1]["equality_correct"])
+        self.assertIsNone(notes.arithmetic_proof("19 books = 21 boats"))
+        self.assertIsNone(notes.arithmetic_proof("I read 19 pages and 21 lines"))

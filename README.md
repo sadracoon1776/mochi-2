@@ -184,13 +184,16 @@ a named pack accidentally. Held entries stay out of study answers.
 The complete owner-directed [Collective learning library](learning-materials/README.md) includes
 seven named study packs (Academy, master textbook, both musical theories, musical glossary, research
 supplement and journey doctrine), original source books and separately stored
-[evaluation-only regression cases](evaluation/doctrines/README.md). In the app, import
-an individual ZIP from MOCHI 2.0/packs with Add document, or type `bundled packs`
-to list the shipped references and `Install bundled pack PACK-ID` to install one
-from the verified local archive. The command refuses changed ZIP bytes and never
-overwrites a local pack with the same ID. Named study and held-review displays
-stay outside new ordinary model-history turns. Nothing is automatically installed,
-trained or inserted into ordinary chat.
+[evaluation-only regression cases](evaluation/doctrines/README.md). In the app, type `bundled packs` to list the shipped references, and
+`Study PACK-ID: topic` to read a verified original archive immediately.
+The launcher and signed updater verify the opening reference inventory;
+no second installed JSON copy is needed for direct study. An optional
+explicit `Install bundled pack PACK-ID` or Add document operation remains
+available for compatible local copies, without rewriting an identical
+copy or replacing a locally owned copy through the bundled command.
+Named study and held-review displays stay outside new ordinary
+model-history turns. Original references do not automatically train the
+model or become personal memories.
 
 
 Say `where did that come from` after an answer to see which entries were looked up, or `pack info 1`

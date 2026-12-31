@@ -64,7 +64,9 @@ class PackTests(unittest.TestCase):
         self.assertEqual(self.say("next part"), "That was the last part.")
         self.assertIn("Part one", self.say("tell me about the hive"))
         self.assertIn("Removed Bee Book", self.say("remove pack bee book"))
-        self.assertIn("No knowledge packs", self.say("packs"))
+        listing=self.say("packs")
+        self.assertNotIn("Bee Book",listing)
+        self.assertIn("bundled original; direct study",listing)
 
     def test_review_entries_never_answer_or_reach_the_model(self):
         packs.install(self.app, pack())

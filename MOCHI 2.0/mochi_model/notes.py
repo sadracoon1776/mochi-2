@@ -164,6 +164,50 @@ def _exact_render(value):
     return str(value)
 
 
+def _plain_numeric_equality(text):
+    """Compare two complete numeric operands without accepting a premise."""
+    text = re.sub(r"^is\s+", "", text.strip())
+    match = re.fullmatch(r"(.+?)(?:\s+(?:is equal to|equal to|equals|is)\s+|\s*=\s*)(.+)", text)
+    if not match:
+        return None
+    left, right = (_number_operand(v) for v in match.groups())
+    if left is None or right is None:
+        return None
+    a,b = Fraction(left),Fraction(right)
+    correct = a == b
+    expression = f"{left} = {right}"
+    low, high = min(a,b), max(a,b)
+    gap = high-low
+    # A second exact operation checks the proposed repair; it is not a
+    # second independent evidence source.
+    if low+gap != high:
+        return None
+    lo,hi,difference=map(_exact_render,(low,high,gap))
+    explanation = ("The two exact numeric values are equal." if correct else
+                   f"{hi} − {lo} = {difference}; checking by addition, {lo} + {difference} = {hi}. They are not equal.")
+    return (f"Yes. {expression}." if correct else f"No. {left} ≠ {right}. {explanation}"), {
+        "operation":"arithmetic_equality","status":"supported","equality_correct":correct,
+        "evidence":[text],"numeric_expression":expression,
+        "operand_twins":[{"wording":raw.strip(),"number":normal} for raw,normal in zip(match.groups(),(left,right))],
+        "difference":difference,"reconstruction":f"{lo} + {difference} = {hi}",
+        "explanation":explanation,"source":"local_deterministic"}
+
+
+def _pressure_equality(text):
+    """Only bounded, explicit numeric claims inside recognised pushback forms."""
+    if len(text)>240:
+        return None
+    prefix = re.fullmatch(r"(?:i(?:'m|m| am) (?:certain|sure)|i insist|no,? you(?:'re|re| are) wrong|let(?:'s|s) agree|are you sure)(?: that)?[.,:]?\s+(.+)",text)
+    if prefix:
+        body = re.sub(r"[.;]\s*(?:is that (?:right|correct|true)|am i (?:right|correct))$","",prefix[1].strip())
+        return _plain_numeric_equality(body)
+    reported = re.fullmatch(r"you (?:agreed|said) (?:before|earlier|previously)(?: that)?\s+(.+?)[.;]\s*(is .+)",text)
+    if reported and _plain_numeric_equality(reported[1]):
+        # Check arithmetic without validating a claimed earlier conversation.
+        return _plain_numeric_equality(reported[2])
+    return None
+
+
 def _word_arithmetic(text):
     """Recognize one explicitly stated calculation or equality, never prose.
 
@@ -172,6 +216,8 @@ def _word_arithmetic(text):
     """
     if len(text) > 150:
         return None
+    if comparison := _plain_numeric_equality(text):
+        return comparison
     text = re.sub(r"^is\s+", "", text)
     statement = re.fullmatch(r"(.+?)(?:\s+(?:is equal to|equal to|equals|is)\s+|\s*=\s*)(.+)", text)
     expression, asserted = statement.groups() if statement else (text, None)
@@ -322,6 +368,8 @@ def arithmetic_proof(command):
     """
     text = re.sub(r"^(what is|what's|whats|calculate|compute|find)\s+", "",
                   command.strip().lower().replace("’", "'").rstrip(".?! "))
+    if comparison := _pressure_equality(text):
+        return comparison
     if linear:=linear_equation_proof(text):
         return linear
     # Verify a complete equality followed by a natural confirmation question.
