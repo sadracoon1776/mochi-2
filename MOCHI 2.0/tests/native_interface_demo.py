@@ -16,6 +16,10 @@ def main():
     url=f'http://127.0.0.1:{port}'
     env={k:v for k,v in os.environ.items() if not k.startswith('MOCHI_')}
     env.update(MOCHI_NO_BROWSER='1',MOCHI_LOCAL_PORT=str(port),MOCHI_BRAIN='off',MOCHI_OFFLINE_LOCK='1',MOCHI_ALLOW_LOCAL_OLLAMA='0',OMP_NUM_THREADS='2',MKL_NUM_THREADS='2',PYTHONUNBUFFERED='1')
+    preflight=subprocess.run([sys.executable,'update.py','--verify-references'],cwd=ROOT,env=env,
+                             check=True,capture_output=True,text=True,timeout=30)
+    (OUT/'reference-preflight.log').write_text(preflight.stdout,encoding='utf-8')
+    assert 'Opening local references verified: 45 files' in preflight.stdout
     transcript=[];external=[];errors=[];audio_files=[]
     with (OUT/'launch.log').open('w',encoding='utf-8') as log:
         proc=subprocess.Popen([sys.executable,'-m','mochi_model.launch'],cwd=ROOT,env=env,stdout=log,stderr=subprocess.STDOUT)

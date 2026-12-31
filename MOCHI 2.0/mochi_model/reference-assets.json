@@ -1,0 +1,230 @@
+{
+  "format": "mochi-reference-assets/1",
+  "files": [
+    {
+      "path": "mochi_model/academy_data/agent-autonomy.txt",
+      "bytes": 4398,
+      "sha256": "aadc17dcba839de6a398a00e316d4112a6ee42e622e22988a4ade2324230f512"
+    },
+    {
+      "path": "mochi_model/academy_data/breads-pizza.txt",
+      "bytes": 7223,
+      "sha256": "440274d9c390f3fe21d5af14b351065e4841dadd9d6fc8803e41ae1de156613e"
+    },
+    {
+      "path": "mochi_model/academy_data/catalog.json",
+      "bytes": 12027,
+      "sha256": "9f43959f679c9eb137d578fd90a9d6dafaf82e4337021904291b80fd8fa5eb92"
+    },
+    {
+      "path": "mochi_model/academy_data/emerald-tablets.txt",
+      "bytes": 2705,
+      "sha256": "afc9c57bff4dc4a1a67c1293d17f55e7e5a835b97594cc7c6fb5923672a514c5"
+    },
+    {
+      "path": "mochi_model/academy_data/fables.txt.gz",
+      "bytes": 102380,
+      "sha256": "0714c36ea10f726deba9ef0b1a4689f196e06044b90590da89390425aac1d376"
+    },
+    {
+      "path": "mochi_model/academy_data/fairy-tales.txt.gz",
+      "bytes": 533804,
+      "sha256": "bb9418d0d658b0ddf39281cc1c6f5578cea7eff7e7159679441df097c219a482"
+    },
+    {
+      "path": "mochi_model/academy_data/helpful-stories.txt",
+      "bytes": 3614,
+      "sha256": "4200d9547925d79090ca8ccd4b24cb56df38a93444eef81b30a5e41b73dff464"
+    },
+    {
+      "path": "mochi_model/academy_data/kitchen-guide.txt",
+      "bytes": 4683,
+      "sha256": "18202b4c4f32ba43b19a82577b3a26d77b12962624928e9a5844eeccae7a9466"
+    },
+    {
+      "path": "mochi_model/academy_data/language-reasoning.txt",
+      "bytes": 46895,
+      "sha256": "809d466397dbddc727fd829393a65c4454e85e3f3de73d33b5383deb162afe82"
+    },
+    {
+      "path": "mochi_model/academy_data/learning-pipelines.txt",
+      "bytes": 13161,
+      "sha256": "6e7ab0313c9a97ad0842c979eabb85e00df1a7c27205052ae5c05219e3273041"
+    },
+    {
+      "path": "mochi_model/academy_data/lessons.json",
+      "bytes": 63340,
+      "sha256": "9fcbedfc3abe8d7c4ce292edbab333ab373c176277f5ed4fe1a0b9051f211f66"
+    },
+    {
+      "path": "mochi_model/academy_data/liberty.txt.gz",
+      "bytes": 119370,
+      "sha256": "7cbd35f579309b7b903c5aaccb8ff530fa4236073b173f9d0b333e6e223b76c4"
+    },
+    {
+      "path": "mochi_model/academy_data/rhetoric.txt.gz",
+      "bytes": 208751,
+      "sha256": "3de5f66d0fb0785f376c641fad2bba45d8f9e4ed69df552888abccc18177271e"
+    },
+    {
+      "path": "mochi_model/academy_data/senses.txt",
+      "bytes": 6040,
+      "sha256": "b9315a75eac374d777266b85d87f3ec170147ef8234fd048b7619d325541ac67"
+    },
+    {
+      "path": "mochi_model/academy_data/stews-pantry.txt",
+      "bytes": 15253,
+      "sha256": "c6d84f91c1fd97e75d9e8d6c66f5dbbd9fac35347b0dfc3cf84bd1191ab31192"
+    },
+    {
+      "path": "mochi_model/academy_data/sumerian-texts.txt",
+      "bytes": 3699,
+      "sha256": "c07a839c982e7b122eb28df2c9f4fc470ad4de5a4e0eb00751c155e9b6908205"
+    },
+    {
+      "path": "mochi_model/academy_data/suspense.txt.gz",
+      "bytes": 230887,
+      "sha256": "5d5b62af4515f93c562620f3b223de25c700eb257f3604ccb692a40da8a59d39"
+    },
+    {
+      "path": "mochi_model/academy_data/training_qa.txt",
+      "bytes": 67215,
+      "sha256": "11bff5c88ad6b24163cfcaa859634544eeec4f92c57b404b0f4041779e044177"
+    },
+    {
+      "path": "mochi_model/lexicon/LICENSE.txt",
+      "bytes": 1625,
+      "sha256": "7731175a77952e259390b496fab905e57118b8d19ad3a8383c67eee724ff443f"
+    },
+    {
+      "path": "mochi_model/lexicon/manifest.json",
+      "bytes": 2770,
+      "sha256": "645ec0cf686e71f0a7e4bfd42859f375f11ddc4aa14699ca28a77520235512f1"
+    },
+    {
+      "path": "mochi_model/lexicon/wordnet-00.xzpart",
+      "bytes": 480000,
+      "sha256": "7b2315bf2958fd84bce046dac7b7ec8fe5588755134fbbf82a598706c9063fe5"
+    },
+    {
+      "path": "mochi_model/lexicon/wordnet-01.xzpart",
+      "bytes": 480000,
+      "sha256": "06b13abad3c32fd9423ab5d317d76d6615c7f9fa9a5188bfc04a37693eb065de"
+    },
+    {
+      "path": "mochi_model/lexicon/wordnet-02.xzpart",
+      "bytes": 480000,
+      "sha256": "e4afa3039ac5277d2ca257e5fa87ebb3a5e0edf71ace629206370e1ad372140d"
+    },
+    {
+      "path": "mochi_model/lexicon/wordnet-03.xzpart",
+      "bytes": 480000,
+      "sha256": "9f0750500db5ca831f5e7b88b5a136a45d80b02f3329558584c2572772aa2423"
+    },
+    {
+      "path": "mochi_model/lexicon/wordnet-04.xzpart",
+      "bytes": 480000,
+      "sha256": "3f31ecc591522eaaef0cdce98da6bfbea30b4fd2051f593ef2d2af520ef32b27"
+    },
+    {
+      "path": "mochi_model/lexicon/wordnet-05.xzpart",
+      "bytes": 480000,
+      "sha256": "88cc40350b409f5938dad86a616e1673639989da7fb8ca8e73927974aaafc6cd"
+    },
+    {
+      "path": "mochi_model/lexicon/wordnet-06.xzpart",
+      "bytes": 480000,
+      "sha256": "5d80101e114cf120d934362ddd8faad7defa35c2762174b7358c799db003fafe"
+    },
+    {
+      "path": "mochi_model/lexicon/wordnet-07.xzpart",
+      "bytes": 480000,
+      "sha256": "05b011f428ebbfdaf80dbbb9264cd196377006ac39c461817c6c03375c15b6b3"
+    },
+    {
+      "path": "mochi_model/lexicon/wordnet-08.xzpart",
+      "bytes": 480000,
+      "sha256": "44c0e40257d0e7fe64f7138723f307e7098d89f30d1393e1ecb319b06820d071"
+    },
+    {
+      "path": "mochi_model/lexicon/wordnet-09.xzpart",
+      "bytes": 480000,
+      "sha256": "516ac959066e89470f6f1910c586b4e0f401f4f67b96a13321edebb9994e9c3f"
+    },
+    {
+      "path": "mochi_model/lexicon/wordnet-10.xzpart",
+      "bytes": 480000,
+      "sha256": "9f01048c235377bb9272407a5968aa444b547da96a73ac85957c19795424009e"
+    },
+    {
+      "path": "mochi_model/lexicon/wordnet-11.xzpart",
+      "bytes": 480000,
+      "sha256": "831797e1cb1f71aa34106286abdd8d1264f43abd04e376624e096e3ed69d1ad8"
+    },
+    {
+      "path": "mochi_model/lexicon/wordnet-12.xzpart",
+      "bytes": 84300,
+      "sha256": "2ab7b81844c1752aea285ddc4b47252f2c56c690eb8163bfc989ad24240d9107"
+    },
+    {
+      "path": "mochi_model/pronunciation/LICENSE",
+      "bytes": 1754,
+      "sha256": "bd4ce8e44170a5f9f481310ca85c51de3c4f851a65e679b40e603b143bd3542a"
+    },
+    {
+      "path": "mochi_model/pronunciation/SOURCE.md",
+      "bytes": 517,
+      "sha256": "7e1ec6470b5032e35f343f1cd0c0e626b316eba78ebfc03e30bd569f11f8dbad"
+    },
+    {
+      "path": "mochi_model/pronunciation/cmudict-00.xzpart",
+      "bytes": 400000,
+      "sha256": "0354448ef6f2300a640fba1cc058e42d43fcc047983fc67cd3aa30cb1a50dd3c"
+    },
+    {
+      "path": "mochi_model/pronunciation/cmudict-01.xzpart",
+      "bytes": 352524,
+      "sha256": "a48fa77be898fb69bbe321aa54ed9ffa50e0c6ee21ee1c8177ed9e6542720477"
+    },
+    {
+      "path": "packs/academy-master.zip",
+      "bytes": 10817,
+      "sha256": "1daff9e75152589755fbe2ef3c61cd564cf860bf2dd93ac16e803085acffad0f"
+    },
+    {
+      "path": "packs/collective-journey-doctrine.zip",
+      "bytes": 11711,
+      "sha256": "d9ee8b6ca4b5c52c174efcebb6a2e921362f0f4cf5292a2fa0b93facb32d970f"
+    },
+    {
+      "path": "packs/collective-research-supplement.zip",
+      "bytes": 20771,
+      "sha256": "ac849b7ee6d5263b7398bc96a96ca89f731b15e9f95602e38ddb95e6a236252e"
+    },
+    {
+      "path": "packs/mochi-academy.zip",
+      "bytes": 32065,
+      "sha256": "6e7a8a1a7fdcf03f5757fc6315a6528889dba30af11263b90058d19e15b1f462"
+    },
+    {
+      "path": "packs/musical-glossary.zip",
+      "bytes": 20047,
+      "sha256": "4a98dd19922cce71f4f16f4473bc6258d6ce53d865af5a88f12009fb76bc58ff"
+    },
+    {
+      "path": "packs/paleozoic-diet.zip",
+      "bytes": 18289,
+      "sha256": "01da2e91c96af6ac80f3a8a297b36826e4ac8d5e1ea0dac2a7fcc9b2cd1ae730"
+    },
+    {
+      "path": "packs/sonic-architecture.zip",
+      "bytes": 32332,
+      "sha256": "10231add5216d8298d604affc0730c1875c505b6191cf74adc53c48e102b1d36"
+    },
+    {
+      "path": "packs/universal-musical-language.zip",
+      "bytes": 14705,
+      "sha256": "ff1c3b14d5fc26569b68e1ccc6a94891a73803324650a6b62f2397caa5a726dd"
+    }
+  ]
+}

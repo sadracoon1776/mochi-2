@@ -13,6 +13,8 @@ import zipfile
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 
+from mochi_model import reference_preflight as references
+
 HERE = Path(__file__).resolve().parent
 SOURCE = "https://github.com/sadracoon1776/mochi-2/releases/latest/download/mochi-update.zip"
 SIGNATURE_SOURCE = SOURCE + ".sig"
@@ -21,27 +23,10 @@ SIGNATURE_BYTES = 64
 SIGNATURE_CONTEXT = b"MOCHI 2.0 signed update archive v1\0"
 FOLDER = "MOCHI 2.0"
 INTERFACE = "Mochi-2 Interface.html"
-# These are shipped, source-attributed Academy assets, not owner notes.
-# Keep them refreshable together with catalog.json and lessons.json.
-ACADEMY_GLOSSARY_ASSETS = frozenset({
-    "mochi_model/academy_data/language-reasoning.txt",
-    "mochi_model/academy_data/learning-pipelines.txt",
-    "mochi_model/academy_data/breads-pizza.txt",
-    "mochi_model/academy_data/stews-pantry.txt",
-    "mochi_model/academy_data/emerald-tablets.txt",
-    "mochi_model/academy_data/sumerian-texts.txt",
-    "mochi_model/academy_data/training_qa.txt",
-})
-# Only the exact bundled, integrity-checked language assets are replaceable.
-# Do not allow arbitrary binary files, owner text, runtime databases or weights.
-LANGUAGE_ASSETS = frozenset({
-    "mochi_model/lexicon/manifest.json",
-    "mochi_model/lexicon/LICENSE.txt",
-    *(f"mochi_model/lexicon/wordnet-{index:02d}.xzpart" for index in range(13)),
-    "mochi_model/pronunciation/LICENSE",
-    "mochi_model/pronunciation/SOURCE.md",
-    *(f"mochi_model/pronunciation/cmudict-{index:02d}.xzpart" for index in range(2)),
-})
+# A signed release may refresh only the fixed opening reference inventory.
+# Everything in data/ and arbitrary owner-created packs remain protected.
+LANGUAGE_ASSETS = frozenset(name for name in references.PATHS
+                            if name.startswith(("mochi_model/lexicon/", "mochi_model/pronunciation/")))
 VOICE_REFERENCES = frozenset({"MOCHI Voice Sample 1.mp4", "MOCHI Voice Sample 2.mp4"})
 OPENVOICE_RUNTIME = frozenset({"OpenVoice-main/LICENSE", *(
     f"OpenVoice-main/openvoice/{name}" for name in
@@ -128,7 +113,7 @@ def wanted(name: str) -> bool:
         return False
     # Only the six reviewed vendor modules and their license. Never install
     # arbitrary vendor demos, executable dependencies, checkpoints or media.
-    if name in OPENVOICE_RUNTIME or name in VOICE_REFERENCES or name in ACADEMY_GLOSSARY_ASSETS or name in LANGUAGE_ASSETS:
+    if name in OPENVOICE_RUNTIME or name in VOICE_REFERENCES or name in references.PATHS or name == references.MANIFEST:
         return True
     if path.parts[0] == "packs":
         return len(path.parts) == 2 and path.suffix == ".zip"
@@ -183,6 +168,8 @@ def newer_files(data: bytes) -> dict[str, bytes]:
         raise ValueError("The update archive is larger than the allowed limit.")
     changed: dict[str, bytes] = {}
     seen: set[str] = set()
+    incoming_references = {}
+    incoming_manifest = None
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         entries = archive.infolist()
         if len(entries) > MAX_ARCHIVE_ENTRIES:
@@ -204,6 +191,14 @@ def newer_files(data: bytes) -> dict[str, bytes]:
         # Only decompress after checking metadata and expansion limits for every entry.
         if archive.testzip() is not None:
             raise ValueError("The update archive failed its CRC integrity check.")
+        opening_manifest = any(e.filename.split("/", 2)[1:] == [FOLDER, references.MANIFEST]
+                               for e in entries)
+        local_reference_rows = {}
+        if opening_manifest:
+            try:
+                local_reference_rows = references.parse(references.local_bytes(HERE, references.MANIFEST, 32_000))
+            except (OSError, ValueError):
+                pass  # an older checkout may not yet have the opening manifest
         for entry in entries:
             if entry.is_dir():
                 continue
@@ -217,7 +212,8 @@ def newer_files(data: bytes) -> dict[str, bytes]:
             elif len(parts) == 3 and parts[1] == FOLDER and wanted(parts[2]):
                 name = parts[2]
                 # Knowledge packs may be user-installed or customized; only add missing packs.
-                if name.startswith("packs/") and (HERE / name).exists():
+                if name.startswith("packs/") and (HERE / name).exists() and (
+                        not opening_manifest or name not in references.PATHS):
                     continue
             else:
                 continue
@@ -234,12 +230,30 @@ def newer_files(data: bytes) -> dict[str, bytes]:
             new = archive.read(entry)
             target = _target(name)
             old = target.read_bytes() if target.is_file() else None
-            if old is not None and target.suffix.lower() in {".py", ".json", ".html", ".js", ".txt", ".bat"}:
+            if name == references.MANIFEST:
+                incoming_manifest = references.parse(new)
+            if opening_manifest and name in references.PATHS:
+                incoming_references[name] = new
+                # Only a previously pinned shipped ZIP may be replaced. Do
+                # not clobber a custom or unreadable local archive.
+                if name.startswith("packs/") and old is not None and old != new:
+                    pinned = local_reference_rows.get(name)
+                    if pinned is None or (len(old), hashlib.sha256(old).hexdigest()) != pinned:
+                        raise ValueError(f"Existing reference archive differs from the shipped version: {name}. "
+                                         "Back up your local archive before restoring the verified release.")
+            if name in references.PATHS:
+                same = old == new
+            elif old is not None and target.suffix.lower() in {".py", ".json", ".html", ".js", ".txt", ".bat"}:
                 same = old.replace(b"\r\n", b"\n") == new.replace(b"\r\n", b"\n")
             else:
                 same = old == new
             if not same:
                 changed[name] = new
+    if opening_manifest:
+        if incoming_manifest is None or set(incoming_references) != references.PATHS:
+            raise ValueError("Signed release is missing opening reference assets.")
+        for name, row in incoming_manifest.items():
+            references.verify_bytes(name, incoming_references[name], row)
     return changed
 
 
@@ -321,7 +335,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--yes", action="store_true", help="Install without an interactive confirmation.")
     parser.add_argument("--archive", type=Path, help="Install a local signed ZIP; no network access.")
     parser.add_argument("--signature", type=Path, help="Detached signature for --archive (default: ZIP filename plus .sig).")
+    parser.add_argument("--verify-references", action="store_true",
+                        help="Verify the local opening reference package without downloading or installing.")
     args = parser.parse_args(argv)
+    if args.verify_references:
+        if args.archive or args.signature or args.yes:
+            parser.error("--verify-references cannot be combined with update options")
+        try:
+            references.report(HERE)
+            return 0
+        except (OSError, ValueError) as error:
+            print(f"Opening reference package check failed: {error}")
+            return 2
     if args.signature and not args.archive:
         parser.error("--signature requires --archive")
 

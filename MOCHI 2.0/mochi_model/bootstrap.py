@@ -346,6 +346,16 @@ def main(argv: list[str] | None = None) -> int:
         except (OSError, ValueError, RuntimeError) as error:
             print(f"Update check skipped: {error}")
 
+    # The reference shelf must arrive with the opening source package.
+    # This uses the standard library only, before dependency or model setup.
+    try:
+        from mochi_model import reference_preflight
+        reference_preflight.report(ROOT)
+    except (OSError, ValueError) as error:
+        print(f"Opening reference package check failed: {error}")
+        print("Restore the complete verified source package or signed update before setup.")
+        return 2
+
     ollama_process = None
     try:
         venv_result = _enter_venv(args)

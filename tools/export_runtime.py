@@ -11,6 +11,7 @@ import hashlib
 import json
 import re
 import subprocess
+import sys
 import zipfile
 from pathlib import Path, PurePosixPath
 
@@ -26,6 +27,8 @@ MODEL_EXCLUSIONS = {"tiny_llm.py", "train.py", "model/evaluate.py", "model/evalu
 DENIED_COMPONENTS = {"data", ".data", ".venv", "venv", "__pycache__", "backups", ".git"}
 MAX_FILE = 64 * 1024 * 1024
 FIXED_TIME = (2020, 1, 1, 0, 0, 0)
+sys.path.insert(0, str(ROOT / "MOCHI 2.0"))
+from mochi_model import reference_preflight as references
 
 
 def git(*args: str) -> bytes:
@@ -89,8 +92,13 @@ def export(ref: str, output: Path, source_sha: str | None) -> dict:
     required = {APP+"MOCHI.bat", APP+"UPDATE.bat", "Mochi-2 Interface.html",
                 APP+"mochi_model/build/mochi_tiny_v1.pt", APP+"mochi_model/build/corpus.txt",
                 APP+"mochi_model/speech.js", APP+"mochi_model/portrait_poke.js"}
-    if not required <= {path for path, _, _ in files}:
+    required.update(APP + name for name in references.PATHS | {references.MANIFEST})
+    by_path = {path: (sha, size) for path, sha, size in files}
+    if not required <= set(by_path):
         raise ValueError("Selected commit lacks required runtime assets.")
+    rows = references.parse(git("cat-file", "blob", by_path[APP + references.MANIFEST][0]))
+    for name, row in rows.items():
+        references.verify_bytes(name, git("cat-file", "blob", by_path[APP + name][0]), row)
     records = []
     temporary = output.with_name(output.name + ".partial")
     if temporary.exists():
@@ -108,7 +116,9 @@ Source commit: {source_sha or commit}
 Verified content-tree identifier: {tree}
 
 Extract this ZIP. On Windows, open MOCHI 2.0/MOCHI.bat (the canonical HTML
-interface is served by the launcher). UPDATE.bat is for signed updates only.
+interface is served by the launcher). The opening reference package is verified
+before dependency setup. UPDATE.bat performs signed updates; use
+UPDATE.bat --verify-references to recheck the bundled assets offline.
 This is a fresh runtime source package, not a signed update archive, and is
 not a standalone compiled EXE. It contains native v1 and the local language
 and artwork assets; personal data, keys, dev tests, v2 experimental weights

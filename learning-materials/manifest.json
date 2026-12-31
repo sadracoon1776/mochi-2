@@ -173,6 +173,11 @@
       "path": "learning-materials/music/MUSICAL_GLOSSARY.tsv",
       "sha256": "c256c7978b08d3058a1d3bce8c4f451ff51133bc643ac4da7d43f5a2f8fb7724",
       "bytes": 41645
+    },
+    {
+      "path": "learning-materials/architecture/SELECTIVE_PATHWAY_TESTING.md",
+      "sha256": "51205e82266df99e8b5ed4b96c6d452f26abed2e6c818b4a65286628abb169de",
+      "bytes": 2086
     }
   ]
 }

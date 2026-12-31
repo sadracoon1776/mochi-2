@@ -73,6 +73,18 @@ class BundledPackTests(unittest.TestCase):
                 count += 1
         self.assertEqual(count, 8)
 
+    def test_unrelated_dispatch_never_opens_installed_reference_packs(self):
+        for pack_id in packs.BUNDLED_PACKS:
+            packs.install_bundled(self.app, pack_id)
+        ordinary = ("Good afternoon", "What is two plus three?", "Help me plan tomorrow",
+                    "What is a tree?", "I don't understand", "Thank you")
+        with patch.object(packs, "saved", side_effect=AssertionError("unrelated pack load")):
+            for prompt in ordinary:
+                self.assertIsNone(packs.handle(self.app, "mochi-local", prompt))
+            self.assertIn("Bundled local reference packs", packs.handle(self.app, "mochi-local", "bundled packs"))
+        self.assertIn("rhythm", packs.handle(self.app, "mochi-local", "Study musical glossary: rhythm").lower())
+        self.assertEqual(len(packs.saved(self.app)), 8)
+
     def test_fresh_boot_and_explicit_study_install(self):
         self.assertEqual(packs.saved(self.app), [])
         self.assertIn("No knowledge packs", self.ask("packs"))

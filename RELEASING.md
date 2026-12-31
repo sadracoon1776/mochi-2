@@ -198,3 +198,33 @@ and verify that the installation is consistent before removing the marker.
 Never remove or overwrite your data, checkpoint or trusted public key as
 part of recovery. A failed explicit local archive install now exits nonzero;
 an unavailable optional online check still leaves the installed build usable.
+
+## Opening reference-package preflight
+
+The launcher checks the reference shelf before dependency or model setup.
+It verifies the 45 exact publisher-owned files in
+`MOCHI 2.0/mochi_model/reference-assets.json`: eight knowledge-pack ZIPs,
+the Academy shelf (including its compressed books), Princeton WordNet,
+and CMU pronunciation data. These are local files, not links to download
+during ordinary chat. The optional full Latin Lewis–Short archive is
+verified separately by the pinned offline kit. Study packs remain explicitly
+selected, and no new material is promoted to owner memory.
+
+Use `UPDATE.bat --verify-references` (or `python update.py --verify-references`)
+to check the opening shelf locally, with no network, API key or installation.
+The complete signed update validates each manifest entry before the first
+write; it preserves all owner data and the rollback backup. Existing custom
+or modified pack archives are not overwritten. A changed shipped ZIP can
+be refreshed if its old bytes match the installed opening manifest. For an
+older client, install the updated verifier from the trusted source package
+or run the existing signed updater twice before launching; the older
+verifier may not restore the compressed books on its first pass. If the
+new verifier detects a conflicting archive, keep the local copy separately
+before restoring the publisher bundle. It never deletes it automatically.
+
+When adding or replacing official material, update the exact reference
+manifest and associated catalogs in the same reviewed release. The current
+manifest format fixes its permitted inventory; a change to the inventory
+itself needs a compatible verifier migration, not an unrestricted new file
+allowlist. Rebuild fresh exports with `tools/export_runtime.py`, which
+checks that the selected commit contains every listed asset.

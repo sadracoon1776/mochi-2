@@ -64,6 +64,22 @@ class ConflictTests(unittest.TestCase):
         self.assertEqual({r["content"] for r in rows if r["category"]=="superseded"},{"I like coffee","I enjoy coffee"})
         self.assertIn("no longer current",self.text(f"Memory conflict {code2} no"))
 
+    def test_own_control_id_cannot_be_mistaken_for_numeric_credential(self):
+        from uuid import UUID
+        from mochi_model import consent
+        self.text("I like coffee.")
+        # Force a source UUID whose random tail is entirely numeric; no
+        # probabilistic retries and no exemption to the credential scanner.
+        with patch.object(memory_conflicts, "uuid4", return_value=UUID("12345678123442348123456712345678")):
+            code = self.prompt("I dislike coffee.")
+        self.assertEqual(len(code), 16)
+        self.assertTrue(code.startswith("a"))
+        command = f"Memory conflict {code} yes"
+        self.assertFalse(consent.credential_disclosure(command))
+        self.assertTrue(consent.credential_disclosure("card number is 1234567812345678"))
+        self.assertIn("keep the previous", self.text(command))
+        self.assertEqual(self.active(), ["I like coffee"])
+
     def test_negative_preference_prior_and_typed_yes_no(self):
         self.text("I dislike tea.")
         result=self.say("I like tea.")

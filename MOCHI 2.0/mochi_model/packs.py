@@ -482,7 +482,6 @@ def study_presentation(title, entry):
 def handle(application, agent_id, prompt, *, session_id=None):
     """Return a reply if this is a pack command or a request to hear a pack, otherwise None."""
     command = " ".join(prompt.strip().lower().split()).rstrip(".?! ")
-    packs = saved(application)
     context = application.session_references(agent_id, session_id)
     if agent_id == "mochi-local" and command in ("bundled packs", "show bundled packs"):
         return bundled_list(application)
@@ -505,6 +504,18 @@ def handle(application, agent_id, prompt, *, session_id=None):
                 + "\n".join(_origin(application, t, e) for t, e in used)
                 + "\nMOCHI has not checked them itself.")
     study = _STUDY.fullmatch(command)
+    # Ordinary conversation need not deserialize every installed book before
+    # the real routing decision. Keep exactly the existing pack grammar.
+    listing = command in ("packs", "knowledge packs", "show packs")
+    continuing = command in ("next part", "keep reading", "continue reading")
+    info = re.fullmatch(r"pack info (.+)", command)
+    removal = re.fullmatch(r"remove pack (.+)", command)
+    reviewing = re.fullmatch(r"(?:pack review|review pack)(?: (.+))?", command)
+    narration = re.fullmatch(r"(?:(?:can|could) you |please )?(?:tell me about|explain|narrate|read me)"
+                             r"(?: the| my)? (.+?)", command)
+    if not any((study, listing, continuing, info, removal, reviewing, narration)):
+        return None
+    packs = saved(application)
     if study:
         name, query = study.groups()
         matches = [p for _, p in packs if p["retrieval_scope"] == "named" and name.strip() in _names(p)]
@@ -522,8 +533,7 @@ def handle(application, agent_id, prompt, *, session_id=None):
         if not found:
             return "I don't have a usable matching reference in that named pack. Try a more specific topic."
         return study_presentation(*found[0])
-    found = re.fullmatch(r"pack info (.+)", command)
-    if found:
+    if found := info:
         for number, (_, pack) in enumerate(packs, 1):
             if found.group(1) in (str(number), pack["id"], pack["title"].lower()):
                 about = pack["about"]
@@ -536,24 +546,22 @@ def handle(application, agent_id, prompt, *, session_id=None):
                     + [f"Held for review: {sum(e['review'] for e in pack['knowledge'])}",
                        f"Retrieval scope: {pack['retrieval_scope']}"])
         return "There's no pack with that name. Type 'packs'."
-    if command in ("packs", "knowledge packs", "show packs"):
+    if listing:
         return "\n".join(f"{n}. {p['title']}" for n, (_, p) in enumerate(packs, 1)) \
             or ("No knowledge packs yet. Type 'bundled packs' to find shipped references, "
                 "or use the Add document button and choose a pack's .zip file.")
-    found = re.fullmatch(r"remove pack (.+)", command)
-    if found:
+    if found := removal:
         for number, (path, pack) in enumerate(packs, 1):
             if found.group(1) in (str(number), pack["id"], pack["title"].lower()):
                 path.unlink()
                 application.clear_session_references("packs", "pack_narration")
                 return f"Removed {pack['title']}."
         return "There's no pack with that name. Type 'packs'."
-    found = re.fullmatch(r"(?:pack review|review pack)(?: (.+))?", command)
-    if found:
+    if found := reviewing:
         held = [f"- {e['source']}: {e['text']}" for _, p in packs for e in p["knowledge"]
                 if e["review"] and found.group(1) in (None, p["id"], p["title"].lower())]
         return PrivateReference("Held back, never used in answers:\n" + "\n".join(held)) if held else "Nothing is held back."
-    if command in ("next part", "keep reading", "continue reading"):
+    if continuing:
         if context is None or "pack_narration" not in context:
             return "No knowledge pack is being read in this conversation. Name the pack to start."
         pack_id, position = context["pack_narration"]
@@ -562,9 +570,7 @@ def handle(application, agent_id, prompt, *, session_id=None):
                 return _speak(context, pack, position + 1)
         context.pop("pack_narration", None)
         return "That was the last part."
-    found = re.fullmatch(r"(?:(?:can|could) you |please )?(?:tell me about|explain|narrate|read me)"
-                         r"(?: the| my)? (.+?)", command)
-    if found:
+    if found := narration:
         asked = found.group(1)
         plain = lambda name: re.sub(r"^(?:the|my) ", "", name.lower())
         for _, pack in packs:

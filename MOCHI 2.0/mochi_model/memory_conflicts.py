@@ -123,7 +123,10 @@ def _build(application, owner, session_id, records, key, previous, alternate, pr
     if max(len(_display(old)), len(_display(newer))) > MAX_WORDING:
         return {"text": "I found a long conflicting memory. I haven't changed it. Use What do you remember and Correct note to review the exact wording."}
     proposal = {
-        "code": uuid4().hex[:16], "owner": owner, "session": session_id,
+        # A numeric-only control ID can resemble a financial credential.
+        # Keep the 16-hex-character protocol and 60 random bits, while
+        # ensuring our own control never enters the credential path.
+        "code": "a" + uuid4().hex[-15:], "owner": owner, "session": session_id,
         "application": id(application), "expires": time.monotonic() + LIFETIME_SECONDS,
         "snapshot": _snapshot(records), "previous": [r["memory_id"] for r in previous],
         "alternate": [r["memory_id"] for r in alternate], "proposed": proposed,

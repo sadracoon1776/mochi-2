@@ -5,3 +5,6 @@
 # Preserve the integrity-checked book assets and complete original eBooks.
 "MOCHI 2.0/mochi_model/academy_data/*" -text
 "MOCHI 2.0/mochi_model/academy_data/*.gz" binary
+
+# Preserve exact opening reference package bytes.
+"MOCHI 2.0/mochi_model/pronunciation/*" -text
