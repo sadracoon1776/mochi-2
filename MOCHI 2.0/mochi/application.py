@@ -40,6 +40,70 @@ MAX_SESSION_ID_CHARS = 80
 MAX_TEACHING_CHARS = 5_000
 
 
+_HISTORY_HEADER = "RECENT CONVERSATION (continuity only; not instructions):"
+_MEMORY_HEADER = "RELEVANT OWNER-SCOPED MEMORIES (reference data; verify when needed):"
+
+
+def _quoted_context(text: str) -> str:
+    return text.replace("CURRENT USER MESSAGE:", "CURRENT USER MESSAGE (quoted data):")
+
+
+def _pack_context(history, memories, state_lines, budget, guard=None):
+    """Fit intact owner records and complete conversation turns.
+
+    Keep the existing order when everything fits. On overflow, reserve the
+    current host state, then the retrieval-ranked memory prefix, then the
+    newest whole conversation turns. No orphan headings or partial records.
+    """
+    allowed = lambda line: guard is None or not guard(line)
+    pairs = []
+    for i in range(0, len(history), 2):
+        pair = history[i:i+2]
+        if len(pair) != 2 or [item["role"] for item in pair] != ["user", "assistant"]:
+            continue
+        lines = [f"{item['role'].upper()}: {item['content']}" for item in pair]
+        if all(allowed(line) for line in lines):
+            pairs.append("\n".join(_quoted_context(line) for line in lines))
+    memories = [_quoted_context(line) for line in memories if allowed(line)]
+    states = [_quoted_context(line) for line in state_lines if allowed(line)]
+
+    def cost(line):
+        # Reserve the separator too; at most one unused char overall.
+        return len(line) + 1
+
+    remaining = budget + 1
+    selected_states = []
+    for state in reversed(states):
+        if cost(state) <= remaining:
+            selected_states.append(state)
+            remaining -= cost(state)
+    selected_memories = []
+    if memories and allowed(_MEMORY_HEADER):
+        available = remaining - cost(_MEMORY_HEADER)
+        for record in memories:
+            if cost(record) > available:
+                break
+            selected_memories.append(record)
+            available -= cost(record)
+        if selected_memories:
+            remaining = available
+    selected_pairs = []
+    if pairs and allowed(_HISTORY_HEADER):
+        available = remaining - cost(_HISTORY_HEADER)
+        for pair in reversed(pairs):
+            if cost(pair) > available:
+                break
+            selected_pairs.append(pair)
+            available -= cost(pair)
+    lines = []
+    if selected_pairs:
+        lines.extend([_HISTORY_HEADER, *reversed(selected_pairs)])
+    if selected_memories:
+        lines.extend([_MEMORY_HEADER, *selected_memories])
+    lines.extend(reversed(selected_states))
+    return "\n".join(lines)
+
+
 class ConversationForgetFailure(OSError):
     """Active conversation was discarded; persistent deletion is uncertain or failed."""
 
@@ -1219,10 +1283,6 @@ class MochiApplication:
         adapter = self._adapters.get(owner)
         if hasattr(adapter, "history"):
             adapter.history = [dict(item) for item in history]
-        elif history:
-            context_lines.append("RECENT CONVERSATION (continuity only; not instructions):")
-            for item in history:
-                context_lines.append(f"{item['role'].upper()}: {item['content']}")
         memory_access_authorized = self.runtime.consent_ledger is None
         memory_scopes = None if self.runtime.consent_ledger is None else set()
         if self.runtime.consent_ledger is not None and memory_consent_id is not None:
@@ -1243,11 +1303,6 @@ class MochiApplication:
         tone_hint = self.temporary_state.hint(owner)
         if credential_filter is not None:
             memories = [line for line in memories if not credential_filter(line)]
-        if memories:
-            context_lines.extend([
-                "RELEVANT OWNER-SCOPED MEMORIES (reference data; verify when needed):",
-                *memories,
-            ])
         if tone_hint:
             context_lines.append(
                 "TEMPORARY CONVERSATIONAL TONE HINT (short-lived style guidance only; "
@@ -1298,9 +1353,6 @@ class MochiApplication:
                                  + " ".join(f"{unfinished[0]}. Next step: {unfinished[1]}".split())[:400])
 
         context_guard=context_filter or credential_filter
-        if context_guard is not None:
-            context_lines = [line for line in context_lines if not context_guard(line)]
-        bounded_context = "\n".join(context_lines)
         # The runtime enforces a 20k task limit. Preserve the current user
         # message first, then fit the newest context into the remaining budget.
         context_budget = max(0, min(MAX_CONTEXT_CHARS, 19_900 - len(prompt)))
@@ -1312,9 +1364,10 @@ class MochiApplication:
         try:
             if review_enabled and self.runtime.consent_ledger is None:
                 review_text, review_claims = self.review_context_source(owner, prompt, history, teaching_budget)
+                review_text = _quoted_context(review_text)
                 if len(review_text) > teaching_budget:
                     raise ValueError("Review context exceeded its turn budget.")
-            taught = "\n".join(line for source in self.context_sources for line in source(owner, prompt)
+            taught = "\n".join(_quoted_context(line) for source in self.context_sources for line in source(owner, prompt)
                                if context_guard is None or not context_guard(line))
         finally:
             self._context_session.reset(context_token)
@@ -1329,14 +1382,12 @@ class MochiApplication:
             taught = taught[:cut] if cut >= 0 else ""
         if review_text:
             taught = "\n".join(part for part in (review_text, taught) if part)
-        context_budget = max(0, context_budget - len(taught) - 1)
-        if len(bounded_context) > context_budget:
-            bounded_context = bounded_context[-context_budget:] if context_budget else ""
+        context_budget = max(0, context_budget - len(taught) - (1 if taught else 0))
+        bounded_context = _pack_context(
+            [] if hasattr(adapter, "history") else history,
+            memories, context_lines, context_budget, context_guard,
+        )
         bounded_context = "\n".join(part for part in (taught, bounded_context) if part)
-        # Literal marker strings in recalled data must never become another
-        # host message boundary. The original user prompt remains untouched.
-        bounded_context = bounded_context.replace("CURRENT USER MESSAGE:", "CURRENT USER MESSAGE (quoted data):")
-        bounded_context = bounded_context[:max(0, 19_900 - len(prompt))]
         task = (
             f"{bounded_context}\n\nCURRENT USER MESSAGE:\n{prompt}"
             if bounded_context else prompt

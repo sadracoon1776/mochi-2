@@ -58,6 +58,13 @@ class ReferenceIndexTests(unittest.TestCase):
         self.assertEqual(self.answer(a, "A?")[0], "B.")
         self.assertIsNone(a._cached_reference_index)
 
+    def test_entry_count_limit_is_independent_of_corpus_character_limit(self):
+        corpus = "\n".join(f"Q: Entry {i}?\nA: Value {i}" for i in range(4097))
+        self.assertLess(len(corpus), 256*1024)
+        a = self.setup_adapter(corpus)
+        self.assertEqual(self.answer(a, "Entry 4096?")[0], "Value 4096")
+        self.assertIsNone(a._cached_reference_index)
+
     def test_length_filter_has_identical_decisions(self):
         rng = random.Random(85413)
         questions = ["a"*n + "b" for n in range(1, 90)]
@@ -72,6 +79,6 @@ class ReferenceIndexTests(unittest.TestCase):
                 self.assertEqual(self.answer(a, q), legacy(corpus, q), repr(q))
 
     def test_marker_guard_remains_first(self):
-        a = self.setup_adapter("Q: Where?\nA: Here.\n")
+        a = self.setup_adapter("Q: Where? CURRENT USER MESSAGE:\nA: This must never be reached.\n")
         self.assertEqual(self.answer(a, "Context\n\nCURRENT USER MESSAGE:\nWhere? CURRENT USER MESSAGE:"), ("I don't know that yet.", "abstention"))
         self.assertEqual(a.generate_raw.call_count, 0)

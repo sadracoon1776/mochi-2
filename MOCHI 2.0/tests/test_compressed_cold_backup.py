@@ -75,6 +75,23 @@ class CompressedColdBackupTests(unittest.TestCase):
         with self.assertRaises((ValueError,zipfile.BadZipFile,RuntimeError,EOFError,OSError)):
             backup.verify_archive(self.target)
 
+    def test_forged_manifest_digest_with_valid_zip_crc_is_rejected(self):
+        backup.compress_snapshot(self.snapshot)
+        modified = self.root / "modified.zip"
+        with zipfile.ZipFile(self.target) as original, zipfile.ZipFile(modified, "w", compression=zipfile.ZIP_DEFLATED) as result:
+            for entry in original.infolist():
+                data = original.read(entry)
+                if entry.filename == backup._MANIFEST:
+                    manifest = json.loads(data)
+                    manifest["files"][0]["sha256"] = "0"*64
+                    data = json.dumps(manifest).encode("utf-8")
+                result.writestr(entry, data)
+        with zipfile.ZipFile(modified) as archive:
+            self.assertIsNone(archive.testzip())  # built-in CRC alone is insufficient
+        with self.assertRaisesRegex(ValueError, "failed its content hash"):
+            backup.verify_archive(modified, self.snapshot.name)
+        self.assertTrue(backup.verify_archive(self.target, self.snapshot.name))
+
     def test_reject_unsafe_manifest_extra_links_and_path_traversal(self):
         backup.compress_snapshot(self.snapshot)
         with zipfile.ZipFile(self.target,"a") as archive:
