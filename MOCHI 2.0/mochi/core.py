@@ -665,11 +665,11 @@ class MemoryStore:
         }
         prior = {}
         if supersede_ids:
-            if category != "note" or trust != "local":
-                raise PermissionError("Only local owner notes can be revised.")
-            selected = {row.get("memory_id"): row for row in records if row.get("agent_id") == agent_id and row.get("category") == "note" and row.get("trust") == "local"}
+            if category not in {"note", "lesson"} or trust != "local":
+                raise PermissionError("Only local owner notes or lessons can be revised.")
+            selected = {row.get("memory_id"): row for row in records if row.get("agent_id") == agent_id and row.get("category") == category and row.get("trust") == "local"}
             if any(value not in selected for value in supersede_ids):
-                raise KeyError("Active local owner note required.")
+                raise KeyError("Active local owner memory of the same category is required.")
             prior = {value: dict(selected[value]) for value in supersede_ids}
         records.append(item)
         if supersede_ids:

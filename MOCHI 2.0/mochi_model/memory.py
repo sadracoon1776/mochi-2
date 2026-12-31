@@ -610,6 +610,10 @@ def notes(application, agent_id):
 
 def save(application, agent_id, content):
     """Save a note. Return the notes it replaced, or None if it was already saved."""
+    return _save_note(application, agent_id, content, revision_locked=False)
+
+
+def _save_note(application, agent_id, content, *, revision_locked):
     content = content.strip()
     saved = notes(application, agent_id)
     duplicate = next((item for item in reversed(saved) if _same(item["content"], content)), None)
@@ -630,13 +634,19 @@ def save(application, agent_id, content):
                 old.append(item)
     if duplicate and not old:
         return None
+    if old and not revision_locked:
+        from mochi.core import atomic_write_lease
+        with atomic_write_lease(application.runtime.memory.path.parent):
+            return _save_note(application, agent_id, content, revision_locked=True)
     # If a repeated exact statement confirms a corrected slot, reuse its
     # existing active record rather than append another copy.
     if duplicate and old and application.runtime.consent_ledger is not None:
         raise PermissionError("Explicit memory.write consent is required.")
-    new = duplicate or application.remember(agent_id, content, category="note", source="chat_command")
-    # Retire all older versions together after the new one is safely written.
-    retrieval.supersede_many(application.runtime.memory, old, new)
+    if duplicate:
+        retrieval.supersede_many(application.runtime.memory, old, duplicate)
+    else:
+        application.remember(agent_id, content, category="note", source="chat_command",
+                             supersede_ids=[row["memory_id"] for row in old])
     return [item["content"] for item in old]
 
 
@@ -734,6 +744,10 @@ def save_lesson(application, agent_id, question, answer):
     Original conflicting answers remain hidden in the revision history. Same
     answer under a distinct recognized wording may still be kept.
     """
+    return _save_lesson(application, agent_id, question, answer, revision_locked=False)
+
+
+def _save_lesson(application, agent_id, question, answer, *, revision_locked):
     question, answer = question.strip(), answer.strip()
     if not any(c.isalnum() for c in question) or not answer:
         return None
@@ -747,15 +761,22 @@ def save_lesson(application, agent_id, question, answer):
     if duplicate is not None and not old:
         return {"status": "duplicate", "previous": [],
                 "review": lesson_review_notice(application, agent_id, question, answer)}
+    if old and not revision_locked:
+        from mochi.core import atomic_write_lease
+        with atomic_write_lease(application.runtime.memory.path.parent):
+            return _save_lesson(application, agent_id, question, answer, revision_locked=True)
     # Reusing an existing record still modifies the owner's store; keep the
     # same consent guard as natural-note corrections.
     if duplicate is not None and application.runtime.consent_ledger is not None:
         raise PermissionError("Explicit memory.write consent is required.")
-    new = duplicate or application.remember(
-        agent_id, f"{question} = {answer}", category="lesson",
-        source="chat_correction" if old else "chat_command",
-    )
-    retrieval.supersede_many(application.runtime.memory, old, new)
+    if duplicate:
+        retrieval.supersede_many(application.runtime.memory, old, duplicate)
+    else:
+        application.remember(
+            agent_id, f"{question} = {answer}", category="lesson",
+            source="chat_correction" if old else "chat_command",
+            supersede_ids=[row["memory_id"] for row in old],
+        )
     from . import deferred_recall
     return {"status": "updated" if old else "learned",
             "previous": list(dict.fromkeys(r["content"].partition(" = ")[2] for r in old)),

@@ -1428,6 +1428,7 @@ class MochiApplication:
         source: str = "operator_saved",
         tags: list[str] | None = None,
         consent_id: str | None = None,
+        supersede_ids: list[str] | None = None,
     ) -> dict[str, Any]:
         """Explicitly save durable memory, requiring configured consent when available."""
         owner = self._validate_text(agent_id, "agent_id", 128)
@@ -1442,6 +1443,7 @@ class MochiApplication:
         return self.runtime.memory.remember(
             content, category=category, agent_id=owner, source=source,
             tags=tags, trust="local",
+            **({"supersede_ids": supersede_ids} if supersede_ids else {}),
         )
 
     def status(self) -> dict[str, Any]:
