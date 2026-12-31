@@ -250,26 +250,34 @@ def resolve(application, owner, session_id, proposal, choice):
         return "That memory question expired or belongs to another session. Nothing changed."
     if choice == "cancel":
         return "Okay, I left the conflicting memory unresolved. Nothing changed."
-    records = memory.notes(application, owner)
-    if _snapshot(records) != proposal["snapshot"]:
-        return "My memory changed since I asked. Nothing was changed by this answer. Ask again to review the current records."
-    by_id = {r["memory_id"]: r for r in records}
-    if choice == "yes":
-        keep = [by_id[id_] for id_ in proposal["previous"]]
-        retire = [by_id[id_] for id_ in proposal["alternate"]]
-        # A new not-yet-saved wording is simply discarded.
-    else:
-        keep = [by_id[id_] for id_ in proposal["alternate"]]
-        retire = [by_id[id_] for id_ in proposal["previous"]]
-        if proposal["proposed"] is not None:
-            duplicate = next((r for r in keep if memory._same(r["content"], proposal["proposed"])), None)
-            if duplicate is None:
-                keep.append(application.remember(owner, proposal["proposed"], category="note",
-                                                 source="chat_conflict_resolution"))
-    if not keep:
-        return "That choice no longer has a current memory. Nothing changed."
-    winner = _newest(keep)
-    retrieval.supersede_many(application.runtime.memory, retire, winner)
+    from mochi.core import atomic_write_lease
+    # Reuse the same owner-only revision transaction as explicit pet-color
+    # correction. The snapshot check and the single save/supersede operation
+    # share a write lease, so there is no partially accepted conflicting value.
+    store = application.runtime.memory
+    with atomic_write_lease(store.path.parent):
+        if not _enabled(application, owner):
+            return "That memory question is no longer authorized. Nothing changed."
+        application.runtime.get_agent_record(owner, include_memories=False)
+        records = memory.notes(application, owner)
+        if _snapshot(records) != proposal["snapshot"]:
+            return "My memory changed since I asked. Nothing was changed by this answer. Ask again to review the current records."
+        by_id = {r["memory_id"]: r for r in records}
+        if choice == "yes":
+            keep = [by_id[id_] for id_ in proposal["previous"]]
+            retire = [by_id[id_] for id_ in proposal["alternate"]]
+        else:
+            keep = [by_id[id_] for id_ in proposal["alternate"]]
+            retire = [by_id[id_] for id_ in proposal["previous"]]
+        proposed = proposal["proposed"] if choice == "no" else None
+        if proposed is not None and not any(memory._same(r["content"], proposed) for r in keep):
+            store.remember(proposed, category="note", agent_id=owner,
+                           source="chat_conflict_resolution", trust="local",
+                           supersede_ids=[row["memory_id"] for row in retire])
+        elif keep:
+            retrieval.supersede_many(store, retire, _newest(keep))
+        else:
+            return "That choice no longer has a current memory. Nothing changed."
     # Historical versions are not active, and no raw wording is silently erased.
     return ("Okay, I'll keep the previous memory." if choice == "yes" else
             "Got it. I've updated the active memory to the other wording.") + (
