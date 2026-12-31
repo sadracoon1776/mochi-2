@@ -755,24 +755,40 @@ class MemoryStore:
                     raise ValueError(f"Archived memory {field} must be a non-empty string of at most {maximum} characters.")
             tags = self._clean_tags(item.get("tags", []))
             original_id = memory_id.strip()
+            # These fields have always been stripped before storage. Use
+            # exactly that same representation for comparison and collision
+            # IDs, so retrying a whitespace-padded archive cannot add a copy.
+            # Preserve case, interior whitespace and the original note ID.
+            legacy_material = "\0".join((original_id, agent_id, source, content))
+            content, agent_id, source = content.strip(), agent_id.strip(), source.strip()
+            identity = (content, agent_id, source)
             existing = known.get(original_id)
             if existing is not None:
-                if (existing.get("content"), existing.get("agent_id"), existing.get("source")) == (content, agent_id, source):
+                if (existing.get("content"), existing.get("agent_id"), existing.get("source")) == identity:
                     continue
                 source_memory_id = original_id
                 material = "\0".join((original_id, agent_id, source, content))
                 memory_id = "mem-import-" + hashlib.sha256(material.encode("utf-8")).hexdigest()[:24]
                 collision = known.get(memory_id)
                 if collision is not None:
-                    if (collision.get("content"), collision.get("agent_id"), collision.get("source")) == (content, agent_id, source):
+                    if (collision.get("content"), collision.get("agent_id"), collision.get("source")) == identity:
                         continue
                     raise ValueError("Deterministic archive ID collision; import was not written.")
+                # An earlier release hashed the raw fields before storing
+                # their stripped values. Recognize an exact repeat of that
+                # historical alias without renaming it or merging other IDs.
+                if legacy_material != material:
+                    legacy_id = "mem-import-" + hashlib.sha256(legacy_material.encode("utf-8")).hexdigest()[:24]
+                    legacy = known.get(legacy_id)
+                    if (legacy is not None and legacy.get("source_memory_id") == original_id
+                            and (legacy.get("content"), legacy.get("agent_id"), legacy.get("source")) == identity):
+                        continue
             else:
                 memory_id = original_id
                 source_memory_id = item.get("source_memory_id")
             normalized = {
-                "memory_id": memory_id, "content": content.strip(), "category": category.strip(),
-                "agent_id": agent_id.strip(), "source": source.strip(), "tags": tags,
+                "memory_id": memory_id, "content": content, "category": category.strip(),
+                "agent_id": agent_id, "source": source, "tags": tags,
                 "created_at": created_at, "updated_at": utc_now(),
                 "imported_at": utc_now(), "trust": "untrusted",
             }

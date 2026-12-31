@@ -21,7 +21,7 @@ class URLFreeProjection(unittest.TestCase):
             out=root/"build/corpus.txt"
             m=prepare_corpus(root,out,sources=("input.txt",),require_all=True)
             self.assertEqual(source.read_bytes(),original)
-            result=out.read_text()
+            result=out.read_text(encoding="utf-8")
             self.assertEqual(web_url_count(result),0)
             self.assertIn("independently authored",result)
             self.assertIn("Evidence is not a URL.",result)
@@ -36,11 +36,11 @@ class URLFreeProjection(unittest.TestCase):
     def test_url_only_source_fails_without_overwriting(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory); src=root/"input.txt"
-            src.write_text("https://example.invalid\n\nhttp://example.invalid")
-            out=root/"corpus.txt";out.write_text("old")
+            src.write_text("https://example.invalid\n\nhttp://example.invalid",encoding="utf-8")
+            out=root/"corpus.txt";out.write_text("old",encoding="utf-8")
             with self.assertRaises(ValueError):
                 prepare_corpus(root,out,sources=("input.txt",),require_all=True)
-            self.assertEqual(out.read_text(),"old")
+            self.assertEqual(out.read_text(encoding="utf-8"),"old")
 
     def test_academy_projection_all_sources_and_original_bytes(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -49,19 +49,19 @@ class URLFreeProjection(unittest.TestCase):
                 original=(academy.ROOT/item["file"]).read_bytes()
                 out=root/(ident+".txt")
                 self.assertGreater(academy.export_reading(ident,out),0)
-                self.assertEqual(web_url_count(out.read_text()),0)
-                meta=json.loads(out.with_suffix(".txt.provenance.json").read_text())
+                self.assertEqual(web_url_count(out.read_text(encoding="utf-8")),0)
+                meta=json.loads(out.with_suffix(".txt.provenance.json").read_text(encoding="utf-8"))
                 sidecar=root/meta["source_sidecar"]
                 self.assertEqual(sidecar.read_bytes(),original)
                 self.assertEqual(meta["catalog_entry"],item)
                 self.assertEqual(meta["projection_sha256"],hashlib.sha256(out.read_bytes()).hexdigest())
                 self.assertEqual((academy.ROOT/item["file"]).read_bytes(),original)
             out=root/"collision.txt"
-            sidecar=out.with_suffix(".txt.source.txt");sidecar.write_text("owner original")
+            sidecar=out.with_suffix(".txt.source.txt");sidecar.write_text("owner original",encoding="utf-8")
             with self.assertRaises(FileExistsError):
                 academy.export_reading("senses",out)
             self.assertFalse(out.exists())
-            self.assertEqual(sidecar.read_text(),"owner original")
+            self.assertEqual(sidecar.read_text(encoding="utf-8"),"owner original")
 
     def test_url_lesson_rejected_before_output(self):
         with tempfile.TemporaryDirectory() as directory:
