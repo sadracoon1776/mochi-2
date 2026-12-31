@@ -82,6 +82,45 @@ class DeferredRecallTests(unittest.TestCase):
         self.assertIn("discarded",self.h.ask("Discard deferred "+ident)["text"])
         self.assertEqual(self.records(),[])
 
+    def test_quoted_urls_and_book_search_do_not_create_deferred_rows(self):
+        memory=self.h.app.runtime.memory.records_for_agent(self.owner)
+        for q in ('What does "delete the moon ledger" mean?',
+                  'What is the fictional term “dralven”?',
+                  'What does `paint the cupboard blue` mean?',
+                  'What is the meaning of https://fixture.invalid?'):
+            for _ in range(2):
+                self.assertNotIn("parked",self.h.ask(q)["text"])
+        self.assertEqual(self.records(),[])
+        self.assertIn("haven't heard",self.h.ask("Do you have the book named Blue River Almanac?")["text"])
+        self.assertIn("Paleozoic",self.h.ask("Have you got the book named Paleozoic?")["text"])
+        related=self.h.ask("What chapters are in the Book of Thoth?")["text"]
+        self.assertIn("related reference",related)
+        self.assertIn("don't have the verified chapter list",related)
+        received=self.h.ask("What chapters are in the Universal Musical Language?")["text"]
+        self.assertIn("chapter 1:",received)
+        self.assertIn("chapter 58:",received)
+        self.assertEqual(received,self.h.ask("Book: universal-musical-language chapters")["text"])
+        self.assertNotIn("don't know",received)
+        self.assertEqual(self.records(),[])
+        self.assertEqual(self.h.app.runtime.memory.records_for_agent(self.owner),memory)
+        q="What is the fictional meaning of glimmerseed?"
+        self.h.ask(q)
+        self.assertIn("parked",self.h.ask(q)["text"])
+        self.assertEqual(len(self.records()),1)
+
+    def test_old_quoted_receipt_remains_valid_but_is_not_reparked(self):
+        question='What is the fictional meaning of "legacyseed"?'
+        key=deferred_recall._key(question,stored=True)
+        row={"id":deferred_recall._digest(key)[:12],"key":key,"question":question,
+             "attempts":1,"fingerprint":"0"*64,"history":[],"state":"observed"}
+        deferred_recall._event(row,"observed","Legacy fixture")
+        deferred_recall._write(self.h.app,self.owner,{"schema":1,"records":[row]})
+        before=deferred_recall._path(self.h.app,self.owner).read_bytes()
+        self.h.ask(question)
+        self.assertEqual(deferred_recall._path(self.h.app,self.owner).read_bytes(),before)
+        self.assertEqual(self.records(),[row])
+        self.assertIn("discarded",self.h.ask("Discard deferred "+row["id"])["text"])
+
     def test_scope_sensitive_and_corrupt_archive(self):
         app=self.h.app
         result={"text":"I don't know that yet.","decision":{"code":"information_gap"}}

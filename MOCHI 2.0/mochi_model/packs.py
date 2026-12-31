@@ -539,21 +539,24 @@ def study_presentation(title, entry):
 
 def _book_reference_request(application, command, context):
     """Resolve an explicit book title, never substitute a vaguely related book."""
-    verb = r"(?:do you know|have you heard of|know|(?:(?:can|could) you |please )?(?:tell me about|read(?: me)?|explain))"
+    verb = r"(?:do you know|do you have|have you got|have you heard of|know|(?:(?:can|could) you |please )?(?:tell me about|read(?: me)?|explain))"
     bare = re.fullmatch(verb + r" (?:a |the |this |that |my )?book", command)
-    explicit = re.fullmatch(verb + r" (?:a |the |this |that |my )?book(?: called| titled)?\s+(.+)", command)
+    explicit = re.fullmatch(verb + r" (?:a |the |this |that |my )?book(?: called| titled| named)?\s+(.+)", command)
     if bare:
         if context is not None:
             context["pending_book_title"] = True
         return PrivateReference("What's the book's title?")
+    chapters = re.fullmatch(r"(?:what chapters are in|what are the chapters (?:in|of)|list the chapters (?:in|of)) (?:the )?(.+)", command)
     title = explicit.group(1) if explicit else None
+    if chapters:
+        title = re.sub(r"^book (?:called|titled|named)\s+", "", chapters.group(1))
     if context is not None and context.pop("pending_book_title", False) and title is None:
         if (0 < len(command) <= 120 and len(command.split()) <= 14
                 and not re.match(r"^(?:what|why|how|when|where|who|can|could|do|does|is|are|i |you |hello|hi|okay|ok|thanks|no|yes|stop|never mind)\b", command)):
             title = re.sub(r"^(?:the title is|title:)\s*", "", command)
     if title is None:
         return None
-    if (original_id := _full_book_name(title)) in ACADEMY_ORIGINALS:
+    if (original_id := _full_book_name(title)) in ORIGINAL_BOOKS:
         try:
             _full_book_bytes(original_id)
         except (OSError, ValueError, KeyError):
@@ -561,7 +564,9 @@ def _book_reference_request(application, command, context):
         if context is not None:
             context.pop("packs", None)
             context["book_title_selection"] = ("original", original_id)
-        section_kind = "sections" if ACADEMY_ORIGINALS[original_id][4] == "TEXT" else "chapters"
+        section_kind = "sections" if ORIGINAL_BOOKS[original_id][4] == "TEXT" else "chapters"
+        if chapters:
+            return _full_book_reader(f"Book: {original_id} {section_kind}")
         return PrivateReference(f"I have the complete original {ORIGINAL_TITLES[original_id]} available offline. "
                                 f"Use Book: {original_id} {section_kind} to browse it.",
                                 source_text=f"Local original reference: {ORIGINAL_BOOKS[original_id][0]}")
@@ -601,6 +606,12 @@ def _book_reference_request(application, command, context):
         kind, title, ident, related = matches[0]
         if context is not None:
             context["book_title_selection"] = (kind, ident)
+        if chapters:
+            if related:
+                return PrivateReference(f"My local shelf has {title}, a related reference. I don't have the verified chapter list for the specifically requested title.",
+                                        source_text=f"Local Academy reference: {title}; Book: {ident} 1")
+            return PrivateReference(f"I have {title} as a local reference, but I can't verify the original chapter list. I won't invent it.",
+                                    source_text=f"Local {kind} reference: {title}")
         if kind == "bundled":
             return PrivateReference(f"I have the verified bundled {title} reference available offline. No new copy was installed.",
                                     source_text=f"Local bundled reference: {title}")

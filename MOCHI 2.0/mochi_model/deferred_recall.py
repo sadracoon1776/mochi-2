@@ -49,6 +49,12 @@ def _key(question, *, stored=False):
     # question as archive corruption. New intake always enforces the boundary.
     if not isinstance(question,str) or not 0<len(question)<=200 or (not stored and _protected_text(question)):
         return None
+    # Quotations, code fragments and external locators are transient input,
+    # not durable recall candidates. Normal chat and explicit source intake
+    # remain available; old receipts retain their original validation.
+    if not stored and (any(c in question for c in '"“”`') or
+                       re.search(r"(?:https?://|www\.)", question, re.I)):
+        return None
     if any(c in question for c in "\r\n") or re.match(
             r"^(?:analyze|teach|remember|interpret|draft|write|recall|deferred|recheck|discard)\b",question.strip(),re.I):
         return None
