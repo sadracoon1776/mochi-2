@@ -34,7 +34,7 @@ something; it says so rather than inventing knowledge. Ollama is optional.
 3. Double-click `MOCHI 2.0\MOCHI.bat`. It prepares an isolated environment (the first dependency installation may need the internet) and loads or trains the native model.
 4. The main `Mochi-2 Interface.html` chat page opens at http://127.0.0.1:8000
 
-Normal launches do not check for updates. To update later, close MOCHI and double-click `UPDATE.bat` or explicitly run `MOCHI.bat --update`. Updates require a locally trusted public key and a signed release; if either is unavailable, MOCHI keeps the installed version. See [RELEASING.md](RELEASING.md) for the setup and signing procedure. Your notes in `data` are not touched.
+Normal launches do not check for updates. Use **`MOCHI.bat` to launch** and **`UPDATE.bat` to update** after closing MOCHI. The older `MOCHI.bat --update` flag remains a compatibility route into the same updater. For local signed offline updates from Command Prompt, run `UPDATE.bat --archive mochi-update.zip --yes`. Both batch entry points preserve their exit codes; set `MOCHI_NO_PAUSE=1` for unattended CMD runs. Updates require a locally trusted public key and a signed release; if either is unavailable, MOCHI keeps the installed version. See [RELEASING.md](RELEASING.md) for the setup and signing procedure. Your notes in `data` are not touched.
 
 ## Memory-write failures and recovery
 
