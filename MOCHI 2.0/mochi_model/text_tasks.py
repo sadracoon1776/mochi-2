@@ -136,3 +136,78 @@ def transform(prompt):
     elif operation == "numbered":
         return operation, "\n".join(f"{i}. {item}" for i, item in enumerate(items, 1)), "completed"
     return operation, ", ".join(items), "completed"
+
+# Explicitly invoked, approved text-only procedures. These are compositions
+# of the existing pure text transformations, never arbitrary executable code.
+# A skill approval remains permission-free guidance. The separate current
+# user request supplies the only authority to transform this literal input.
+_SKILL_CALL = re.compile(r"(?is)^use skill[ \t]+([^:\r\n]{1,80}):([\s\S]*)$")
+_COMPOSE_OPS = {
+    "alphabetical": "sort this list alphabetically",
+    "alphabetical_desc": "sort this list in reverse alphabetical order",
+    "reverse": "reverse the order",
+    "unique": "remove exact duplicates from this list",
+    "bullets": "format this list as bullet points",
+    "numbered": "format this list as a numbered list",
+    "commas": "join this list with commas",
+}
+_COMPOSE_LIST = {"alphabetical", "alphabetical_desc", "reverse", "unique"}
+_COMPOSE_OUTPUT = {"bullets", "numbered", "commas"}
+
+
+def skill_invocation(prompt):
+    if not isinstance(prompt,str):
+        return False
+    request=prompt.strip()
+    # Do not turn ordinary discussion of a skill into a procedure command.
+    return request.casefold()=="use skill" or bool(re.match(r"(?i)^use skill[ \t]+[^:\r\n]+:",request))
+
+
+def approved_list_skill(application, owner, prompt):
+    """Dispatch an exact, currently approved 2–4 step list skill on this input.
+
+    No model, tools, file/task execution, implicit skill selection, or learning.
+    All steps are validated before the first calculation, and all intermediate
+    values are disposable. Reject any non-list, mixed, unavailable, or revoked
+    procedure rather than letting arbitrary prose reach a dispatcher.
+    """
+    if not skill_invocation(prompt):
+        return None
+    from . import collective, consent
+    from mochi import skills
+    def reject(text):
+        return {"text": text + " Nothing ran.", "status": "clarify"}
+    if not collective.local_owner(application, owner):
+        return reject("Approved local skill use is unavailable in this session.")
+    found = _SKILL_CALL.fullmatch(prompt.strip())
+    if not found:
+        return reject("Use: Use skill exact name: comma-separated list.")
+    name, payload = found.groups()
+    if (len(payload) > MAX_PAYLOAD or consent.sensitive(name) or consent.sensitive(payload)
+            or consent.protected_memory_text(payload)):
+        return reject("Use a bounded, non-protected list of text items.")
+    try:
+        records = [record for record in skills.versions(application.runtime.memory, owner, name)
+                   if record.get("status") == "approved"]
+        if len(records) != 1:
+            return reject("There is no single current approved skill with that exact name.")
+        item, = records
+        data = item["data"]
+        permitted, _ = skills.support_status(application, owner, item)
+        if not permitted:
+            return reject("The current skill's reference support needs review.")
+        steps = data["steps"]
+        if not isinstance(steps, list) or not 2<=len(steps)<=4 or any(not isinstance(step,str) or len(step)>200 for step in steps):
+            return reject("This skill is not a bounded list procedure.")
+        operations = tuple(_header_match(step) for step in steps)
+        if operations[-1] not in _COMPOSE_OUTPUT or any(op not in _COMPOSE_LIST for op in operations[:-1]):
+            return reject("This skill is guidance only. Only exact list transformations followed by an explicit output format can run here.")
+        for op in operations:
+            result = transform(_COMPOSE_OPS[op] + ": " + payload)
+            if result is None or result[2] != "completed":
+                return reject("The list does not meet this procedure's input requirements.")
+            payload = result[1]
+        return {"text":payload, "status":"completed", "skill_id":item["id"],
+                "version":data["version"], "steps":len(operations)}
+    except (KeyError, ValueError, TypeError, PermissionError, OSError):
+        return reject("The approved skill could not be safely verified.")

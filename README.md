@@ -342,6 +342,33 @@ your objective, mood, unfinished plan and anything waiting for a decision.
 Say `help me plan a vegetable garden` and MOCHI drafts a local scaffold (or uses an approved skill). With explicitly selected local Ollama the draft can be more domain-specific. Nothing is kept until
 you say `save plan`. Then `done 1`, `blocked 2: reason`, `next step`, `drop plan` and `resume plan` keep track. Commands act on the newest plan; add `in` and part of its name to pick another, as in `done 1 in herb`, or `drop plan herb`.
 
+### Reuse an approved list procedure offline
+
+In the primary chat, propose a short procedure with the existing skill command:
+
+`Skill: organize terms: remove exact duplicates from this list; sort this list alphabetically; format this list as a numbered list`
+
+Type `review`, inspect the steps, and approve the displayed review code with
+`approve review CODE`. The proposal itself grants no execution permission.
+Next, explicitly request a read-only transformation of new supplied data:
+
+`Use skill organize terms: pear, apple, pear`
+
+MOCHI returns a numbered list containing apple and pear. The exact current,
+owner-approved version is selected; a proposed, retired, ambiguous, or
+unsupported procedure does not run. The input must be a bounded list with one
+delimiter style. A two-to-four-step procedure may use the existing exact
+duplicate removal, alphabetical/reverse ordering operations and finish with
+bulleted, numbered, or comma-separated output. Other skills remain manual
+guidance; no arbitrary code, files, shell commands, network calls, or autonomous
+actions run through this path.
+
+The calculation uses the native code only, never promotes its inputs or
+outputs to memory, and does not create a new session ownership record merely
+to perform the calculation. A prior active exchange can still be closed
+under the existing protection rules. Owner approval, version retirement,
+rollback, and reviewed source support remain intact.
+
 ### Inner comprehension, writing and recovery
 
 MOCHI's core still owns intent routing, reviewed knowledge, memory, task
