@@ -351,6 +351,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         from mochi_model import reference_preflight
         reference_preflight.report(ROOT)
+        from mochi_model import packs
+        packs.report_full_books(ROOT)
     except (OSError, ValueError) as error:
         print(f"Opening reference package check failed: {error}")
         print("Restore the complete verified source package or signed update before setup.")

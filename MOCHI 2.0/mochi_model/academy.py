@@ -258,6 +258,9 @@ def handle(prompt):
         return None
     p = prompt.strip()
     try:
+        from . import packs
+        if (full := packs._full_book_reader(p)) is not None:
+            return full
         if p.casefold() in {"academy", "academy help", "bookshelf", "academy books"}:
             return ("MOCHI Academy — bundled offline reading and study library\n"
                     + "\n".join(f"- {k}: {b['title']} ({b['kind']})" for k, b in catalog().items())

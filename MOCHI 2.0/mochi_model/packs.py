@@ -5,6 +5,7 @@ It is reference data only. Nothing in it changes MOCHI's identity or values, giv
 it instructions, or counts as proven: every entry keeps its source and status, and
 entries marked for review are never used in answers.
 """
+import functools
 import hashlib
 import io
 import json
@@ -599,6 +600,228 @@ def _book_reference_request(application, command, context):
     if len(matches) > 1:
         return PrivateReference("I found more than one matching local title. Which edition or author do you mean?")
     return PrivateReference("I haven't heard of that one in my local library.")
+
+
+# Full original source texts, not the curated question-answer pack excerpts.
+# The DOCX files remain unchanged in Git. A clean runtime export carries
+# just these original bytes in one pinned archive, not a second memory bank.
+FULL_BOOKS = {
+    "sonic-architecture": ("GodrickMusics_Sonic_Architecture_Extended_Manual.docx",
+        75281, "2feed899917a190b3e01539438c33bd07e1c4d6f3b816a02b13eed1b76e6aff5", 26, "SAT"),
+    "universal-musical-language": ("Universal_Musical_Language_Extended_Manual.docx",
+        53702, "3931522810686641af81cf2a11110e61dc770558b509961f187d703e41648cf6", 58, "UML"),
+}
+FULL_BOOK_ARCHIVE = "full-books-v1.zip"
+_FULL_PAGE_LIMIT = 1750
+
+
+def verify_full_book_archive(raw):
+    if not 0 < len(raw) <= 300_000:
+        raise ValueError("Full-book archive exceeds its size limit.")
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw)) as z:
+            if len(z.infolist())!=len(FULL_BOOKS) or set(z.namelist())!={row[0] for row in FULL_BOOKS.values()}:
+                raise ValueError("Full-book archive contents differ from the pinned edition.")
+            result={}
+            for ident,(filename,size,sha,_,_) in FULL_BOOKS.items():
+                entry=z.getinfo(filename)
+                if entry.file_size!=size:
+                    raise ValueError("The original book size has changed.")
+                data=z.read(entry)
+                if len(data)!=size or hashlib.sha256(data).hexdigest()!=sha:
+                    raise ValueError("The original book failed its integrity check.")
+                result[ident]=data
+            return result
+    except (zipfile.BadZipFile,KeyError,RuntimeError,NotImplementedError) as exc:
+        raise ValueError("Invalid full-book archive.") from exc
+
+
+def _full_book_bytes(book_id, app_root=None):
+    filename, size, sha, _, _ = FULL_BOOKS[book_id]
+    # A developer checkout has the original directly. A consumer ZIP has
+    # the same original bytes inside its single full-books archive.
+    app_root=Path(app_root) if app_root is not None else BUNDLED_DIR.parent
+    original = app_root.parent / "learning-materials" / "music" / filename
+    if original.exists() or original.is_symlink():
+        if any(path.is_symlink() for path in (original, original.parent, original.parent.parent)) or original.stat().st_size != size:
+            raise ValueError("The original book is missing or changed.")
+        with original.open("rb") as f:
+            raw = f.read(size+1)
+    else:
+        source = app_root / "packs" / FULL_BOOK_ARCHIVE
+        if source.is_symlink() or source.parent.is_symlink() or not source.is_file() or source.stat().st_size > 300_000:
+            raise ValueError("The complete original book is not installed.")
+        with source.open("rb") as f:
+            raw = verify_full_book_archive(f.read(300_001))[book_id]
+    if len(raw) != size or hashlib.sha256(raw).hexdigest() != sha:
+        raise ValueError("The original book failed its integrity check.")
+    return raw
+
+
+def report_full_books(app_root=None):
+    size=sum(len(_full_book_bytes(ident,app_root)) for ident in FULL_BOOKS)
+    print(f"Full original musical books verified: {len(FULL_BOOKS)} files, {size:,} bytes.")
+    return len(FULL_BOOKS),size
+
+
+def _word_paragraphs(raw):
+    """Plain-text reading order, including tables; no XML execution or links."""
+    from xml.etree import ElementTree as ET
+    w = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+    with zipfile.ZipFile(io.BytesIO(raw)) as document:
+        entry = document.getinfo("word/document.xml")
+        if entry.file_size > 2_000_000:
+            raise ValueError("Book text exceeds its reading budget.")
+        xml = document.read(entry)
+    if b"<!DOCTYPE" in xml.upper():
+        raise ValueError("Unexpected XML declaration.")
+    tree = ET.fromstring(xml)
+    rows = []
+    for p in tree.iter(w+"p"):
+        style = p.find(f"{w}pPr/{w}pStyle")
+        style = style.get(w+"val","") if style is not None else ""
+        chunks=[]
+        for node in p.iter():
+            if node.tag == w+"t":
+                chunks.append(node.text or "")
+            elif node.tag == w+"tab":
+                chunks.append("\t")
+            elif node.tag in (w+"br", w+"cr"):
+                chunks.append("\n")
+        text="".join(chunks).strip()
+        if text:
+            rows.append((style,text))
+    return tuple(rows)
+
+
+def _full_sections(book_id):
+    """Recheck original integrity on every request; cache only parsed read-only text."""
+    return _parse_full_sections(book_id,_full_book_bytes(book_id))
+
+
+@functools.lru_cache(maxsize=2)
+def _parse_full_sections(book_id,raw):
+    """Derive exact, in-order chapter boundaries from the pinned Word styles."""
+    rows = _word_paragraphs(raw)
+    _,_,_,count,kind=FULL_BOOKS[book_id]
+    starts=[("front","Front matter",0)]
+    numbers=[]
+    pending=None
+    for i,(style,text) in enumerate(rows):
+        if (kind=="SAT" and style=="Partheading") or (kind=="UML" and style=="Heading1" and
+                (text.startswith("Part ") or text=="Appendices and Reference")):
+            pending=i
+        number = (re.fullmatch(r"Chapter (\d+) — .+",text) if kind=="SAT" and style=="Heading1" else
+                  re.fullmatch(r"(\d+)\. .+",text) if kind=="UML" and style=="Heading2" else None)
+        appendix=(re.match(r"^Appendix ([A-Z])(?: —|\.)",text) if style==("Heading1" if kind=="SAT" else "Heading2") else None)
+        key=None
+        if number:
+            numbers.append(int(number[1]));key="chapter "+str(int(number[1]))
+        elif appendix:
+            key="appendix "+appendix[1].lower()
+        elif kind=="UML" and style=="Heading1" and text=="Preface":
+            key="preface"
+        elif kind=="UML" and style=="Heading2" and text=="Closing statement":
+            key="closing"
+        if key:
+            starts.append((key,text,pending if pending is not None else i))
+            pending=None
+    if numbers!=list(range(1,count+1)) or len({k for k,_,_ in starts})!=len(starts):
+        raise ValueError("Unexpected chapter structure; I won't substitute a different edition.")
+    if any(a[2]>=b[2] for a,b in zip(starts,starts[1:])):
+        raise ValueError("Invalid chapter boundaries.")
+    return tuple((key,title,tuple(text for _,text in rows[start:(starts[i+1][2] if i+1<len(starts) else len(rows))]))
+                 for i,(key,title,start) in enumerate(starts))
+
+
+def _section_pages(paragraphs):
+    """Bound each page, preserving every non-whitespace source character in order."""
+    body="\n\n".join(paragraphs)
+    pages=[];start=0
+    while len(body)-start>_FULL_PAGE_LIMIT:
+        stop=start+_FULL_PAGE_LIMIT
+        # Prefer an existing paragraph or word boundary; no dropped text.
+        cut=body.rfind("\n",start+_FULL_PAGE_LIMIT//2,stop)
+        if cut<0: cut=body.rfind(" ",start+_FULL_PAGE_LIMIT//2,stop)
+        if cut<0: cut=stop
+        pages.append(body[start:cut].strip());start=cut
+    if body[start:].strip():
+        pages.append(body[start:].strip())
+    return tuple(pages)
+
+
+def _full_book_name(name):
+    key=_phrase_key(name)
+    aliases={"sonic-architecture":("godrickmusics doctrine","sonic architectural theory","sonic architecture","godrickmusics"),
+             "universal-musical-language":("universal musical language","uml","northern resonance")}
+    matches=[ident for ident in FULL_BOOKS if key in {_phrase_key(n) for n in (ident,BUNDLED_PACKS[ident][0],*aliases[ident])}]
+    return matches[0] if len(matches)==1 else None
+
+
+def _full_book_reader(prompt):
+    """Explicit chapter/phrase navigation from original documents, not Q/A fitting."""
+    p=prompt.strip()
+    request=re.fullmatch(r"book\s*:\s*(.{1,80}?)\s+(chapters|front matter|preface|closing|chapter \d{1,3}|section \d{1,3}|appendix [a-z]|verse \d{1,5})(?:\s+page\s+(\d{1,4}))?",p,re.I)
+    natural=re.fullmatch(r"(?:read|show(?: me)?|recall)\s+(chapter \d{1,3}|section \d{1,3}|appendix [a-z])\s+(?:of|from)\s+(.{1,80}?)[.?!]?",p,re.I)
+    finding=re.fullmatch(r"find in book\s*:\s*(.{1,80}?)\s*\|\s*(.{1,100})",p,re.I)
+    if request:
+        name,key,page=request.groups()
+    elif natural:
+        key,name=natural.groups();page=None
+    elif finding:
+        name,phrase=finding.groups();key="find";page=None
+    else:
+        return None
+    ident=_full_book_name(name)
+    if not ident:
+        return None  # other Academy titles and ordinary packs use their existing routes
+    try:
+        sections=_full_sections(ident)
+        title=BUNDLED_PACKS[ident][0]
+        key=key.lower().replace("section ","chapter ")
+        if key.startswith("chapter "):
+            key="chapter "+str(int(key.split()[1]))
+        if key.startswith("verse "):
+            return PrivateReference("This edition has chapters and sections, not numbered verses. I won't make up verse numbers.")
+        if key=="chapters":
+            return PrivateReference(title+" — original edition 1.0\n"+"\n".join(f"{k}: {t}" for k,t,_ in sections))
+        if key=="find":
+            needle=" ".join(phrase.strip('"').split())
+            if not needle:
+                return PrivateReference("Enter an exact phrase to find.")
+            hits=[]
+            for section,label,paras in sections:
+                pages=_section_pages(paras)
+                normalized=[" ".join(part.split()) for part in pages]
+                flat=" ".join(normalized)
+                boundaries=[];cursor=0
+                for number,part in enumerate(normalized,1):
+                    boundaries.append((cursor,cursor+len(part),number));cursor+=len(part)+1
+                for match in re.finditer(re.escape(needle),flat,re.I):
+                    first=next((n for a,b,n in boundaries if a<=match.start()<b),None)
+                    last=next((n for a,b,n in boundaries if a<=match.end()-1<b),None)
+                    if first is None or last is None:
+                        continue
+                    page_label=str(first) if first==last else f"{first}–{last}"
+                    hits.append(f"{section}, reader page {page_label} — "+flat[max(0,match.start()-50):min(len(flat),match.end()+95)])
+                    if len(hits)>=5: break
+                if len(hits)>=5: break
+            return PrivateReference("Exact phrase matches in "+title+":\n"+"\n".join(hits) if hits else "No exact matching passage in the original "+title+".",
+                source_text=f"{title}, original edition 1.0; {FULL_BOOKS[ident][0]}")
+        if key=="front matter": key="front"
+        item=next(((k,t,paras) for k,t,paras in sections if k==key),None)
+        if item is None:
+            return PrivateReference("That chapter or appendix does not exist in the original edition. Use Book: "+ident+" chapters.")
+        pages=_section_pages(item[2]);number=int(page or "1")
+        if not 1<=number<=len(pages):
+            return PrivateReference(f"This section has {len(pages)} reader pages. No such page.")
+        # Only explicit navigation displays a bounded original passage.
+        header=f"{title} — {item[1]}\nReader page {number}/{len(pages)}\n\n"
+        tail=f"\n\nNext: Book: {ident} {key} page {number+1}" if number<len(pages) else "\n\nEnd of section."
+        source=f"{FULL_BOOKS[ident][0]}; edition 1.0; {key}, page {number}/{len(pages)}; SHA-256 {FULL_BOOKS[ident][2]}"
+        return PrivateReference(header+pages[number-1]+tail,source_text=source)
+    except (OSError, ValueError, TypeError, KeyError, zipfile.BadZipFile, RuntimeError, RecursionError):
+        return PrivateReference("I can't verify the complete original edition locally. I won't substitute a summary or another book.")
 
 
 def handle(application, agent_id, prompt, *, session_id=None):

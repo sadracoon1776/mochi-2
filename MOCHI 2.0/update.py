@@ -13,6 +13,7 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 
 from mochi_model import reference_preflight as references
+from mochi_model import packs as full_books
 
 HERE = Path(__file__).resolve().parent
 SOURCE = "https://github.com/sadracoon1776/mochi-2/releases/latest/download/mochi-update.zip"
@@ -211,7 +212,7 @@ def newer_files(data: bytes) -> dict[str, bytes]:
             elif len(parts) == 3 and parts[1] == FOLDER and wanted(parts[2]):
                 name = parts[2]
                 # Knowledge packs may be user-installed or customized; only add missing packs.
-                if name.startswith("packs/") and (HERE / name).exists() and (
+                if name.startswith("packs/") and name!="packs/"+full_books.FULL_BOOK_ARCHIVE and (HERE / name).exists() and (
                         not opening_manifest or name not in references.PATHS):
                     continue
             else:
@@ -229,6 +230,20 @@ def newer_files(data: bytes) -> dict[str, bytes]:
             new = archive.read(entry)
             target = _target(name)
             old = target.read_bytes() if target.is_file() else None
+            if name=="packs/"+full_books.FULL_BOOK_ARCHIVE:
+                full_books.verify_full_book_archive(new)
+                # A source checkout already has canonical originals. Do not
+                # add a redundant archive or change an owner-modified one.
+                originals=[HERE.parent/"learning-materials"/"music"/row[0] for row in full_books.FULL_BOOKS.values()]
+                if any(p.exists() or p.is_symlink() for p in originals):
+                    if not all(p.is_file() and not p.is_symlink() for p in originals):
+                        raise ValueError("Partial original musical book shelf; restore original sources before updating.")
+                    for ident in full_books.FULL_BOOKS:
+                        full_books._full_book_bytes(ident,HERE)
+                    continue
+                if old is not None:
+                    full_books.verify_full_book_archive(old)
+                    continue  # exact original documents already available, no rewrite
             if name == references.MANIFEST:
                 incoming_manifest = references.parse(new)
             if opening_manifest and name in references.PATHS:
@@ -331,6 +346,7 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("--verify-references cannot be combined with update options")
         try:
             references.report(HERE)
+            full_books.report_full_books(HERE)
             return 0
         except (OSError, ValueError) as error:
             print(f"Opening reference package check failed: {error}")

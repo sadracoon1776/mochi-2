@@ -40,6 +40,11 @@ class OpeningReferencesTests(unittest.TestCase):
                 if name == tamper:
                     raw += b"tampering"
                 z.writestr("repo/MOCHI 2.0/" + name, raw)
+            full=io.BytesIO()
+            with zipfile.ZipFile(full,"w",compression=zipfile.ZIP_DEFLATED) as books:
+                for ident in packs.FULL_BOOKS:
+                    books.writestr(packs.FULL_BOOKS[ident][0],packs._full_book_bytes(ident))
+            z.writestr("repo/MOCHI 2.0/packs/"+packs.FULL_BOOK_ARCHIVE,full.getvalue())
             z.writestr("repo/MOCHI 2.0/" + references.MANIFEST, json.dumps(rows))
             z.writestr("repo/MOCHI 2.0/data/memory.json", b"do not install")
             z.writestr("repo/MOCHI 2.0/packs/custom.zip", b"new custom")
@@ -54,7 +59,7 @@ class OpeningReferencesTests(unittest.TestCase):
             (root / "data/memory.json").write_bytes(b"owner memory")
             archive = self.archive()
             changed = update.newer_files(archive)
-            self.assertEqual(set(changed), references.PATHS | {references.MANIFEST})
+            self.assertEqual(set(changed), references.PATHS | {references.MANIFEST,"packs/"+packs.FULL_BOOK_ARCHIVE})
             update.install_files(changed)
             self.assertEqual(references.verify(root)[0], 45)
             self.assertEqual(update.newer_files(archive), {})
