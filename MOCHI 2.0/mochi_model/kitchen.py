@@ -229,6 +229,14 @@ def handle(prompt):
     if p.casefold() in {"ingredients", "conversion ingredients"}:
         return "Supported reference ingredients (approximate portions): " + ", ".join(sorted({x[0] for x in FOODS.values()}))
     found = re.fullmatch(r"convert(?:\s*:\s*|\s+)(.+)", p, re.I)
+    if found:
+        # The HTML panel consults the converter before ordinary chat. A
+        # uniquely scoped text-format demand is not a numerical conversion;
+        # defer it to the existing guarded text-transform route. Never infer
+        # formatting from the generic word "convert" alone.
+        from . import text_tasks
+        if text_tasks.demand(p) is not None:
+            return None
     expression = found[1] if found else None
     if expression is None:
         # Natural unit questions are another meaning-to-logic route. Recognize

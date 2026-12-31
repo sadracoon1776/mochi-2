@@ -303,19 +303,29 @@ def contextual_senses(term: str, sentence: str) -> dict:
 # "what is X", pronoun resolution, instruction inside quotes or world query.
 _LEX_WORD = r"[A-Za-z][A-Za-z'-]{0,39}"
 _LEX_PHRASE = _LEX_WORD + r"(?: " + _LEX_WORD + r"){0,3}"
-_LEX_TARGET = r'(?:the (?:word|phrase|term) )?(?P<term>(?:"' + _LEX_PHRASE + r'"|' + _LEX_PHRASE + r'))'
+# Pair quote characters, not arbitrary strip punctuation; apostrophes
+# inside the term are preserved. An explicit lexical scope can be quoted
+# without turning a generic factual question into a dictionary request.
+_LEX_TARGET = (r"(?:the (?:word|phrase|term) )?(?P<term>(?:"
+               + "|".join(re.escape(left)+_LEX_PHRASE+re.escape(right)
+                           for left,right in (('"','"'),("“","”"),("'","'"),("‘","’")))
+               + "|" + _LEX_PHRASE + r"))")
 _LEX_POLITE = r"(?:(?:(?:can|could|would|will) you )?(?:please )?)"
-_LEX_REQUEST = r"(?:give me|tell me|show me|provide|list)"
+_LEX_REQUEST = r"(?:give me|tell me|show me|provide|list|find)"
 _LEX_DEFINITION = r"(?:the |a )?(?:definition|meaning)"
-_LEX_SYNONYMS = r"(?:some |the |a )?(?:synonyms?|other words|words with the same meaning|alternative words)"
+_LEX_SYNONYMS = r"(?:some |the |a )?(?:synonyms?|other words|alternative words|similar words)"
 _LEX_RULES = tuple((kind, re.compile(_LEX_POLITE + structure + r"(?: please)?[?.!]?", re.I))
     for kind, structure in (
         ("define", r"(?:define|give (?:me )?the definition of) " + _LEX_TARGET),
         ("define", r"what does " + _LEX_TARGET + r" mean"),
-        ("define", r"(?:what is|what's) the (?:meaning|definition) of " + _LEX_TARGET),
+        ("define", r"(?:what is|what's|what’s) the (?:meaning|definition) of " + _LEX_TARGET),
         ("define", _LEX_REQUEST + r" " + _LEX_DEFINITION + r" (?:of|for) " + _LEX_TARGET),
-        ("synonyms", r"(?:(?:" + _LEX_REQUEST + r"|what are|what is|what's) )?" + _LEX_SYNONYMS + r" (?:of|for) " + _LEX_TARGET),
-        ("synonyms", r"(?:what is|what's|give me|tell me) another word for " + _LEX_TARGET),
+        ("define", r"(?:what is|what's|what’s) meant by " + _LEX_TARGET),
+        ("define", r"(?:meaning|definition) of " + _LEX_TARGET),
+        ("synonyms", r"(?:(?:" + _LEX_REQUEST + r"|what are|what is|what's|what’s) )?" + _LEX_SYNONYMS + r" (?:of|for|to) " + _LEX_TARGET),
+        ("synonyms", r"(?:(?:" + _LEX_REQUEST + r"|what are|what is|what's|what’s) )?(?:some |a )?(?:words|word) (?:with the same meaning as|that (?:mean|means) the same as) " + _LEX_TARGET),
+        ("synonyms", r"what (?:words|word) (?:mean|means) the same as " + _LEX_TARGET),
+        ("synonyms", r"(?:what is|what's|what’s|give me|tell me|provide) another word for " + _LEX_TARGET),
     ))
 
 
@@ -326,7 +336,9 @@ def lexical_intent(prompt):
     for kind, pattern in _LEX_RULES:
         m = pattern.fullmatch(prompt.strip())
         if m:
-            term = m["term"].strip('"')
+            term = m["term"]
+            if (term[0],term[-1]) in {('"','"'),("'","'"),("“","”"),("‘","’")}:
+                term=term[1:-1]
             if len(term) > 100 or term.split()[0].casefold() in {
                 "i", "you", "he", "she", "it", "we", "they", "this", "that", "these", "those",
                 "here", "there", "my", "your", "our", "his", "her", "their", "a", "an", "the",
@@ -386,6 +398,9 @@ def handle(prompt):
             kind, term = match.groups()
     else:
         kind, term = match.groups()
+    term = term.strip()
+    if len(term)>=2 and (term[0],term[-1]) in {('"','"'),("'","'"),("“","”"),("‘","’")} and re.fullmatch(_LEX_PHRASE,term[1:-1]):
+        term=term[1:-1]  # paired literal lexical target, not arbitrary punctuation stripping
     try:
         rows = lookup(term)
     except (ValueError, DictionaryError) as exc:
