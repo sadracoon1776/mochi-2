@@ -507,9 +507,37 @@ def _containment(text):
     return _supported(op,"Inside " + " in ".join("the "+names[x] for x in trail),sentences)
 
 
+def _two_collection_count(text):
+    """Two explicitly distinct containers, with same-unit whole counts."""
+    if len(text) > 450:
+        return None
+    containers = r"box|bag|basket|tray|bin|crate|jar|container"
+    objects = r"pencils?|pens?|coins?|beads?|marbles?|tickets?|bottles?|buttons?|apples?|pears?|oranges?|stickers?|books?|cards?|stones?|shells?|cups?|plates?|bolts?|screws?|nuts?|blocks?|toys?|stamps?"
+    m = re.fullmatch(
+        rf"(?:if )?(?:a|one|the first) (?P<container>{containers}) (?:contains|has|holds) "
+        rf"(?P<a>{_NUMBER}) (?P<unit>{objects})"
+        rf"(?:\s+and\s+|,\s*(?:and\s+)?|;\s*)"
+        rf"(?:another(?: (?P=container))?|a second (?P=container)|the second (?P=container)|the other(?: (?P=container))?)"
+        rf" (?:contains|has|holds) (?P<b>{_NUMBER})(?: (?P<other>{objects}))?"
+        rf"[.,;]\s*(?:(?:how many (?P<asked>{objects}) are in (?:both|the two) (?P<plural>boxes|bags|baskets|trays|bins|crates|jars|containers) (?:combined|altogether|all together|in total))"
+        rf"|(?:what is the total number of (?P<asked_alt>{objects}) in (?:both|the two) (?P<plural_alt>boxes|bags|baskets|trays|bins|crates|jars|containers)))\s*\?+",
+        text, re.I,
+    )
+    if not m:
+        return None
+    unit = m["unit"].casefold().removesuffix("s")
+    asked = (m["asked"] or m["asked_alt"]).casefold().removesuffix("s")
+    container=m["container"].casefold()
+    plural=container + ("es" if container=="box" else "s")
+    if ((m["other"] and m["other"].casefold().removesuffix("s") != unit)
+            or asked != unit or (m["plural"] or m["plural_alt"]).casefold()!=plural):
+        return _unknown("count", [text])
+    return _supported("count", _number(m["a"].casefold())+_number(m["b"].casefold()), [text])
+
+
 def _counting(text):
     q=re.fullmatch(r"(?:there (?:are|is)|we have) (.+?)\.\s*how many ("+_ENTITY+r")\s*\??",text,re.I)
-    if not q:return None
+    if not q:return _two_collection_count(text)
     # A comma immediately followed by digits belongs to a candidate
     # numeric token, not a list delimiter. Full grouping is validated below.
     parts=re.split(r"\s*,(?![0-9])\s*(?:and\s+)?|\s+and\s+",q[1])
