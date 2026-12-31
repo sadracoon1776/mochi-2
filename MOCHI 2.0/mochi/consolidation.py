@@ -367,7 +367,7 @@ def demand_signature(text):
     return original
 
 
-def meaning_match(question, record):
+def meaning_match(question, record, *, query_signature=None):
     """Exact recognized question/frame alignment, independent of word overlap.
 
     This is a narrow deterministic relationship check, not general NLU or
@@ -376,9 +376,9 @@ def meaning_match(question, record):
     target = str(record.get("content", ""))
     if record.get("category") == "lesson":
         taught, sep, _ = target.partition(" = ")
-        return bool(sep and question_signature(question) == question_signature(taught))
+        return bool(sep and (query_signature if query_signature is not None else question_signature(question)) == question_signature(taught))
     if record.get("category") == "note":
-        query, statement = question_signature(question), note_signature(target)
+        query, statement = (query_signature if query_signature is not None else question_signature(question)), note_signature(target)
         return ((query[0] in {"capital-of", "stored-at"} and statement[:2] == query)
                 or (query[0]=="stored-at-scope" and statement[:3]==query))
     return False
@@ -584,23 +584,33 @@ def ranked(store, owner, message, *, records=None):
     query = retrieval.words(message)
     if not query:
         return []
+    # A question interpretation is pure and identical across records.
+    # Reuse it only inside this call; no cross-turn memory cache.
+    query_signature = question_signature(message)
+    # One ephemeral candidate slice: no copy of every record's complete
+    # vocabulary is retained. Document frequency still counts every concept,
+    # and semantic/associative-only matches remain eligible.
     tokenized = []
     seen = Counter()
     for concept in concepts:
-        variants = [(r, retrieval.words(f"{r.get('content', '')} {' '.join(r.get('tags', []))}"))
-                    for r in concept.records]
-        seen.update(set().union(*(words & query for _, words in variants)))
-        tokenized.append((concept, variants))
+        variants = []
+        concept_matches = set()
+        for record in concept.records:
+            tokens = retrieval.words(f"{record.get('content', '')} {' '.join(record.get('tags', []))}")
+            found = tokens & query
+            concept_matches.update(found)
+            semantic = eligible(record, owner) and meaning_match(message, record, query_signature=query_signature)
+            associated = bool(retrieval.associative_matches(query, tokens))
+            if found or semantic or associated:
+                variants.append((record, found, semantic, associated))
+        seen.update(concept_matches)
+        if variants:
+            tokenized.append((concept, variants))
     scored = []
     for concept, variants in tokenized:
         best = None
-        for record, tokens in variants:
-            semantic = eligible(record, owner) and meaning_match(message, record)
-            found = tokens & query
-            associated = bool(retrieval.associative_matches(query, tokens))
+        for record, found, semantic, associated in variants:
             score = sum(math.log(1 + len(concepts) / seen[word]) for word in found)
-            if not score and not semantic and not associated:
-                continue
             order = (bool(semantic), bool(found), round(score, 6), associated, record.get("trust") == "local", str(record.get("created_at", "")))
             if best is None or order > best[0]:
                 best = (order, record)
