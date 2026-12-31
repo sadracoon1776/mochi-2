@@ -204,3 +204,74 @@ actually said in the authorized conversation. Its earlier wording is
 not a verified world fact, not the owner's statement, and not a new
 training entry. A follow-up referring to a previous question must remain
 bound to that conversation and be abandoned when the referent is missing.
+
+## Convergence, receipts and fault isolation
+
+A question's semantic identity and the answer to that question are
+different things. Group equivalent supported demand frames using exact
+role, intent and situation constraints. Keep the initial unresolved
+receipt and its historical ID, cap repeated attempts, and avoid allocating
+another record for an equivalent unresolved question. Do not cache answers
+across revisions of mutable memory; reevaluate the current authorized
+evidence instead. Older literal receipts remain readable at their original
+keys, without destructive schema conversion. Compare equivalent variants
+and challenging near-misses separately (convergence coverage and false
+collision count); measure storage and runtime costs only on matching
+workloads. Similarity does not establish truth or a new source.
+
+The research ideas behind these checks include paraphrase adversaries,
+natural language inference, context-aware semantic caching, constrained
+equality graphs, and metamorphic testing. The implemented subset groups
+only bounded question frames, rather than deploying a language model
+or an unbounded equality-saturation engine.
+
+Recovering a component once does not demonstrate lasting health.
+A rolling, local restart budget for a registered input adapter caps
+repeated automatic recovery across apparently successful reconnects.
+Exhaustion marks that component failed, leaves other adapters alone and
+requires an explicit host start or bounded manual recovery. A stale health
+observation from an older lifecycle generation must not downgrade a newly
+started adapter. A disconnect during startup is not evidence of success.
+The approach is inspired by restart-intensity supervision; it is not
+physical device isolation or a crash-proof operating system. The existing
+consent, stop and callback-generation guards remain in place. Test failures
+and recovery procedures in a disposable profile, not against user memory.
+
+## Conditional proofs and the five-layer engineering audit
+
+For exact one-variable affine equations, expanding coefficients and
+evaluating at two distinct points provide two checks of the same bounded
+mathematical demand; substituting the computed value into both original
+expressions must verify the equality. This is congruent reasoning on
+shared premises, not separate corroborating sources. Reject nonlinear
+terms, variable denominators and unsupported syntax rather than
+simplifying them past their domain restrictions. No executable expression
+evaluation or extra model invocation is required. Preserve the original
+equation and exact result in the proof. Metamorphic tests can swap sides,
+scale both sides by a nonzero number, or add the same term to both sides
+and verify that the solution stays invariant.
+
+Engineering review by layer:
+- Input: distinguish an actor, an intent and a predicate before
+  interpreting a question. Keep quotations and missing referents outside
+  automatic learning.
+- Scoped memory: preserve event and recording times; keep facts and
+  assistant dialogue distinct; converge only proven question identities.
+- Reasoning: activate the few eligible routes, preserve exact conditions,
+  verify conclusions and use common-mode failure tests instead of voting
+  on correlated drafts.
+- Output and task execution: require a recorded result before saying an
+  action completed; preserve one-shot authorization and reject replays
+  after an interrupted task rather than resubmitting blindly.
+- Recovery and observation: isolate repeated faults; bind callbacks and
+  health checks to the current lifecycle; retain bounded diagnostic
+  counts without raw private content. Existing file writes use an
+  atomic replacement pattern and flush content before replacement, while
+  approval consumption uses transactional storage. A physical power-loss
+  durability guarantee needs device/filesystem-specific evidence; do not
+  infer it from a successful process-restart simulation.
+
+These principles are informed by work on equality saturation, metamorphic
+testing, idempotent retries, transactional storage, and restart-intensity
+supervision. They are engineering inspiration, not a claim that this
+small implementation conforms to those frameworks in full.

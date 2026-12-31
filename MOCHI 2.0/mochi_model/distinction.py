@@ -145,6 +145,11 @@ def compare(left,right):
         return result("speech_act_difference","One clause asks and another reports. A question is not an asserted fact.",(sa[1],sb[1],sa[2]))
     if a==b:
         return result("same_wording","The normalized wording matches. This does not verify the underlying claim.")
+    from mochi.consolidation import demand_signature
+    if left.rstrip().endswith("?") and right.rstrip().endswith("?"):
+        dl,dr=demand_signature(left),demand_signature(right)
+        if dl==dr and dl[0]!="literal":
+            return result("same_question_intent","Both questions resolve to the same bounded demand. Re-evaluate current evidence; this is not a cached answer.")
     if definition:=_CONCEPT_PAIRS.get(frozenset((a,b))):
         return result("related_distinct",definition)
     ta,tb=_tokens(a),_tokens(b)

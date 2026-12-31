@@ -33,6 +33,9 @@ class InputAdapter(Protocol):
 class AdapterSupervisor:
     """Manage adapters registered by an authorized, trusted host integration."""
 
+    AUTO_RESTART_LIMIT = 3
+    AUTO_RESTART_WINDOW = 60.0
+
     def __init__(self, runtime: Any, gateway: AgentInputGateway | None = None) -> None:
         self.runtime = runtime
         self.gateway = gateway or AgentInputGateway(runtime)
@@ -79,6 +82,7 @@ class AdapterSupervisor:
                 "status": "registered",
                 "last_error": None,
                 "restarts": 0,
+                "automatic_restart_times": [],
             }
         return {"adapter_id": key, "agent_id": agent_id, "status": "registered"}
 
@@ -140,7 +144,7 @@ class AdapterSupervisor:
                     and not self._stopping.is_set()
                 )
             if should_recover:
-                self.recover(adapter_id, max_attempts=3)
+                self._recover(adapter_id, max_attempts=3, automatic=True)
         finally:
             with self._lock:
                 self._recovering.discard(adapter_id)
@@ -163,6 +167,8 @@ class AdapterSupervisor:
                 # An explicit host start is the only operation that clears an
                 # intentional stop request.
                 entry["stop_requested"] = False
+                if entry["status"] != "running":
+                    entry["automatic_restart_times"].clear()
             if entry["status"] == "running":
                 already_running = True
                 adapter = None
@@ -191,7 +197,9 @@ class AdapterSupervisor:
             if entry["generation"] == generation:
                 if entry["stop_requested"] or self._stopping.is_set():
                     entry["status"] = "stopping"
-                else:
+                elif entry["status"] == "starting":
+                    # A synchronous disconnect notification is not a
+                    # successful startup just because start() returned.
                     entry["status"] = "running"
                     entry["last_error"] = None
         return self.status(adapter_id)
@@ -206,6 +214,9 @@ class AdapterSupervisor:
 
     def recover(self, adapter_id: str, *, max_attempts: int = 3) -> dict[str, Any]:
         """Bounded manual recovery; no infinite restart loop."""
+        return self._recover(adapter_id,max_attempts=max_attempts,automatic=False)
+
+    def _recover(self, adapter_id: str, *, max_attempts: int, automatic: bool) -> dict[str, Any]:
         if not 1 <= max_attempts <= 5:
             raise ValueError("Recovery attempts must be between 1 and 5.")
         last: dict[str, Any] | None = None
@@ -218,6 +229,18 @@ class AdapterSupervisor:
                     raise KeyError(f"Unknown adapter: {adapter_id!r}")
                 if entry["stop_requested"]:
                     return self._status_snapshot(adapter_id, entry)
+                if automatic:
+                    now=time.monotonic()
+                    times=[stamp for stamp in entry["automatic_restart_times"]
+                           if now-stamp<self.AUTO_RESTART_WINDOW]
+                    entry["automatic_restart_times"]=times
+                    if len(times)>=self.AUTO_RESTART_LIMIT:
+                        # Escalate only this adapter. A later explicit host
+                        # start may clear the budget; no background retry loop.
+                        entry["status"]="failed"
+                        entry["last_error"]="automatic_restart_budget_exhausted"
+                        return self._status_snapshot(adapter_id,entry)
+                    times.append(now)
                 entry["restarts"] += 1
             last = self._start(adapter_id, recovery=True)
             if last["status"] == "running":
@@ -227,6 +250,13 @@ class AdapterSupervisor:
                     return self._status_snapshot(adapter_id, entry)
             if attempt + 1 < max_attempts:
                 time.sleep(0.1 * (2 ** attempt))
+        if automatic:
+            with self._lock:
+                if (not entry["stop_requested"] and entry["status"] in {"failed","disconnected","degraded"}
+                        and len(entry["automatic_restart_times"])>=self.AUTO_RESTART_LIMIT):
+                    entry["status"]="failed"
+                    entry["last_error"]="automatic_restart_budget_exhausted"
+                    return self._status_snapshot(adapter_id,entry)
         return last or self.status(adapter_id)
 
     @staticmethod
@@ -251,12 +281,12 @@ class AdapterSupervisor:
                     raise KeyError(f"Unknown adapter: {key!r}")
                 snapshots[key] = self._status_snapshot(key, entry)
                 if entry["status"] == "running":
-                    health_checks[key] = entry["adapter"]
+                    health_checks[key] = (entry["adapter"],entry["generation"])
 
         # Adapter code is external to the supervisor's control flow. Never call
         # health() while holding the supervisor lock.
         health_results: dict[str, bool] = {}
-        for key, adapter in health_checks.items():
+        for key, (adapter,generation) in health_checks.items():
             try:
                 health_results[key] = bool(adapter.health())
             except Exception:
@@ -268,7 +298,7 @@ class AdapterSupervisor:
                 if entry is None:
                     continue
                 # Do not overwrite a concurrent stop, restart, or disconnect.
-                if entry["status"] == "running":
+                if entry["status"] == "running" and health_checks[key][1]==entry["generation"]:
                     snapshots[key]["healthy"] = healthy
                     if not healthy:
                         entry["status"] = "degraded"

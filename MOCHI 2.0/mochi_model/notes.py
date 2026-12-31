@@ -221,6 +221,99 @@ def _word_arithmetic(text):
     return rendered, proof
 
 
+def linear_equation_proof(command):
+    """Bounded one-variable affine equations; exact arithmetic, never eval.
+
+    Structural coefficients and point evaluations must agree; substitution
+    checks the unique solution against both original expressions. This is
+    one deterministic proof over shared premises, not independent sources.
+    """
+    text=command.strip().lower().rstrip(".?! ")
+    text=re.sub(r"^(?:solve for x|solve(?: the equation)?|what is x if)[:,]?\s*","",text)
+    text=text.translate(str.maketrans({"×":"*","÷":"/","−":"-"}))
+    if text.startswith(r"\(") and text.endswith(r"\)"):
+        text=text[2:-2]
+    if len(text)>140 or text.count("=")!=1 or "x" not in text or not re.fullmatch(r"[0-9x\s.+*/()=\-]+",text):
+        return None
+    if "**" in text or "//" in text:
+        return None
+    compact=re.sub(r"\s+","",text)
+    compact=re.sub(r"(?<=[0-9x)])(?=[x(])","*",compact)
+    compact=re.sub(r"(?<=\))(?=[0-9])","*",compact)
+    left,right=compact.split("=")
+    try:
+        nodes=[ast.parse(part,mode="eval").body for part in (left,right)]
+        if sum(sum(1 for _ in ast.walk(node)) for node in nodes)>64:
+            return None
+
+        def number(node,source):
+            token=ast.get_source_segment(source,node)
+            if not token or not re.fullmatch(r"(?:\d{1,12}(?:\.\d{1,8})?|\.\d{1,8})",token):
+                raise ValueError("unsupported numeric literal")
+            return Fraction(token)
+
+        def affine(node,source):
+            if isinstance(node,ast.Constant) and type(node.value) in {int,float}:
+                return Fraction(0),number(node,source)
+            if isinstance(node,ast.Name) and node.id=="x":
+                return Fraction(1),Fraction(0)
+            if isinstance(node,ast.UnaryOp) and isinstance(node.op,(ast.UAdd,ast.USub)):
+                a,b=affine(node.operand,source)
+                return (-a,-b) if isinstance(node.op,ast.USub) else (a,b)
+            if not isinstance(node,ast.BinOp):
+                raise ValueError("unsupported expression")
+            a,b=affine(node.left,source)
+            c,d=affine(node.right,source)
+            if isinstance(node.op,ast.Add):return a+c,b+d
+            if isinstance(node.op,ast.Sub):return a-c,b-d
+            if isinstance(node.op,ast.Mult) and not (a and c):return a*d+b*c,b*d
+            if isinstance(node.op,ast.Div) and not c:
+                if not d:raise ZeroDivisionError
+                return a/d,b/d
+            raise ValueError("not affine over a defined domain")
+
+        def at(node,source,x):
+            if isinstance(node,ast.Constant) and type(node.value) in {int,float}:return number(node,source)
+            if isinstance(node,ast.Name) and node.id=="x":return x
+            if isinstance(node,ast.UnaryOp) and isinstance(node.op,(ast.UAdd,ast.USub)):
+                y=at(node.operand,source,x)
+                return -y if isinstance(node.op,ast.USub) else y
+            if isinstance(node,ast.BinOp):
+                op={ast.Add:operator.add,ast.Sub:operator.sub,ast.Mult:operator.mul,ast.Div:operator.truediv}.get(type(node.op))
+                if op:return op(at(node.left,source,x),at(node.right,source,x))
+            raise ValueError("unsupported substitution")
+
+        a,b=affine(nodes[0],left);c,d=affine(nodes[1],right)
+        slope,intercept=a-c,b-d
+        def residual(x):return at(nodes[0],left,x)-at(nodes[1],right,x)
+        r0,r1=residual(Fraction(0)),residual(Fraction(1))
+        if r0!=intercept or r1-r0!=slope:
+            return "The two bounded verification paths disagree; I won't guess a solution.",None
+        proof={"operation":"linear_equation","status":"supported","source":"local_deterministic","evidence":[text],
+               "numeric_expression":compact,"normalized_coefficients":[str(slope),str(intercept)],
+               "verification_paths":["affine reduction","two point evaluation after affine validation"]}
+        if not slope:
+            if intercept:
+                proof["solution_kind"]="none"
+                proof["explanation"]="The variable cancels, leaving a nonzero constant equal to zero. There is no solution."
+                return "No solution. "+proof["explanation"],proof
+            proof["solution_kind"]="all"
+            proof["explanation"]="Both sides have the same affine coefficients. Every real value of x satisfies this equation."
+            return "Infinitely many solutions. "+proof["explanation"],proof
+        x=-intercept/slope
+        l,r=at(nodes[0],left,x),at(nodes[1],right,x)
+        if l!=r:
+            return "Substitution did not verify the proposed solution. I won't guess.",None
+        value=_exact_render(x)
+        proof.update(solution_kind="unique",solution=str(x),substitution={"left":str(l),"right":str(r)},
+                     explanation=f"Collect like terms: ({_exact_render(slope)})x + ({_exact_render(intercept)}) = 0. x = {value}. Substitution gives {_exact_render(l)} = {_exact_render(r)}.")
+        return f"x = {value}. "+proof["explanation"],proof
+    except ZeroDivisionError:
+        return "I can't solve an equation containing division by zero.",None
+    except (SyntaxError,ValueError,TypeError,OverflowError,RecursionError):
+        return None
+
+
 def arithmetic_proof(command):
     """Exact bounded fraction arithmetic and explicit aggregate-count requests.
 
@@ -229,6 +322,8 @@ def arithmetic_proof(command):
     """
     text = re.sub(r"^(what is|what's|whats|calculate|compute|find)\s+", "",
                   command.strip().lower().replace("’", "'").rstrip(".?! "))
+    if linear:=linear_equation_proof(text):
+        return linear
     # Verify a complete equality followed by a natural confirmation question.
     # Do not strip a suffix from arbitrary prose or turn it into a calculation.
     confirmation = re.fullmatch(r"(.+?)[.;]\s*(?:is that (?:right|correct|true)|is this (?:right|correct|true)|am i (?:right|correct))", text)
@@ -909,6 +1004,8 @@ def handle(application, agent_id, prompt):
     if text.lower().startswith("teach:"):
         if lesson:
             calculated = arithmetic_proof(lesson[1]) or percentage_proof(lesson[1])
+            if calculated and calculated[1] and calculated[1].get("operation")=="linear_equation":
+                return "This equation is handled by my exact local proof. "+calculated[1]["explanation"]+" Nothing saved."
             if calculated and calculated[1] and calculated[1].get("operation") in {"word_arithmetic", "percentage", "exact_fraction", "fraction_of"}:
                 proposed = _number_operand(lesson[2].strip().lower().rstrip(".?! "))
                 if proposed is None:

@@ -394,7 +394,10 @@ def _missed(application, agent_id, text=None):
                      and not consent.sensitive(q)][-50:]
     except (OSError, ValueError):
         items = []
-    if text and not consent.sensitive(text) and text not in items:
+    if text and not consent.sensitive(text):
+        key=consolidation.demand_signature(text)
+        if any(consolidation.demand_signature(previous)==key for previous in items):
+            return items  # repeated demand, same unresolved concept
         items = (items + [text])[-50:]
         atomic_json_write(path, items)
     return items
@@ -402,6 +405,8 @@ def _missed(application, agent_id, text=None):
 
 def _forget_missed(application, agent_id, question):
     path = _missed_path(application, agent_id)
+    # A lesson only addresses the question identity the existing teaching
+    # resolver actually supports; convergence alone is not an answer.
     signature = consolidation.question_signature(question)
     items = [m for m in _missed(application, agent_id)
              if consolidation.question_signature(m) != signature]

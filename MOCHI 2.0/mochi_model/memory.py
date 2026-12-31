@@ -100,30 +100,8 @@ def _work_duration(start, end, *, label=""):
     return f"From {start} to {end}, {years} full year{'s' if years!=1 else ''} ({(right-left).days} days)."
 
 
-def work_question(question):
-    q=consolidation.normalized(question)
-    q=re.sub(r"^(?:do you remember |can you tell me |could you remind me |remind me )","",q)
-    if re.fullmatch(r"where do i work(?: now)?[?,]? and (?:for how long|how long have i been there)",q):
-        return ("location_duration",None)
-    if q in {"where do i work","where i work","where did i say i work","where did i tell you i work","where do i work now","where do i currently work","where do i work currently"}:
-        return ("location",None)
-    if q in {"do i work","did i tell you i work","did i say i work","whether i work"}:
-        return ("status",None)
-    if q in {"when did i change jobs","when did i last change jobs","when did i start my current job","since when have i worked at my current job"}:
-        return ("change",None)
-    if q in {"where did i work before changing jobs","where did i work previously","where did i work before my current job","did i tell you my old workplace","what was my previous workplace"}:
-        return ("old",None)
-    if q in {"what was my first recorded workplace","where was my first recorded workplace"}:
-        return ("first",None)
-    if q in {"how long have i worked at my current job","how long have i been at my current job","how long have i been in my current job","how long have i worked at my job"}:
-        return ("duration",None)
-    if match:=re.fullmatch(r"how long did i work (at|in|for) (.+)",q):
-        if consolidation._storage_plain(match[2]):
-            return ("old_duration",tuple(match.groups()))
-    if match:=re.fullmatch(r"do i work (at|in|for) (.+?)(?: now| currently)?",q):
-        if consolidation._storage_plain(match[2]):
-            return ("candidate",tuple(match.groups()))
-    return None
+# Use the shared comprehension key; work replies still evaluate current data.
+work_question = consolidation.work_question
 
 
 def _work_timeline(application, evidence, kind, target):

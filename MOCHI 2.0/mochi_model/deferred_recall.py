@@ -65,6 +65,20 @@ def _digest(value):
     return hashlib.sha256(json.dumps(value,sort_keys=True,ensure_ascii=False,separators=(",",":")).encode()).hexdigest()
 
 
+def _valid_stored_key(row):
+    """Validate exact existing keys, including earlier literal live questions.
+
+    A pre-context release used a literal signature for some live-location
+    questions. Keep a hash-bound legacy receipt readable at its original ID;
+    never rewrite or delete it to adopt a more specific current parser.
+    """
+    current=_key(row.get("question"),stored=True)
+    if current is not None and row.get("key")==current:
+        return True
+    return bool(current and current[:2]==["question","stored-at-live"] and
+                row.get("key")==["question","literal",consolidation.normalized(row["question"])])
+
+
 def _records(application,owner):
     path=_path(application,owner)
     if path.exists() and path.stat().st_size>128000:
@@ -74,7 +88,7 @@ def _records(application,owner):
         raise ValueError("Invalid deferred recall archive.")
     seen=set()
     for row in value["records"]:
-        if (not isinstance(row,dict) or set(row)!={"id","key","question","attempts","fingerprint","history","state"} or row.get("key") is None or row.get("key")!=_key(row.get("question"),stored=True)
+        if (not isinstance(row,dict) or set(row)!={"id","key","question","attempts","fingerprint","history","state"} or row.get("key") is None or not _valid_stored_key(row)
                 or not isinstance(row.get("id"),str) or row["id"]!=_digest(row["key"])[:12]
                 or row["id"] in seen or row.get("state") not in STATES
                 or type(row.get("attempts")) is not int or not 1<=row["attempts"]<=3
@@ -209,6 +223,21 @@ def observe(application,owner,question,result):
             data=_records(application,owner)
             ident=_digest(key)[:12]
             row=next((r for r in data["records"] if r["id"]==ident),None)
+            # The exact persisted ID remains canonical for its original
+            # receipt. A newer question-intent match may reuse that receipt
+            # without migrating, deleting, or invalidating older archives.
+            if row is None and key[0]=="question":
+                demand=consolidation.demand_signature(question)
+                if demand[0]!="literal":
+                    aliases=[r for r in data["records"] if r["key"][0]=="question"
+                             and consolidation.demand_signature(r["question"])==demand]
+                    if any(protected_question(r) for r in aliases):
+                        return ""
+                    if len(aliases)>1:
+                        return ""  # don't choose or create an additional duplicate
+                    if aliases:
+                        row=aliases[0]
+                        ident=row["id"]
             if row and protected_question(row):
                 return ""  # Never silently reuse or overwrite a protected receipt.
             if supported:

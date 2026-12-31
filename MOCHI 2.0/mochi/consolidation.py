@@ -277,6 +277,32 @@ def note_signature(text):
     return ("literal", statement_normalized(text))
 
 
+def work_question(question):
+    q=normalized(question)
+    q=re.sub(r"^(?:do you remember |can you tell me |could you remind me |remind me )","",q)
+    if re.fullmatch(r"where do i work(?: now)?[?,]? and (?:for how long|how long have i been there)",q):
+        return ("location_duration",None)
+    if q in {"where do i work","where i work","where did i say i work","where did i tell you i work","where do i work now","where do i currently work","where do i work currently"}:
+        return ("location",None)
+    if q in {"do i work","did i tell you i work","did i say i work","whether i work"}:
+        return ("status",None)
+    if q in {"when did i change jobs","when did i last change jobs","when did i start my current job","since when have i worked at my current job"}:
+        return ("change",None)
+    if q in {"where did i work before changing jobs","where did i work previously","where did i work before my current job","did i tell you my old workplace","what was my previous workplace"}:
+        return ("old",None)
+    if q in {"what was my first recorded workplace","where was my first recorded workplace"}:
+        return ("first",None)
+    if q in {"how long have i worked at my current job","how long have i been at my current job","how long have i been in my current job","how long have i worked at my job"}:
+        return ("duration",None)
+    if match:=re.fullmatch(r"how long did i work (at|in|for) (.+)",q):
+        if _storage_plain(match[2]):
+            return ("old_duration",tuple(match.groups()))
+    if match:=re.fullmatch(r"do i work (at|in|for) (.+?)(?: now| currently)?",q):
+        if _storage_plain(match[2]):
+            return ("candidate",tuple(match.groups()))
+    return None
+
+
 def question_signature(text):
     if scoped:=scoped_storage_question(text):return scoped
     original = normalized(text)
@@ -312,6 +338,33 @@ def question_signature(text):
         ):
             return ("stored-at", found[1])
     return ("literal", normalized(text))
+
+
+def demand_signature(text):
+    """A reversible question-intent key, never an answer or permission.
+
+    Only recognized grammatical equivalents converge. Legacy question_signature
+    keys (including existing deferred IDs) deliberately remain unchanged.
+    Context-bound fragments have no global referent.
+    """
+    if not isinstance(text,str):
+        return ("unrecognized",)
+    q=normalized(text)
+    if work:=work_question(text):
+        kind,target=work
+        # Preserve requests for reported wording or a specific last event,
+        # even though both can read the same current owner ledger.
+        scope="reported" if re.search(r"\b(?:did i (?:say|tell you)|did i tell you)\b",q) else "latest" if kind=="change" and "last" in q.split() else "ordinary"
+        return ("owner-work-demand",kind,scope,*(target or ()))
+    original=question_signature(text)
+    if original[0]!="literal":
+        return original
+    frame=speaker_frame(text)
+    if frame and frame[1]=="question":
+        # Do not assume that the missing referent or unsupported argument
+        # of a fragment is equivalent to an explicit question.
+        return ("speaker-demand",*frame)
+    return original
 
 
 def meaning_match(question, record):
