@@ -6,6 +6,7 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from contextlib import closing
 from unittest.mock import patch
 from mochi_model import dictionary, latin_reference, reference_cache
 
@@ -60,7 +61,7 @@ class StreamedReferenceCacheTests(unittest.TestCase):
 
     def test_latin_uses_same_verified_streaming_stage(self):
         source=Path(self.temp.name)/"source.sqlite3"
-        with sqlite3.connect(source) as con:
+        with closing(sqlite3.connect(source)) as con, con:
             con.execute("CREATE TABLE entry(id TEXT, headword TEXT, body TEXT, lemma TEXT)")
             con.execute("INSERT INTO entry VALUES (?, ?, ?, ?)",("a1","amo","Synthetic study excerpt.","amo"))
         raw=source.read_bytes();compressed=lzma.compress(raw)
