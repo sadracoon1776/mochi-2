@@ -1687,6 +1687,10 @@ def chat(application, agent_id, prompt, session_id=None):
     reply = _save_statement(application, agent_id, text) or (collective.learned(application,text) if collective.local_owner(application,agent_id) else None)
     if reply:
         return say(reply)
+    if collective.local_owner(application,agent_id) and (ambiguous:=documents.version_conflict(application,text)):
+        STATE["private"]=True
+        STATE["asked"]=STATE["missed"]=None
+        return say(ambiguous)
     expression_context=guidance_signals(text) if agent_id=="mochi-local" else None
     result = application.chat(agent_id, prompt, session_id=session_id, expression_context=expression_context,
                               privacy_filter=consent.sensitive, credential_filter=consent.credential_disclosure,

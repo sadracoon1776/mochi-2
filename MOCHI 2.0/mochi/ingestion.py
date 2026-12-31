@@ -59,13 +59,21 @@ class _TextExtractor(HTMLParser):
         self.parts: list[str] = []
         self.stack: list[tuple[str, bool]] = []
         self.blocked_depth = 0
+        self.title_parts: list[str] = []
+        self.title_length = 0
+        self.capture_title = False
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         attr = dict(attrs)
-        style = re.sub(r"\s+", "", attr.get("style") or "").casefold()
+        # Duplicate attribute names must not override a hidden marker. This
+        # is a conservative text extraction, not a CSS/HTML rendering engine.
+        styles = [re.sub(r"\s+", "", value or "").casefold() for key,value in attrs if key=="style"]
         hidden = (tag in self.BLOCKED or "hidden" in attr or
-                  (attr.get("aria-hidden") or "").casefold() == "true" or
-                  bool(re.search(r"(?:^|;)(?:display:none|visibility:hidden)(?:!important)?(?:;|$)", style)))
+                  any(key=="aria-hidden" and (value or "").strip().casefold()=="true" for key,value in attrs) or
+                  any(re.search(r"(?:^|;)(?:display:none|visibility:hidden)(?:!important)?(?:;|$)", style) for style in styles) or
+                  (tag in {"details","dialog"} and "open" not in attr))
+        if tag=="title" and not hidden and self.stack and self.stack[-1][0]=="head" and not self.title_parts:
+            self.capture_title=True
         if tag not in self.VOID:
             if len(self.stack) >= 256:
                 raise ValueError("HTML nesting is too deep for bounded text extraction.")
@@ -83,13 +91,23 @@ class _TextExtractor(HTMLParser):
         # Do not prematurely leave a hidden subtree on an unmatched end tag.
         for i in range(len(self.stack) - 1, -1, -1):
             if self.stack[i][0] == tag:
+                # A malformed ancestor closing tag must not expose text
+                # while a nested explicitly hidden element remains open.
+                if any(hidden for _,hidden in self.stack[i+1:]):
+                    return
                 self.blocked_depth -= sum(hidden for _, hidden in self.stack[i:])
+                if any(t=="title" for t,_ in self.stack[i:]):
+                    self.capture_title=False
                 del self.stack[i:]
                 break
         if not self.blocked_depth and tag in self.BLOCKS:
             self.parts.append("\n")
 
     def handle_data(self, data: str) -> None:
+        if self.capture_title and self.stack and self.stack[-1][0]=="title" and self.title_length<300:
+            fragment=data[:300-self.title_length]
+            self.title_parts.append(fragment)
+            self.title_length+=len(fragment)
         if not self.blocked_depth:
             self.parts.append(data)
 
@@ -98,11 +116,15 @@ class _TextExtractor(HTMLParser):
         return "\n".join(line for line in lines if line).strip()
 
 
-def extract_html_text(decoded: str) -> str:
+def extract_html_document(decoded: str) -> tuple[str,str]:
     parser = _TextExtractor()
     parser.feed(decoded)
     parser.close()
-    return parser.text()
+    return parser.text(), " ".join("".join(parser.title_parts).split())
+
+
+def extract_html_text(decoded: str) -> str:
+    return extract_html_document(decoded)[0]
 
 
 def _public_addresses(host: str, port: int) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
