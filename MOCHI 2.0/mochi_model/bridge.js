@@ -64,8 +64,8 @@
   function speak(text) {
     if (aloud && !recorder && !micPending) speech.speak(text);
   }
-  async function upload(path, body, headers) {
-    const response = await fetch(path, {method: 'POST', headers, body});
+  async function upload(path, body, headers, signal) {
+    const response = await fetch(path, {method: 'POST', headers, body, signal});
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || response.status);
     return data.text;
@@ -603,43 +603,120 @@
     samples.forEach((s, i) => view.setInt16(44 + i * 2, Math.max(-1, Math.min(1, s)) * 32767, true));
     return new Blob([view], {type: 'audio/wav'});
   }
+  const MAX_MIC_BYTES = 8 * 1024 * 1024;
   async function toWav(blob) {
+    if (!blob.size || blob.size > MAX_MIC_BYTES) throw new Error('That recording is empty or too large.');
     const context = new AudioContext();
-    const sound = await context.decodeAudioData(await blob.arrayBuffer());
-    context.close();
+    let sound;
+    try {
+      sound = await context.decodeAudioData(await blob.arrayBuffer());
+    } finally {
+      // Failed decoding must release the same hardware/decoder resources as success.
+      await context.close();
+    }
+    if (!Number.isFinite(sound.duration) || sound.duration <= 0 || sound.duration > 61)
+      throw new Error('Record at most 60 seconds at a time.');
     const small = new OfflineAudioContext(1, Math.ceil(sound.duration * 16000), 16000);
     const source = small.createBufferSource();
     source.buffer = sound;
     source.connect(small.destination);
-    source.start();
-    return wav((await small.startRendering()).getChannelData(0), 16000);
+    try {
+      source.start();
+      return wav((await small.startRendering()).getChannelData(0), 16000);
+    } finally {
+      source.disconnect();
+    }
   }
+  let micCleanup = null;
+  let micPageClosed = false, micGeneration = 0;
+  window.addEventListener('pagehide', () => {
+    micPageClosed = true;
+    if (micCleanup) micCleanup();
+    micGeneration++;
+  });
+  window.addEventListener('pageshow', () => { micPageClosed = false; });
   const talk = addButton('\ud83c\udfa4', 'Talk to her', form, async (button) => {
-    if (recorder) return recorder.stop();
-    if (busy || micPending) return;
+    if (recorder) {
+      try { if (recorder.state !== 'inactive') recorder.stop(); }
+      catch (_) { if (micCleanup) micCleanup('Microphone recording failed. Try again.'); }
+      return;
+    }
+    if (busy || micPending || micPageClosed) return;
     hush();
-    let stream;
+    const generation = ++micGeneration;
+    let stream, capture, limit, finished = false, received = 0;
+    let pieces = [];
     micPending = true;
-    try { stream = await navigator.mediaDevices.getUserMedia({audio: true}); }
-    catch (e) { return show("I couldn't use the microphone. Allow it for this page and check one is plugged in."); }
-    finally { micPending = false; }
-    const pieces = [];
-    recorder = new MediaRecorder(stream);
-    const limit = setTimeout(() => recorder && recorder.stop(), 60000);
-    recorder.ondataavailable = (event) => pieces.push(event.data);
-    recorder.onstop = async () => {
+    const release = () => {
       clearTimeout(limit);
-      stream.getTracks().forEach((track) => track.stop());
-      recorder = null;
-      button.textContent = '\ud83c\udfa4';
-      try {
-        const heard = await upload('/listen', await toWav(new Blob(pieces)), {'Content-Type': 'audio/wav'});
-        if (heard) await say(heard);
-        else show("I didn't catch any words. Try again, a bit closer to the microphone.");
-      } catch (error) { show(error.message); }
+      if (stream) { stream.getTracks().forEach(track => track.stop()); stream = null; }
+      if (recorder === capture) recorder = null;
+      if (generation === micGeneration) button.textContent = '\ud83c\udfa4';
+      if (micCleanup === cancel) micCleanup = null;
     };
-    recorder.start();
-    button.textContent = '\u25a0';  // press again to stop
+    const cancel = (error) => {
+      if (finished) return;
+      finished = true;
+      pieces = [];
+      if (capture && capture.state !== 'inactive') {
+        try { capture.stop(); } catch (_) {}
+      }
+      release();
+      micPending = false;
+      if (error && !micPageClosed && generation === micGeneration) show(error);
+    };
+    micCleanup = cancel;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({audio: true});
+      if (finished || micPageClosed) {
+        release();
+        return;
+      }
+      capture = new MediaRecorder(stream);
+      recorder = capture;
+      capture.ondataavailable = event => {
+        if (finished) return;
+        received += event.data.size;
+        if (received > MAX_MIC_BYTES) return cancel('That recording is too large.');
+        pieces.push(event.data);
+      };
+      capture.onerror = () => cancel('Microphone recording failed. Try again.');
+      capture.onstop = async () => {
+        if (finished) return;
+        finished = true;
+        micPending = true; // don't overlap microphone decode/upload with another chat
+        const blob = new Blob(pieces);
+        pieces = [];
+        release();
+        const controller = new AbortController();
+        const abort = () => controller.abort();
+        micCleanup = abort;
+        const timeout = setTimeout(abort, 60000);
+        try {
+          const wavBlob = await toWav(blob);
+          if (micPageClosed || generation !== micGeneration) return;
+          const heard = await upload('/listen', wavBlob, {'Content-Type': 'audio/wav'}, controller.signal);
+          if (micPageClosed || generation !== micGeneration) return;
+          micPending = false;
+          if (heard) await say(heard);
+          else show("I didn't catch any words. Try again, a bit closer to the microphone.");
+        } catch (error) { if (!micPageClosed && generation === micGeneration) show(error.message); }
+        finally {
+          clearTimeout(timeout);
+          if (micCleanup === abort) micCleanup = null;
+          micPending = false;
+        }
+      };
+      capture.start(1000); // bounded chunks, so the size cap applies during recording
+      micPending = false;
+      limit = setTimeout(() => {
+        try { if (!finished && capture.state !== 'inactive') capture.stop(); }
+        catch (_) { cancel('Microphone recording failed. Try again.'); }
+      }, 60000);
+      button.textContent = '\u25a0';
+    } catch (error) {
+      cancel("I couldn't use the microphone. Allow it for this page and check one is plugged in.");
+    }
   });
   talk.className = 'tool';
   form.insertBefore(talk, send);

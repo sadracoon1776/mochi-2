@@ -110,6 +110,18 @@ async function main() {
   assert.equal(frame().shape,null); player.stop(); await undecodable.playing; closed();
   assert.equal(released,6);
 
+  // Continuous completion and interruption must release every blob and
+  // hidden audio element, rather than accumulating historical recordings.
+  const beforeBurst = released;
+  for (let i=0; i<300; i++) {
+    const item = await start(fixture());
+    if (i % 2) item.controller.abort();
+    else { item.audio.ended = true; item.audio.fire('ended'); }
+    await item.playing;
+    closed(); assert.equal(elements.length, 0);
+  }
+  assert.equal(released-beforeBurst, 300);
+
   if (process.argv[2]) {
     const bytes = fs.readFileSync(process.argv[2]);
     assert.equal(bytes.toString('ascii',0,4),'RIFF');

@@ -114,6 +114,35 @@ def main():
                         with wave.open(str(OUT/name),'rb') as wav:assert wav.getnframes()>0 and wav.getframerate()==22050
                     assert not errors and not external,(errors,external)
                     page.screenshot(path=OUT/'voice-stopped.png',animations='disabled')
+
+                    # Actual Chromium decoder, deliberately malformed recording.
+                    # No physical mic or real owner audio; exercise the actual
+                    # button, repeat failure, and confirm each context is closed.
+                    page.evaluate("""()=>{
+                      const Real=window.AudioContext;
+                      window.captureCheck={opened:0,closed:0,stopped:0};
+                      window.AudioContext=class extends Real {
+                        constructor(...args){super(...args);captureCheck.opened++;}
+                        async close(){await super.close();captureCheck.closed++;}
+                      };
+                      navigator.mediaDevices.getUserMedia=async()=>({getTracks:()=>[{stop(){captureCheck.stopped++;}}]});
+                      window.MediaRecorder=class {
+                        constructor(){this.state='inactive';}
+                        start(){this.state='recording';}
+                        stop(){this.state='inactive';this.ondataavailable({data:new Blob(['unreadable audio'])});queueMicrotask(()=>this.onstop());}
+                      };
+                    }""")
+                    mic=page.get_by_role('button',name='Talk to her',exact=True)
+                    for idx in range(3):
+                        before=replies.count();mic.click()
+                        expect(mic).to_have_text('■')
+                        mic.click()
+                        expect(replies).to_have_count(before+1,timeout=15000)
+                        page.wait_for_function(f'captureCheck.closed==={idx+1}')
+                    capture_check=page.evaluate('captureCheck')
+                    assert capture_check=={'opened':3,'closed':3,'stopped':3},capture_check
+                    (OUT/'voice-capture-cleanup.json').write_text(json.dumps(capture_check),encoding='utf-8')
+                    assert not errors and not external,(errors,external)
                 finally:
                     context.close();browser.close()
         finally:
