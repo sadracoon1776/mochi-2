@@ -71,14 +71,14 @@ class BundledPackTests(unittest.TestCase):
                 self.assertEqual(manifest["title"], title)
                 self.assertEqual(tuple(manifest.get("aliases", [])), aliases)
                 count += 1
-        self.assertEqual(count, 7)
+        self.assertEqual(count, 8)
 
     def test_fresh_boot_and_explicit_study_install(self):
         self.assertEqual(packs.saved(self.app), [])
         self.assertIn("No knowledge packs", self.ask("packs"))
         catalog = self.ask("bundled packs")
         self.assertIn("collective-research-supplement", catalog)
-        self.assertEqual(catalog.count("not installed"), 7)
+        self.assertEqual(catalog.count("not installed"), 8)
         self.assertIn("Install bundled pack collective-journey-doctrine",
                       self.ask("Study journey doctrine: reconstitution"))
         self.assertEqual(packs.saved(self.app), [])
@@ -101,15 +101,36 @@ class BundledPackTests(unittest.TestCase):
         self.assertEqual(target.read_bytes(), saved)
         self.calls.assert_not_called()
 
-    def test_all_seven_import_by_explicit_id_preserving_scope_and_holds(self):
+    def test_all_eight_import_by_explicit_id_preserving_scope_and_holds(self):
         for pack_id in packs.BUNDLED_PACKS:
             self.assertIn("I added the knowledge pack",
                           self.ask(f"Install bundled pack {pack_id}"), pack_id)
         rows = {p["id"]: p for _, p in packs.saved(self.app)}
         self.assertEqual(set(rows), set(packs.BUNDLED_PACKS))
-        self.assertEqual(sum(not e["review"] for p in rows.values() for e in p["knowledge"]), 475)
+        self.assertEqual(sum(not e["review"] for p in rows.values() for e in p["knowledge"]), 890)
         self.assertEqual(sum(e["review"] for p in rows.values() for e in p["knowledge"]), 23)
         self.assertEqual([p_id for p_id, p in rows.items() if p["retrieval_scope"] == "general"], ["paleozoic-diet"])
+        self.calls.assert_not_called()
+
+    def test_glossary_exact_terms_and_clean_viewer_text(self):
+        self.assertIn("415 entries I can use", self.ask("Install bundled pack musical glossary"))
+        for term, word in (("p", "softly"), ("D.C.", "Return to the beginning"), ("#", "semitone"),
+                           ("rhythm", "pattern of sounds"), ("vibrato", "variation of pitch"),
+                           ("tremolo", "Rapid note repetition"), ("BPM", "sixty seconds"), ("<", "widening wedge")):
+            with self.subTest(term=term):
+                payload = self.ask_payload("Study musical glossary: " + term)
+                self.assertIn(word, payload["display_text"])
+                self.assertNotIn("MOCHI Musical Glossary", payload["display_text"])
+                self.assertIn("MOCHI Musical Glossary", payload["text"])
+                self.assertFalse(payload["history_retained"])
+        self.assertIn("MOCHI Musical Glossary", self.ask("What passage is this?"))
+        self.assertEqual(packs.search(self.app, "what is a tremolo"), [])
+        self.assertIn("I added", self.ask("Install bundled pack universal-musical-language"))
+        payload = self.ask_payload("Study universal-musical-language: rhythm")
+        self.assertIn("Groove is the felt quality", payload["display_text"])
+        self.assertNotIn("Owner-curated curriculum", payload["display_text"])
+        self.assertIn("UML-12", payload["text"])
+        self.assertIn("Universal Musical Language", self.ask("What passage is this?"))
         self.calls.assert_not_called()
 
     def test_custom_or_corrupt_local_copy_is_never_overwritten(self):

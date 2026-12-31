@@ -78,7 +78,8 @@ async function ask(prompt) {
     throw new Error(data.error || res.status);
   }
   state.session = data.session_id || state.session;
-  return {text: data.text || "(empty reply)", privateTurn: data.private_turn !== false};
+  const visible = data.reference_only === true && typeof data.display_text === "string" ? data.display_text : data.text;
+  return {text: visible || "(empty reply)", privateTurn: data.private_turn !== false};
 }
 async function say(prompt) {
   prompt = prompt.trim();

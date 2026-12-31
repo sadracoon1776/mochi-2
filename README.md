@@ -182,7 +182,7 @@ previous behavior. Older runtimes reject version 2 rather than searching
 a named pack accidentally. Held entries stay out of study answers.
 
 The complete owner-directed [Collective learning library](learning-materials/README.md) includes
-six named study packs (Academy, master textbook, both musical theories, research
+seven named study packs (Academy, master textbook, both musical theories, musical glossary, research
 supplement and journey doctrine), original source books and separately stored
 [evaluation-only regression cases](evaluation/doctrines/README.md). In the app, import
 an individual ZIP from MOCHI 2.0/packs with Add document, or type `bundled packs`

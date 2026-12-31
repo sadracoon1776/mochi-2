@@ -1056,7 +1056,8 @@ def _respond_turn(application, agent_id, prompt, session_id=None):
     if not consolidation.asks_for_progress(prompt):
         STATE.pop("recall_progress", None)
     STATE["modelled"] = False
-    if not re.search(r"source|come from|how do you know", prompt, re.I):
+    if (not re.search(r"source|come from|how do you know", prompt, re.I)
+            and _plain(prompt) not in {"what passage is this", "what passage was that", "which passage is this"}):
         refs = application.session_references(agent_id, session_id)
         if refs is not None:
             refs.pop("packs", None)  # only this conversation's last look-ups
@@ -1473,7 +1474,10 @@ def chat(application, agent_id, prompt, session_id=None):
         # Do not delete or claim to sanitize older saved conversations.
         STATE["private"] = True
         STATE["asked"] = STATE["missed"] = None
-        return {**say(str(reply)), "reference_only": True, "history_retained": False}
+        result = {**say(str(reply)), "reference_only": True, "history_retained": False}
+        if reply.display_text is not None:
+            result["display_text"] = reply.display_text
+        return result
     if reply:
         return say(reply)
     if q in ("openvoice status", "set up openvoice", "setup openvoice"):

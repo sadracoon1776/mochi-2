@@ -328,7 +328,8 @@
     const extra = /^help[.!?]?$/i.test(prompt) ? NEW_COMMANDS : '';
     const code = reply.memory_conflict && reply.memory_conflict.code;
     if (typeof code === 'string' && /^[a-f0-9]{16}$/.test(code)) pendingConflict = code;
-    return {text: (reply.text || '(empty reply)') + extra, command: false, conflictCode: pendingConflict, reasoning: reply.reasoning, decision: reply.decision};
+    const visible = reply.reference_only === true && typeof reply.display_text === 'string' ? reply.display_text : reply.text;
+    return {text: (visible || '(empty reply)') + extra, command: false, conflictCode: pendingConflict, reasoning: reply.reasoning, decision: reply.decision};
   }
   // Approve and Reject buttons, so nobody has to type a review code
   function addDecisions(bubble, text) {

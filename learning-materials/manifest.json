@@ -31,6 +31,11 @@
       "available": 58,
       "held": 0,
       "sha256": "ff1c3b14d5fc26569b68e1ccc6a94891a73803324650a6b62f2397caa5a726dd"
+    },
+    "musical-glossary": {
+      "available": 415,
+      "held": 0,
+      "sha256": "4a98dd19922cce71f4f16f4473bc6258d6ce53d865af5a88f12009fb76bc58ff"
     }
   },
   "evaluation_public_regression_counts": {
@@ -163,6 +168,11 @@
       "path": "learning-materials/architecture/Research-Supplement-1.1-Extension.md",
       "sha256": "6587bb799bc2626eb84bb4e001752605e7a7566f0d71689674c00b656bdd7705",
       "bytes": 10302
+    },
+    {
+      "path": "learning-materials/music/MUSICAL_GLOSSARY.tsv",
+      "sha256": "c256c7978b08d3058a1d3bce8c4f451ff51133bc643ac4da7d43f5a2f8fb7724",
+      "bytes": 41645
     }
   ]
 }

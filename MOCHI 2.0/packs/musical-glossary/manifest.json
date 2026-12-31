@@ -1,0 +1,16 @@
+{
+  "format": "mochi-knowledge-pack/2",
+  "id": "musical-glossary",
+  "title": "MOCHI Musical Glossary",
+  "author": "MOCHI Collective (owner-directed, original educational definitions)",
+  "version": "1.0",
+  "source_document": "Musical Glossary: original definitions, terminology scope informed by Glossary of music terminology and Open Music Theory",
+  "date": "2026-12-31",
+  "verification": "Original explanations; cross-checked core concepts, not independent certification",
+  "retrieval_scope": "named",
+  "aliases": [
+    "musical glossary",
+    "music glossary",
+    "music terms"
+  ]
+}

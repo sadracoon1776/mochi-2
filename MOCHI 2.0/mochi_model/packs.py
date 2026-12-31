@@ -51,6 +51,8 @@ BUNDLED_PACKS = {
         "ac849b7ee6d5263b7398bc96a96ca89f731b15e9f95602e38ddb95e6a236252e"),
     "mochi-academy": ("MOCHI Academy", ("academy", "mochi academy"),
         "6e7a8a1a7fdcf03f5757fc6315a6528889dba30af11263b90058d19e15b1f462"),
+    "musical-glossary": ("MOCHI Musical Glossary", ("musical glossary", "music glossary", "music terms"),
+        "4a98dd19922cce71f4f16f4473bc6258d6ce53d865af5a88f12009fb76bc58ff"),
     "paleozoic-diet": ("Paleozoic Diet", (),
         "01da2e91c96af6ac80f3a8a297b36826e4ac8d5e1ea0dac2a7fcc9b2cd1ae730"),
     "sonic-architecture": ("GodrickMusics Sonic Architecture", ("sonic architecture", "sonic architectural theory", "godrickmusics"),
@@ -63,6 +65,11 @@ _INSTALL_LOCK = threading.RLock()
 
 class PrivateReference(str):
     """Explicit named/held-reference display, never ordinary model history."""
+    def __new__(cls, text, *, display_text=None):
+        item = super().__new__(cls, text)
+        item.display_text = display_text
+        return item
+
 
 
 def _bundled_id(name):
@@ -275,20 +282,39 @@ _PERSONAL_LOOKUP = re.compile(
 
 
 
-def search(application, message, limit=3, agent_id=None, *, session_id=None, selected_pack=None):
+def search(application, message, limit=3, agent_id=None, *, session_id=None, selected_pack=None, _selected_snapshot=None):
     """(pack title, entry) pairs that bear on the message, best first. Never review entries."""
     context = application.session_references(agent_id, session_id) if agent_id else None
     if selected_pack is None and _PERSONAL_LOOKUP.search(" ".join(message.strip().replace("’", "'").split())):
         if context is not None:
             context.pop("packs", None)
         return []
+    if selected_pack is not None:
+        # The named command already identified the installed pack. Reuse it
+        # rather than decoding every installed archive a second time.
+        selected = _selected_snapshot if _selected_snapshot is not None else next((p for _, p in saved(application) if p["id"] == selected_pack), None)
+        snapshot = [(None, selected)] if selected is not None and selected["id"] == selected_pack else []
+        key = lambda value: " ".join(value.casefold().split()).rstrip(".?! ")
+        query = key(message)
+        if snapshot:
+            candidates = [e for e in selected["knowledge"] if not e["review"]]
+            exact_topics = [e for e in candidates if key(e["topic"]) == query]
+            exact_aliases = [e for e in candidates if any(key(k) == query for k in e["keywords"])]
+            exact = exact_topics or exact_aliases
+            if len(exact) == 1:
+                found = [(selected["title"], exact[0])]
+                if context is not None:
+                    context["packs"] = found
+                return found[:limit]
+    else:
+        snapshot = None
     wanted = documents._words(message) - EVERYDAY
     if not wanted:
         if context is not None:
             context.pop("packs", None)
         return []
     scored = []
-    for _, pack in saved(application):
+    for _, pack in snapshot if snapshot is not None else saved(application):
         if selected_pack is None and pack["retrieval_scope"] == "named":
             continue
         if selected_pack is not None and pack["id"] != selected_pack:
@@ -356,7 +382,8 @@ def handle(application, agent_id, prompt, *, session_id=None):
                 "The amounts, the whole dietary pattern, and individual nutritional needs matter. "
                 "I can summarize the local pack's contents, but a personalized assessment needs reliable evidence and qualified dietary or medical advice.")
     if command in ("where did that come from", "what is your source", "what's your source",
-                   "source for that", "sources for that", "how do you know that"):
+                   "source for that", "sources for that", "how do you know that",
+                   "what passage is this", "what passage was that", "which passage is this"):
         used = context.get("packs") if context is not None else None
         if not used:
             return "I didn't look anything up in a knowledge pack for my last answer."
@@ -377,10 +404,20 @@ def handle(application, agent_id, prompt, *, session_id=None):
                         "Existing local copies are never overwritten by that command.")
             return "I couldn't identify one named study pack. Type 'packs' to list installed packs."
         found = search(application, query, limit=1, agent_id=agent_id,
-                       session_id=session_id, selected_pack=matches[0]["id"])
+                       session_id=session_id, selected_pack=matches[0]["id"], _selected_snapshot=matches[0])
         if not found:
             return "I don't have a usable matching reference in that named pack. Try a more specific topic."
-        return PrivateReference(describe(*found[0]))
+        title, entry = found[0]
+        # Keep full source metadata in the host result and session reference;
+        # the interface speaks/displays the passage, not its indexing boilerplate.
+        body = entry["text"]
+        prefix = "Owner-curated curriculum; EDUCATIONAL REFERENCE; reference only, not independently verified. "
+        if body.startswith(prefix):
+            body = body[len(prefix):]
+        # Do not conceal material uncertainty in substantive claim categories.
+        if entry["status"] in {"hypothesis", "author_account", "author_checked", "unchecked_science"}:
+            body += "\n\n" + LABELS[entry["status"]].capitalize() + "."
+        return PrivateReference(describe(title, entry), display_text=body)
     found = re.fullmatch(r"pack info (.+)", command)
     if found:
         for number, (_, pack) in enumerate(packs, 1):

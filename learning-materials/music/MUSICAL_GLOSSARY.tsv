@@ -1,0 +1,416 @@
+# Topic|term|aliases separated by semicolons|original definition
+Tempo|Tempo|speed|How rapidly the musical pulse moves. A tempo marking may specify a character or a numerical beat rate.
+Tempo|Grave||Extremely slow and solemn in character; the precise pace depends on the piece.
+Tempo|Largo||Broad and slow; allow phrases room to unfold.
+Tempo|Larghetto||A somewhat less broad or usually slightly quicker tempo than largo.
+Tempo|Lento||Slow, without a required expressive character.
+Tempo|Adagio||A slow, unhurried tempo; often more flowing than grave or largo.
+Tempo|Adagietto||A moderately slow tempo, often quicker than adagio.
+Tempo|Andante||A moderate, moving pace resembling a walk; not an exact metronome value.
+Tempo|Andantino||A relative and context-dependent variation of andante: often slightly faster, historically sometimes slower.
+Tempo|Moderato||Moderate in speed or character.
+Tempo|Allegretto||Moderately lively, usually less fast than allegro.
+Tempo|Allegro||Lively or brisk; speed follows context rather than a fixed BPM.
+Tempo|Vivace||Lively, animated and usually fast.
+Tempo|Vivo||Very lively and energetic.
+Tempo|Presto||Very fast.
+Tempo|Prestissimo||As fast as practical or extremely fast.
+Tempo|Accelerando|accel.;accel|Increase the pace gradually over the indicated passage.
+Tempo|Ritardando|rit.;rit|Gradually slow the pulse; the score determines how much.
+Tempo|Rallentando|rall.;rall|Gradually reduce tempo, often with a broadening character.
+Tempo|Ritenuto|riten.;riten|Hold back the pace, often more immediately than ritardando.
+Tempo|Allargando||Broaden the musical gesture, normally slowing and sometimes increasing intensity.
+Tempo|Stringendo||Press forward, commonly increasing pace and urgency.
+Tempo|Affrettando||Hurry the musical movement or press the tempo ahead.
+Tempo|A tempo||Resume the preceding established tempo after a departure.
+Tempo|Tempo primo|tempo i|Resume the tempo established at the opening or first tempo marking.
+Tempo|Tempo giusto||A steady, appropriately measured tempo.
+Tempo|Rubato||Expressive flexibility of timing; departures from strict pulse should serve phrasing, not necessarily change the overall tempo.
+Tempo|Ad libitum|ad lib.;ad lib|A direction giving the performer discretion in some aspect of the music; context specifies timing, ornament or material.
+Tempo|Meno mosso||Less motion; usually ease the pace.
+Tempo|Più mosso|piu mosso|More motion; usually increase the pace.
+Tempo|Doppio movimento||Double the rate of the indicated pulse or motion; check the note-value relationship.
+Tempo|Metronome mark|m.m.;mm|A notated note value and beats-per-minute number that specify the pulse rate.
+Dynamics|Dynamics|volume markings|The degree and change of audible intensity expressed by marks or performance; not fixed decibel values.
+Dynamics|Pianississimo|ppp|Exceptionally soft within the player's practical dynamic range.
+Dynamics|Pianissimo|pp|Very soft.
+Dynamics|Piano|p|As a dynamic mark, play or sing softly. As an instrument name, a keyboard instrument with hammered strings.
+Dynamics|Mezzo piano|mp|Moderately soft.
+Dynamics|Mezzo forte|mf|Moderately loud.
+Dynamics|Forte|f|Loud relative to the surrounding music.
+Dynamics|Fortissimo|ff|Very loud.
+Dynamics|Fortississimo|fff|Exceptionally loud within practical safe limits.
+Dynamics|Crescendo|cresc.;cresc|Gradually increase intensity or loudness.
+Dynamics|Diminuendo|dim.;dim;decrescendo;decresc.|Gradually reduce intensity or loudness.
+Dynamics|Subito|sub.|Make the specified change suddenly rather than gradually.
+Dynamics|Sforzando|sfz;sf|A forceful local accent on a note or chord.
+Dynamics|Sforzato||A forceful emphasis; spelling and shorthand overlap with sforzando.
+Dynamics|Fortepiano|fp|Attack loudly, then quickly drop to a softer level; also a historical piano type in an instrument context.
+Dynamics|Niente|a niente;dal niente|Nothing: fade to silence or emerge from silence as specified by the direction.
+Dynamics|Accent|accent mark|Emphasize a particular event relative to its neighbors; can involve attack, length or intensity.
+Dynamics|Hairpin||A wedge-shaped notation indicating a gradual increase or decrease of intensity.
+Articulation|Articulation||How notes begin, connect, sustain and end.
+Articulation|Legato||Join successive notes smoothly with little audible separation.
+Articulation|Staccato||Detach and generally shorten notes, leaving an audible separation.
+Articulation|Staccatissimo||An especially short, distinct articulation.
+Articulation|Tenuto||Give the note its full value or gentle emphasis, according to context.
+Articulation|Marcato||Mark each indicated note distinctly, often with emphasis.
+Articulation|Portato||A gently separated articulation within a connected musical gesture.
+Articulation|Non legato||Neither fully connected nor markedly detached; separate notes naturally.
+Articulation|Slur||A curved mark connecting different notes into a gesture, phrase or single bow, breath or syllable; different from a tie.
+Articulation|Tie||Joins consecutive notes of the same pitch so their durations add without a new attack.
+Articulation|Fermata|pause mark|Extend a note, rest or barline beyond its written duration; follow the ensemble and conductor.
+Articulation|Caesura||A deliberate break or interruption in the flow.
+Articulation|Breath mark||A cue for a brief breath or break in a phrase.
+Articulation|Vibrato||A controlled periodic variation of pitch, sometimes affecting timbre and intensity as well.
+Articulation|Tremolo||Rapid note repetition, alternation or periodic amplitude variation; the exact mechanism depends on instrument and notation.
+Articulation|Trill|tr|Rapid alternation between an indicated pitch and a neighboring pitch; conventions vary by era and context.
+Articulation|Mordent||A brief ornament involving a neighboring note and return; upper or lower forms depend on the symbol and style.
+Articulation|Turn||A decorative figure circling above and below a principal note.
+Articulation|Grace note||A small notated ornamental note whose timing is interpreted in context.
+Articulation|Appoggiatura||A leaning ornamental or melodic note resolving by step, often taking time from an adjacent note.
+Articulation|Acciaccatura||A brief crushed grace note, normally performed very quickly near the principal note.
+Articulation|Glissando|gliss.|Slide or sweep across pitches; on a keyed instrument this may consist of distinct notes.
+Articulation|Portamento||An expressive transition from one pitch to another, usually with an audible continuous glide.
+Articulation|Arpeggio|broken chord;arpeggiato|Sound the members of a chord successively rather than all at the same moment.
+Expression|Espressivo||Play or sing expressively, shaping the phrase rather than merely increasing loudness.
+Expression|Dolce||Sweetly or gently in expression.
+Expression|Cantabile||Shape the line in a singing manner.
+Expression|Maestoso||Majestically, with a dignified and broad character.
+Expression|Grazioso||Gracefully, with ease and lightness.
+Expression|Scherzando||Playfully or jokingly.
+Expression|Agitato||In an agitated, restless manner.
+Expression|Appassionato||With passion and emotional intensity.
+Expression|Con brio||With spirit and energy.
+Expression|Con moto||With motion or forward momentum.
+Expression|Con fuoco||With fiery intensity.
+Expression|Con sordino||With a mute, where appropriate for the instrument.
+Expression|Senza sordino||Without the mute; remove it if previously applied.
+Expression|Misterioso||Mysteriously, creating an enigmatic character.
+Expression|Tranquillo||Calmly and peacefully.
+Expression|Pesante||With weight or a heavy character.
+Expression|Leggiero|leggero|Lightly, with a delicate or agile touch.
+Expression|Mesto||Sadly or mournfully.
+Expression|Giocoso||Joyfully or playfully.
+Expression|Spiritoso||Spiritedly, with lively character.
+Expression|Molto||Very or much; intensifies the instruction it modifies.
+Expression|Poco||A little; moderates the following instruction.
+Expression|Poco a poco||Little by little, progressively.
+Expression|Sempre||Always or continuously maintain the stated direction.
+Expression|Sostenuto||Sustained in character or articulation; not necessarily slower.
+Expression|Assai||Much or very; the combination and musical context inform its force.
+Expression|Quasi||Almost or as if; suggests resemblance to the stated style.
+Expression|Très|tres|French for very; intensifies a score direction.
+Expression|Doucement||French instruction to play gently or softly, with context determining character.
+Expression|Sans||French for without; read the object of the instruction.
+Expression|Avec||French for with; read the object of the instruction.
+Expression|Langsam||German for slow.
+Expression|Schnell||German for fast.
+Expression|Etwas||German for somewhat or a little.
+Expression|Ausdrucksvoll||German for expressive performance.
+Expression|Lebhaft||German for lively.
+Pitch|Pitch||The perceived highness or lowness of a sound, usually related to its fundamental frequency.
+Pitch|Frequency|hertz;hz|Periodic cycles per second, measured in hertz; frequency is a physical measure rather than a complete account of pitch perception.
+Pitch|Pitch class||All octave-equivalent pitches grouped under a note identity, such as the class C.
+Pitch|Register||A high, middle or low region of an instrument's or voice's range.
+Pitch|Octave||An interval spanning eight conventional letter-name positions; in ideal tuning the frequencies have a 2:1 ratio.
+Pitch|Semitone|half step;half tone|One of the twelve equal divisions of an octave in twelve-tone equal temperament.
+Pitch|Whole tone|whole step|A step of two equal-tempered semitones.
+Pitch|Interval||The distance between two pitches, described by number and quality in tonal notation.
+Pitch|Unison||Two parts sounding the same pitch or the interval between identical pitches.
+Pitch|Perfect fifth||An interval of five letter-name positions and seven semitones in equal temperament.
+Pitch|Tritone||An interval of six equal-tempered semitones, spelled as augmented fourth or diminished fifth according to function.
+Pitch|Accidental||A written sign that alters or cancels a pitch alteration; its scope follows notation conventions.
+Pitch|Sharp|#;♯|Raises a written note by a semitone in standard Western notation.
+Pitch|Flat|♭|Lowers a written note by a semitone in standard Western notation.
+Pitch|Natural|♮|Cancels an existing sharp or flat alteration as appropriate in the notation.
+Pitch|Double sharp|𝄪|Raises a note by two semitones.
+Pitch|Double flat|𝄫|Lowers a note by two semitones.
+Pitch|Enharmonic equivalence|enharmonic|Differently spelled pitches may share the same sounding frequency in equal temperament, while their musical functions differ.
+Pitch|Tuning||Adjusting pitches to a reference or tuning system; not identical to temperament.
+Pitch|Temperament||A system distributing tuning compromises among intervals to support particular musical uses.
+Pitch|Equal temperament|12 tet;12-tet|Divides an octave into twelve equal logarithmic steps in its common twelve-tone form.
+Pitch|Just intonation||Tuning intervals using simple integer frequency ratios relative to a reference; relationships can change with harmonic context.
+Pitch|Cent||One hundredth of an equal-tempered semitone; a logarithmic measure of pitch difference.
+Pitch|Concert pitch||An agreed reference for actual sounding pitch, often A4 at 440 Hz but variable by ensemble or tradition.
+Pitch|Transposition||Move music to other pitches while retaining interval relationships; written and sounding pitch may differ for transposing instruments.
+Pitch|Scale||An arrangement of pitches in order, usually defined by an interval pattern or musical convention.
+Pitch|Major scale||A seven-note diatonic scale with whole-whole-half-whole-whole-whole-half step pattern in ascending order.
+Pitch|Natural minor scale||A diatonic scale with steps whole-half-whole-whole-half-whole-whole.
+Pitch|Harmonic minor||Natural minor with raised seventh scale degree, creating a leading tone and characteristic augmented second between degrees six and seven.
+Pitch|Melodic minor||In common classical usage, ascending minor with raised sixth and seventh and natural minor descending; jazz often uses the ascending form in both directions.
+Pitch|Pentatonic scale||A five-note scale; different cultures and styles use different pentatonic interval patterns.
+Pitch|Chromatic scale||A sequence of all twelve equal-tempered pitch classes by semitone steps.
+Pitch|Whole-tone scale||Six pitch classes separated by whole tones, producing a symmetric scale.
+Pitch|Mode||An organizing pattern of pitches with characteristic interval relations and tonal center or melodic behavior.
+Pitch|Ionian||The diatonic mode matching the major-scale interval pattern.
+Pitch|Dorian||Diatonic mode with minor third and natural sixth relative to its tonic.
+Pitch|Phrygian||Diatonic mode with minor third and lowered second relative to its tonic.
+Pitch|Lydian||Diatonic mode with major third and raised fourth relative to its tonic.
+Pitch|Mixolydian||Diatonic mode with major third and lowered seventh relative to its tonic.
+Pitch|Aeolian||Diatonic mode matching natural minor.
+Pitch|Locrian||Diatonic mode with lowered second and diminished fifth relative to its tonic.
+Pitch|Key||A tonal organization centered on a tonic, with expected pitch and harmonic relationships.
+Harmony|Harmony||Relationships among simultaneous or successive pitches and chords beneath or within melodic lines.
+Harmony|Melody||A meaningful sequence of pitches and rhythms perceived as a line.
+Harmony|Chord||A group of pitches treated as one harmonic event, sounded together or spread in time.
+Harmony|Triad||A three-note chord conventionally built from a root, third and fifth.
+Harmony|Major triad||A triad with major third and perfect fifth above its root.
+Harmony|Minor triad||A triad with minor third and perfect fifth above its root.
+Harmony|Diminished triad||A triad with minor third and diminished fifth above its root.
+Harmony|Augmented triad||A triad with major third and augmented fifth above its root.
+Harmony|Seventh chord||A chord containing a root, third, fifth and seventh in its basic stacked-thirds form.
+Harmony|Suspended chord|sus2;sus4|A chord whose third is replaced by a second or fourth in modern chord symbols; not identical to a contrapuntal suspension.
+Harmony|Added-tone chord|add9|A chord with an additional pitch beyond its basic triad, without necessarily including a seventh.
+Harmony|Extension||A pitch such as a ninth, eleventh or thirteenth continuing the stack of thirds beyond a seventh chord.
+Harmony|Chord inversion||A chord arrangement with a member other than the root in the bass; distinguish from melodic inversion.
+Harmony|Voicing||The distribution, spacing and doubling of a chord's pitches across registers or instruments.
+Harmony|Chord progression||A succession of harmonies connected through time.
+Harmony|Harmonic rhythm||The timing and rate of chord changes, independent of how fast individual notes move.
+Harmony|Tonic|scale degree 1|The central pitch or harmony of a tonal system, against which other functions are interpreted.
+Harmony|Supertonic|scale degree 2|The second degree of a scale.
+Harmony|Mediant|scale degree 3|The third degree of a scale.
+Harmony|Subdominant|scale degree 4|The fourth degree of a scale and the associated tonal harmonic function.
+Harmony|Dominant|scale degree 5|The fifth scale degree or harmony with a common tendency toward the tonic in functional tonal music.
+Harmony|Submediant|scale degree 6|The sixth scale degree.
+Harmony|Leading tone|scale degree 7|A scale degree a semitone below the tonic that tends upward in many tonal contexts.
+Harmony|Subtonic||A pitch a whole tone below the tonic, unlike a leading tone.
+Harmony|Diatonic||Within the pitch collection established by the current key or mode.
+Harmony|Chromatic||Involving pitches outside the prevailing diatonic collection; not inherently dissonant.
+Harmony|Consonance||A comparatively stable or fused interval or harmony within a musical context; judgments vary by style and tuning.
+Harmony|Dissonance||A comparatively unstable or tension-producing relationship, whose resolution and expressive role depend on musical style.
+Harmony|Cadence||A melodic or harmonic arrival that marks the end or pause of a phrase or section.
+Harmony|Authentic cadence||A dominant-to-tonic progression at a phrase ending in common-practice tonal music.
+Harmony|Half cadence||A phrase ending on the dominant, leaving a sense of continuation in tonal music.
+Harmony|Plagal cadence||A subdominant-to-tonic arrival at a phrase ending.
+Harmony|Deceptive cadence||A dominant progression redirected away from the expected tonic at a phrase ending.
+Harmony|Modulation||A sustained change of tonal center, rather than merely a temporary chromatic chord.
+Harmony|Tonicization||A temporary emphasis of a non-tonic chord as though it were a local tonic.
+Harmony|Secondary dominant||A dominant-function chord directed toward a chord other than the established tonic.
+Harmony|Modal mixture|borrowed chord|Borrowing a pitch or harmony from a parallel mode while retaining the primary tonal center.
+Harmony|Counterpoint||Combining independently meaningful melodic lines according to stylistic and harmonic relationships.
+Harmony|Voice leading||How each part moves from one pitch to the next across harmonies.
+Harmony|Passing tone||A nonchord tone moving by step between more stable tones.
+Harmony|Neighbor tone||A nonchord tone moving one step away and returning to a stable tone.
+Harmony|Suspension||A previously prepared pitch is held against a changed harmony and then resolved, traditionally by step.
+Harmony|Pedal point|pedal tone|A sustained or repeated pitch while harmonies change around it.
+Harmony|Drone||A long-held or continually repeated pitch or pitches supporting other material.
+Harmony|Atonality||Music not organized around a conventional tonal tonic or functional key hierarchy.
+Rhythm|Rhythm||The pattern of sounds, silences, durations and accents through time; distinct from the regular beat or overall speed.
+Rhythm|Pulse||The recurring perceived time unit that listeners or players can tap to; individual notes may divide or span it.
+Rhythm|Meter||How beats are organized into recurring groups and relative strengths.
+Rhythm|Time signature||A notational sign specifying beat grouping and written note values, not necessarily the full felt accent pattern.
+Rhythm|Measure|bar|A segment between barlines normally organizing a meter's note durations.
+Rhythm|Downbeat||The initial beat of a measure, commonly accented in metrical music.
+Rhythm|Upbeat|anacrusis;pickup|A preparatory beat or notes leading into an arrival; an anacrusis precedes the first complete measure.
+Rhythm|Subdivision||Dividing a beat or larger time unit into smaller rhythmic units.
+Rhythm|Simple meter||Each beat divides naturally into two equal subdivisions.
+Rhythm|Compound meter||Each beat commonly divides into three equal subdivisions.
+Rhythm|Duple meter||Two beats in the basic metrical group.
+Rhythm|Triple meter||Three beats in the basic metrical group.
+Rhythm|Quadruple meter||Four beats in the basic metrical group.
+Rhythm|Common time|4/4;C time|A notation for four quarter-note units per measure; the perceived pulse may vary with tempo.
+Rhythm|Cut time|alla breve;2/2|A notation for two half-note units per measure, often used for a broader two-beat feel.
+Rhythm|Syncopation||Shifting emphasis away from expected strong beats toward weaker or intervening positions.
+Rhythm|Swing||A stylistic rhythmic feel often involving unequal subdivision and nuanced timing; not a single fixed numerical ratio.
+Rhythm|Straight rhythm||Subdivisions are performed approximately evenly rather than deliberately swung.
+Rhythm|Polyrhythm||Two or more rhythmic groupings with different subdivisions or accent patterns sounding together.
+Rhythm|Polymeter||Simultaneous parts organized in different meters.
+Rhythm|Hemiola||A reinterpretation of the same duration between two groups of three and three groups of two.
+Rhythm|Tuplet||A notated division in which a specified number of notes occupies a duration normally divided differently.
+Rhythm|Triplet||Three notes fitted into the time normally occupied by two of that note value in a simple-meter context.
+Rhythm|Rest||A notated silence of a specified duration.
+Rhythm|Dotted note||A dot adds half the original note's value; a second dot adds a further quarter of the original value.
+Rhythm|Whole note|semibreve|A note value equal to two half notes or four quarter notes.
+Rhythm|Half note|minim|A note value equal to two quarter notes.
+Rhythm|Quarter note|crotchet|A written duration equal to one quarter of a whole note.
+Rhythm|Eighth note|quaver|A note value equal to half a quarter note.
+Rhythm|Sixteenth note|semiquaver|A note value equal to one quarter of a quarter note.
+Rhythm|Thirty-second note|demisemiquaver|A written duration equal to half a sixteenth note.
+Rhythm|Ostinato||A recurring musical pattern, often rhythmic, melodic or harmonic.
+Rhythm|Groove||The felt rhythmic interaction of timing, accent, pulse, bass and other parts, often encouraging physical movement.
+Rhythm|Backbeat||A recurring accent on beats two and four in many four-beat popular styles.
+Rhythm|Four on the floor||A kick-drum or bass-drum pulse on each quarter-note beat in a four-beat measure.
+Rhythm|Half-time||A feel or accent pattern that suggests half the original beat rate without necessarily changing the underlying tempo.
+Rhythm|Double-time||A feel or accent pattern that suggests a doubled beat rate without necessarily changing written tempo.
+Notation|Staff|stave|Five horizontal lines and their intervening spaces used to notate pitch in common Western notation.
+Notation|Clef||A sign assigning pitches to staff positions.
+Notation|Treble clef|g clef|A clef identifying the second staff line from the bottom as G4 in its usual placement.
+Notation|Bass clef|f clef|A clef identifying the fourth line from the bottom as F3 in its usual placement.
+Notation|Alto clef|c clef|A C clef centered on the middle staff line, indicating middle C there.
+Notation|Tenor clef||A C clef centered on the fourth line from the bottom, indicating middle C there.
+Notation|Grand staff||Paired treble and bass staves commonly used for keyboard notation.
+Notation|Ledger line||A short extra staff line for pitches beyond the regular staff range.
+Notation|Key signature||A group of accidentals near the beginning of the staff establishing usual written pitch alterations for the key or collection.
+Notation|Notehead||The central oval or other shape representing a note's pitch position and contributing to its written duration.
+Notation|Stem||A vertical line attached to a notehead; contributes to rhythmic notation and visual grouping.
+Notation|Beam||A bar joining the stems of short-duration notes, helping show rhythmic grouping.
+Notation|Flag||A mark on an isolated short note stem representing duration.
+Notation|Barline||A vertical boundary dividing measures, sometimes also marking structural sections or repeats.
+Notation|Repeat sign||A pair of dots and barline symbols instructing a return over the indicated passage.
+Notation|First and second endings|volta brackets|Alternative endings used on successive passes through a repeated section.
+Notation|Da capo|d.c.;dc|Return to the beginning, continuing according to any attached instructions such as al fine or al coda.
+Notation|Dal segno|d.s.;ds|Return to the specified sign, then follow the indicated ending instructions.
+Notation|Segno||A marked destination for a dal segno instruction.
+Notation|Fine||An explicitly marked stopping point, especially after returning from a repeat direction.
+Notation|Coda||A closing section; a to coda direction can require a jump to its sign.
+Notation|Attacca||Proceed into the next movement or section without an intervening break.
+Notation|Simile||Continue using the same indicated articulation, technique or pattern until changed.
+Notation|Ottava|8va;8vb|Play indicated notes an octave above or below their written positions, as specified by the symbol and placement.
+Form|Form||The organization of musical sections and their relationships across a work.
+Form|Motif|motive|A short recognizable musical idea that can be developed or repeated.
+Form|Theme||A more sustained and recognizable musical idea serving as material for development or recurrence.
+Form|Phrase||A musical unit with a recognizable gesture and often a point of arrival.
+Form|Period||A paired antecedent and consequent phrase pattern with contrasting degrees of closure in common tonal analysis.
+Form|Sentence form||A common thematic design with presentation of a basic idea and repetition followed by continuation and cadence.
+Form|Binary form|ab form|A two-section musical design, often with repeats; the sections may contrast or share material.
+Form|Ternary form|aba form|A three-section design with a return of the opening material after a middle section.
+Form|Rondo||A recurring principal section interspersed with contrasting episodes, for example ABACA.
+Form|Variation||A changed realization of recognizable material preserving enough identity to hear the relationship.
+Form|Sonata form||A broad tonal and thematic design commonly organized as exposition, development and recapitulation; individual works vary.
+Form|Exposition||An initial presentation of major musical ideas, notably in sonata form and fugue.
+Form|Development||A section that transforms, fragments or recombines previously presented musical material.
+Form|Recapitulation||A return of earlier principal material, often adjusted to resolve tonal or thematic relationships.
+Form|Fugue||A contrapuntal design featuring entries of a subject in multiple voices and development through episodes or further entries.
+Form|Canon||A contrapuntal procedure in which one voice follows another according to a rule or interval.
+Form|Verse||A song section whose words often change on repetition, developing narrative or imagery.
+Form|Chorus||A recurring song section that commonly contains its main hook or central idea.
+Form|Refrain||Repeated text, music or both within or between sections; may be shorter than an independent chorus.
+Form|Bridge||A contrasting section connecting or interrupting recurring song sections; also a physical instrument component in another context.
+Form|Intro||Opening material that prepares the listener for the main section.
+Form|Outro||Closing material after the main recurring sections, not necessarily a formal classical coda.
+Form|Breakdown||A section reducing or altering instrumentation, rhythmic density or energy before another section.
+Form|Build||A progressive rise in energy, density or tension preparing a transition.
+Form|Drop||A prominent entry or return of a rhythmic or bass section after preparation in many electronic styles.
+Form|Hook||A memorable musical or lyrical element designed to draw attention or aid recognition.
+Performance|Pizzicato|pizz.|Pluck rather than bow the strings of a normally bowed instrument.
+Performance|Arco||Resume or use bowed string playing, usually after pizzicato.
+Performance|Col legno||Use the wooden part of a string bow; the score or convention specifies tapping or drawing it across the strings.
+Performance|Sul ponticello||Bow near the bridge to emphasize a bright, glassy or rich overtone color.
+Performance|Sul tasto||Bow near or over the fingerboard for a softer, less bright tone.
+Performance|Spiccato||A bowed-string stroke in which the bow bounces off the string.
+Performance|Sautillé||A fast sprung bow stroke using the resilience of the bow.
+Performance|Double stop||Sound two pitches simultaneously on two strings of a bowed instrument.
+Performance|Harmonic|natural harmonic;artificial harmonic|A tone produced by selecting or emphasizing an overtone, such as lightly touching a vibrating string at a node.
+Performance|Palm mute||Dampen string vibration using the edge of the picking hand near the bridge.
+Performance|Bend||Alter the pitch of an already sounded note continuously or in a controlled interval, especially on string or wind instruments.
+Performance|Hammer-on||Sound a higher fretted note with the fretting hand without a separate picking attack.
+Performance|Pull-off||Sound a lower fretted or open-string note by releasing the fretting finger in a controlled motion.
+Performance|Embouchure||The shaping and use of lips and facial muscles involved in producing a wind or brass tone.
+Performance|Flutter tongue||Rapid tongue motion creating a fluttering effect on a wind instrument.
+Performance|Circular breathing||Maintaining airflow while inhaling through the nose using stored air in the mouth.
+Performance|Mute||A device or technique modifying an instrument's loudness or timbre.
+Performance|Roll||A rapid sequence of strikes creating sustained or tremulous percussion sound.
+Performance|Flam||A percussion figure with a quieter grace strike followed closely by a main stroke.
+Performance|Paradiddle||A percussion sticking pattern combining alternating strokes and a repeated hand, commonly RLRR LRLL.
+Performance|A cappella|acapella|Vocal performance without instrumental accompaniment.
+Performance|Solo||A featured single performer or line; not necessarily without accompaniment.
+Performance|Tutti||All designated ensemble parts participate rather than a subset or soloist.
+Performance|Duet|duo|A piece or performance for two participants or musical parts.
+Performance|Trio||A piece for three performers or independent parts; also a contrasting formal section.
+Performance|Quartet||A piece or ensemble consisting of four performers or parts.
+Performance|Divisi|div.|Divide a section of players into different parts.
+Performance|Unisono|unis.|Return divided players to a shared pitch or line as indicated.
+Performance|Soprano||The highest of standard choral voice parts; individual voice classification depends on comfortable range and timbre.
+Performance|Mezzo-soprano||A voice category generally between soprano and contralto; classification is not only determined by pitch limits.
+Performance|Alto|contralto|A lower high-voice choral part; contralto is a particular low female solo voice classification.
+Performance|Tenor||A higher male-associated voice category or corresponding choral part; singers' ranges vary.
+Performance|Baritone||A voice category generally between tenor and bass.
+Performance|Bass||A low voice or the lowest sounding harmonic line; also a family of low-register instruments.
+Performance|Tessitura||The register in which a passage lies most consistently, distinct from its extreme highest and lowest pitches.
+Performance|Falsetto||A vocal production associated with a lighter, higher-register mechanism; physiology and terminology vary.
+Performance|Chest voice||A practical singing term for a typically more speech-like, substantial lower-register quality.
+Performance|Head voice||A practical expression for a resonant higher vocal register or sensation; usage differs among teachers.
+Performance|Melisma||Several musical pitches sung on one syllable.
+Performance|Syllabic setting||A setting primarily assigning one musical note to each syllable.
+Performance|Vocalise||Singing on vowels or nonlexical sounds rather than words.
+Acoustics|Timbre|tone color|The perceived sound quality distinguishing tones even when their pitch and loudness are similar.
+Acoustics|Amplitude||The magnitude of a signal's variation; often related to intensity but not identical to perceived loudness.
+Acoustics|Wavelength||The spatial length of one cycle of a wave, equal to propagation speed divided by frequency.
+Acoustics|Phase||The relative position within a repeating waveform cycle; differences affect interference and alignment.
+Acoustics|Fundamental||The lowest-frequency component of an ideal harmonic series associated with a periodic tone.
+Acoustics|Overtone||A spectral component above the fundamental; not necessarily an exact harmonic.
+Acoustics|Harmonic series||Frequency components at integer multiples of a fundamental frequency in an ideal periodic signal.
+Acoustics|Formant||A spectral resonance region, particularly important for speech vowels and vocal timbre.
+Acoustics|Resonance||Enhanced response when a system is excited near one of its natural frequencies.
+Acoustics|Attack||The onset and initial rise of a sound's envelope.
+Acoustics|Decay||A reduction in amplitude after the initial attack, often toward a sustain level.
+Acoustics|Sustain||The continuing level or held portion of a sound following its onset and decay.
+Acoustics|Release||The final fading portion after the initiating action or held note ends.
+Acoustics|ADSR||An envelope model with attack, decay, sustain and release stages.
+Acoustics|Envelope||The shape of a sound parameter such as amplitude or filter cutoff across time.
+Acoustics|Transient||A short, often prominent initial feature of a sound, such as a percussive attack.
+Acoustics|Noise||Signal with broad or irregular spectral content; can be unwanted disturbance or intentional musical material.
+Acoustics|Decibel|dB|A logarithmic ratio of levels; its meaning depends on the reference and whether power or amplitude is compared.
+Production|MIDI||A protocol for sending musical performance and control data, not recorded sound itself.
+Production|DAW||Digital audio workstation for recording, editing, arranging and mixing audio and musical control data.
+Production|Sample||A recorded or captured sound used as material in a production; in digital audio a sample is also one numerical measurement.
+Production|Sample rate||Number of digital audio samples per second, measured in hertz.
+Production|Bit depth||Number of bits used to encode each PCM sample; affects quantization resolution and theoretical noise range.
+Production|Quantization||Mapping values to discrete levels; in sequencing, aligning note timings to a rhythmic grid by a chosen amount.
+Production|Latency||Delay between an input or action and a resulting output or audible response.
+Production|Buffer||A block of samples processed at once; size trades responsiveness against processing stability.
+Production|Oscillator||A generator of repeating electrical or digital waveforms, often producing a pitched tone.
+Production|Sine wave||An ideal waveform consisting of one sinusoidal frequency component.
+Production|Square wave||A waveform alternating abruptly between two levels, with characteristic odd harmonics at symmetrical duty cycle.
+Production|Sawtooth wave||A ramp-shaped periodic waveform with both odd and even harmonics in ideal form.
+Production|Triangle wave||A periodic rising and falling linear waveform with weaker high harmonics than a square waveform.
+Production|Filter||A process that changes signal frequencies by frequency-dependent attenuation or emphasis.
+Production|Low-pass filter|lpf|Allows low frequencies to pass while progressively attenuating higher frequencies above its cutoff.
+Production|High-pass filter|hpf|Allows higher frequencies to pass while attenuating lower frequencies below its cutoff.
+Production|Band-pass filter|bpf|Retains a selected frequency band while attenuating frequencies outside it.
+Production|Cutoff frequency||A boundary parameter defining the beginning or reference point of a filter's transition band.
+Production|Filter resonance||An emphasis near a filter's cutoff or center frequency, depending on its design.
+Production|Equalization|eq|Adjusting selected frequency regions to balance, shape or separate sounds.
+Production|Compression|compressor|Automatic reduction of dynamic range based on level and timing settings; distinct from file compression.
+Production|Limiting|limiter|A dynamics process intended to constrain peaks to a specified level.
+Production|Expansion||A dynamic process increasing level differences between louder and quieter signal regions.
+Production|Gate||A level-dependent process attenuating quieter signal portions, often to reduce leakage or shape texture.
+Production|Sidechain||A separate control signal driving processing of another signal, such as a kick triggering bass ducking.
+Production|Gain staging||Choosing signal levels at successive processing points to avoid unwanted clipping or excessive noise.
+Production|Headroom||Level margin between current signal peaks and a clipping or maximum reference level.
+Production|Clipping||Distortion from exceeding a signal system's supported range.
+Production|Saturation||Nonlinear signal coloration that typically generates harmonics and may compress peaks.
+Production|Distortion||An alteration of waveform shape or signal content; may be intentional or unwanted.
+Production|Reverb|reverberation|A collection of reflected sound arrivals creating a sense of space and decay.
+Production|Delay||A time-shifted repetition or copy of a signal; feedback can create multiple repeats.
+Production|Chorus effect||Layered, slightly time- and pitch-modulated signal copies creating perceived width or multiple voices.
+Production|Flanger||Comb-filtering effect formed by mixing a signal with a short time-varying delayed copy.
+Production|Phaser||An effect using phase-shifting filters and signal mixing to produce moving spectral cancellations.
+Production|Pan|panning|Position a sound between stereo channels or within a multichannel field.
+Production|Mono||A single audio channel, not necessarily a single sound source.
+Production|Stereo||Two audio channels that can represent spatial or channel differences.
+Production|Bus||A shared audio routing path receiving one or more tracks or effects sends.
+Production|Send and return||Route a portion of a signal to a shared processor and mix the processed return with the original.
+Production|Automation||Control or parameter changes recorded or arranged over time within production software.
+Production|Mixing||Balancing and shaping multiple recorded or synthesized parts into a cohesive audio output.
+Production|Mastering||Final preparation and quality control of a mix or collection for distribution in a target format.
+Production|LUFS||A standardized loudness unit relative to full scale, designed to approximate perceived program loudness.
+Production|True peak||An estimate of maximum reconstructed signal level between digital sample points.
+Production|Noise floor||Background signal level below which useful information can become difficult to distinguish.
+Production|Sub-bass||The lowest bass-frequency region, often below roughly 60 Hz; practical limits vary by system and style.
+Production|Reese bass||A bass timbre built around interacting detuned or otherwise layered waveforms, often with modulation and filtering.
+Production|Wobble bass||Bass whose audible spectral or amplitude movement is modulated rhythmically over time.
+Production|LFO|low frequency oscillator|A slower oscillator used mainly to modulate another parameter, rather than as the audible carrier.
+Production|FM synthesis|frequency modulation|Generate changing spectral content by modulating an oscillator's frequency with another signal.
+Production|Subtractive synthesis||Start with harmonically rich sound and shape it by filtering and amplitude modulation.
+Production|Additive synthesis||Build complex sound by summing separate spectral components, often sine waves.
+Production|Granular synthesis||Create or transform sound using many short overlapping pieces of audio called grains.
+Production|Wavetable synthesis||Produce sound from stored periodic wave shapes, often moving between tables to change timbre.
+Production|Vocoder||A processor imposing spectral envelope information from one signal on another carrier, commonly speech or singing onto synthesized sound.
+Production|Resampling||Re-recording or converting an audio result to a new sample, or changing a digital signal's sample rate in a technical context.
+Tempo|Beats per minute|bpm|A numerical count of beats in sixty seconds; the beat unit must be specified to interpret the tempo precisely.
+Rhythm|Beat||The basic repeating unit of musical time; a beat may contain subdivisions or extend across several shorter notes.
+Form|Arrangement||Adapting musical material for a particular group, style, instrumentation or structure while maintaining an intended identity.
+Form|Orchestration||Choosing and combining instruments, registers, articulations and dynamics to realize musical ideas.
+Form|Texture||How musical parts relate in density and independence, such as a single melody or multiple interacting lines.
+Form|Monophony||One melodic line without independent harmonic accompaniment, whether sung or played by one performer or several in unison.
+Form|Homophony||A prominent melodic line supported by accompanying parts or coordinated chords.
+Form|Polyphony||Multiple independently meaningful musical lines sounding together.
+Form|Heterophony||Simultaneous variants of a shared melodic idea, a texture found in many musical traditions.
+Notation|Crescendo hairpin|<|A widening wedge indicating an increase in intensity over its written span; context determines its exact effect.
+Notation|Diminuendo hairpin|>|A narrowing wedge indicating a reduction in intensity over its written span.
+Acoustics|Waveform||A representation of how a signal varies over time; its shape is related to spectral and temporal properties.
+Production|Harmonic distortion||Nonlinear processing that adds harmonic components to a signal; may be intentional coloration or unwanted artifacts.
+Production|Crossfade||Overlap two signals while fading one out and the other in.
+Production|Loop||A repeated section or sample of audio or musical control data; repetitions can be seamless or deliberately perceptible.
