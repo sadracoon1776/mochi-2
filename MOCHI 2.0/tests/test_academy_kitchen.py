@@ -198,14 +198,22 @@ class AcademyTests(unittest.TestCase):
         self.assertIsNone(academy.direct_question("How do I make a new seafood pie?"))
         self.assertIsNone(academy.direct_question("What temperature should I cook unknown meat?"))
 
+    def test_poetic_constraints_are_educational_references(self):
+        self.assertIn("five syllables", academy.handle("What does 5-7-5 mean in a haiku?"))
+        self.assertIn("morae", academy.handle("What is a haiku?"))
+        self.assertIn("pronunciation", academy.handle("What is a syllable?"))
+        self.assertIn("seventeen", academy.handle("Study: haiku syllable count"))
+        self.assertIn("CHAPTER 20", academy.find("language-reasoning", "CHAPTER 20"))
+        self.assertIsNone(academy.direct_question("Write a poem about a mountain."))
+
     def test_training_export_separate_and_attributed(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             path = root / "lessons.txt"
-            self.assertEqual(academy.export_lessons(path), 258)
+            self.assertEqual(academy.export_lessons(path), 261)
             self.assertEqual(path.read_bytes(), (academy.ROOT / "training_qa.txt").read_bytes())
             rows = records(path.read_text(encoding="utf-8"))
-            self.assertEqual(len(rows), 258)
+            self.assertEqual(len(rows), 261)
             train, heldout, _ = grouped_split(path.read_text(encoding="utf-8"))
             validate_split(render(train), render(heldout))
             self.assertTrue(all(s.startswith("MOCHI Academy") for s, _, _ in rows))

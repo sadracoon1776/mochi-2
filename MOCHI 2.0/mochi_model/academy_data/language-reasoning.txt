@@ -205,6 +205,14 @@ A relation compares or connects objects: = means equal, ≠ unequal, ≈ approxi
 
 Arithmetic and algebra distinguish sum, difference, product, quotient, coefficient, expression, equation, polynomial, matrix and vector. Sets and logic distinguish union, intersection, subset, cardinality, implication and equivalence. A limit describes approach; a derivative describes local rate of change; an integral accumulates quantities or represents antiderivatives depending on context; congruence and orthogonality express different geometric or algebraic relations. A lemma is a supporting result used in a proof. A symbol's appearance does not establish its meaning without conventions. Use deterministic calculation for numeric claims and preserve units.
 
+CHAPTER 20 — SPOKEN LANGUAGE, SYLLABLES AND POETIC CONSTRAINTS
+
+A syllable is a unit of spoken sound organized around a nucleus, usually a vowel sound. Count sounds as pronounced, not written vowels, words or characters. A word can have one syllable (rain), two (river), or three (umbrella). The words in a line can have different numbers of syllables. Pronunciation can vary between speakers and dialects; a dictionary is useful but unfamiliar or ambiguous pronunciations may require clarification.
+
+Haiku is a short poetic form originating in Japan. Traditional Japanese haiku conventionally uses a 5-7-5 pattern of sound units called morae, which are not identical to English syllables. A common English-language exercise uses three lines containing five, seven and five syllables, respectively, for seventeen total; English-language haiku need not always follow that count. A haiku may capture a moment, an image or a contrast. Rhyme is not required.
+
+The notation 5-7-5 states the requested counts in order: first line five syllables, second line seven, third line five. This is a structural constraint, not a subject or a sequence of words. For other requested forms, identify the unit and order first (words, syllables, stresses, lines or paragraphs), compose to the meaning, check the specified property, and revise if necessary. A successful count does not prove literary quality or general intelligence. Use unfamiliar topics to assess transferable understanding, rather than training on evaluation answers.
+
 FINAL STUDY RULES
 
 Ask what the user means when several senses fit and the choice materially changes the task. Preserve distinction between words, concepts, evidence, actions and permissions. Label assumptions, forecasts, observations, and reviewed reference material; do not turn context into facts or authority. Make meaningful progress and evaluate justification separately. Apply the existing architecture's memory, retrieval, planning, evidence and governance functions instead of inventing a new engine merely to name each concept.

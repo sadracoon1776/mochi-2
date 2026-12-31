@@ -782,6 +782,18 @@ A: Use 500 mL cooked rice, 15 mL oil, 150 g vegetables, 2 eggs and 15 mL soy sau
 Q: How should I store and reheat leftover rice?
 A: Cool in clean shallow portions, ideally within 1 hour. Refrigerate at 4°C (40°F) or colder and use within 24 h, or freeze promptly. Reheat only once to 74°C (165°F), steaming throughout. Discard rice with uncertain storage history; reheating may not destroy toxins formed during unsafe storage. UK Food Standards Agency and Health Canada guidance.
 
+[Source: MOCHI Academy: Language, Meaning and Reasoning]
+Q: What is a syllable?
+A: A syllable is a spoken sound unit organized around a nucleus, usually a vowel sound. Rain has one, river has two, and umbrella has three. Count the sounds in pronunciation, not letters or words.
+
+[Source: MOCHI Academy: Language, Meaning and Reasoning]
+Q: What is a haiku?
+A: A short poetic form originating in Japan. Traditional Japanese haiku conventionally uses 5-7-5 morae (sound units). A common English exercise uses three lines of five, seven and five syllables, but English haiku need not always follow that count. Rhyme is not required.
+
+[Source: MOCHI Academy: Language, Meaning and Reasoning]
+Q: What does 5-7-5 mean in a haiku?
+A: For the usual English 5-7-5 exercise, line one has five syllables, line two has seven, and line three has five, totaling seventeen. Count spoken syllables, not words or letters. Check each line separately; meter alone does not establish poetic quality.
+
 [Source: MOCHI Academy deterministic unit exercises; NIST]
 Q: Convert 1 metric cup to ml.
 A: 1 metric cup = 250 ml.

@@ -89,7 +89,7 @@ python -m mochi_model.academy --export-lessons --output academy-lessons.txt
 python -m mochi_model.academy --export-reading fables --output academy-fables.txt
 ```
 
-A ready-to-use [training source](../mochi_model/academy_data/training_qa.txt) is included and verified against the exporter. The lesson export writes 258 original, attributed Q/A examples: 196 prepared
+A ready-to-use [training source](../mochi_model/academy_data/training_qa.txt) is included and verified against the exporter. The lesson export writes 261 original, attributed Q/A examples: 199 prepared
 lessons and 62 calculated practice exercises. The reading export is a separate
 prose source and includes the original compressed source/license sidecar for
 public-domain Gutenberg texts. The bundled reader verifies checksums and strips
@@ -109,7 +109,7 @@ contrastive examples, excitation/inhibition analogies, conditional route rewards
 validation, drift, and reviewed deployment. Try `Book: learning-pipelines 1`,
 `Study: similarity equivalence`, or `What is the difference between retrieval and fine-tuning?`.
 References are attributed in the catalog and the book itself. The explicit
-training export now contains 258 attributed Q/A records including unit
+training export now contains 261 attributed Q/A records including unit
 exercises; it is not automatically ingested into the shipped native corpus.
 
 
