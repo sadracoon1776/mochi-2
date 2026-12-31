@@ -217,6 +217,8 @@ class ExplicitAffectTests(unittest.TestCase):
                  ("Find negative five percent of eighty", "-4"),
                  ("25percent of 80", "20"),
                  ("Twenty-five percent of 80", "20"),
+                 ("Find twelve percent of three million", "360000"),
+                 ("Calculate five percent of 2.5 million", "125000"),
                  ("What is 3 over 8 of 56?", "21"),
                  ("Compute 3 over 4 plus 2 over 5", "23/20"),
                  ("9 over 10 minus 1/5", "7/10"))
@@ -238,6 +240,63 @@ class ExplicitAffectTests(unittest.TestCase):
                      "ten percent of twenty and three"):
             with self.subTest(text=text):
                 self.assertIsNone(notes.percentage_proof(text))
+
+    def test_word_arithmetic_twins_and_exact_equality(self):
+        for question, expected in (
+                ("What is eleven plus twenty-three?", "34"),
+                ("Forty minus sixteen", "24"),
+                ("eight multiplied by seven", "56"),
+                ("five divided by four", "1.25"),
+                ("What is one divided by three?", "1/3"),
+                ("negative nine plus two", "-7"),
+                ("twenty-five plus six", "31"),
+                ("twenty-five + three", "28"),
+                ("twenty-one - one", "20"),
+                ("two hundred and fifty times 2", "500"),
+                ("1.5 plus two", "3.5"),
+                ("eight divided by zero", "I can't divide by zero."),
+                ("one million plus twenty-three thousand", "1023000"),
+                ("Two billion minus one million and one", "1998999999"),
+                ("2.5 million plus five hundred", "2500500"),
+                ("What is one thousand and six divided by two?", "503")):
+            with self.subTest(question=question):
+                self.assertEqual(self.ask(question)["text"], expected)
+        reply = self.ask("What is fourteen plus nine?")
+        self.assertEqual(reply["reasoning"]["operand_twins"],
+                         [{"wording": "fourteen", "number": "14"}, {"wording": "nine", "number": "9"}])
+        self.assertEqual(reply["reasoning"]["operator_twin"], {"wording": "plus", "symbol": "+"})
+        self.assertIn("14 + 9 = 23", self.ask("Why?")["text"])
+        for question, expected, correct in (
+                ("one plus one is zero", "No. 1 + 1 = 2, not 0.", False),
+                ("two divided by one is one", "No. 2 ÷ 1 = 2, not 1.", False),
+                ("six times three equals eighteen", "Yes. 6 × 3 = 18.", True),
+                ("is four plus five equal to nine?", "Yes. 4 + 5 = 9.", True),
+                ("2 + 3 = 9", "No. 2 + 3 = 5, not 9.", False)):
+            with self.subTest(question=question):
+                result = self.ask(question)
+                self.assertEqual(result["text"], expected)
+                self.assertIs(result["reasoning"]["equality_correct"], correct)
+                self.assertEqual(result["reasoning"]["source"], "local_deterministic")
+
+    def test_math_claim_teaching_does_not_contaminate_memory(self):
+        before = self.app.runtime.memory.records_for_agent("mochi-local")
+        self.assertIn("Nothing saved", self.ask("Teach: one plus one = zero")["text"])
+        self.assertIn("Nothing saved", self.ask("Teach: nineteen minus three = sixteen")["text"])
+        self.assertIn("incorrect", self.ask("Teach: 15 percent of 80 = 5")["text"])
+        self.assertIn("Nothing saved", self.ask("Teach: one divided by three = 1/3")["text"])
+        self.assertEqual(self.ask("One plus one")["text"], "2")
+        self.assertEqual(self.app.runtime.memory.records_for_agent("mochi-local"), before)
+
+    def test_word_arithmetic_is_not_a_global_prose_normalizer(self):
+        from mochi_model import notes
+        for q in ("I own one plus one books", "one plus one is zero in the story",
+                  "two plus three pounds", "one plus an apple", "twenty--one plus two",
+                  "one plus one plus one", "I think two plus two is five",
+                  "one plus one equals two apples", "one minus minus", "twenty-one", "one-two", "one-two is three",
+                  "remember two plus three", "one plus one is one hundred hundred", "one million million plus one",
+                  "one thousand two million plus three", "one million and plus two", "one thousand zero plus two",
+                  "one trillion plus one", "two hundred million million plus one"):
+            self.assertIsNone(notes.arithmetic_proof(q), q)
 
     def test_immediate_why_reuses_only_same_session_verified_proof(self):
         session = "session-proof-followup"

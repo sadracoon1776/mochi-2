@@ -40,14 +40,25 @@ _TENS = dict(zip("twenty thirty forty fifty sixty seventy eighty ninety".split()
 
 
 def _number_operand(text):
-    """Digits or unambiguous English integers from zero through 999."""
+    """Digits or unambiguous English integers through 999,999,999,999.
+
+    Group magnitudes must strictly descend. No inference from dates, units,
+    identifiers, unbounded expressions or malformed hyphen sequences.
+    """
     text = text.strip()
     if re.fullmatch(_NUMBER_DIGITS, text):
         return text
+    scales = {"billion": 10**9, "million": 10**6, "thousand": 10**3}
+    # Conventional compact numeric notation, only as an exact operand.
+    if compact := re.fullmatch(rf"({_NUMBER_DIGITS}) (billion|million|thousand)", text):
+        value = Fraction(compact[1]) * scales[compact[2]]
+        if value.denominator != 1 or abs(value) >= 10**12:
+            return None
+        return str(value.numerator)
     if not re.fullmatch(r"[a-z]+(?:[ -][a-z]+)*", text):
         return None
     words = text.replace("-", " ").split()
-    if not words or len(words) > 6:
+    if not words or len(words) > 28:
         return None
     negative = words[0] in {"negative", "minus"}
     if negative:
@@ -58,23 +69,50 @@ def _number_operand(text):
         if len(parts) == 2 and parts[0] in _TENS and parts[1] in _ONES and 1 <= _ONES[parts[1]] <= 9:
             return _TENS[parts[0]] + _ONES[parts[1]]
         return None
-    if len(words) >= 2 and words[1] == "hundred" and words[0] in _ONES and 1 <= _ONES[words[0]] <= 9:
-        value = _ONES[words[0]] * 100
-        rest = words[2:]
-        if rest and rest[0] == "and":
-            rest = rest[1:]
-            if not rest:
-                return None
-        if rest:
-            tail = below_hundred(rest)
-            if tail is None or tail == 0:
-                return None
-            value += tail
-    else:
-        value = below_hundred(words)
-    if value is None:
+    def group(parts):
+        if len(parts) >= 2 and parts[1] == "hundred" and parts[0] in _ONES and 1 <= _ONES[parts[0]] <= 9:
+            value = _ONES[parts[0]] * 100
+            rest = parts[2:]
+            if rest and rest[0] == "and":
+                rest = rest[1:]
+                if not rest:
+                    return None
+            if rest:
+                tail = below_hundred(rest)
+                if tail is None or tail == 0:
+                    return None
+                value += tail
+            return value
+        return below_hundred(parts)
+    total, previous, pending = 0, 10**12, []
+    for word in words:
+        if word not in scales:
+            pending.append(word)
+            continue
+        scale = scales[word]
+        if scale >= previous:
+            return None
+        if total and pending[:1] == ["and"]:
+            pending = pending[1:]
+        amount = group(pending)
+        if amount is None or amount == 0:
+            return None
+        total += amount * scale
+        previous, pending = scale, []
+    if total and pending[:1] == ["and"]:
+        pending = pending[1:]
+        if not pending:
+            return None
+    if pending:
+        tail = group(pending)
+        if tail is None or (total and tail == 0):
+            return None
+        total += tail
+    elif not total:
         return None
-    return str(-value if negative else value)
+    if total >= 10**12:
+        return None
+    return str(-total if negative else total)
 
 
 def percentage_proof(command):
@@ -97,8 +135,90 @@ def percentage_proof(command):
         rendered = rendered.rstrip("0").rstrip(".")
     return rendered, {"operation": "percentage", "status": "supported",
                       "evidence": [value_text],
+                      "operand_twins": [{"wording": original.strip(), "number": normalized}
+                                        for original, normalized in zip(match.groups(), (left, right))],
+                      "numeric_expression": f"{left} × {right} ÷ 100",
                       "explanation": f"{left} percent means {left}/100. Multiply by {right}: {left} × {right} ÷ 100 = {rendered}.",
                       "source": "local_deterministic"}
+
+
+_WORD_OPERATORS = {"plus": "+", "minus": "-", "times": "*", "multiplied by": "*",
+                   "divided by": "/", "+": "+", "-": "-", "*": "*", "×": "*",
+                   "/": "/", "÷": "/", "−": "-"}
+
+
+def _exact_render(value):
+    """Use an exact terminating decimal if it is short, else a fraction."""
+    denominator = value.denominator
+    for factor in (2, 5):
+        while denominator % factor == 0:
+            denominator //= factor
+    if denominator == 1:
+        with localcontext() as ctx:
+            ctx.prec = 80
+            decimal = format(Decimal(value.numerator)/Decimal(value.denominator), "f")
+        if "." in decimal:
+            decimal = decimal.rstrip("0").rstrip(".")
+        if len(decimal) <= 40:
+            return decimal
+    return str(value)
+
+
+def _word_arithmetic(text):
+    """Recognize one explicitly stated calculation or equality, never prose.
+
+    Words and numeric twins remain attached to the evidence. A false
+    equality is evaluated, not written as a learned fact.
+    """
+    if len(text) > 150:
+        return None
+    text = re.sub(r"^is\s+", "", text)
+    statement = re.fullmatch(r"(.+?)(?:\s+(?:is equal to|equal to|equals|is)\s+|\s*=\s*)(.+)", text)
+    expression, asserted = statement.groups() if statement else (text, None)
+    # Find every bounded operator position, then demand exactly one parse
+    # with two valid operands. A number's hyphen is not subtraction.
+    matches = []
+    for found in re.finditer(r"(?<!\S)(plus|minus|times|multiplied by|divided by)(?!\S)|([+*×/÷−-])", expression):
+        left_text, right_text = expression[:found.start()], expression[found.end():]
+        original_left, original_right = left_text.strip(), right_text.strip()
+        left, right = _number_operand(original_left), _number_operand(original_right)
+        if left is None or right is None:
+            continue
+        op = found.group(1) or found.group(2)
+        digit_only = all(re.fullmatch(_NUMBER_DIGITS, operand) for operand in (original_left, original_right))
+        if op == "-" and not digit_only and not (left_text.endswith(" ") and right_text.startswith(" ")):
+            continue
+        if asserted is None and digit_only:
+            continue
+        matches.append((original_left, original_right, left, right, op))
+    if len(matches) != 1:
+        return None
+    original_left, original_right, left, right, op = matches[0]
+    assertion_value = _number_operand(asserted) if asserted is not None else None
+    if asserted is not None and assertion_value is None:
+        return None
+    glyph = _WORD_OPERATORS[op]
+    if glyph == "/" and not Fraction(right):
+        return "I can't divide by zero.", None
+    value = {"+": operator.add, "-": operator.sub, "*": operator.mul, "/": operator.truediv}[glyph](
+        Fraction(left), Fraction(right))
+    rendered = _exact_render(value)
+    symbol = {"*": "×", "/": "÷"}.get(glyph, glyph)
+    numeric = f"{left} {symbol} {right}"
+    twins = [{"wording": original_left, "number": left}, {"wording": original_right, "number": right}]
+    proof = {"operation": "word_arithmetic", "status": "supported", "evidence": [text],
+             "operand_twins": twins, "operator_twin": {"wording": op, "symbol": symbol},
+             "numeric_expression": numeric, "explanation": f"{numeric} = {rendered}. Calculated exactly.",
+             "source": "local_deterministic"}
+    if assertion_value is not None:
+        correct = value == Fraction(assertion_value)
+        proof["operation"] = "arithmetic_equality"
+        proof["equality_correct"] = correct
+        proof["operand_twins"] = twins + [{"wording": asserted, "number": assertion_value}]
+        proof["explanation"] = f"{numeric} = {rendered}. The proposed result {assertion_value} is " + ("correct." if correct else "incorrect.")
+        return (f"Yes. {numeric} = {rendered}." if correct else
+                f"No. {numeric} = {rendered}, not {assertion_value}."), proof
+    return rendered, proof
 
 
 def arithmetic_proof(command):
@@ -109,6 +229,8 @@ def arithmetic_proof(command):
     """
     text = re.sub(r"^(what is|what's|whats|calculate|compute|find)\s+", "",
                   command.strip().lower().replace("’", "'").rstrip(".?! "))
+    if word_calculation := _word_arithmetic(text):
+        return word_calculation
     number = r"-?\d{1,12}(?:\.\d{1,8})?"
     fraction = r"(-?\d{1,12})(?:\s*/\s*|\s+over\s+)(\d{1,12})"
     operation = None
@@ -756,6 +878,17 @@ def handle(application, agent_id, prompt):
     # Teaching works at once without changing model weights.
     lesson = re.fullmatch(r"teach:\s*([^=]+?)\s*=\s*(.+)", text, re.I | re.S)
     if text.lower().startswith("teach:"):
+        if lesson:
+            calculated = arithmetic_proof(lesson[1]) or percentage_proof(lesson[1])
+            if calculated and calculated[1] and calculated[1].get("operation") in {"word_arithmetic", "percentage", "exact_fraction", "fraction_of"}:
+                proposed = _number_operand(lesson[2].strip().lower().rstrip(".?! "))
+                if proposed is None:
+                    explicit_fraction = re.fullmatch(r"(-?\d{1,12})\s*/\s*(\d{1,12})", lesson[2].strip())
+                    if explicit_fraction and int(explicit_fraction[2]):
+                        proposed = str(Fraction(int(explicit_fraction[1]), int(explicit_fraction[2])))
+                if proposed is None or Fraction(proposed) != Fraction(calculated[0]):
+                    return f"I won't learn an incorrect or unverified arithmetic answer. {calculated[1]['explanation']} Nothing saved."
+                return f"That result is already verified by local arithmetic. {calculated[1]['explanation']} Nothing saved."
         if not lesson or not (result := memory.save_lesson(application, agent_id, lesson[1], lesson[2])):
             return "A lesson needs both parts: Teach: question = answer"
         if result["status"] == "duplicate":
