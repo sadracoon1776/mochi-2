@@ -548,6 +548,12 @@ def _counting(text):
     # Only exact unit names count; never add different units or quantities.
     matching=[m for m in matches if m[2].casefold()==noun]
     if not matching:return _unknown("count",parts)
+    # A quantity preceding an "of" phrase counts the head noun, not
+    # its contents (e.g. 12 baskets of coins != 12 coins). Without a
+    # per-container quantity, no exact count of that requested noun
+    # is supported, even when some loose units are also stated.
+    if any(re.search(r"\bof\b",m[0],re.I) for m in matching):
+        return _unknown("count",parts)
     return _supported("count",sum(int(m[1].replace(",","")) for m in matching),[m[0] for m in matching])
 
 
