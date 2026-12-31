@@ -275,3 +275,18 @@ These principles are informed by work on equality saturation, metamorphic
 testing, idempotent retries, transactional storage, and restart-intensity
 supervision. They are engineering inspiration, not a claim that this
 small implementation conforms to those frameworks in full.
+
+### Resource balance without forgetting
+
+Separate authoritative records from disposable working copies. A periodic,
+constant-size check examines free temporary storage and the cache's file
+identity, not the contents of the person's memories. A healthy warm cache
+stays available even under pressure. A missing or changed temporary copy is
+regenerated lazily from the integrity-checked original. Preflight space
+requirements and report storage exhaustion separately from source corruption.
+Separate the low-space entry and recovery thresholds to avoid oscillation
+(hysteresis). Least-recently-used and time-to-live policies are useful for
+larger disposable caches, but should never decide the lifetime of knowledge,
+identity, personality or personal memory. The rehabilitator observes the
+latest local resource status, while the owning process performs its bounded
+recovery. No broad temporary-directory cleanup, extra model or service.

@@ -420,7 +420,7 @@ class MochiHandler(BaseHTTPRequestHandler):
                 return
             if path == "/chat":
                 if not set(body).issubset({"prompt", "session_id"}) or "prompt" not in body: return self._send_json(400, {"error": "expected_prompt_and_optional_session_id"})
-                if self._origin() and isinstance(body["prompt"], str) and body["prompt"].strip().casefold() == "lab self-check":
+                if self._origin() and isinstance(body["prompt"], str) and body["prompt"].strip().casefold() in {"lab self-check", "storage balance"}:
                     return self._send_json(403, {"error": "origin_not_allowed"})
                 result = talk.respond(self.application, AGENT_ID, body["prompt"], session_id=body.get("session_id"))
             elif path == "/memory":

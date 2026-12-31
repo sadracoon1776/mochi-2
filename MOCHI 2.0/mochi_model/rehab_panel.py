@@ -123,7 +123,7 @@ def _repair(pipeline, workspace_id, repair_id):
 def self_check(application, owner):
     """Observe host fault markers and run a harmless, isolated calibration."""
     from uuid import UUID
-    from . import consent, memory_conflicts
+    from . import consent, memory_conflicts, dictionary
     runtime = application.runtime
     if owner != "mochi-local" or runtime.require_operator_sessions or runtime.consent_ledger is not None:
         return LabReply("Local owner self-check is unavailable here.")
@@ -131,6 +131,7 @@ def self_check(application, owner):
     if collector is None:
         return LabReply("Local fault observations are unavailable.")
     counts = collector.internal_fault_snapshot(owner)
+    balance = dictionary.last_balance()
     # Check a known difficult synthetic identifier, separate from observed
     # runtime failures. This never accesses live memory or issues a control.
     code = memory_conflicts.control_code(UUID("12345678123442348123456712345678"))
@@ -143,6 +144,7 @@ def self_check(application, owner):
         f"Own memory control blocked by credential guard: {counts['memory_control_guard_collision']}.",
         f"Memory write not saved: {counts['memory_write_not_saved']}.",
         f"Memory write outcome unverified: {counts['memory_write_unverified']}.",
+        f"Last dictionary cache observation: {balance['cache']}; storage pressure: {balance['pressure']}.",
         "Synthetic memory-control/credential calibration: " + ("PASS" if calibration else "FAIL") + ".",
     ]
     if counts["memory_control_guard_collision"] or not calibration:

@@ -629,6 +629,18 @@ def respond(application, agent_id, prompt, session_id=None):
         reply = rehab_panel.self_check(application, agent_id)
         return {"text": reply.text, "session_id": session_id, "private_turn": True,
                 "history_retained": False, "decision": {"code": "internal_fault_view", "action": "read_only"}}
+    if isinstance(prompt, str) and prompt.strip().casefold() == "storage balance":
+        session_id = application.validate_readonly_session(agent_id, session_id)
+        if (agent_id != "mochi-local" or application.runtime.require_operator_sessions
+                or application.runtime.consent_ledger is not None):
+            return {"text": "Local owner storage status is unavailable here.", "session_id": session_id,
+                    "private_turn": True, "history_retained": False}
+        report = dictionary.balance_snapshot()
+        return {"text": (f"Temporary dictionary cache: {report['cache']}; storage pressure: {report['pressure']}. "
+                         "Saved memories, personality, original sources, settings and models are untouched. "
+                         "Only a missing or changed temporary dictionary copy is rebuilt when needed."),
+                "session_id": session_id, "private_turn": True, "history_retained": False,
+                "decision": {"code": "storage_observation", "action": "read_only"}}
     with performance_turn(collector, agent_id) as observation:
         result = _respond_observed(application, agent_id, prompt, session_id)
         if observation is not None:
@@ -638,6 +650,10 @@ def respond(application, agent_id, prompt, session_id=None):
             else:
                 proof = result.get("reasoning")
                 observation["lane"] = "deterministic" if isinstance(proof, dict) and proof.get("source") == "local_deterministic" else "local_other"
+        if (agent_id == "mochi-local" and not result.get("private_turn", False)
+                and not application.runtime.require_operator_sessions
+                and application.runtime.consent_ledger is None):
+            dictionary.tick_balance()
         return result
 
 

@@ -172,6 +172,25 @@ class InterfaceTests(unittest.TestCase):
                 self.post(route,{"prompt":"Lab self-check","session_id":"visitor-fault-session"})
             self.assertEqual(error.exception.code,400)
 
+    def test_storage_balance_is_private_and_never_touches_owner_files(self):
+        from mochi_model import dictionary
+        self.post("/chat", {"prompt":"My favorite color is teal.", "session_id":"balance-owner"})
+        before = dict(self.application._session_owners)
+        with patch.object(dictionary, "_available", return_value=0):
+            answer = self.post("/chat", {"prompt":"Storage balance", "session_id":"balance-owner"})
+        self.assertTrue(answer["private_turn"])
+        self.assertFalse(answer["history_retained"])
+        self.assertIn("low", answer["text"])
+        self.assertIn("personality", answer["text"])
+        self.assertEqual(before, self.application._session_owners)
+        with patch.object(dictionary, "_available", side_effect=AssertionError("read-only lab must use cached status")):
+            report = self.post("/chat", {"prompt":"Lab self-check", "session_id":"balance-owner"})
+            self.assertIn("storage pressure: low", report["text"])
+        recalled = self.post("/chat", {"prompt":"What is my favorite color?", "session_id":"balance-owner"})
+        self.assertIn("teal", recalled["text"].lower())
+        denied = talk.respond(self.application, "visitor", "Storage balance", "visitor-session")
+        self.assertIn("unavailable", denied["text"])
+
     def test_lab_diagnostics_return_markers_not_untrusted_output(self):
         from unittest.mock import Mock
         from mochi_model import rehab_panel

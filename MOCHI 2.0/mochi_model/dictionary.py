@@ -7,12 +7,14 @@ Dictionary lookups are reference knowledge, not neural generation.
 from __future__ import annotations
 
 import argparse
+import errno
 import functools
 import hashlib
 import json
 import lzma
 import re
 import sqlite3
+import shutil
 import tempfile
 import threading
 from pathlib import Path
@@ -39,6 +41,15 @@ SUFFIXES = {
     "r": (),
 }
 LOCK = threading.RLock()
+BALANCE_INTERVAL = 16
+SPACE_RESERVE = 64 * 1024
+# Only the private, rebuildable dictionary copy is eligible for invalidation.
+_cache_stamp = None
+_balance_turns = 0
+_balance_checks = 0
+_pressure = False
+_last_balance = {"cache": "unchecked", "pressure": "unchecked", "checks": 0}
+
 
 
 class DictionaryError(RuntimeError):
@@ -97,12 +108,31 @@ def unpack(root, destination):
     return manifest
 
 
+def _stamp(path):
+    st = path.stat()
+    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+
+
+def _space_error():
+    return DictionaryError("Not enough temporary storage for the offline dictionary. "
+                           "Free space or choose a writable temporary drive; nothing was downloaded.")
+
+
+def _available():
+    return shutil.disk_usage(tempfile.gettempdir()).free
+
+
 @functools.lru_cache(maxsize=1)
 def _database():
+    global _cache_stamp
+    required = _manifest()["database_bytes"] + SPACE_RESERVE
+    if _available() < required:
+        raise _space_error()
     temp = tempfile.TemporaryDirectory(prefix="mochi-lexicon-")
     path = Path(temp.name) / "wordnet.sqlite3"
     try:
         unpack(ROOT, path)
+        _cache_stamp = _stamp(path)
     except Exception:
         temp.cleanup()
         raise
@@ -110,8 +140,59 @@ def _database():
     return temp, path
 
 
+def _validate_cached():
+    if not _database.cache_info().currsize:
+        return "cold"
+    _, path = _database()
+    try:
+        if _stamp(path) == _cache_stamp and not path.is_symlink():
+            return "ready"
+    except OSError:
+        pass
+    _database.cache_clear()
+    return "invalidated"
+
+
+def balance_snapshot(*, inspect_cache=True):
+    """A bounded resource check; no durable storage or dialogue is inspected."""
+    global _pressure, _balance_checks, _last_balance
+    with LOCK:
+        cache = _validate_cached() if inspect_cache else "unchecked"
+        _balance_checks += 1
+        try:
+            available = _available()
+            required = _manifest()["database_bytes"] + SPACE_RESERVE
+        except (OSError, ValueError, TypeError, KeyError, DictionaryError):
+            _last_balance = {"cache": cache, "pressure": "unknown", "checks": _balance_checks}
+            return dict(_last_balance)
+        # Separate entry/recovery thresholds avoid repeated state changes.
+        if available < required:
+            _pressure = True
+        elif available >= 2 * required:
+            _pressure = False
+        _last_balance = {"cache": cache, "pressure": "low" if _pressure else "normal",
+                         "checks": _balance_checks}
+        return dict(_last_balance)
+
+
+def last_balance():
+    """Read only the last process-local observations; no new filesystem work."""
+    with LOCK:
+        return dict(_last_balance)
+
+
+def tick_balance():
+    global _balance_turns
+    with LOCK:
+        _balance_turns = (_balance_turns + 1) % BALANCE_INTERVAL
+        if _balance_turns == 0:
+            return balance_snapshot()
+    return None
+
+
 def _connect():
     with LOCK:
+        _validate_cached()
         _, path = _database()
     connection = sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)
     connection.execute("PRAGMA query_only=ON")
@@ -131,6 +212,11 @@ def lookup(term, *, limit=MAX_SENSES):
     if type(limit) is not int or not 1 <= limit <= MAX_SENSES:
         raise ValueError("Invalid dictionary result limit.")
     term = normalize(term)
+    with LOCK:
+        return _lookup_locked(term, limit)
+
+
+def _lookup_locked(term, limit):
     results = []
     try:
         con = _connect()
@@ -164,6 +250,8 @@ def lookup(term, *, limit=MAX_SENSES):
         finally:
             con.close()
     except (OSError, ValueError, TypeError, KeyError, sqlite3.Error, lzma.LZMAError) as exc:
+        if isinstance(exc, OSError) and exc.errno in {errno.ENOSPC, getattr(errno, "EDQUOT", -1)}:
+            raise _space_error() from exc
         raise DictionaryError("Bundled dictionary is unavailable. Repair or update MOCHI; nothing was downloaded.") from exc
 
 
