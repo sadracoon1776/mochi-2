@@ -30,6 +30,25 @@ TONE = {"frustration": "be calm and considerate", "uncertainty": "check what is 
         "grief": "be gentle and plain: no jokes or playfulness"}
 SERIOUS = ("grief", "anxiety", "anger")  # these come before lighter signals, in this order
 
+# These whole-message educational frames mention emotional vocabulary without
+# reporting the speaker's state. Mixed requests deliberately fall through.
+_WORD = r"[a-z][a-z-]{0,31}"
+_REFERENCE = re.compile(
+    rf"(?:define {_WORD}(?: (?:and|or) {_WORD})?|"
+    rf"what does (?:the word )?{_WORD} mean|what is the meaning of {_WORD})[.?!]?",
+    re.IGNORECASE,
+)
+_QUOTED_TRANSLATION = re.compile(
+    r'(?:please )?translate (?:"[^"\n]{1,500}"|“[^”\n]{1,500}”|'
+    r"'[^'\n]{1,500}'|‘[^’\n]{1,500}’) (?:into|to) (?:latin|english)[.?!]?",
+    re.IGNORECASE,
+)
+
+
+def reference_only(message: str) -> bool:
+    value = message.strip()
+    return bool(_REFERENCE.fullmatch(value) or _QUOTED_TRANSLATION.fullmatch(value))
+
 
 class TemporaryState:
     def __init__(self, memory_store: Any, clock=time.time, parameters=None) -> None:
@@ -46,6 +65,8 @@ class TemporaryState:
 
     def observe(self, owner: str, message: str) -> dict[str, float]:
         values = self.read(owner)
+        if reference_only(message):
+            return values
         parameters = self.parameters(owner) if self.parameters else {"sensitivity": 80, "persistence": 65}
         gain = parameters["sensitivity"] / 160.0
         text = message.casefold().replace("’", "'")

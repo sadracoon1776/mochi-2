@@ -1769,7 +1769,8 @@ def chat(application, agent_id, prompt, session_id=None):
                "planning":"Are you asking for a draft plan? Tell me the goal.",
                "recovery":"Are you asking for alternatives to an existing task? Give me its exact title.",
                "affect":"Would you like to talk about how you are feeling, or focus on a practical next step?"}
-        if hint and hint["intent"] in hints:
+        from mochi.temporary_state import reference_only
+        if hint and hint["intent"] in hints and not (hint["intent"] == "affect" and reference_only(text)):
             reply += "\n"+hints[hint["intent"]]
             result={**result,"intent_hint":hint}
         return {**result, "text": reply, "decision": {"code": "information_gap",
