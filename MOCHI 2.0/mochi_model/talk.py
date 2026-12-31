@@ -688,7 +688,7 @@ def _respond_observed(application, agent_id, prompt, session_id=None):
     code = decision.get("code") if isinstance(decision,dict) else None
     protected = (consent.sensitive(prompt) or consent.sensitive(result.get("text",""))
                  or result.get("reference_only") is True
-                 or code in {"credential_protected","internal_details_withheld","possible_self_harm","possible_harm_to_others","communication_context","background_work","bounded_text_transform","song_structure_check"}
+                 or code in {"credential_protected","internal_details_withheld","possible_self_harm","possible_harm_to_others","communication_context","background_work","bounded_text_transform","song_structure_check","verse_constraint_check"}
                  or (state is not None and state.get("modelled") and result.get("history_retained") is False))
     return {**result,"private_turn":bool(protected)}
 
@@ -962,6 +962,18 @@ def _respond_turn(application, agent_id, prompt, session_id=None):
         ok,detail=brain.check_poetic_form(meter_check[1],("haiku",3))
         return {"text":("Poetic form checked: " if ok is True else "Poetic form not met: " if ok is False else "Poetic form indeterminate: ")+detail,
                 "session_id":session_id,"writing":{"status":"read_only","form":{"status":"checked" if ok is True else "not_met" if ok is False else "indeterminate","detail":detail}}}
+    # Explicit bounded verse checks/plans, separate from generation and memory.
+    from . import verse_constraints
+    verse_check = verse_constraints.demand(prompt)
+    if verse_check and agent_id=="mochi-local" and application.runtime.consent_ledger is None:
+        STATE["private"]=True
+        STATE["asked"]=STATE["missed"]=None
+        if consent.sensitive(prompt) or consent.protected_memory_text(verse_check[2]):
+            message="I can't check protected text here."
+        else:
+            message=verse_constraints.inspect(*verse_check)
+        return {"text":message,"session_id":session_id,"history_retained":False,
+                "decision":{"code":"verse_constraint_check","action":"read_only"}}
     song_check = re.fullmatch(r"check song structure:\s*(.{1,2400})",prompt.strip(),re.I|re.S)
     if song_check and agent_id=="mochi-local" and application.runtime.consent_ledger is None:
         from . import song_structure

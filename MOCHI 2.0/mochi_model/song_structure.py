@@ -8,8 +8,8 @@ _SECTION_ROLE = {
 }
 
 
-def inspect_structure(text):
-    """Count explicitly labelled pasted sections; never infer melody or quote lyrics."""
+def parse_sections(text):
+    """Parse explicit labelled sections without inferring or inventing content."""
     if not isinstance(text,str) or not 0<len(text)<=2400:
         return None
     sections=[]
@@ -29,6 +29,14 @@ def inspect_structure(text):
         else:
             sections[-1][2].append(line)
     if not sections or any(not lines or len(lines)>32 for _,_,lines in sections):
+        return None
+    return sections
+
+
+def inspect_structure(text):
+    """Count explicitly labelled pasted sections; never infer melody or quote lyrics."""
+    sections=parse_sections(text)
+    if sections is None:
         return None
     facts=["Section labels and nonempty text lines (read-only):"]
     for label,role,lines in sections:

@@ -196,6 +196,63 @@ def pronunciation_subset(words):
     return result
 
 
+def pronunciation_variants_subset(words):
+    """Demand-scoped alternatives from the same verified CMU edition.
+
+    Alternate entries immediately follow their canonical spelling in this
+    pinned asset. No private keys/corpus or alternate permanent index is kept.
+    When the expanded speech lexicon is live, scan an ephemeral verified
+    byte copy instead of retaining the compact index alongside it.
+    """
+    if (not isinstance(words, (tuple, list, set, frozenset)) or len(words)>512
+            or any(not isinstance(w,str) or not re.fullmatch(r"[a-z]+(?:'[a-z]+)?",w)
+                   or len(w)>80 for w in words)):
+        raise ValueError("Unsupported pronunciation word set.")
+    targets={word.encode("ascii"):word for word in words}
+    if not targets:
+        return {}
+    with _PRONUNCIATION_LOCK:
+        if lexicon.cache_info().currsize:
+            raw=_verified_pronunciation_bytes()
+            positions=None
+        else:
+            raw,positions=_pronunciation_index()
+    found={}
+    def collect(line):
+        fields=line.split(b"#",1)[0].split()
+        if len(fields)<2:
+            return
+        key=fields[0].split(b"(",1)[0]
+        if key in targets:
+            found.setdefault(targets[key],[]).append(tuple(p.decode("ascii") for p in fields[1:]))
+    if positions is None:
+        for line in io.BytesIO(raw):
+            collect(line)
+    else:
+        for target in targets:
+            lo,hi=0,len(positions)
+            while lo<hi:
+                mid=(lo+hi)//2
+                off=positions[mid]
+                if raw[off:raw.find(b" ",off)]<target:
+                    lo=mid+1
+                else:
+                    hi=mid
+            if lo>=len(positions):continue
+            off=positions[lo]
+            if raw[off:raw.find(b" ",off)]!=target:continue
+            while off<len(raw):
+                end=raw.find(b"\n",off)
+                if end<0:end=len(raw)
+                row=raw[off:end]
+                key=row.split(b" ",1)[0]
+                if key!=target and not re.fullmatch(re.escape(target)+rb"\(\d+\)",key):
+                    break
+                collect(row)
+                off=end+1
+    return {word:tuple(dict.fromkeys(phones)) for word,phones in found.items()}
+
+
 def integer_words(n):
     if n < 20:
         return ONES[n]
