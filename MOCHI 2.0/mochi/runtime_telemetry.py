@@ -338,6 +338,13 @@ class RuntimeTelemetryCollector:
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 200:
             raise ValueError("Event limit must be between 1 and 200.")
         with self._lock:
+            if owner not in self._agents:
+                return []
+            # Each event belongs to a registered agent (validated on load and
+            # enforced at append). The single-owner case needs no filtering.
+            # Keep the existing multi-owner path unchanged.
+            if len(self._agents) == 1:
+                return [dict(item) for item in (self._events if len(self._events) <= limit else self._events[-limit:])]
             return [
                 dict(item) for item in self._events
                 if item.get("agent_id") == owner
