@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import errno
 import hashlib
+import lzma
 import os
 from pathlib import Path
 import shutil
@@ -56,6 +57,50 @@ def _valid(path, size, digest):
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             h.update(chunk)
     return h.hexdigest() == digest
+
+
+def write_lzma_sqlite_stage(compressed, *, size, digest, destination, error=ValueError):
+    """Decode into the existing private, leased cache stage in bounded chunks.
+
+    The caller has verified the pinned compressed chunks. The cache's atomic
+    publisher independently validates the completed stage again. No partial
+    destination is published and no second temporary bank is introduced.
+    """
+    limit=size
+    if not 0<limit<=64*1024*1024 or len(compressed)>16*1024*1024:
+        raise error("Reference stage exceeds its bounded size.")
+    decoder=lzma.LZMADecompressor(memlimit=128 * 1024 * 1024)
+    expected_digest=digest
+    digest=hashlib.sha256()
+    total=0
+    prefix=b""
+    with destination.open("wb") as output:
+        for offset in range(0,len(compressed),65536):
+            if decoder.eof:
+                raise error("Unexpected trailing reference input.")
+            data=memoryview(compressed)[offset:offset+65536]
+            while True:
+                chunk=decoder.decompress(data,max_length=min(256*1024,limit-total+1))
+                data=b""
+                total+=len(chunk)
+                if total>limit:
+                    raise error("Reference database exceeds its verified size.")
+                if len(prefix)<16:
+                    prefix=(prefix+chunk[:16])[:16]
+                digest.update(chunk)
+                output.write(chunk)
+                if decoder.eof:
+                    if decoder.unused_data or offset+65536<len(compressed):
+                        raise error("Unexpected trailing reference input.")
+                    break
+                if decoder.needs_input:
+                    break
+                if not chunk:
+                    raise error("Reference decompression made no progress.")
+        if (not decoder.eof or total!=limit or digest.hexdigest()!=expected_digest
+                or not prefix.startswith(b"SQLite format 3\x00")):
+            raise error("Reference database integrity check failed.")
+    return None
 
 
 def materialize(bank, *, size, digest, build, available=None):

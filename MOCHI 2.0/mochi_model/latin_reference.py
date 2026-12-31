@@ -36,11 +36,7 @@ def _unpack(path,mtime_ns):
     if hashlib.sha256(raw).hexdigest()!=ARCHIVE_SHA256:
         raise ValueError("Reference integrity mismatch")
     def build(target):
-        decoder=lzma.LZMADecompressor(memlimit=128*1024*1024)
-        db=decoder.decompress(raw,max_length=DB_BYTES+1)
-        if not decoder.eof or decoder.unused_data or len(db)!=DB_BYTES or hashlib.sha256(db).hexdigest()!=DB_SHA256:
-            raise ValueError("Reference database integrity mismatch")
-        target.write_bytes(db)
+        reference_cache.write_lzma_sqlite_stage(raw,size=DB_BYTES,digest=DB_SHA256,destination=target)
     target=reference_cache.materialize("latin",size=DB_BYTES,digest=DB_SHA256,build=build)
     global _cache_stamp, _cache_path
     _cache_stamp=reference_cache.file_stamp(target)

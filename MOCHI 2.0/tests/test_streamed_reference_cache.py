@@ -2,11 +2,12 @@
 import hashlib
 import errno
 import lzma
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-from mochi_model import dictionary, reference_cache
+from mochi_model import dictionary, latin_reference, reference_cache
 
 
 class StreamedReferenceCacheTests(unittest.TestCase):
@@ -56,6 +57,34 @@ class StreamedReferenceCacheTests(unittest.TestCase):
                 with self.assertRaises((dictionary.DictionaryError,lzma.LZMAError)):
                     dictionary._write_verified_stage(record,payload,stage)
                 self.assertLessEqual(stage.stat().st_size,record["database_bytes"])
+
+    def test_latin_uses_same_verified_streaming_stage(self):
+        source=Path(self.temp.name)/"source.sqlite3"
+        with sqlite3.connect(source) as con:
+            con.execute("CREATE TABLE entry(id TEXT, headword TEXT, body TEXT, lemma TEXT)")
+            con.execute("INSERT INTO entry VALUES (?, ?, ?, ?)",("a1","amo","Synthetic study excerpt.","amo"))
+        raw=source.read_bytes();compressed=lzma.compress(raw)
+        reference_dir=Path(self.temp.name)/"profile"/"reference"
+        reference_dir.mkdir(parents=True)
+        archive=reference_dir/latin_reference.PACK
+        archive.write_bytes(compressed)
+        latin_reference._unpack.cache_clear()
+        self.addCleanup(latin_reference._unpack.cache_clear)
+        with patch.multiple(latin_reference,ARCHIVE_BYTES=len(compressed),
+                  ARCHIVE_SHA256=hashlib.sha256(compressed).hexdigest(),DB_BYTES=len(raw),
+                  DB_SHA256=hashlib.sha256(raw).hexdigest()):
+            with patch.object(reference_cache,"write_lzma_sqlite_stage",wraps=reference_cache.write_lzma_sqlite_stage) as build:
+                entries=latin_reference.lookup(reference_dir.parent,"amo")
+                self.assertEqual(entries[0]["headword"],"amo")
+                build.assert_called_once()
+                bank=self.root/"latin"/"latin.sqlite3"
+                self.assertEqual(bank.read_bytes(),raw)
+                before=bank.stat().st_mtime_ns
+                self.assertEqual(entries,latin_reference.lookup(reference_dir.parent,"amo"))
+                self.assertEqual(before,bank.stat().st_mtime_ns)
+                self.assertEqual(archive.read_bytes(),compressed)
+                build.assert_called_once()
+                self.assertFalse((bank.parent/(bank.name+".stage")).exists())
 
     def test_partial_decode_failure_never_publishes_a_bank(self):
         def interrupted(manifest,compressed,path):
