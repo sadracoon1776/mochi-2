@@ -1,0 +1,60 @@
+name: MOCHI Windows fresh source delivery
+
+on:
+  pull_request:
+    paths:
+      - 'MOCHI 2.0/**'
+      - 'Mochi-2 Interface.html'
+      - 'OpenVoice-main/openvoice/**'
+      - 'learning-materials/**'
+      - 'README.md'
+      - 'RELEASING.md'
+      - 'tools/export_runtime.py'
+      - 'tools/verify_runtime_delivery.py'
+      - 'tools/windows_first_launch_smoke.py'
+      - '.github/workflows/windows-first-launch.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mochi-windows-first-launch-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fresh-windows:
+    name: Windows x64 extracted delivery, real speech and desktop relaunch
+    runs-on: windows-latest
+    timeout-minutes: 35
+    env:
+      MOCHI_TORCH_VARIANT: cpu
+      PIP_NO_CACHE_DIR: '1'
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          architecture: x64
+      - name: Build and verify exact committed runtime ZIP
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'mochi-fresh-source.zip'
+          python tools/export_runtime.py --ref HEAD --output $archive
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/verify_runtime_delivery.py $archive --ref HEAD
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Real Windows first-run selected profile and desktop restart
+        shell: pwsh
+        run: |
+          python tools/windows_first_launch_smoke.py (Join-Path $env:RUNNER_TEMP 'mochi-fresh-source.zip') (Join-Path $env:RUNNER_TEMP 'mochi-fresh-results')
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-first-launch-evidence
+          path: ${{ runner.temp }}/mochi-fresh-results/
+          if-no-files-found: warn

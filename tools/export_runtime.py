@@ -288,17 +288,23 @@ never replaced. They refer to this installation, so keep its folder in place.
 Use the interface Quit control or MOCHI.bat --stop-background before updating.
 Keep the verified kit available and preserve your private data.
 
-If this is only the source ZIP (no offline-kit/), Python and compatible local
-dependencies are required. Ordinary MOCHI.bat startup is native-only and
-offline, without downloads. For fully prepared source installs use
-MOCHI.bat --offline (foreground diagnostic mode), or prepare missing local
-dependencies using the verified personal kit or the offline wheelhouse
-instructions in RELEASING.md. To prepare native speech online, explicitly
-close MOCHI and run MOCHI.bat --setup-speech once. This installs pinned Piper
-Amy Medium and Vosk English and starts native offline chat without Ollama.
-Ordinary startup never downloads them. Source-only archives do not ship
-speech weights, prerequisites or wheelhouses; retain verified local assets
-under data/voice and follow RELEASING.md.
+If this is only the source ZIP (no offline-kit/), double-click MOCHI.bat
+from the extracted folder. On a new Windows installation, the launcher may
+ask to install the official Python prerequisite, then offers one-time setup
+profiles: 1 recommended (English voice), 2 English + Italian voices,
+3 English voice + local Ollama, 4 both voices + local Ollama, 5 prepared
+offline installation with no downloads, or 0 cancel. Internet and disk
+space are required for options 1–4; all downloads require your choice.
+The bundled books are verified locally; no account or cloud key is needed.
+Setup checks the selected components before opening the local chat and
+creating desktop shortcuts. Subsequent ordinary launches use the recorded
+profile and open native offline chat without downloading updates or models.
+Choose MOCHI Run for the prepared local model or visible diagnostics.
+For an existing installation, use the existing signed updater. If upgrading
+a pre-shortcut release, rerun the same signed update once to restore all
+three icon files, then launch MOCHI. Never replace your private data.
+The source-only ZIP does not bundle Python, dependency wheels, speech weights,
+or Ollama; see RELEASING.md for preparing a completely offline kit.
 
 This is a runtime source archive, not a signed update, not a compiled EXE.
 It contains native v1, local language and artwork assets, and the exact

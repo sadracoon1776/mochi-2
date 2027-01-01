@@ -55,13 +55,17 @@ a ZIP, or rotate its trust anchor automatically.
 2. At the repository root, export that tag (replace `v2.0.1` with the actual tag):
 
    ```text
-   git archive --format=zip --prefix=mochi-2/ --output=mochi-update.zip v2.0.1 "MOCHI 2.0" "Mochi-2 Interface.html" "OpenVoice-main/LICENSE" "OpenVoice-main/openvoice" "MOCHI Voice Sample 1.mp4" "MOCHI Voice Sample 2.mp4"
+   python tools/export_runtime.py --ref v2.0.1 --output mochi-update.zip
+   python tools/verify_runtime_delivery.py mochi-update.zip --ref v2.0.1
    python tools/sign_update.py sign ../mochi-release.private.pem mochi-update.zip
    ```
 
 3. Create a **draft** GitHub release for that tag and attach both generated files, without
    modifying either. Review the release and publish it as the latest stable release.
    Never serve the private key. Keep the release assets immutable after publication.
+
+The canonical runtime export includes the generated pinned original-book archives,
+which a plain GitHub source ZIP or `git archive` does not assemble.
 
 The detached signature is 64 raw bytes: Ed25519 over
 `b"MOCHI 2.0 signed update archive v1\0" + SHA256(archive_bytes).digest()`.
