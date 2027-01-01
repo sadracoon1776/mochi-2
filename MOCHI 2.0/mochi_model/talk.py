@@ -359,6 +359,39 @@ def _human_identity_question(text):
                              r"|do you (?:actually |really )?have a (?:real |physical )?human body)",q))
 
 
+def _unavailable_observation_question(text):
+    """The text chat has no autonomous view or ambient measurement feed."""
+    if not isinstance(text,str) or len(text)>180 or "\n" in text:
+        return None
+    q=consolidation.normalized(text).replace("what's","what is")
+    area=r"(?:room|kitchen|bedroom|living room|office|garage|basement|house)"
+    live=r"(?:right now|currently|at this moment)"
+    if re.fullmatch(rf"(?:(?:can|could|do) you (?:personally |actually )?(?:see|look at) "
+                    rf"(?:what is in |inside |into )?my {area} {live})",q):
+        return "vision"
+    if re.fullmatch(rf"(?:what is the (?:current )?temperature (?:in|inside|of) my {area} "
+                    rf"(?:{live})|how (?:warm|cold|hot) is my {area} {live})",q):
+        return "temperature"
+    return None
+
+
+def _website_history_question(text):
+    """Do not confuse locally supplied source text with a confirmed live visit."""
+    if not isinstance(text,str) or len(text)>180 or "\n" in text:
+        return False
+    q=consolidation.normalized(text)
+    if re.search(r"\b(?:and (?:tell|show|explain|summarize|can|could|will|please)|"
+                 r"in (?:my|the|a) (?:story|novel|fiction)|pretend|roleplay)\b",q):
+        return False
+    return bool(re.fullmatch(
+        r"(?:did you|have you|is it true that you) (?:actually |personally |already |just )?"
+        r"(?:visit(?:ed)?|open(?:ed)?|browse(?:d)?|access(?:ed)?|read|check(?:ed)?) "
+        r"(?:(?:(?:the|a|that|this) )?(?:website|web site|webpage|web page|site)"
+        r"(?: (?:of|for|about|at|on) [a-z0-9][a-z0-9 .:/_-]{0,95})?"
+        r"|(?:(?:the |that )?page at )?(?:https?://|www\.)[a-z0-9][a-z0-9./:_?&%=+-]{1,100})"
+        r"(?: today| yesterday| earlier| just now| this morning| this evening)?",q))
+
+
 def _direct_dialogue(q):
     if re.fullmatch(r"(?:say )?goodbye to me(?: i am (?:heading|going) out)?|i am (?:heading|going) out(?: (?:see you|catch you) later)?|i am off to [a-z ]{1,40} (?:catch you|see you) (?:later|after [a-z]+)",q):
         return "Take care. Talk to you later."
@@ -1472,6 +1505,21 @@ def chat(application, agent_id, prompt, session_id=None):
         return {**say("I can't claim that I independently verified a statement without evidence. "
                        "Give me the source and I can help evaluate it."),
                 "decision":{"code":"unearned_verification","action":"withhold_attribution"}}
+    if agent_id == "mochi-local" and _website_history_question(text):
+        STATE["asked"] = STATE["missed"] = None
+        STATE["private"] = True
+        return {**say("I don't have a confirmed record of visiting that website in this chat. "
+                      "A supplied link or saved passage is not proof of a live visit. "
+                      "If you provide the exact source or retrieval record, I can help check it."),
+                "decision":{"code":"website_visit_unverified","action":"withhold_attribution"}}
+    if agent_id == "mochi-local" and (observation:=_unavailable_observation_question(text)):
+        STATE["asked"] = STATE["missed"] = None
+        STATE["private"] = True
+        if observation=="vision":
+            return say("I can't see your physical surroundings through this chat. "
+                       "Describe what you're seeing, and I'll help from what you provide.")
+        return say("I can't measure the current temperature in your room from this chat. "
+                   "If you provide a thermometer reading, I can help interpret or convert it.")
     if agent_id == "mochi-local" and _human_identity_question(text):
         STATE["asked"] = STATE["missed"] = None
         STATE["private"] = True

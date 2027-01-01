@@ -567,9 +567,56 @@ def study_presentation(title, entry):
     return PrivateReference(describe(title, entry), display_text=body)
 
 
+def _academy_topic_reference(topic, context, *, exact_title_missing=False):
+    """Find verified local Academy references without claiming title identity."""
+    from . import academy
+    try:
+        ids=academy.topic_book_ids(topic)
+        catalog=academy.catalog()
+        if not ids:
+            return None
+        books=[]
+        for ident in ids:
+            # Verify only the bounded candidate books, never an entire archive.
+            try:
+                academy._text(ident)
+            except (OSError,ValueError,KeyError,TypeError):
+                return PrivateReference("I found a catalog match, but its local book cannot be verified. I won't substitute another edition.")
+            books.append((ident,catalog[ident]["title"]))
+        if context is not None:
+            context.pop("packs",None)
+            context.pop("book_title_selection",None)
+        prefix="I couldn't identify that as an exact title. " if exact_title_missing else ""
+        if len(books)==1:
+            ident,title=books[0]
+            if context is not None:
+                context["book_title_selection"]=("academy",ident)
+            return PrivateReference(prefix+f"My local Academy reference on that topic is {title}. "
+                                    f"Use Book: {ident} 1 to open it.",
+                                    source_text=f"Local Academy reference: {title}; Book: {ident} 1")
+        listing="\n".join(f"- {title} — Book: {ident} 1" for ident,title in books[:10])
+        return PrivateReference(prefix+"More than one local Academy reference covers that topic. Which one do you mean?\n"+listing)
+    except (OSError,ValueError,KeyError,TypeError):
+        return PrivateReference("I can't verify the local Academy topic index right now. I won't guess a book.")
+
+
 def _book_reference_request(application, command, context):
     """Resolve an explicit book title, never substitute a vaguely related book."""
-    verb = r"(?:do you know|do you have|have you got|have you heard of|know|(?:(?:can|could) you |please )?(?:tell me about|read(?: me)?|explain))"
+    verb = r"(?:do you know|do you have|do you remember|have you got|have you heard of|know|what do you know about|(?:(?:can|could) you |please )?(?:tell me about|read(?: me)?|explain|open))"
+    # Topic descriptions are not bibliographic titles. Recognize a complete
+    # book-topic request separately before exact-title resolution.
+    topical = re.fullmatch(rf"(?:{verb} (?:a |the |this |that |my )?books? (?:about|on|covering)|"
+                           r"(?:a |the )?book (?:about|on|covering)|"
+                           r"(?:which|what) books? (?:covers?|is about|are about|do you have about|do you have on)) (.{1,100})",command)
+    if topical:
+        if context is not None:
+            context.pop("pending_book_title",None)
+            context.pop("book_title_selection",None)
+        # An explicitly named original or bundled reference retains the
+        # existing exact-title route. Otherwise consult subject metadata.
+        if not _full_book_name(topical[1]):
+            if topic_reply:=_academy_topic_reference(topical[1],context):
+                return topic_reply
     bare = re.fullmatch(verb + r" (?:a |the |this |that |my )?book", command)
     explicit = re.fullmatch(verb + r" (?:a |the |this |that |my )?book(?: called| titled| named)?\s+(.+)", command)
     if bare:
@@ -577,7 +624,7 @@ def _book_reference_request(application, command, context):
             context["pending_book_title"] = True
         return PrivateReference("What's the book's title?")
     chapters = re.fullmatch(r"(?:what chapters are in|what are the chapters (?:in|of)|list the chapters (?:in|of)) (?:the )?(.+)", command)
-    title = explicit.group(1) if explicit else None
+    title = topical[1] if topical else explicit.group(1) if explicit else None
     if chapters:
         title = re.sub(r"^book (?:called|titled|named)\s+", "", chapters.group(1))
     if context is not None and context.pop("pending_book_title", False) and title is None:
@@ -652,6 +699,13 @@ def _book_reference_request(application, command, context):
                                 source_text=f"Local {kind} reference: {title}")
     if len(matches) > 1:
         return PrivateReference("I found more than one matching local title. Which edition or author do you mean?")
+    if not chapters and not re.search(r"\bbook (?:called|titled|named)\b",command):
+        # A short shorthand might actually be a subject. Mark the result as a
+        # related topical reference, never as a verified exact title.
+        if topic_reply:=_academy_topic_reference(title,context,exact_title_missing=True):
+            return topic_reply
+    if topical:
+        return PrivateReference("I don't have a verified local reference indexed under that topic. Do you know the title?")
     return PrivateReference("I haven't heard of that one in my local library.")
 
 

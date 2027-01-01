@@ -27,12 +27,39 @@ MOCHI has its own trainable native transformer plus local retrieval, reviewed
 knowledge, planning and identity/memory systems. The tiny model often won't know
 something; it says so rather than inventing knowledge. Ollama is optional.
 
-## First-time setup (Windows)
+## Start here (Windows)
 
-1. Download this repository (Code > Download ZIP) and extract it.
+**The only launcher you normally open is `MOCHI.bat`** (Windows may hide
+the `.bat` extension). Bootstrap runs automatically. Do not open
+`bootstrap.py`, `run.py` or the HTML interface separately.
+
+### If you have the prepared personal Windows offline kit
+
+1. Right-click the ZIP and choose **Extract All**. Open the extracted
+   `MOCHI-export\MOCHI 2.0` folder.
+2. If Python 3.13 x64 is missing, use the official signed Python installer
+   in `offline-kit\prerequisites`; keep pip, venv and the Python launcher
+   enabled. The matching Microsoft VC runtime is supplied there if needed.
+3. Double-click **`MOCHI.bat`**. It detects the kit, verifies and installs
+   its local assets and dependencies, then opens the chat. Keep the command
+   window open while chatting. No Ollama, API key or web connection is required.
+4. Try `Hello`, `Define apple` or `Book: breads-pizza 1`.
+
+The kit is separate from this repository's source ZIP and needs approximately
+2 GB of free space for extraction and installation. Keep your existing
+installation and its personal data backed up; a fresh kit is not a signed update.
+
+### If you downloaded the GitHub source ZIP instead
+
+1. Extract the repository (Code > Download ZIP).
 2. Install Python 3.10 or newer.
-3. Double-click `MOCHI 2.0\MOCHI.bat`. It prepares an isolated environment (the first dependency installation may need the internet), verifies the bundled native model and opens MOCHI. Normal startup does not train or replace the model.
+3. Double-click `MOCHI 2.0\MOCHI.bat`. It prepares an isolated environment
+   (the first dependency installation may need the internet), verifies the
+   bundled native model and opens MOCHI. Normal startup does not train or
+   replace the model.
 4. The main `Mochi-2 Interface.html` chat page opens at http://127.0.0.1:8000
+
+**Stop here if you only want the native Mochi.** The following setup is optional.
 
 For the complete optional local setup (internet once), open Command Prompt in
 `MOCHI 2.0` and run:

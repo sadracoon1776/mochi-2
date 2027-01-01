@@ -114,6 +114,33 @@ def _words(text):
     return set(re.findall(r"[a-z0-9]+", text.lower())) - {"what", "is", "are", "the", "a", "an", "how", "can", "of", "in", "to", "me", "about", "does", "do", "for", "and", "explain"}
 
 
+def topic_book_ids(topic):
+    """Read the existing catalog and lesson topics; do not scan book bodies.
+
+    Require all meaningful topic words in a title or a single existing
+    subject label, with no guessed synonym or automatic cross-book merge.
+    A topic query can legitimately return several references.
+    """
+    if not isinstance(topic,str) or not 0<len(topic.strip())<=100:
+        return ()
+    # A small morphological projection preserves the same word concept,
+    # not a newly guessed synonym. Keep exact named-title routing separate.
+    variants={"breads":"bread","flatbreads":"flatbread","pizzas":"pizza",
+              "recipes":"recipe","books":"book","making":"make","baking":"bake"}
+    def words(value):
+        return {variants.get(word,word) for word in _words(value)}
+    wanted=words(topic)
+    if not wanted or len(wanted)>8:
+        return ()
+    books=catalog()
+    matches={ident for ident,book in books.items()
+             if wanted.issubset(words(book["title"]))}
+    for row in lessons():
+        if row.get("book") in books and wanted.issubset(words(row.get("topic","")+" "+row.get("question",""))):
+            matches.add(row["book"])
+    return tuple(ident for ident in books if ident in matches)
+
+
 def study(topic):
     keys = _words(topic)
     if not keys:

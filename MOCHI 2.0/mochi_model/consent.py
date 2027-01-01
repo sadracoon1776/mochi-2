@@ -61,6 +61,11 @@ CREDENTIAL_OUTPUT = "I won't display credential-like values in ordinary chat. Ch
 def _boundary_text(text):
     # Classify compatibility forms and invisible formatting without changing
     # the original user input or inferring that a lexical match is proof.
+    # ASCII has no compatibility forms or Unicode format characters;
+    # its NFKC projection is exactly itself. Preserve the existing Unicode
+    # path for all other inputs.
+    if text.isascii():
+        return text
     return "".join(c for c in unicodedata.normalize("NFKC",text)
                    if unicodedata.category(c)!="Cf")
 
