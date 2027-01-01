@@ -517,15 +517,25 @@ def select_review_context(application, question, history, budget):
     query = retrieval.words(demand)
     if not query:
         return "", ()
-    ranked = []
-    for f in knowledge.facts(application):
-        if f["confidence_status"] == "never_verified" or consent.protected_memory_text(f["statement"]):
-            continue
-        terms = retrieval.words(f["statement"])
+    # Filter display targets before expensive provenance assessment. The
+    # confidence engine still checks every possible conflicting/duplicate
+    # claim, even if its wording is not relevant enough to display.
+    def relevance(statement):
+        if consent.protected_memory_text(statement):
+            return None
+        terms = retrieval.words(statement)
         overlap = terms & query
         if len(overlap) < min(2, len(query)):
+            return None
+        return len(overlap), len(overlap) / max(1, len(terms))
+
+    ranked = []
+    for f in knowledge.facts(application, match=lambda statement: relevance(statement) is not None):
+        if f["confidence_status"] == "never_verified":
             continue
-        ranked.append((len(overlap), len(overlap) / max(1, len(terms)), f["number"], f))
+        score = relevance(f["statement"])
+        if score is not None:
+            ranked.append((*score, f["number"], f))
     ranked.sort(key=lambda item: item[:3], reverse=True)
     by_id = {f["claim_id"]: f for _, _, _, f in ranked}
     # A conflict is not a set of independently optional facts. Keep the

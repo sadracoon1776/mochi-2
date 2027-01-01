@@ -177,6 +177,27 @@ class KnowledgeConfidence:
             raise ValueError("Reference state changed during assessment; retry.")
         return results
 
+    def assess_matching(self, match):
+        """Select display targets within the same fresh archive as their checks.
+
+        The host's read-only relevance predicate receives statement text, not
+        authority or provenance. All claims remain available to each assessment
+        for duplicate-source and contradiction checks, including nonmatches.
+        Numbering follows the original unfiltered archive. No cross-turn cache.
+        """
+        before, claims, evidence, clock = self._assessment_state()
+        features = lru_cache(maxsize=1024)(_conflict_features)
+        results = []
+        for number, claim in enumerate(claims, 1):
+            if claim["lifecycle_status"] in ("retired", "superseded"):
+                continue
+            if match(claim["statement"]):
+                check = self._assess_claim(claim, claims, evidence, clock, features)
+                results.append((number, claim, check))
+        if self.archive_fingerprint() != before:
+            raise ValueError("Reference state changed during assessment; retry.")
+        return results
+
     def archive_fingerprint(self):
         """Bounded byte identity for demand selection and projection together."""
         paths = (self.reconciliation.path, self.ledger.path, self.reviews.path,

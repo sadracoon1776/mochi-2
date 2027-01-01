@@ -19,18 +19,21 @@ WORDS = {
 }
 
 
-def facts(application):
-    """Current facts with their number, support and sources. Retired ones are left out."""
+def facts(application, *, match=None):
+    """Current numbered facts, optionally limited by host-side relevance."""
+    if match is not None:
+        # Selection and assessment share one fresh, fingerprint-bound archive.
+        # Nonmatching statements still participate in provenance/conflict checks.
+        records = application.knowledge_confidence.assess_matching(match)
+    else:
+        # Preserve the complete view for browsing, review and status surfaces.
+        claims = tuple(application.list_curated_knowledge())
+        checks = {check["claim_id"]: check for check in application.assess_all_knowledge_confidence()}
+        records = ((number, claim, checks.get(claim["claim_id"]))
+                   for number, claim in enumerate(claims, 1))
     found = []
-    # One confidence assessment snapshot for these records; never use a claim
-    # whose current assessment is absent (e.g. concurrent lifecycle change).
-    claims = tuple(application.list_curated_knowledge())
-    checks = {check["claim_id"]: check for check in application.assess_all_knowledge_confidence()}
-    for number, claim in enumerate(claims, 1):
-        if claim["lifecycle_status"] in ("retired", "superseded"):
-            continue
-        check = checks.get(claim["claim_id"])
-        if not check:
+    for number, claim, check in records:
+        if claim["lifecycle_status"] in ("retired", "superseded") or not check:
             continue
         found.append({
             "number": number, "claim_id": claim["claim_id"], "statement": claim["statement"],
