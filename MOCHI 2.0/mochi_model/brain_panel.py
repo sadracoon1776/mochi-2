@@ -6,6 +6,7 @@ import json
 import re
 import secrets
 import time
+import urllib.error
 
 from mochi.core import MAX_MEMORY_CONTENT_CHARS, MemoryStore
 from mochi import retrieval
@@ -199,7 +200,7 @@ def handle(application, owner, text):
             raise ValueError("Cloud question exceeds 4000 characters.")
         token = secrets.token_hex(6)
         adapter.pending_cloud = (token, time.monotonic() + 120, name, question, route)
-        destination = "Direct HTTPS: ollama.com" if route == "direct" else "Signed-in local Ollama cloud relay"
+        destination = "Direct HTTPS: ollama.com" if route == "direct" else "Local Ollama cloud relay (requires sign-in; not checked)"
         return (f"Cloud consultation PREVIEW (not sent)\nModel: {name}\nConnector: {destination}\n"
                 f"Only this question will be sent:\n{question}\n\n"
                 f"Type Brain cloud send {token} within two minutes to send, or Brain cancel. "
@@ -217,10 +218,24 @@ def handle(application, owner, text):
             raise PermissionError("The direct cloud API was disabled; prepare a new preview.")
         try:
             answer = brain.ask_cloud_once(name, question, route=route, api_key=adapter._api_key if route == "direct" else None)
+        except urllib.error.HTTPError as exc:
+            if route=="direct":adapter._api_key_verified=False
+            if exc.code==401:
+                adapter._cloud_auth_issue="direct_key_required" if route=="direct" else "relay_signin_required"
+                # Never expose provider error bodies, sign-in URLs or token
+                # material. Do not retry; the consumed send code stays spent.
+                guidance=("Direct cloud authorization was rejected. If already signed in to Ollama, create or replace a direct API key in your Ollama account; enter it in Brain or Settings > Connectors."
+                          if route=="direct" else
+                          "Ollama cloud relay requires sign-in. Open the installed Ollama app and sign in under Settings, or run ollama signin in your terminal. No SSH key belongs in MOCHI.")
+                return guidance+" Open Cloud sign-in help in Brain or Settings > Connectors. Ordinary local chat needs no sign-in or key. Prepare a new preview before sending again."
+            adapter._cloud_auth_issue=None
+            return f"Cloud consultation did not return an answer (HTTP {exc.code}). Ordinary chat remains local."
         except (OSError, ValueError, KeyError, TypeError) as exc:
             if route=="direct":adapter._api_key_verified=False
+            adapter._cloud_auth_issue=None
             return f"Cloud consultation did not return an answer ({type(exc).__name__}). Ordinary chat remains local."
         if route=="direct":adapter._api_key_verified=True
+        adapter._cloud_auth_issue=None
         message = f"External consultation — {name} (untrusted reference)\n{answer}\n\nNot added to memory or lessons."
         # The exact displayed question and answer are the only possible
         # retention payload. No model-authored instruction can approve itself.

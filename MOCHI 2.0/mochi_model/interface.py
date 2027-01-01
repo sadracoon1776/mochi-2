@@ -171,7 +171,10 @@ class InterfaceHandler(Base):
                 except OSError:
                     return self._send_json(503,{"error":"Setup could not start. The current MOCHI session remains available; retry or use the manual launcher."})
             if action == "enable_api_key" and set(body) <= {"action", "key"}:
-                brain.configure_api_key(self.application, server.AGENT_ID, True, body.get("key"))
+                try:
+                    brain.configure_api_key(self.application, server.AGENT_ID, True, body.get("key"))
+                except ValueError:
+                    return self._send_json(400,{"error":"Enter a direct Ollama API key from your Ollama account, not an SSH public or private key. Local Ollama needs no key."})
                 return self._send_json(200,self._connector_status())
             if action == "disable_api_key" and set(body) == {"action"}:
                 brain.configure_api_key(self.application, server.AGENT_ID, False)

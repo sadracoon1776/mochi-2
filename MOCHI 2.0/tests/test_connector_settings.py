@@ -78,6 +78,66 @@ class ConnectorSettingsTests(unittest.TestCase):
             self.assertEqual(self.settings({"action":"disable_api_key"})[0],200)
             self.assertIsNone(self.adapter._api_key)
 
+    def test_ssh_shapes_rejected_without_credential_echo_or_provider_probe(self):
+        import base64
+        # Artificial SSH-format header followed by a public dummy payload, not
+        # an actual cryptographic key. It exercises bare-base64 validation.
+        keytype=b"ssh-ed25519"
+        blob=base64.b64encode(len(keytype).to_bytes(4,"big")+keytype+b"synthetic-not-a-key").decode()
+        keys=("ssh-ed25519 synthetic-public-placeholder","-----BEGIN OPENSSH PRIVATE KEY-----",
+              "ssh-ed25519-synthetic",blob)
+        with patch.object(brain,"_call",side_effect=AssertionError("network")),patch.object(brain,"_direct_cloud_call",side_effect=AssertionError("network")):
+            for key in keys:
+                code,payload=self.settings({"action":"enable_api_key","key":key})
+                self.assertEqual(code,400)
+                self.assertIn("not an SSH public or private key",payload["error"])
+                self.assertNotIn(key,json.dumps(payload))
+                self.assertIsNone(self.adapter._api_key)
+                self.assertFalse(self.settings()[1]["api_enabled"])
+            with patch.dict(os.environ,{"OLLAMA_API_KEY":blob}):
+                self.assertFalse(self.settings()[1]["environment_key_available"])
+                self.assertEqual(self.settings({"action":"enable_api_key"})[0],400)
+            self.assertFalse(any(blob.encode() in p.read_bytes() for p in self.data.rglob("*") if p.is_file()))
+
+    def test_relay_and_direct_401_only_after_explicit_send(self):
+        key="synthetic-direct-api-placeholder"
+        hidden="synthetic-error-body-never-display"
+        def failure(code=401):
+            return urllib.error.HTTPError("https://example.invalid/"+hidden,code,hidden,{},io.BytesIO(hidden.encode()))
+        before=self.app.runtime.memory.records_for_agent("mochi-local")
+        for route in ("relay","direct"):
+            if route=="direct":self.assertEqual(self.settings({"action":"enable_api_key","key":key})[0],200)
+            name="example:cloud" if route=="relay" else "example:latest"
+            mock_target="_call" if route=="relay" else "_direct_cloud_call"
+            with patch.object(brain,mock_target,side_effect=failure()) as provider:
+                preview=self.command("Brain cloud prepare "+name+": Explain clouds.")
+                self.assertIn("not sent",preview)
+                provider.assert_not_called()
+                if route=="relay":self.assertIn("requires sign-in; not checked",preview)
+                token=re.search(r"Brain cloud send ([a-f0-9]{12})",preview).group(1)
+                reply=self.command("Brain cloud send "+token)
+                provider.assert_called_once()
+                self.assertIn("Open Cloud sign-in help",reply)
+                self.assertIn("ollama signin" if route=="relay" else "direct API key",reply)
+                self.assertNotIn(hidden,reply);self.assertNotIn(key,reply)
+                state=self.settings()[1]
+                self.assertEqual(state["cloud_auth_issue"],"relay_signin_required" if route=="relay" else "direct_key_required")
+                self.assertFalse(state["api_verified"])
+                with self.assertRaises(PermissionError):self.command("Brain cloud send "+token)
+                provider.assert_called_once()
+                self.assertEqual(self.app.runtime.memory.records_for_agent("mochi-local"),before)
+        # HTTP 403 is not necessarily missing sign-in and does not pretend to
+        # determine the user's account state.
+        preview=self.command("Brain cloud prepare example:latest: Another question.")
+        token=re.search(r"Brain cloud send ([a-f0-9]{12})",preview).group(1)
+        with patch.object(brain,"_direct_cloud_call",side_effect=failure(403)):
+            reply=self.command("Brain cloud send "+token)
+            self.assertIn("HTTP 403",reply)
+            self.assertNotIn("requires sign-in",reply)
+        self.assertIsNone(self.settings()[1]["cloud_auth_issue"])
+        self.settings({"action":"disable_api_key"})
+        self.assertIsNone(self.adapter._api_key)
+
     def test_configuration_refuses_foreign_extension_and_missing_origin(self):
         body={"action":"enable_api_key","key":"fake-test-key-not-real"}
         for origin in (False,"https://elsewhere.invalid","chrome-extension://"+"a"*32):

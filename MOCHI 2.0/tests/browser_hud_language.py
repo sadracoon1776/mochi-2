@@ -62,6 +62,8 @@ def main():
                 panel.get_by_role("tab",name="Connessioni").click()
                 expect(panel.get_by_role("button",name="Installa Ollama")).to_be_visible()
                 expect(panel.get_by_role("button",name="Abilita chiave API cloud",exact=True)).to_be_disabled()
+                expect(panel.get_by_role("button",name="Guida all’accesso cloud",exact=True)).to_be_disabled()
+                expect(panel.locator("#mochi-cloud-auth-status")).to_contain_text("disabilitati in questa sessione offline")
                 settings.click();expect(panel).to_be_hidden()
                 page.get_by_role("button",name="Dizionario",exact=True).click()
                 board=page.locator("#mochi-mini-desktop")

@@ -6,6 +6,9 @@ credential validation, or ordinary model dispatch is allowed.
 from __future__ import annotations
 
 import os
+import io
+import re
+import urllib.error
 import sys
 import tempfile
 import threading
@@ -63,6 +66,23 @@ def main():
                 enable=page.get_by_role("button",name="Enable cloud API key",exact=True)
                 disable=page.get_by_role("button",name="Disable cloud API key",exact=True)
 
+                def inspect_signin_help():
+                    help_button=page.get_by_role("button",name="Cloud sign-in help",exact=True)
+                    details=page.locator("#mochi-cloud-auth-help")
+                    expect(page.locator("#mochi-cloud-auth-status")).to_contain_text("Local Ollama requires no sign-in")
+                    expect(details).to_be_hidden()
+                    help_button.click()
+                    expect(help_button).to_have_attribute("aria-expanded","true")
+                    expect(details).to_contain_text("ollama signin")
+                    expect(details).to_contain_text("never an SSH public or private key")
+                    expect(details.get_by_role("link",name="Official Ollama sign-in help")).to_have_attribute("href","https://docs.ollama.com/cloud/faq")
+                    expect(details.get_by_role("link",name="Official Ollama API key settings")).to_have_attribute("href","https://ollama.com/settings/keys")
+                    details.get_by_role("button",name="Already signed in — enter API key").click()
+                    expect(key).to_be_focused()
+                    help_button.click()
+                    expect(details).to_be_hidden()
+                    assert not posts
+
                 def toggle_keys():
                     expect(status).to_contain_text("Direct cloud API: disabled")
                     expect(enable).to_be_enabled()
@@ -85,6 +105,33 @@ def main():
                 # The previous failure happened only after relocating these
                 # controls outside the original settings dialog.
                 page.get_by_role("button",name="Brain",exact=True).click()
+                inspect_signin_help()
+                # Test a purely synthetic non-key. No real key material or
+                # provider request is used.
+                rejected="ssh-ed25519-synthetic-placeholder"
+                key.fill(rejected);enable.click()
+                expect(status).to_contain_text("not an SSH public or private key")
+                expect(key).to_have_value("")
+                assert adapter._api_key is None
+                assert rejected not in status.inner_text()
+                page.get_by_role("button",name="Refresh connector status").click()
+                expect(status).to_contain_text("Direct cloud API: disabled")
+
+                # Simulate only an approved cloud relay 401 in the actual
+                # panel HTTP path, with external provider fully mocked.
+                def panel_command(prompt):
+                    return page.evaluate("""(prompt)=>fetch('/panel',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt})}).then(r=>r.json())""",prompt)["text"]
+                fixture_error=urllib.error.HTTPError("https://example.invalid/never-display",401,"fake-not-real",{},io.BytesIO(b"fixture-error-body"))
+                with patch.object(brain,"_call",side_effect=fixture_error) as call:
+                    preview=panel_command("Brain cloud prepare example:cloud: Explain a cloud.")
+                    assert "not sent" in preview;call.assert_not_called()
+                    code=re.search(r"Brain cloud send ([a-f0-9]{12})",preview).group(1)
+                    response=panel_command("Brain cloud send "+code)
+                    assert "Open the installed Ollama app and sign in" in response
+                    assert "fixture-error-body" not in response and "never-display" not in response
+                    call.assert_called_once()
+                page.get_by_role("button",name="Refresh connector status").click()
+                expect(page.locator("#mochi-cloud-auth-status")).to_contain_text("Ollama cloud relay requires sign-in")
                 toggle_keys()
                 # Closing the Brain tool still clears unsubmitted key drafts.
                 key.fill(fake_key)
@@ -108,17 +155,19 @@ def main():
                         page.get_by_role("button",name="Refresh connector status").click()
                         expect(enable).to_be_disabled()
                         expect(key).to_be_disabled()
+                        expect(page.get_by_role("button",name="Cloud sign-in help",exact=True)).to_be_disabled()
+                        expect(page.locator("#mochi-cloud-auth-status")).to_contain_text("disabled in this offline session")
                         expect(status).to_contain_text("Direct cloud API: disabled")
                         expect(status).to_contain_text("Offline local Ollama mode" if local=="1" else "Offline lock active")
                         expect(page.locator("#mochi-cloud-mode-note")).to_contain_text("MOCHI.bat --skip-update --skip-dependencies --no-ollama")
                         expect(disable).to_be_enabled()
                         assert adapter._api_key is None
-                assert posts==[("enable_api_key",True),("disable_api_key",False)]*2,posts
-                assert not any(fake_key.encode() in item.read_bytes() for item in data.rglob("*") if item.is_file())
+                assert posts==[("enable_api_key",False)]+[("enable_api_key",True),("disable_api_key",False)]*2,posts
+                assert not any(fake_key.encode() in item.read_bytes() or rejected.encode() in item.read_bytes() or b"fixture-error-body" in item.read_bytes() for item in data.rglob("*") if item.is_file())
                 assert not unexpected,unexpected
                 assert not errors,errors
                 browser.close()
-                print("PASS: real Brain and Settings enable/disable, key cleared on exit, no persistence or provider call; both offline modes locked.")
+                print("PASS: real Brain/Settings sign-in help, synthetic relay 401, SSH rejection, enable/disable, no actual provider call or credential persistence; both offline modes locked.")
         finally:server.shutdown();server.server_close()
 
 

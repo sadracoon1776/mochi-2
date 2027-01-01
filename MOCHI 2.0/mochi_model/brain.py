@@ -6,6 +6,8 @@ If Ollama isn't running, the model MOCHI already had answers instead.
 Offline by default. Ollama requires explicit selection; cloud requests are one-shot.
 """
 import difflib
+import base64
+import binascii
 import json
 import os
 import re
@@ -238,8 +240,30 @@ def select(application, agent_id, name=None):
     return status(application, agent_id)
 
 
+def _ssh_key_shape(key):
+    """Reject SSH identification material, including a bare key blob.
+
+    Do not decode or load a private key, access the account, or echo the
+    supplied value. This is only a bounded syntactic distinction.
+    """
+    if not isinstance(key,str) or len(key)>512:
+        return False
+    value=key.strip()
+    if re.match(r"^(?:ssh-|ecdsa-sha2-|sk-ssh-|sk-ecdsa-|-----BEGIN|PuTTY-User-Key-File-|---- BEGIN)",value,re.I):
+        return True
+    # Public SSH wire blobs start with a four-byte length + ASCII key type.
+    # Inspect only that short header, not the key contents.
+    try:
+        header=base64.b64decode(value[:64]+"="*(-len(value[:64])%4),validate=True)
+    except (ValueError,binascii.Error):
+        return False
+    if len(header)<4:return False
+    size=int.from_bytes(header[:4],"big")
+    return 0<size<=len(header)-4 and header[4:4+size].startswith((b"ssh-",b"ecdsa-sha2-",b"sk-ssh-",b"sk-ecdsa-"))
+
+
 def _valid_api_key(key):
-    return isinstance(key, str) and bool(re.fullmatch(r"[!-~]{8,512}", key))
+    return isinstance(key, str) and bool(re.fullmatch(r"[!-~]{8,512}", key)) and not _ssh_key_shape(key)
 
 
 def connector_status(application, owner="mochi-local"):
@@ -264,6 +288,7 @@ def connector_status(application, owner="mochi-local"):
             "local_model": model_name if not _native_only() and mode == "local" else None,
             "api_enabled": bool(not locked and adapter._api_key),
             "api_verified": bool(not locked and adapter._api_key and adapter._api_key_verified),
+            "cloud_auth_issue": None if locked else adapter._cloud_auth_issue,
             "local_connection": local_state,
             "environment_key_available": bool(_valid_api_key(os.environ.get("OLLAMA_API_KEY"))),
             "api_host": "ollama.com", "api_credentials_persisted": False}
@@ -304,6 +329,7 @@ def configure_api_key(application, owner, enabled, key=None):
     else:
         adapter._api_key = None
     adapter._api_key_verified = False
+    adapter._cloud_auth_issue = None
     adapter.pending_cloud = None  # a preview cannot survive a changed connector
     adapter.pending_reference = None
     return connector_status(application, owner)
@@ -1063,6 +1089,7 @@ class BrainAdapter:
         self.pending_reference = None
         self._api_key = None  # process memory only; never returned or serialized
         self._api_key_verified = False  # last explicitly approved direct response
+        self._cloud_auth_issue = None  # last explicit 401 only; no account probe
         self._local_connection = None  # last explicit installed-model roster check
         self._review_claims = ContextVar("mochi_turn_review_claims", default=None)
         self.reference_expression = None

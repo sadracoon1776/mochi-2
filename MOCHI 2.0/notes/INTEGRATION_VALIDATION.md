@@ -33,3 +33,25 @@ The glossary expansion after that candidate's dataset snapshot has additional re
 ## Connectors
 
 Settings → Connectors: select installed local Ollama or return to native. The optional direct API key resides in process memory (or can be loaded explicitly from `OLLAMA_API_KEY`), never stored in the conversation or backup, and is removed when disabled. Offline lock prevents enabling it. Direct cloud requests go exclusively to the official fixed HTTPS Ollama endpoint, with redirects refused. Only an explicitly previewed, single confirmed question is sent; a key configuration alone sends nothing. The desktop relay remains a separate one-shot option. See https://docs.ollama.com/quickstart.
+
+
+### Optional Ollama cloud authentication
+Local Ollama needs no sign-in or API key. For a cloud-tagged model routed through
+the installed Ollama service, sign in using Settings in the Ollama app on
+Windows/macOS, or manually run `ollama signin` from a terminal. The installed
+Ollama handles its own public SSH identification; MOCHI neither reads those
+key files nor probes account sign-in. For direct calls to ollama.com, create
+an account API key in the official Ollama key settings. Enter only that API
+key into the explicitly available Brain / Settings connector field. The
+optional Cloud sign-in help button shows these steps and fixed official links;
+nothing opens automatically. SSH public/private-key forms are not accepted as
+API credentials. A 401 on an explicitly sent cloud consultation displays
+route-specific recovery guidance; it never follows or exposes a provider
+supplied sign-in URL, retries the spent send code, or asserts account status.
+A 403 is not treated as evidence of missing sign-in. Offline locks remain
+unchanged and no credential is required for ordinary local chat.
+
+Official references:
+- https://docs.ollama.com/cloud/faq
+- https://docs.ollama.com/api/errors
+- https://docs.ollama.com/quickstart

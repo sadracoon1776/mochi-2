@@ -319,6 +319,21 @@
     connectors.appendChild(lamps);
     const explain = make('p', 'MOCHI’s native model works without any key. Local Ollama is optional; cloud consultations always require a separate preview and send code.');
     connectors.appendChild(explain);
+    connectors.appendChild(make('p','Local Ollama needs no sign-in, API key or cloud account.'));
+    const authHelp=make('button','Cloud sign-in help');authHelp.type='button';
+    authHelp.setAttribute('aria-expanded','false');authHelp.setAttribute('aria-controls','mochi-cloud-auth-help');
+    const authDetails=make('div');authDetails.id='mochi-cloud-auth-help';authDetails.hidden=true;authDetails.style.display='none';
+    const authIssue=make('p','Cloud sign-in status is not checked.');authIssue.id='mochi-cloud-auth-status';authIssue.setAttribute('role','status');
+    const relayHelp=make('p','Cloud relay: open the Ollama app and sign in under Settings (Windows/macOS), or run ollama signin in a terminal. The installed Ollama service handles its own sign-in; MOCHI does not check your account.');
+    const directHelp=make('p','Already signed in? For direct cloud access, create an API key in your Ollama account. Enter only that key below, never an SSH public or private key.');
+    const authDocs=make('a','Official Ollama sign-in help');authDocs.href='https://docs.ollama.com/cloud/faq';authDocs.target='_blank';authDocs.rel='noopener noreferrer';
+    const accountKeys=make('a','Official Ollama API key settings');accountKeys.href='https://ollama.com/settings/keys';accountKeys.target='_blank';accountKeys.rel='noopener noreferrer';
+    const enterDirect=make('button','Already signed in — enter API key');enterDirect.type='button';
+    authDetails.append(relayHelp,authDocs,directHelp,accountKeys,enterDirect);
+    connectors.append(authIssue,authHelp,authDetails);
+    authHelp.addEventListener('click',()=>{
+      authDetails.hidden=!authDetails.hidden;authDetails.style.display=authDetails.hidden?'none':'';authHelp.setAttribute('aria-expanded',String(!authDetails.hidden));
+    });
     const modelLabel = make('label', 'Installed Ollama model');
     const model = make('input'); model.type = 'text'; hud.attr(model,'placeholder','e.g. qwen3.5:4b');
     model.maxLength = 200; model.autocomplete = 'off'; hud.attr(model,'aria-label','Installed Ollama model');
@@ -331,6 +346,7 @@
     key.maxLength = 512; hud.attr(key,'aria-label','Ollama cloud API key');
     hud.attr(key,'placeholder','Session-only, never in chat');
     keyLabel.appendChild(key); connectors.appendChild(keyLabel);
+    enterDirect.addEventListener('click',()=>{if(!key.disabled){key.focus();}});
     const enable = make('button','Enable cloud API key'), disable = make('button','Disable cloud API key');
     enable.type = disable.type = 'button'; connectors.append(enable, disable);
     const cloudModeNote = make('p','Cloud key availability will be checked against the local runtime.');
@@ -341,7 +357,7 @@
     // The same connector panel can live inside Settings or the Brain tool.
     // The hidden original dialog must not erase the active Brain input.
     let config = null, busySettings = false, mounted=false, connectorRevision=0;
-    model.disabled=local.disabled=install.disabled=installVoice.disabled=installItalianVoice.disabled=checkLocal.disabled=key.disabled=enable.disabled=native.disabled=true;
+    model.disabled=local.disabled=install.disabled=installVoice.disabled=installItalianVoice.disabled=checkLocal.disabled=key.disabled=enable.disabled=native.disabled=authHelp.disabled=enterDirect.disabled=true;
     const setupDialog=make('dialog');setupDialog.id='mochi-ollama-setup-dialog';
     setupDialog.setAttribute('aria-labelledby','mochi-ollama-setup-title');
     const setupTitle=make('h2','Install Ollama');setupTitle.id='mochi-ollama-setup-title';
@@ -483,11 +499,22 @@
       if (value.local_model && !model.value) model.value = value.local_model;
       install.disabled=installVoice.disabled=installItalianVoice.disabled=busySettings;checkLocal.disabled=busySettings||value.ordinary_mode!=='local';
       model.disabled = local.disabled = (value.offline_locked && !value.local_ollama_allowed) || busySettings;
-      key.disabled = enable.disabled = value.offline_locked || busySettings;
+      key.disabled = enable.disabled = enterDirect.disabled = value.offline_locked || busySettings;
+      authHelp.disabled=value.offline_locked||busySettings;
+      if(value.offline_locked){
+        authDetails.hidden=true;authDetails.style.display='none';authHelp.setAttribute('aria-expanded','false');
+        hud.text(authIssue,'Cloud sign-in and API key entry are disabled in this offline session.');
+      }else if(value.cloud_auth_issue==='relay_signin_required'){
+        hud.text(authIssue,'Ollama cloud relay requires sign-in. Open Cloud sign-in help.');
+      }else if(value.cloud_auth_issue==='direct_key_required'){
+        hud.text(authIssue,'Direct cloud authorization was rejected. Replace the account API key.');
+      }else{
+        hud.text(authIssue,'Cloud sign-in status is not checked. Local Ollama requires no sign-in.');
+      }
       native.disabled = disable.disabled = refreshButton.disabled = busySettings;
     }
     function report(error) {
-      status.textContent = error.message || 'Connector settings unavailable.';
+      hud.text(status,error.message || 'Connector settings unavailable.');
     }
     async function refresh() {
       if(busySettings)return;
