@@ -775,9 +775,14 @@ def likes_query(text):
     if not isinstance(text, str):
         return False
     q = " ".join(text.casefold().strip().rstrip(".?! ").split())
-    q = re.sub(r"^(?:anyway|so|well),? ", "", q)
+    q = re.sub(r"^(?:anyway|so|well|hey(?: mochi)?|hi(?: mochi)?|hello(?: mochi)?|mochi),? ", "", q)
+    # Exact owner-positive preference recall only. Separate the outer
+    # request to remember from the embedded speaker/intent; no arbitrary
+    # preference inference, negation, hypothetical, or third-person recall.
     return bool(re.fullmatch(
-        r"(?:do you (?:know|remember) )?what (?:do i (?:like|enjoy)|i (?:like|enjoy)|did i say i liked|did i tell you i liked|did i say i like)", q))
+        r"(?:do you (?:know|remember) )?what (?:do i (?:like|enjoy)|i (?:like|enjoy)|did i say i liked|did i tell you i liked|did i say i like)"
+        r"|what (?:do|can) you (?:remember|recall) (?:(?:that|about what) )?i (?:like|enjoy)"
+        r"|what(?: things)? have i (?:told you|said) (?:that )?i (?:like|enjoy)", q))
 
 
 def preference_topic(text):

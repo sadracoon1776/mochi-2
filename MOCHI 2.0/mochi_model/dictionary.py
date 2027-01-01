@@ -334,6 +334,8 @@ _LEX_RULES = tuple((kind, re.compile(_LEX_POLITE + structure + r"(?: please)?[?.
         ("define", r"(?:what is|what's|what’s) the (?:meaning|definition) of " + _LEX_TARGET),
         ("define", _LEX_REQUEST + r" " + _LEX_DEFINITION + r" (?:of|for) " + _LEX_TARGET),
         ("define", r"(?:what is|what's|what’s) meant by " + _LEX_TARGET),
+        ("define", r"what (?:do|did) you mean by " + _LEX_TARGET),
+        ("define", r"(?:" + _LEX_REQUEST + r"|explain) what you mean by " + _LEX_TARGET),
         ("define", r"(?:meaning|definition) of " + _LEX_TARGET),
         ("synonyms", r"(?:(?:" + _LEX_REQUEST + r"|what are|what is|what's|what’s) )?" + _LEX_SYNONYMS + r" (?:of|for|to) " + _LEX_TARGET),
         ("synonyms", r"(?:(?:" + _LEX_REQUEST + r"|what are|what is|what's|what’s) )?(?:some |a )?(?:words|word) (?:with the same meaning as|that (?:mean|means) the same as) " + _LEX_TARGET),

@@ -446,6 +446,13 @@ def definition_subject(prompt):
     q=prompt.strip().casefold().replace("’","'").rstrip(".?! ")
     q=re.sub(r"^(?:(?:could|can|would) you (?:tell me|explain)|please (?:tell me|explain)|do you know) ", "", q)
     phrase=r"([a-z][a-z0-9 '-]{0,79})"
+    contextual_lexical=re.fullmatch(rf"what (?:do|did) you mean by (?:the (?:word|term|phrase) )?{phrase}"
+                                    rf"|what you mean by (?:the (?:word|term|phrase) )?{phrase}",q)
+    if contextual_lexical:
+        subject=next(group for group in contextual_lexical.groups() if group)
+        if re.search(r"\b(?:i|you|he|she|it|we|they|this|that|these|those|my|your|their|our|his|her|its|and|or|but|if|unless|not|never|maybe|would|could|now|here|there)\b",subject):
+            return None
+        return _question(re.sub(r"^(?:a|an|the) ","",subject))
     patterns=(rf"what(?: is|'s) meant by {phrase}", rf"what(?: is|'s) the (?:definition|meaning) of (?:the (?:word|term|phrase) )?{phrase}",
               rf"what does (?:the (?:word|term|phrase) )?{phrase} mean", rf"what {phrase} means",
               rf"(?:(?:could|can|would) you |please )?define:? {phrase}", rf"what(?: is|'s) {phrase}")
