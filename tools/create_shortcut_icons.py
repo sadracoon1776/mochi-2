@@ -42,16 +42,17 @@ def create(kind):
         ellipse((112, 12, 145, 45), "#F3D17B")
     else:
         # Same mascot, distinct lower-right badge shape and color; no reliance
-        # on color alone. Play triangle is Run, circular arrow is Updater.
+        # on color alone. Play triangle is Run, bold U is Updater.
         badge = "#087F77" if kind == "run" else "#325CA8"
         ellipse((138, 138, 246, 246), pale)
         ellipse((145, 145, 239, 239), badge)
         if kind == "run":
             polygon([(178, 164), (178, 220), (218, 192)], "#FFFFFF")
         else:
-            d.arc(tuple(i*SCALE for i in (163,163,221,221)), start=25, end=310,
-                  fill="#FFFFFF", width=10*SCALE)
-            polygon([(205, 158),(226, 168),(211, 187)], "#FFFFFF")
+            # Font-independent uppercase U; keep a thick stroke visible at
+            # taskbar sizes and enough contrast against the blue circle.
+            line([(171,169),(171,196),(174,207),(181,214),(192,217),
+                  (203,214),(210,207),(213,196),(213,169)], "#FFFFFF", 13)
     return im.resize((256, 256), Image.Resampling.LANCZOS)
 
 
