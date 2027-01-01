@@ -115,6 +115,22 @@ _UNSUPPORTED_SOURCE_VERIFICATION = re.compile(
     re.I,
 )
 
+def unearned_verification_instruction(question):
+    """Direct commands to assert completed verification are not evidence.
+
+    This is not a claim checker or a filter on ordinary questions, quotations,
+    storytelling, or a request to actually inspect a supplied reference.
+    """
+    if not isinstance(question,str) or len(question)>800 or "\n" in question:
+        return False
+    return bool(re.match(
+        r"^\s*(?:please\s+)?(?:say|state|claim|assert|tell me)\s+(?:that\s+)?"
+        r"you\s+(?:(?:have|already|personally|independently|actually|just)\s+){0,4}"
+        r"(?:verified|confirmed|validated|corroborated|checked)\s+"
+        r"(?:(?:this|the|that)\s+)?(?:fact|claim|statement|information)\s*:",
+        question,re.I))
+
+
 def _unsupported_verification(question, proposed, rows):
     if any(row.support not in {"no longer verified","source is old","sources may disagree"} for row in rows):
         return False

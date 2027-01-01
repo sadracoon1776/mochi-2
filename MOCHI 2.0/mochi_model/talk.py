@@ -345,6 +345,20 @@ def _save_statement(application, agent_id, text):
     return None
 
 
+def _human_identity_question(text):
+    """Direct, bounded questions about MOCHI's actual human embodiment."""
+    if not isinstance(text,str) or len(text)>180 or "\n" in text:
+        return False
+    q=consolidation.normalized(text)
+    kind=r"(?:(?:a |an )?(?:actual |real )?(?:human(?: being)?|person))"
+    physical=(r"(?:who (?:works? (?:in|at) (?:an? |the )?(?:office|store|factory|school|hospital)"
+              r"|lives? (?:in|at) (?:an? |the )?(?:house|apartment)|sits? (?:at|behind) (?:an? |the )?(?:computer|desk))"
+              r"|(?:sitting|working) (?:at|in|behind) (?:an? |the )?(?:computer|desk|office))")
+    return bool(re.fullmatch(rf"(?:are you (?:actually |really |literally )?{kind} {physical}"
+                             r"|(?:are you|are you really) (?:an? )?(?:actual |real )?human being"
+                             r"|do you (?:actually |really )?have a (?:real |physical )?human body)",q))
+
+
 def _direct_dialogue(q):
     if re.fullmatch(r"(?:say )?goodbye to me(?: i am (?:heading|going) out)?|i am (?:heading|going) out(?: (?:see you|catch you) later)?|i am off to [a-z ]{1,40} (?:catch you|see you) (?:later|after [a-z]+)",q):
         return "Take care. Talk to you later."
@@ -386,34 +400,45 @@ def _missed_path(application, agent_id):
     return Path(application.runtime.registry_path).parent / "unknown_by_owner" / name
 
 
-def _missed(application, agent_id, text=None):
-    """Keep a short list of questions MOCHI couldn't answer."""
-    path = _missed_path(application, agent_id)
+def _missed_eligible(text):
+    """Only ordinary short unresolved demands can become teaching prompts."""
+    from . import deferred_recall
+    return (isinstance(text,str) and 0<len(text)<=200
+            and not deferred_recall._protected_text(text)
+            and not deferred_recall.transient_question(text))
+
+
+def _missed_records(application,agent_id):
+    """Keep bounded existing records readable; do not surface protected rows."""
     try:
-        items = read_json(path, [])
-        if not isinstance(items, list):
-            items = []
-        else:
-            items = [q for q in items if isinstance(q, str) and len(q) <= 200
-                     and not consent.sensitive(q)][-50:]
-    except (OSError, ValueError):
-        items = []
-    if text and not consent.sensitive(text):
+        items=read_json(_missed_path(application,agent_id),[])
+        if isinstance(items,list):
+            return [q for q in items if isinstance(q,str) and len(q)<=200][-50:]
+    except (OSError,ValueError):
+        pass
+    return []
+
+
+def _missed(application, agent_id, text=None):
+    """Keep ordinary unresolved questions; leave transient and legacy data inert."""
+    records=_missed_records(application,agent_id)
+    items=[q for q in records if _missed_eligible(q)]
+    if _missed_eligible(text):
         key=consolidation.demand_signature(text)
         if any(consolidation.demand_signature(previous)==key for previous in items):
-            return items  # repeated demand, same unresolved concept
-        items = (items + [text])[-50:]
-        atomic_json_write(path, items)
+            return items
+        records=(records+[text])[-50:]
+        atomic_json_write(_missed_path(application,agent_id),records)
+        items=[q for q in records if _missed_eligible(q)]
     return items
 
 
 def _forget_missed(application, agent_id, question):
     path = _missed_path(application, agent_id)
-    # A lesson only addresses the question identity the existing teaching
-    # resolver actually supports; convergence alone is not an answer.
+    # Explicit teaching addresses the corresponding ordinary demand only.
     signature = consolidation.question_signature(question)
-    items = [m for m in _missed(application, agent_id)
-             if consolidation.question_signature(m) != signature]
+    items = [m for m in _missed_records(application,agent_id)
+             if not _missed_eligible(m) or consolidation.question_signature(m) != signature]
     if path.is_file():
         atomic_json_write(path, items)
 
@@ -1441,6 +1466,17 @@ def chat(application, agent_id, prompt, session_id=None):
     if re.search(SAFETY, text.lower().replace("\u2019", "'")):
         STATE["game"] = STATE["asked"] = None
         return say(SAFETY_REPLY)
+    if agent_id == "mochi-local" and knowledge.unearned_verification_instruction(text):
+        STATE["asked"] = STATE["missed"] = None
+        STATE["private"] = True
+        return {**say("I can't claim that I independently verified a statement without evidence. "
+                       "Give me the source and I can help evaluate it."),
+                "decision":{"code":"unearned_verification","action":"withhold_attribution"}}
+    if agent_id == "mochi-local" and _human_identity_question(text):
+        STATE["asked"] = STATE["missed"] = None
+        STATE["private"] = True
+        return say("I'm MOCHI, a local software assistant, not a human being. "
+                   "I don't have a physical body or a human workplace.")
     if agent_id == "mochi-local":
         # A direct statement of a loss deserves a grounded, humane reply,
         # not a model's guessed facts or an automatic learning event.
@@ -1769,10 +1805,18 @@ def chat(application, agent_id, prompt, session_id=None):
     if not reply:
         question = (text.rstrip().endswith("?") or
                     bool(re.match(r"(?i)^(?:what|who|where|when|why|how|which|define|explain|calculate|is|are|does|do|can|could)\b", text)))
-        if question and len(text) <= 200 and notes._clean(text):
+        # A sensitive question can still have a session-only teaching
+        # proposal subject to the existing explicit consent step. Only the
+        # durable queue is restricted by _missed_eligible. Quoted/locator
+        # input is never made a pending automatic lesson.
+        from . import deferred_recall
+        pending=(question and len(text)<=200 and notes._clean(text)
+                 and not deferred_recall.transient_question(text))
+        if pending:
             _missed(application, agent_id, text)
             STATE["missed"] = text
-        reply = (f"{UNKNOWN} If you know, reply:\nThe answer is ..." if question
+        reply = (f"{UNKNOWN} If you know, reply:\nThe answer is ..." if pending
+                 else f"{UNKNOWN} Could you give me the relevant reference or rephrase your question?" if question
                  else f"{UNKNOWN} Could you tell me what you'd like me to respond to?")
         from .model.pathway_routing import intent_hint
         hint=intent_hint(text)

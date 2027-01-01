@@ -62,7 +62,9 @@ def reviewed_relation(statement):
     if lock and state_subject(lock[1]):
         return "lock-state", lock[1], lock[2]
     report = re.fullmatch(r"report ([a-f0-9]{12}) (?:is|was) (fictional|a real incident)", statement_normalized(statement))
-    if report and not _qualified(statement):
+    # The full grammar already excludes qualifiers. The twelve hex digits
+    # are an opaque report identifier, not a quantity in the statement.
+    if report:
         return "report-kind", report[1], "fictional" if report[2] == "fictional" else "real"
     return None
 

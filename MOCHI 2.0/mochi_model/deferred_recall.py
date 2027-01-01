@@ -44,6 +44,18 @@ def _protected_text(text):
             or bool(consent.internal_surface(text)))
 
 
+def transient_question(question):
+    """Quoted text/code/locators are turn inputs, not durable unknowns.
+    
+    A word-internal apostrophe (don't, Mochi's) is not an opening quote.
+    """
+    if not isinstance(question,str):
+        return False
+    return (any(c in question for c in '"“”`')
+            or bool(re.search(r"(?:https?://|www\.)",question,re.I))
+            or bool(re.search(r"(?<!\w)['‘]\S[^\r\n]{0,195}?['’](?!\w)",question)))
+
+
 def _key(question, *, stored=False):
     # Structural validation of a legacy row must not treat a newly protected
     # question as archive corruption. New intake always enforces the boundary.
@@ -52,8 +64,7 @@ def _key(question, *, stored=False):
     # Quotations, code fragments and external locators are transient input,
     # not durable recall candidates. Normal chat and explicit source intake
     # remain available; old receipts retain their original validation.
-    if not stored and (any(c in question for c in '"“”`') or
-                       re.search(r"(?:https?://|www\.)", question, re.I)):
+    if not stored and transient_question(question):
         return None
     if any(c in question for c in "\r\n") or re.match(
             r"^(?:analyze|teach|remember|interpret|draft|write|recall|deferred|recheck|discard)\b",question.strip(),re.I):
