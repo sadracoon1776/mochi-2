@@ -412,14 +412,17 @@ class MochiHandler(BaseHTTPRequestHandler):
         if path == "/translate-display" and (len(self.headers.get_all("Origin", [])) != 1
                         or self.headers.get("Origin") != f"http://{self.headers.get('Host', '')}"):
             return self._reject_unread(403,{"error":"same_origin_translation_required"})
-        try: body = self._read_json(2048 if path == "/translate-display" else MAX_BODY_BYTES)
+        try: body = self._read_json(8192 if path == "/translate-display" else MAX_BODY_BYTES)
         except RequestBodyError as exc: return self._body_error(exc)
         try:
             if path == "/translate-display":
-                if set(body)!={"text","target"} or not isinstance(body["text"],str) or not isinstance(body["target"],str):
-                    return self._send_json(400,{"error":"expected_text_and_target"})
-                from .translation_display import preview
-                return self._send_json(200,preview(body["text"],body["target"]))
+                if (not {"text","target"}<=set(body) or not set(body)<={"text","target","local_model"}
+                        or not isinstance(body["text"],str) or not isinstance(body["target"],str)
+                        or type(body.get("local_model",False)) is not bool):
+                    return self._send_json(400,{"error":"expected_text_target_optional_local_model"})
+                from .translation_display import preview_with_local_model
+                return self._send_json(200,preview_with_local_model(body["text"],body["target"],
+                    self.application,AGENT_ID,enabled=body.get("local_model",False)))
             if path == "/speak":
                 # No external extension (even an authorized chat extension) may
                 # use the local utility. It never invokes the conversation model.

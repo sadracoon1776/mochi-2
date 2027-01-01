@@ -320,6 +320,33 @@ trained in this configuration on the existing corpus. Shipped data and model
 weights are versioned separately from private memory. A lower held-out loss is
 not a claim of factual reasoning or general intelligence.
 
+### Italian display translation
+
+The Translation tool in the miniature desktop preserves the original English
+reply. Its default offline path verifies a limited Italian phrasebook and
+present-tense grammar; it is not a general-purpose translator.
+
+For longer ordinary Italian replies, launch an installed local Ollama model
+with `MOCHI.bat --local-ollama` (or select the installed model in Settings →
+Connectors where allowed). Open **Translation**, select **Italian**, and check
+**Use selected local model for broader Italian**. Choose **Translate latest
+reply**, or turn on **Auto-translate supported replies**. Known phrases still
+use the verified path first.
+
+Broader responses up to 800 characters may produce an **unverified local model
+draft**, not a verified translation. Accuracy depends on the installed model;
+the small starter model may lack sufficient fluency. Review the original
+English and the draft for meaning and grammar. Private, reference and worked
+reasoning replies are not sent to this optional model. The feature does not
+download models, contact a cloud provider, save a translation as memory, or
+change the ordinary chat language. The broader-model opt-in resets on reload.
+
+Before sharing the translator as friend-ready, run from the `MOCHI 2.0` folder
+`python tools/italian_translation_acceptance.py --model qwen2.5:0.5b` (replace
+the tag with the installed model). A fluent speaker should review all eight
+drafts for preserved tense, negation, register, roles and quantities. Returning
+a draft alone does not establish fluency.
+
 ### Optional Ollama bridge
 
 1. Install Ollama from https://ollama.com/download and start it if needed.

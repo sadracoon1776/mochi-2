@@ -2,7 +2,9 @@
 
 Only complete, uniquely supported house-authored grammar/phrase pairs are
 rendered. Neither a bilingual dictionary nor a Sumerian lexical guide can
-translate arbitrary dialogue. No provider calls, storage, or implicit routing.
+translate arbitrary dialogue. The bounded preview uses no provider calls.
+An explicit local-model draft may use an already-selected local provider;
+it is separate, unverified, read-only and never an implicit routing choice.
 """
 import re
 from . import bilingual,italian,translation_provenance,consent
@@ -143,6 +145,30 @@ def preview(text,target,*,italian_proposer=None,latin_proposer=None):
         if answer is None:return result
         outputs.append(answer)
     return {**result,"status":"meaning_preserved","translation":" ".join(outputs)}
+
+
+def preview_with_local_model(text, target, application, owner, *, enabled=False):
+    """Keep verified translations first; optionally request an unverified draft.
+
+    This is a separate explicitly enabled display operation, not a fallback in
+    ordinary chat or a new kind of source verification.
+    """
+    result=preview(text,target)
+    if (not enabled or result["target_language"]!="it" or result["status"]!="unavailable"
+            or not isinstance(text,str) or not 0<len(text.strip())<=800
+            or consent.sensitive(text) or consent.protected_memory_text(text)):
+        return result
+    text=text.strip()
+    if ("<" in text or ">" in text or any(ord(c)<32 and c not in "\t\n\r" for c in text)):
+        return result
+    from . import brain
+    answer=brain.translate_display(application,owner,text)
+    if not answer:
+        return {**result,"limitations":[*result["limitations"],
+            "An installed, explicitly selected local Ollama model is needed for a broader Italian draft."]}
+    return {**result,"status":"unverified_local_model","translation":answer,
+            "limitations":["Machine translation from the selected local model, not independently verified.",
+                           "Review meaning and grammar before relying on or sharing it; English remains the source."]}
 
 
 def _preview_sentence(text,code,italian_proposer,latin_proposer):

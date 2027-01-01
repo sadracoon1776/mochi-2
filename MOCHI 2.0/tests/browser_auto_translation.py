@@ -129,9 +129,65 @@ def main():
                 assert app.runtime.memory.records_for_agent("mochi-local")==before
                 assert "Prego." not in page.locator("#messages").inner_text()
                 assert adapter.calls==0
+                # Broader Italian is separate opt-in, session-only, and must
+                # reach the existing same-origin translation button (not chat).
+                english=say("I feel frustrated today.").inner_text()
+                assert english and not calls()[-1].get("local_model")
+                auto=open_translation()
+                fluent=board.get_by_label("Use selected local model for broader Italian")
+                expect(fluent).not_to_be_checked()
+                local_calls=[]
+                italian="Mi dispiace che oggi tu ti senta frustrato."
+                def local_provider(path,body=None,timeout=2):
+                    local_calls.append((path,body))
+                    if path=="/api/tags":return {"models":[{"name":"local-fixture:4b","size":1000}]}
+                    if path=="/api/chat":
+                        assert json.loads(body["messages"][1]["content"])=={"source":english}
+                        assert len(body["messages"])==2
+                        return {"done_reason":"stop","message":{"content":json.dumps({"translation":italian})}}
+                    raise AssertionError(path)
+                with patch.dict(os.environ,{"MOCHI_ALLOW_LOCAL_OLLAMA":"1"}),patch.object(brain,"_call",side_effect=local_provider):
+                    app._adapters["mochi-local"].choice=("local","local-fixture:4b")
+                    fluent.check()
+                    board.get_by_role("button",name="Translate latest reply").click()
+                    expect(board.get_by_label("Displayed material",exact=True)).to_contain_text(italian)
+                    expect(board).to_contain_text("unverified local model draft")
+                    expect(board.get_by_label("Displayed material",exact=True)).to_contain_text("Original English: "+english)
+                    assert calls()[-1]=={"text":english,"target":"italian","local_model":True}
+                    assert [item[0] for item in local_calls]==["/api/tags","/api/chat"]
+                    assert page.locator("#messages > .msg:not(.user)").last.inner_text()==english
+                    # Turning it off removes the provider path. An unsupported
+                    # native phrase again returns unavailable without generation.
+                    fluent.uncheck()
+                    board.get_by_role("button",name="Translate latest reply").click()
+                    expect(board.get_by_label("Tool controls")).to_contain_text("outside the verified translation coverage")
+                    assert len(local_calls)==2
+                    assert calls()[-1]=={"text":english,"target":"italian"}
+                    # The manual verified button still accepts a prior short
+                    # reasoning reply, but never forwards that artifact to the
+                    # optional provider, even with broader Italian enabled.
+                    fluent.check()
+                    expect(say("What is 19 plus 2?")).to_contain_text("21")
+                    board.get_by_role("button",name="Translate latest reply").click()
+                    expect(board.get_by_label("Tool controls")).to_contain_text("outside the verified translation coverage")
+                    assert calls()[-1]["target"]=="italian" and "local_model" not in calls()[-1]
+                    assert len(local_calls)==2
+                    # An ordinary chat fixture exercises the automatic UI
+                    # projection independently of the conversation model.
+                    auto.check()
+                    with patch("mochi_model.talk.respond",return_value={"text":english,"session_id":session}):
+                        expect(say("Please provide an ordinary reply.")).to_have_text(english)
+                        expect(board.get_by_label("Automatic translation preview")).to_contain_text(italian)
+                        expect(board.get_by_label("Automatic translation preview")).to_contain_text("unverified local model draft")
+                    assert calls()[-1]=={"text":english,"target":"italian","local_model":True}
+                    assert [item[0] for item in local_calls]==["/api/tags","/api/chat"]*2
+                    auto.uncheck();fluent.uncheck()
+                    app._adapters["mochi-local"].choice=None
+                assert app.runtime.memory.records_for_agent("mochi-local")==before
+                assert adapter.calls==0
                 assert not errors,errors
                 assert not external,external
                 browser.close()
-                print(f"PASS: default off; opted-in verified Italian, protected desk/image; unsupported and Sumerian handling; persisted preference; {len(calls())} explicit local display-only calls, no provider/memory writes.")
+                print(f"PASS: default off; opted-in verified Italian, protected desk/image; unsupported and Sumerian handling; persisted preference; {len(calls())} explicit local display-only calls, mocked local provider only when opted in, no memory writes.")
         finally:server.shutdown();server.server_close()
 if __name__=="__main__":main()

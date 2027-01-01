@@ -15,10 +15,12 @@
   let session = null;
   let busy = false;
   let turnNumber = 0;
-  let lastTranslationText = null;
+  let lastTranslationText = null, lastTranslationModelAllowed = false;
   // Local display preference only. English remains primary, and the
   // verified display endpoint is never treated as a model or memory route.
   let translationTarget='italian',autoTranslate=false,translationRevision=0,translationStatus=null;
+  // Optional local-model drafts are explicitly enabled for this page only.
+  let fluentItalian=false;
   let translationStatusText='Automatic translation is off.';
   try{
     const saved=JSON.parse(localStorage.getItem('mochi_display_translation')||'null');
@@ -28,12 +30,23 @@
   }catch(_){}
   const translationName=target=>({italian:'Italian',latin:'Latin',sumerian:'Sumerian'})[target];
   function setTranslationStatus(text){translationStatusText=text;if(translationStatus?.isConnected)translationStatus.textContent=text;}
+  function translationBody(text,target,useModel){
+    return useModel?{text,target,local_model:true}:{text,target};
+  }
+  function ordinaryTranslationSource(reply){
+    return !reply.command&&!reply.referenceOnly&&!reply.privateTurn&&!reply.conflictCode&&
+      !reply.reasoning&&!reply.writing&&typeof reply.text==='string'&&reply.text.length<=800;
+  }
+  function localModelTranslationSource(reply){
+    return ordinaryTranslationSource(reply)&&!reply.presentation;
+  }
   function clearAutomaticTranslation(){
     window.MochiDesktop?.clearTranslation();
   }
   function saveTranslationPreference(target,enabled){
     if(!['italian','latin','sumerian'].includes(target))return;
     translationTarget=target;autoTranslate=enabled===true&&target!=='sumerian';
+    if(target!=='italian')fluentItalian=false;
     translationRevision++;clearAutomaticTranslation();
     try{localStorage.setItem('mochi_display_translation',JSON.stringify({target,enabled:autoTranslate}));}catch(_){}
     setTranslationStatus(target==='sumerian'?'Automatic Sumerian sentence translation is unavailable. Manual checks only.':
@@ -42,18 +55,21 @@
   async function translateOrdinaryReply(bubble,reply,turn){
     if(!autoTranslate||translationTarget==='sumerian')return;
     const target=translationTarget,revision=translationRevision,deskToken=window.MochiDesktop?.translationToken();
-    if(reply.command||reply.referenceOnly||reply.privateTurn||reply.conflictCode||
-       reply.reasoning||reply.writing||typeof reply.text!=='string'||reply.text.length>200){
+    const useModel=fluentItalian&&target==='italian'&&localModelTranslationSource(reply);
+    if(!ordinaryTranslationSource(reply)||reply.text.length>(useModel?800:200)){
       setTranslationStatus('Automatic '+translationName(target)+': skipped this nonordinary or protected reply. English remains unchanged.');
       return;
     }
-    const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),2000);
+    const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),useModel?65000:2000);
     try{
-      const result=await post('/translate-display',{text:reply.text,target},controller.signal);
+      const result=await post('/translate-display',translationBody(reply.text,target,useModel),controller.signal);
       if(turn!==turnNumber||revision!==translationRevision||!autoTranslate||target!==translationTarget||!bubble.isConnected)return;
       if(result.status==='meaning_preserved'&&typeof result.translation==='string'){
         window.MochiDesktop?.showTranslation(translationName(target)+' · verified local preview',result.translation,deskToken);
         setTranslationStatus('Automatic '+translationName(target)+' preview: verified within local phrase coverage.');
+      }else if(result.status==='unverified_local_model'&&typeof result.translation==='string'){
+        window.MochiDesktop?.showTranslation('Italian · unverified local model draft',result.translation,deskToken);
+        setTranslationStatus('Automatic Italian draft from the selected local model. Review before relying on it.');
       }else{
         window.MochiDesktop?.showTranslation(translationName(target)+' · preview unavailable','This reply is outside the verified coverage. English remains unchanged.',deskToken);
         setTranslationStatus('This reply is outside the verified '+translationName(target)+' coverage. English remains unchanged.');
@@ -626,7 +642,7 @@
     if (busy || recorder || micPending || !prompt) return false;
     hush();
     const thisTurn = ++turnNumber;
-    lastTranslationText = null;
+    lastTranslationText = null;lastTranslationModelAllowed=false;
     clearAutomaticTranslation();
     busy = true;
     form.setAttribute('aria-busy', 'true');
@@ -642,7 +658,13 @@
         document.querySelectorAll('#mochi-mini-desktop .memory-conflict-actions button').forEach(b=>b.disabled=true);
       }
       waiting.textContent = reply.text;
-      if(!reply.command && !reply.referenceOnly && typeof reply.text==='string' && reply.text.length<=200) lastTranslationText=reply.text;
+      // Keep the existing manual verified preview for all short chat replies
+      // it previously accepted. A local model gets only nonprotected,
+      // ordinary text and never receives a reasoning, writing, or reference artifact.
+      if(!reply.command && !reply.referenceOnly && typeof reply.text==='string' && reply.text.length<=800){
+        lastTranslationText=reply.text;
+        lastTranslationModelAllowed=localModelTranslationSource(reply);
+      }
       // Explicit host metadata (or an owner-selected reader action) routes
       // artifacts to the display surface; never parse model prose as proof.
       let boardLabel = null, boardBody = reply.text;
@@ -790,24 +812,35 @@
     const autoLabel=element('label','Auto-translate supported replies');
     const auto=element('input');auto.type='checkbox';auto.checked=autoTranslate;auto.disabled=translationTarget==='sumerian';
     auto.setAttribute('aria-label','Auto-translate supported replies');autoLabel.appendChild(auto);
+    const fluentLabel=element('label','Use selected local model for broader Italian');
+    const fluent=element('input');fluent.type='checkbox';fluent.checked=fluentItalian;fluent.disabled=translationTarget!=='italian';
+    fluent.setAttribute('aria-label','Use selected local model for broader Italian');fluentLabel.appendChild(fluent);
+    const fluentNote=element('p','Optional Italian machine translation: enable an installed local Ollama model in Settings → Connectors, then check this box. Drafts are not independently verified; protected replies stay excluded. This choice resets on reload.');
+    fluent.addEventListener('change',()=>{fluentItalian=select.value==='italian'&&fluent.checked;translationRevision++;clearAutomaticTranslation();
+      setTranslationStatus(fluentItalian?'Broader Italian drafts enabled for this page only. English remains primary.':'Broader Italian drafts off. Only verified phrases are translated.');});
     const autoNote=element('p',translationStatusText);autoNote.setAttribute('role','status');translationStatus=autoNote;
     record.cleanup=()=>{if(translationStatus===autoNote)translationStatus=null;};
-    select.addEventListener('change',()=>{saveTranslationPreference(select.value,auto.checked);auto.checked=autoTranslate;auto.disabled=translationTarget==='sumerian';});
+    select.addEventListener('change',()=>{saveTranslationPreference(select.value,auto.checked);auto.checked=autoTranslate;auto.disabled=translationTarget==='sumerian';fluent.checked=fluentItalian;fluent.disabled=translationTarget!=='italian';});
     auto.addEventListener('change',()=>saveTranslationPreference(select.value,auto.checked));
-    toolBody.append(element('p','Optional offline preview of the most recent short chat reply. English stays unchanged. Only verified supported phrases are translated.'),select,autoLabel,autoNote);
+    toolBody.append(element('p','Optional offline translation of the most recent ordinary chat reply. English stays unchanged. Verified phrases are preferred; broader Italian is opt-in.'),select,autoLabel,fluentLabel,fluentNote,autoNote);
     const status=element('p','Choose a language.');toolBody.appendChild(status);
     action('Translate latest reply',async()=>{
-      const source=lastTranslationText,turn=turnNumber,target=select.value;
-      const id=currentTool?.id;
-      if(!source||!id){status.textContent='No suitable short chat reply is available.';return;}
+      const source=lastTranslationText,turn=turnNumber,target=select.value,revision=translationRevision;
+      const useModel=fluentItalian&&target==='italian'&&lastTranslationModelAllowed,id=currentTool?.id;
+      if(!source||!id||source.length>(useModel?800:200)){status.textContent='No suitable short chat reply is available.';return;}
       if(!startToolJob()){status.textContent='Finish the current chat or tool request first.';return;}
-      try{const r=await post('/translate-display',{text:source,target});
-        if(turn!==turnNumber||!status.isConnected||source!==lastTranslationText||select.value!==target)return;
+      status.textContent=useModel?'Preparing Italian translation (may take up to a minute on this computer)…':'Checking local translation…';
+      const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),useModel?65000:2000);
+      try{const r=await post('/translate-display',translationBody(source,target,useModel),controller.signal);
+        if(turn!==turnNumber||revision!==translationRevision||!status.isConnected||source!==lastTranslationText||select.value!==target)return;
         if(r.status==='meaning_preserved'&&typeof r.translation==='string'){
           window.MochiDesktop?.toolResult(id,'Offline translation · '+select.selectedOptions[0].textContent,r.translation+'\n\nOriginal English: '+source);
           status.textContent='Verified within the supported local phrases.';
-        }else status.textContent='This reply is outside the verified translation coverage. The English remains unchanged.';
-      }catch(e){if(status.isConnected)status.textContent='Translation unavailable: '+e.message;}finally{finishToolJob();}
+        }else if(r.status==='unverified_local_model'&&typeof r.translation==='string'){
+          window.MochiDesktop?.toolResult(id,'Italian · unverified local model draft',r.translation+'\n\nOriginal English: '+source);
+          status.textContent='Machine translation, not independently verified. Review meaning and grammar.';
+        }else status.textContent=useModel?'Italian translation unavailable. Check that an installed local model is selected. English remains unchanged.':'This reply is outside the verified translation coverage. The English remains unchanged.';
+      }catch(e){if(status.isConnected&&revision===translationRevision)status.textContent='Translation unavailable. English remains unchanged.';}finally{clearTimeout(timeout);finishToolJob();}
     });
   });
   group('Readiness',async()=>{const status=element('p','Checking local runtime…');toolBody.appendChild(status);
@@ -855,7 +888,7 @@
       catch (e) { failure = e; }
     }
     pendingConflict = null;toolConflict=null;
-    lastTranslationText = null;
+    lastTranslationText = null;lastTranslationModelAllowed=false;
     ++turnNumber;
     log.textContent = '';
     if(!failure)window.MochiDesktop?.clear(true);
