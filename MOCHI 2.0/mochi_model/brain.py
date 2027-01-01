@@ -93,11 +93,49 @@ LAST_ERROR = None  # why the bigger model last failed, for "status"
 _turn_roster = ContextVar("mochi_provider_roster", default=None)
 _native_foreground = ContextVar("mochi_native_foreground", default=False)
 
+# Optional operator-set turn limits. These are not estimates of input tokens:
+# prompt bytes are counted exactly; provider token totals are separate telemetry.
+# A failed attempt spends its reservation too, so retries cannot evade limits.
+_provider_budget = ContextVar("mochi_provider_budget", default=None)
+
+class ProviderBudgetExceeded(ValueError):
+    pass
+
+def _limit(name, default, maximum):
+    value = os.environ.get(name)
+    if value is None:
+        return default
+    if not re.fullmatch(r"[0-9]{1,9}", value):
+        return 0  # invalid settings fail closed
+    return min(int(value), maximum)
+
+def _new_budget():
+    return {
+        "calls": _limit("MOCHI_PROVIDER_MAX_CALLS", 4, 4),
+        "input_bytes": _limit("MOCHI_PROVIDER_MAX_INPUT_BYTES", 100000, 100000),
+        "output_tokens": _limit("MOCHI_PROVIDER_MAX_OUTPUT_TOKENS", 3000, 3000),
+    }
+
+def _reserve_provider(body):
+    budget = _provider_budget.get()
+    if budget is None:
+        budget = _new_budget()
+    # Whole inputs only. Never truncate an instruction, identity or evidence
+    # row to squeeze it into a request; the native path is still available.
+    size = sum(len(item["content"].encode("utf-8")) for item in body["messages"])
+    amount = body["options"]["num_predict"]
+    if budget["calls"] < 1 or size > budget["input_bytes"] or amount > budget["output_tokens"]:
+        raise ProviderBudgetExceeded("Optional provider turn budget exhausted; native fallback remains available.")
+    budget["calls"] -= 1
+    budget["input_bytes"] -= size
+    budget["output_tokens"] -= amount
+
 
 @contextmanager
 def provider_turn(*, native_only=False):
     token = _turn_roster.set({})
     lane = _native_foreground.set(bool(native_only))
+    budget = _provider_budget.set(_new_budget())
     try:
         yield
     finally:
@@ -272,8 +310,12 @@ def ask_cloud_once(name, question, *, route="relay", api_key=None):
         raise ValueError("Cloud question must contain 1–4000 characters.")
     if (api_key and api_key in question) or consent.credential_disclosure(question):
         raise ValueError("Do not include credential values in a question.")
+    limit = _limit("MOCHI_PROVIDER_CHAT_MAX_TOKENS", CHAT_GENERATION_TOKENS, CHAT_GENERATION_TOKENS)
+    if not limit:
+        raise ProviderBudgetExceeded("Optional provider generation is disabled by the configured limit.")
     body = {"model": name, "stream": False, "messages": [{"role": "user", "content": question}],
-            "options": {"num_predict": 500}}
+            "options": {"num_predict": limit}}
+    _reserve_provider(body)
     result = _direct_cloud_call(body, api_key) if route == "direct" else _call("/api/chat", body, timeout=300)
     answer = result["message"]["content"]
     if not isinstance(answer, str) or not answer.strip():
@@ -577,6 +619,7 @@ def _compact_review_report(text):
 
 
 def _observed_local_chat(body, *, review):
+    _reserve_provider(body)
     start = time.perf_counter_ns()
     result = None
     failed = True
@@ -592,14 +635,22 @@ def _observed_local_chat(body, *, review):
 def ask(name, system_prompt, message, history=(), *, review=False, max_tokens=None):
     """Return the model's answer, or None if it couldn't give one."""
     global LAST_ERROR
+    if _provider_budget.get() is None:
+        with provider_turn():
+            return ask(name, system_prompt, message, history, review=review, max_tokens=max_tokens)
     if _native_only() or cloud_name(name) or not MODEL_NAME.fullmatch(name):
         LAST_ERROR = "Normal chat accepts selected local models only."
         return None
-    token_limit = REVIEW_GENERATION_TOKENS if review else CHAT_GENERATION_TOKENS
+    original_limit = REVIEW_GENERATION_TOKENS if review else CHAT_GENERATION_TOKENS
+    if max_tokens is not None and (type(max_tokens) is not int or not 1 <= max_tokens <= original_limit):
+        raise ValueError("Invalid narrower generation limit")
+    chat_limit = _limit("MOCHI_PROVIDER_CHAT_MAX_TOKENS", CHAT_GENERATION_TOKENS, CHAT_GENERATION_TOKENS)
+    token_limit = min(original_limit, chat_limit * (2 if review else 1))
     if max_tokens is not None:
-        if type(max_tokens) is not int or not 1 <= max_tokens <= token_limit:
-            raise ValueError("Invalid narrower generation limit")
-        token_limit=max_tokens
+        token_limit = min(token_limit, max_tokens)
+    if not token_limit:
+        LAST_ERROR = "Optional provider generation is disabled by the configured limit."
+        return None
     body = {"model": name, "stream": False, "think": False, "keep_alive": "30m",
             # A low temperature: less invention in factual answers
             "options": {"num_ctx": 8192, "num_predict": token_limit, "temperature": 0.4},

@@ -85,6 +85,17 @@ class OpenAICompatibleAdapter:
             ],
             "stream": False,
         }
+        limit = os.environ.get("MOCHI_API_MAX_OUTPUT_TOKENS")
+        if limit is not None:
+            if not limit.isascii() or not limit.isdecimal() or not 1 <= len(limit) <= 5 or not 1 <= int(limit) <= 8192:
+                raise ValueError("Invalid optional API output-token budget.")
+            payload["max_tokens"] = int(limit)
+        input_limit = os.environ.get("MOCHI_API_MAX_INPUT_BYTES")
+        if input_limit is not None:
+            if not input_limit.isascii() or not input_limit.isdecimal() or not 1 <= len(input_limit) <= 6 or not 1 <= int(input_limit) <= 100000:
+                raise ValueError("Invalid optional API input-byte budget.")
+            if sum(len(v.encode("utf-8")) for v in (system_prompt,message)) > int(input_limit):
+                raise ModelProviderError("Optional API input-byte budget exhausted.")
         request = urllib.request.Request(
             self.endpoint,
             data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
@@ -109,7 +120,10 @@ class OpenAICompatibleAdapter:
             raise ModelProviderError("Model response exceeded the 1 MB limit.")
         try:
             decoded: Any = json.loads(raw.decode("utf-8"))
-            content = decoded["choices"][0]["message"]["content"]
+            choice = decoded["choices"][0]
+            if choice.get("finish_reason") == "length":
+                raise ModelProviderError("Provider response reached its configured generation limit.")
+            content = choice["message"]["content"]
         except (UnicodeDecodeError, json.JSONDecodeError, KeyError, IndexError, TypeError):
             raise ModelProviderError("Model endpoint returned an invalid chat-completions response.") from None
         if not isinstance(content, str) or not content.strip():
