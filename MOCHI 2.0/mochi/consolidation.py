@@ -368,6 +368,18 @@ def work_question(question):
     return None
 
 
+_CAPITAL_QUESTIONS = tuple(re.compile(p) for p in (r"what is the capital of (.+)", r"which city is the capital of (.+)",
+                    r"what is (.+)'s capital", r"what's the capital of (.+)",
+                    r"what's (.+)'s capital", r"which city serves as the capital of (.+)",
+                    r"what city is the capital of (.+)", r"what the capital of (.+) is",
+                    r"which city (?:is|serves as) (?:the )?(?:national )?capital of (.+)",
+                    r"what is (?:the )?national capital of (.+)",
+                    r"what is (.+)'s (?:national capital|capital city)",
+                    r"which city (?:is|serves as) (.+)'s (?:national )?capital(?: city)?",
+                    r"name (?:the )?(?:national )?capital(?: city)? of (.+)",
+                    r"name (.+)'s (?:national )?capital(?: city)?",
+                    r"what(?: is|'s) the captial of (.+)"))
+
 def question_signature(text):
     if scoped:=scoped_storage_question(text):return scoped
     original = normalized(text)
@@ -384,13 +396,10 @@ def question_signature(text):
                     r"what's the color of (.+)", r"what color (.+) is"):
         if (found := re.fullmatch(pattern, s)) and _plain_object(found[1]):
             return ("color-of", found[1])
-    for pattern in (r"what is the capital of (.+)", r"which city is the capital of (.+)",
-                    r"what is (.+)'s capital", r"what's the capital of (.+)",
-                    r"what's (.+)'s capital", r"which city serves as the capital of (.+)",
-                    r"what city is the capital of (.+)", r"what the capital of (.+) is",
-                    r"what(?: is|'s) the captial of (.+)"):
-        if (found := re.fullmatch(pattern, s)) and _plain_object(found[1]):
-            return ("capital-of", found[1])
+    if "capital" in s or "captial" in s:
+        for pattern in _CAPITAL_QUESTIONS:
+            if (found := pattern.fullmatch(s)) and _plain_object(found[1]):
+                return ("capital-of", found[1])
     # These are durable storage questions, not requests for a live location.
     # "Usually"/"normally" qualify the question; the saved answer is always
     # returned with its original assertion and any qualifiers intact.

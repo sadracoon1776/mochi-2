@@ -99,12 +99,12 @@ class PackTests(unittest.TestCase):
         for zipped in folder.glob("*.zip"):
             with self.subTest(zipped.name):
                 with zipfile.ZipFile(zipped) as bundle:
-                    if zipped.stem in {"star-trek-data","world-home-cooking"}:
+                    if zipped.stem in {"star-trek-data","world-home-cooking","practical-home-trail"}:
                         # New owner-directed companion has one canonical ZIP; do not
                         # manufacture an unpacked mirror merely to satisfy this test.
                         from mochi_model import reference_preflight as refs
                         self.assertFalse((folder / zipped.stem).exists())
-                        self.assertEqual((refs.verify_data_pack if zipped.stem=="star-trek-data" else refs.verify_cookbook_pack)(), zipped.stat().st_size)
+                        self.assertEqual(({"star-trek-data":refs.verify_data_pack, "world-home-cooking":refs.verify_cookbook_pack, "practical-home-trail":refs.verify_practical_pack}[zipped.stem])(), zipped.stat().st_size)
                         self.assertEqual(set(bundle.namelist()), {
                             "manifest.json", "knowledge.jsonl", "speech_chunks.jsonl"})
                         self.assertIsNone(bundle.testzip())

@@ -648,6 +648,7 @@
       let boardLabel = null, boardBody = reply.text;
       if (boardRequest === 'reference') boardLabel='Local reference';
       else if(reply.presentation?.kind === 'recipe') boardLabel='Local recipe';
+      else if(reply.presentation?.kind === 'reference') boardLabel='Local reference';
       else if(reply.presentation?.kind === 'book') boardLabel='Local book';
       else if(reply.writing?.status === 'draft_only') boardLabel='Writing draft · not saved';
       else if(reply.reasoning?.source === 'local_deterministic' && reply.reasoning.status === 'supported' &&

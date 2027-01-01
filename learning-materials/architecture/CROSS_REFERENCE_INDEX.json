@@ -7,8 +7,8 @@
       "sha256": "1daff9e75152589755fbe2ef3c61cd564cf860bf2dd93ac16e803085acffad0f"
     },
     "collective-journey-doctrine": {
-      "entries": 50,
-      "sha256": "d9ee8b6ca4b5c52c174efcebb6a2e921362f0f4cf5292a2fa0b93facb32d970f"
+      "entries": 66,
+      "sha256": "47032dbbf8b1308348344fccff77876233e550a7dd91094e7ef3fd6613803f09"
     },
     "collective-research-supplement": {
       "entries": 56,
@@ -661,13 +661,127 @@
         "source": "SAT-02-03 · part 2 · FOUNDATION",
         "body_sha256": "44029f94bb2573e4e792cbd61a2015ffe764a40fde9a3d1c7bae78f8251bed2e"
       }
+    ],
+    "later build journey extension": [
+      {
+        "pack": "collective-journey-doctrine",
+        "line": 51,
+        "topic": "Transactional learning authority",
+        "source": "Journey lesson J49 — Dec 15–16 Collective authorization and approval workflow",
+        "body_sha256": "73d49e60bd01980873024f34695832c577d0388023e8d3c596ee81ecfda1acf7"
+      },
+      {
+        "pack": "collective-journey-doctrine",
+        "line": 52,
+        "topic": "Portable continuity without self-authority",
+        "source": "Journey lesson J50 — Dec 16 encrypted state and bounded wake history",
+        "body_sha256": "9dea64166a97b1b6642ecca8c493d86afe65146d22d01a09229e106c255a1239"
+      },
+      {
+        "pack": "collective-journey-doctrine",
+        "line": 53,
+        "topic": "Source shelves and learning separation",
+        "source": "Journey lesson J51 — Dec 31 Academy and Collective musical theory",
+        "body_sha256": "f1783c902a62884feacc72e5578b71d0dae1ba51d883bbaf74d6855acd84d900"
+      },
+      {
+        "pack": "collective-journey-doctrine",
+        "line": 54,
+        "topic": "Whole-record context selection",
+        "source": "Journey lesson J52 — Dec 31 whole-record context experiment",
+        "body_sha256": "7ad9d914fed2449fa40b2334816c4fdbd83192641a43c3666d553401a12e0a93"
+      },
+      {
+        "pack": "collective-journey-doctrine",
+        "line": 55,
+        "topic": "Cold archival compression versus active memory",
+        "source": "Journey lesson J53 — Dec 31 cold backup recovery trial",
+        "body_sha256": "c24e3bddbdac2d232f484593fe3beef53fe86fb7e6fa5ff03b5f5e3fad04a361"
+      },
+      {
+        "pack": "collective-journey-doctrine",
+        "line": 56,
+        "topic": "Read-only routes and ledger growth",
+        "source": "Journey lesson J54 — Dec 31 repeated skill read and ledger audit",
+        "body_sha256": "170b0354bf756a2a0fa625c921ac8c5ae8842b1cfad14d1261d989bc8abc8179"
+      },
+      {
+        "pack": "collective-journey-doctrine",
+        "line": 57,
+        "topic": "Capture is not successful recall",
+        "source": "Journey lesson J55 — Dec 31–Jan 1 matched native memory studies",
+        "body_sha256": "d0943f110c728a34c325cdb03d9965dd10ff19d528542d9ee8bb16523b490f8f"
+      },
+      {
+        "pack": "collective-journey-doctrine",
+        "line": 58,
+        "topic": "Ranking noise versus sentence meaning",
+        "source": "Journey lesson J56 — Manning, Raghavan and Schütze, Introduction to Information Retrieval (2008); owner synthesis",
+        "body_sha256": "c03cc7f48344e9b582c17fff00b2d3980c387a651830f2af58a54a86d8aa1aa6"
+      },
+      {
+        "pack": "collective-journey-doctrine",
+        "line": 59,
+        "topic": "Incomplete action frames",
+        "source": "Journey lesson J57 — Jan 1 owner action-argument and soft-reply direction",
+        "body_sha256": "6d0ef319fad4b5c5f6dbd4668890099a94984fd0a604cee3c4d91bab6384db32"
+      },
+      {
+        "pack": "collective-journey-doctrine",
+        "line": 60,
+        "topic": "Compiled rule reuse and profiling",
+        "source": "Journey lesson J58 — Jan 1 compiled-rule profiling and matched candidate trial",
+        "body_sha256": "6c8b865edb16955fb3a8f4c724ec332ae96e7b7b226b787108e663fdb83e756e"
+      },
+      {
+        "pack": "collective-journey-doctrine",
+        "line": 61,
+        "topic": "Weather source versus visual atmosphere",
+        "source": "Journey lesson J59 — Jan 1 local weather and independent visual controls",
+        "body_sha256": "56fd61b5997bb657f7ae13ae05258521657e168e8a6eabacb37b1d78629b7a8e"
+      },
+      {
+        "pack": "collective-journey-doctrine",
+        "line": 62,
+        "topic": "Animation prototypes and production transitions",
+        "source": "Journey lesson J60 — Dec 29–Jan 1 expression and full-body animation direction",
+        "body_sha256": "944c318cf448a2b31c9c6e5e8a8a608e7ddd389185d219c4e4df3a25f7f27896"
+      },
+      {
+        "pack": "collective-journey-doctrine",
+        "line": 63,
+        "topic": "Single launch and explicit setup",
+        "source": "Journey lesson J61 — Dec 29–Jan 1 launcher and desktop setup direction",
+        "body_sha256": "68f49c891d029dccd8ba1796ae5b14fd2d6b54c02d070665a5897fb15c610b43"
+      },
+      {
+        "pack": "collective-journey-doctrine",
+        "line": 64,
+        "topic": "Acknowledgment is not topic diversion",
+        "source": "Journey lesson J62 — Jan 1 native affect and ordinary follow-up study",
+        "body_sha256": "842556c6cd872d196664c64301f66f650adf55bce7b838b7cd7afdc3115d442a"
+      },
+      {
+        "pack": "collective-journey-doctrine",
+        "line": 65,
+        "topic": "Known-source retrieval versus unseen transfer",
+        "source": "Journey lesson J63 — Jan 1 general knowledge and independent evaluation design",
+        "body_sha256": "0852985679e86ad0b8017da7d803290eb30a6f82b72b31108fccccb988d717a0"
+      },
+      {
+        "pack": "collective-journey-doctrine",
+        "line": 66,
+        "topic": "Candidate milestone versus released capability",
+        "source": "Journey lesson J64 — Dec 31–Jan 1 staged release and profile comparison",
+        "body_sha256": "f9beaa53c3c72c5a71e07df945678939456e2d36b38daea69dd959fd436c9869"
+      }
     ]
   },
   "audit": {
-    "entries": 1102,
+    "entries": 1118,
     "exact_normalized_body_duplicate_rows": 0,
     "reused_normalized_heading_groups": 70,
     "cross_pack_heading_groups": 1,
-    "notes": "Shared headings may be chapter parts or related definitions, not duplicates. This equality audit does not establish semantic equivalence."
+    "notes": "Shared headings may be chapter parts or related definitions, not duplicates. This equality audit does not establish semantic equivalence. Later journey rows appended; existing heading audit describes the original indexed pack set (not newly added cookbook)."
   }
 }

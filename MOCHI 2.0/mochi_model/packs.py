@@ -47,9 +47,9 @@ BUNDLED_PACKS = {
     "academy-master": ("MOCHI Academy Master Textbook", ("master textbook", "academy master"),
         "1daff9e75152589755fbe2ef3c61cd564cf860bf2dd93ac16e803085acffad0f"),
     "collective-journey-doctrine": ("MOCHI Collective Journey Doctrine", ("journey doctrine", "build journey", "collective lessons"),
-        "d9ee8b6ca4b5c52c174efcebb6a2e921362f0f4cf5292a2fa0b93facb32d970f"),
+        "47032dbbf8b1308348344fccff77876233e550a7dd91094e7ef3fd6613803f09"),
     "collective-research-supplement": ("MOCHI Collective Research Supplement", ("research supplement", "collective research", "mochi research"),
-        "ac849b7ee6d5263b7398bc96a96ca89f731b15e9f95602e38ddb95e6a236252e"),
+        "c3052b63bb07129a7f44508b2bc43ae54a82b11621de5cd250b3816b0e7e28e3"),
     "mochi-academy": ("MOCHI Academy", ("academy", "mochi academy"),
         "6e7a8a1a7fdcf03f5757fc6315a6528889dba30af11263b90058d19e15b1f462"),
     "musical-glossary": ("MOCHI Musical Glossary", ("musical glossary", "music glossary", "music terms"),
@@ -61,7 +61,9 @@ BUNDLED_PACKS = {
     "star-trek-data": ("Star Trek Data Study Index", ("star trek data", "data study", "commander data"),
         "2a6672fbe31c65bb1e8fedca505c4ee5e0c1d319ef68a6495f4cd2052e5fdff9"),
     "world-home-cooking": ("MOCHI World Home Cooking", ("cultural cookbook", "world cooking", "world home cooking"),
-        "90cbf57eeac0a7b7621cb9beff9189fb8cdf2d45c1f916f26a6d0048b4afb92a"),
+        "c6dfee77066758aad692c134c4d5270c47bd00d703bdc02f313a73f54af9298a"),
+    "practical-home-trail": ("MOCHI Practical Home and Trail", ("practical home and trail", "home and wilderness", "housekeeping and hiking"),
+        "f8c52c5e56a9baf5381a095c73578375d762432d70a64c9d926ec6a3517386e4"),
     "universal-musical-language": ("Universal Musical Language", ("universal musical language", "music language", "northern resonance"),
         "ff1c3b14d5fc26569b68e1ccc6a94891a73803324650a6b62f2397caa5a726dd"),
 }
@@ -513,7 +515,7 @@ def search(application, message, limit=3, agent_id=None, *, session_id=None, sel
                 return found[:limit]
             # Episode titles and codes are a closed catalog, not fuzzy general
             # knowledge. Shared words such as "episode" cannot identify a title.
-            if selected_pack in {"star-trek-data", "world-home-cooking"}:
+            if selected_pack in {"star-trek-data", "world-home-cooking", "practical-home-trail"}:
                 if context is not None:
                     context.pop("packs", None)
                 return []
@@ -600,7 +602,7 @@ def describe(title, entry):
     return f"[{title}, {entry['source']}; {LABELS[entry['status']]}] {entry['text']}"
 
 
-def study_presentation(title, entry):
+def study_presentation(title, entry, *, presentation=None):
     # Keep full source metadata in the host result and session reference;
     # the interface speaks/displays the passage, not its indexing boilerplate.
     body = entry["text"]
@@ -610,7 +612,7 @@ def study_presentation(title, entry):
     # Do not conceal material uncertainty in substantive claim categories.
     if entry["status"] in {"hypothesis", "author_account", "author_checked", "unchecked_science"}:
         body += "\n\n" + LABELS[entry["status"]].capitalize() + "."
-    return PrivateReference(describe(title, entry), display_text=body)
+    return PrivateReference(describe(title, entry), display_text=body, presentation=presentation)
 
 
 def _academy_topic_reference(topic, context, *, exact_title_missing=False):
@@ -1073,6 +1075,178 @@ CULINARY_IDENTITY_TERMS = frozenset({
     "bakudan-onigiri", "japanese kankoro mochi", "kankoro mochi", "kankoro-mochi",
 })
 
+# Curated source selectors: a request identifies a specific reviewed reference,
+# not a general license to search named-only books. These are pointers to the
+# canonical card topics, never copied knowledge or learned memory. Broad animal
+# names, surnames without a domain, and personal/fictional assertions do not
+# select sources. Keep static grammar compiled outside the turn cache.
+_RESEARCH_CONCEPTS = {
+    "proton": "Protons and quark structure",
+    "protons": "Protons and quark structure",
+    "proton structure": "Protons and quark structure",
+    "quarks and gluons": "Protons and quark structure",
+    "neutrino": "SNO solar neutrino flavor transformation",
+    "neutrinos": "SNO solar neutrino flavor transformation",
+    "neutrino oscillation": "SNO solar neutrino flavor transformation",
+    "solar neutrino oscillation": "SNO solar neutrino flavor transformation",
+    "quantum exchange": "Quantum exchange mechanisms",
+    "exchange interaction in quantum mechanics": "Quantum exchange mechanisms",
+    "quantum singlet and triplet states": "Quantum exchange mechanisms",
+    "polaron": "Medium-enhanced polaron interactions",
+    "polarons": "Medium-enhanced polaron interactions",
+    "polaron repulsion": "Medium-enhanced polaron interactions",
+    "which-path detector": "Electron interference and which-path observation",
+    "quantum entanglement": "Bell tests and quantum entanglement",
+    "bell test": "Bell tests and quantum entanglement",
+    "muon g-2": "Muon magnetic anomaly measurement",
+    "muon magnetic anomaly": "Muon magnetic anomaly measurement",
+    "japanese tit call composition": "Japanese tit call composition",
+    "japanese tit bird-call syntax": "Japanese tit call composition",
+    "sperm whale codas": "Sperm whale coda structure",
+    "sperm whale coda structure": "Sperm whale coda structure",
+    "dolphin signature whistles": "Bottlenose dolphin signature whistles",
+    "bottlenose dolphin signature whistles": "Bottlenose dolphin signature whistles",
+    "elephant name-like calls": "African elephant individually directed calls",
+    "female fruit fly connectome": "Adult female fruit fly brain wiring map",
+    "male fruit fly connectome": "Adult male fruit fly central nervous system map",
+    "fungal mycelium adaptive transport": "Fungal mycelium adaptive transport",
+    "slime mold tokyo network experiment": "Slime mold adaptive network design",
+}
+_RESEARCH_STUDIES = (
+    (("sno", "the sno experiment", "the sudbury neutrino observatory", "snolab's sno study"),
+     ("", "neutrinos", "solar neutrinos", "neutrino oscillation", "neutrino flavor transformation"),
+     "SNO solar neutrino flavor transformation"),
+    (("suzuki", "suzuki's study", "suzuki et al", "the suzuki study"),
+     ("bird calls", "japanese tit calls", "bird-call syntax", "compositional syntax in bird calls"),
+     "Japanese tit call composition"),
+    (("the japanese tit study", "the suzuki bird-call study"),
+     ("", "bird calls", "japanese tit calls"), "Japanese tit call composition"),
+    (("monash", "the monash study", "levinsen", "parish"),
+     ("polarons", "polaron repulsion", "quasiparticle interactions"), "Medium-enhanced polaron interactions"),
+    (("the monash polaron study",), ("", "polarons"), "Medium-enhanced polaron interactions"),
+    (("koch", "erik koch"), ("quantum exchange", "exchange mechanisms", "exchange interaction"), "Quantum exchange mechanisms"),
+    (("buks", "buks et al"), ("electron interference", "which-path observation"), "Electron interference and which-path observation"),
+    (("the which-path detector study",), ("", "electron interference"), "Electron interference and which-path observation"),
+    (("snolab", "the snolab study"), ("solar neutrinos", "neutrino oscillation", "neutrinos"), "SNO solar neutrino flavor transformation"),
+    (("the shalm photon experiment", "the 2015 bell test"), ("", "quantum entanglement", "local realism"), "Bell tests and quantum entanglement"),
+    (("fermilab", "the muon g-2 experiment"), ("muon g-2", "the muon magnetic anomaly", "muon magnetic anomaly"), "Muon magnetic anomaly measurement"),
+    (("the final fermilab muon g-2 study",), ("", "muon g-2"), "Muon magnetic anomaly measurement"),
+    (("sharma", "sharma et al", "the 2024 sperm whale study"), ("whale codas", "sperm whale codas", "sperm whale vocalisations", "sperm whale communication"), "Sperm whale coda structure"),
+    (("the sperm whale coda study",), ("", "whale codas"), "Sperm whale coda structure"),
+    (("janik", "janik et al", "the dolphin signature whistle study"), ("dolphin signature whistles", "bottlenose dolphin identity", "dolphin whistles"), "Bottlenose dolphin signature whistles"),
+    (("pardo", "pardo et al", "the elephant call study"), ("elephant calls", "elephant name-like calls", "elephant individual identity"), "African elephant individually directed calls"),
+    (("dorkenwald", "dorkenwald et al", "flywire"), ("female fruit fly brain", "the female fruit fly brain", "adult female fruit fly connectome", "the adult fly brain"), "Adult female fruit fly brain wiring map"),
+    (("berg", "berg et al", "the 2026 male fruit fly study"), ("male fruit fly brain", "the male fruit fly brain", "male fruit fly connectome", "the male fruit fly central nervous system"), "Adult male fruit fly central nervous system map"),
+    (("garcia-garcia", "the mouse cerebellum study"), ("mouse cerebellar context separation", "granule cells", "context separation"), "Shared foundation and specialized activity"),
+    (("bebber", "bebber et al"), ("fungal networks", "fungal mycelium", "mycelium transport"), "Fungal mycelium adaptive transport"),
+    (("tero", "tero et al", "the tokyo slime mold study"), ("slime mold networks", "slime mold", "physarum network design"), "Slime mold adaptive network design"),
+    (("boksa", "rolland et al"), ("human hallucinations", "neurobiology of hallucinations", "hallucination mechanisms"), "Neurobiology of human hallucinations"),
+)
+_RESEARCH_FIND = re.compile(r"what did (.+?) (?:find|show|demonstrate|discover|report|conclude)(?: (?:about|on) (.+))?")
+_JOURNEY_GUIDANCE = {
+    "offline doctrine": "Local first external by choice",
+    "offline-first doctrine": "Local first external by choice",
+    "release policy": "No regressions only useful gains",
+    "optimization gate": "No regressions only useful gains",
+    "regression policy": "No regressions only useful gains",
+    "cache guidance": "Compiled rule reuse and profiling",
+    "regex cache guidance": "Compiled rule reuse and profiling",
+    "regex cache churn": "Compiled rule reuse and profiling",
+    "memory budget": "Resource-aware optimization",
+    "resource optimization": "Resource-aware optimization",
+    "source shelf doctrine": "Source shelves and learning separation",
+    "source shelves and learning separation": "Source shelves and learning separation",
+    "memory recall gap": "Capture is not successful recall",
+    "restart continuity": "Reconstitution without fiction",
+    "correction and continuity": "Correction and continuity",
+    "whole-record context selection": "Whole-record context selection",
+    "context selection": "Context selection",
+    "consent policy": "Retention with consent",
+    "rehabilitation doctrine": "Peer repair without assimilation",
+    "launcher and updater guidance": "One entrance one update path",
+    "single launcher setup": "Single launch and explicit setup",
+    "benchmark control": "Baseline treatment control",
+    "holdout policy": "Holdouts and chaos",
+    "candidate versus release": "Candidate milestone versus released capability",
+    "release evidence": "Release evidence",
+    "weather snapshot guidance": "Weather source versus visual atmosphere",
+    "animation prototype guidance": "Animation prototypes and production transitions",
+}
+
+
+def project_reference_target(prompt):
+    """Select only one exact existing source on a clear study or doctrine demand."""
+    if not isinstance(prompt,str) or len(prompt)>180 or any(c in prompt for c in '\n\r"“”‘'):
+        return None
+    raw=prompt.strip().casefold()
+    if not raw.startswith(("what","explain","tell")):
+        return None
+    query=" ".join(raw.replace("’","'").split()).rstrip("?! .")
+    # Explicit project scope prevents ordinary cache or weather questions from
+    # accidentally drawing from our development history.
+    for prefix,pack_id in (
+        ("what does our research say about ", "collective-research-supplement"),
+        ("what does mochi's research say about ", "collective-research-supplement"),
+        ("what does our doctrine say about ", "collective-journey-doctrine"),
+        ("what does mochi's doctrine say about ", "collective-journey-doctrine"),
+        ("what did the mochi project teach us about ", "collective-journey-doctrine"),
+    ):
+        if query.startswith(prefix):
+            term=query[len(prefix):]
+            if term and len(term.split())>=2 and len(term)<=80:
+                return pack_id,term
+    for prefix in ("what is our ", "what's our ", "what is mochi's ", "what's mochi's ",
+                   "explain our ", "explain mochi's ", "what did we learn about "):
+        if query.startswith(prefix):
+            term=query[len(prefix):]
+            if topic:=_JOURNEY_GUIDANCE.get(term):
+                return "collective-journey-doctrine",topic
+    for prefix in ("what is ", "what are ", "what's ", "explain ", "tell me about "):
+        if query.startswith(prefix):
+            term=query[len(prefix):]
+            if term.startswith(("a ", "an ", "the ")):
+                term=term.split(" ",1)[1]
+            if topic:=_RESEARCH_CONCEPTS.get(term):
+                return "collective-research-supplement",topic
+    if query.startswith("what did ") and (m:=_RESEARCH_FIND.fullmatch(query)):
+        actor,subject=m[1],m[2] or ""
+        matches={topic for actors,subjects,topic in _RESEARCH_STUDIES
+                 if actor in actors and subject in subjects}
+        if len(matches)==1:
+            return "collective-research-supplement",next(iter(matches))
+    return None
+
+
+def project_reference(application,agent_id,prompt,*,session_id=None):
+    """Read a pinned original card, never fuzzy search or an installed custom pack."""
+    target=project_reference_target(prompt)
+    if target is None:
+        return None
+    from . import collective
+    if not collective.local_owner(application,agent_id):
+        return None
+    pack_id,topic=target
+    context=application.session_references(agent_id,session_id)
+    if context is not None:
+        context.pop("packs",None)
+        context.pop("viewer_reference_source",None)
+    pack=_mounted_pack(application,pack_id)
+    if pack is None:
+        return PrivateReference("I can't verify the active bundled source for that request. It may be disabled or replaced by a local copy. Use named study for a local copy; I won't guess.")
+    eligible=[entry for entry in pack["knowledge"] if not entry["review"]]
+    key=lambda value: " ".join(value.casefold().split())
+    selected=key(topic)
+    matches=[entry for entry in eligible if key(entry["topic"])==selected]
+    if not matches and len(selected.split())>=2:
+        matches=[entry for entry in eligible if any(key(alias)==selected for alias in entry["keywords"])]
+    if len(matches)!=1:
+        return PrivateReference("I don't have one exact usable reference for that topic. Try a more specific study or lesson title; I won't guess.")
+    entry=matches[0]
+    if context is not None:
+        context["packs"]=[(pack["title"],_source_snapshot(pack,entry))]
+    return study_presentation(pack["title"],entry)
+
+
 def cookbook_identity(application, agent_id, prompt, *, session_id=None):
     """Read a uniquely named culinary identity only on an explicit definition."""
     if not isinstance(prompt, str) or len(prompt)>120 or "\n" in prompt:
@@ -1101,6 +1275,46 @@ def cookbook_identity(application, agent_id, prompt, *, session_id=None):
     return study_presentation(pack["title"],entry)
 
 
+# Explicit complete everyday questions only; no general keyword retrieval.
+_PRACTICAL_QUESTIONS = {
+    "how to make a campfire": ("practical-home-trail", "Campfire safety"),
+    "how do i make a campfire": ("practical-home-trail", "Campfire safety"),
+    "how do i build a campfire": ("practical-home-trail", "Campfire safety"),
+    "how do i put out a campfire": ("practical-home-trail", "Campfire safety"),
+    "how do i clean my house": ("practical-home-trail", "Top-to-bottom housecleaning checklist"),
+    "how to clean my house": ("practical-home-trail", "Top-to-bottom housecleaning checklist"),
+    "how do i clean my house top to bottom": ("practical-home-trail", "Top-to-bottom housecleaning checklist"),
+    "how do i clean my house from top to bottom": ("practical-home-trail", "Top-to-bottom housecleaning checklist"),
+    "how to clean a house top to bottom": ("practical-home-trail", "Top-to-bottom housecleaning checklist"),
+    "how do i pitch an a-frame tent with sticks": ("practical-home-trail", "Medieval-inspired A-frame shelter"),
+    "how to build an a-frame shelter": ("practical-home-trail", "Medieval-inspired A-frame shelter"),
+    "how do i use a stove": ("world-home-cooking", "Stovetop safety for beginners"),
+    "how to use a stove": ("world-home-cooking", "Stovetop safety for beginners"),
+    "how do i put out a grease fire": ("world-home-cooking", "Stovetop safety for beginners"),
+    "how do i cook an egg on the stove": ("world-home-cooking", "Stovetop fried eggs"),
+    "how do i cook eggs on the stove": ("world-home-cooking", "Stovetop scrambled eggs"),
+}
+
+def practical_direct(application, agent_id, prompt, *, session_id=None):
+    if not isinstance(prompt, str) or len(prompt)>120 or "\n" in prompt:
+        return None
+    target = _PRACTICAL_QUESTIONS.get(" ".join(prompt.strip().casefold().split()).rstrip("?! ."))
+    if target is None:
+        return None
+    pack = _mounted_pack(application, target[0])
+    if pack is None:
+        return PrivateReference("I can't verify that local practical reference right now. I won't guess at safety instructions.")
+    matches = [e for e in pack["knowledge"] if not e["review"] and e["topic"] == target[1]
+               and e["status"] in {"cited_reference", "recipe_record"}]
+    if len(matches) != 1:
+        return PrivateReference("I can't verify one matching local practical reference. I won't guess at safety instructions.")
+    entry=matches[0]
+    context=application.session_references(agent_id,session_id)
+    if context is not None:
+        context["packs"]=[(pack["title"],_source_snapshot(pack,entry))]
+    return study_presentation(pack["title"],entry, presentation={"kind": "recipe" if entry["status"] == "recipe_record" else "reference"})
+
+
 def cookbook_recipe(application, agent_id, dish, *, session_id=None):
     """An explicit culinary request for a uniquely named bundled recipe.
 
@@ -1117,11 +1331,28 @@ def cookbook_recipe(application, agent_id, dish, *, session_id=None):
                if not entry["review"] and entry["status"] == "recipe_record"
                and target in {key(entry["topic"]), *(key(x) for x in entry["keywords"])}]
     if len(matches) != 1:
-        return None
+        if " in category " not in target:
+            return None
+        subject, category = target.rsplit(" in category ", 1)
+        if not subject or not category:
+            return None
+        alternatives = [e for e in pack["knowledge"] if not e["review"]
+                        and e["status"] == "cited_reference"
+                        and key(e["topic"]) == "category " + category]
+        if len(alternatives) != 1:
+            return None
+        entry = alternatives[0]
+        context = application.session_references(agent_id, session_id)
+        if context is not None:
+            context["packs"] = [(pack["title"], _source_snapshot(pack, entry))]
+        return PrivateReference(
+            "I don't have an exact verified local match for that dish in this category. "
+            + entry["text"] + " These are alternatives, not the requested recipe.",
+            source_text=entry["source"], presentation={"kind": "reference"})
     context = application.session_references(agent_id, session_id)
     if context is not None:
         context["packs"] = [(pack["title"], _source_snapshot(pack, matches[0]))]
-    return study_presentation(pack["title"], matches[0])
+    return study_presentation(pack["title"], matches[0], presentation={"kind": "recipe"})
 
 
 def handle(application, agent_id, prompt, *, session_id=None):

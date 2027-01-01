@@ -74,7 +74,7 @@ REQUIRED_RUNTIME = frozenset({
         "desktop.js", "bridge.js", "pats.js", "extras.js", "sakura.js", "layout.js",
         "speech.js", "portrait_poke.js", "translation_display.py",
         "translation_provenance.py", "bilingual.py", "latin_reference.py",
-        "italian.py", "sumerian_reference.py", "reference_preflight.py",
+        "italian.py", "sumerian_reference.py", "reference_preflight.py", "compositional_reference.py",
         "build/mochi_tiny_v1.pt", "build/corpus.txt",
     )),
 })
@@ -83,7 +83,7 @@ REQUIRED_RUNTIME = frozenset({
 def required_paths():
     return REQUIRED_RUNTIME | {APP + name for name in
         references.PATHS | {references.MANIFEST, references.TAXONOMY_PATH,
-                            references.DATA_PACK_PATH, references.COOKBOOK_PACK_PATH} | references.FOUNDATIONS_FILES}
+                            references.DATA_PACK_PATH, references.COOKBOOK_PACK_PATH, references.PRACTICAL_PACK_PATH, references.GEOGRAPHY_PATH} | references.FOUNDATIONS_FILES}
 
 
 def add(archive: zipfile.ZipFile, path: str, content: bytes) -> None:
@@ -149,10 +149,18 @@ def export(ref: str, output: Path, source_sha: str | None) -> dict:
     references.verify_bytes(references.TAXONOMY_PATH, git("cat-file", "blob", by_path[APP + references.TAXONOMY_PATH][0]), references.TAXONOMY_ROW)
     references.verify_bytes(references.DATA_PACK_PATH, git("cat-file", "blob", by_path[APP + references.DATA_PACK_PATH][0]), references.DATA_PACK_ROW)
     references.verify_bytes(references.COOKBOOK_PACK_PATH, git("cat-file", "blob", by_path[APP + references.COOKBOOK_PACK_PATH][0]), references.COOKBOOK_PACK_ROW)
+    references.verify_bytes(references.PRACTICAL_PACK_PATH, git("cat-file", "blob", by_path[APP + references.PRACTICAL_PACK_PATH][0]), references.PRACTICAL_PACK_ROW)
+    preflight_raw = git("cat-file", "blob", by_path[APP + references.PREFLIGHT_PATH][0])
+    if references.cookbook_code_pin(preflight_raw) != references.COOKBOOK_PACK_ROW or references.practical_code_pin(preflight_raw) != references.PRACTICAL_PACK_ROW:
+        raise ValueError("Export practical/cookbook code pins differ.")
     foundation_row=references.parse_foundations_manifest(git("cat-file", "blob", by_path[APP + references.FOUNDATIONS_MANIFEST][0]))
     if foundation_row != references.FOUNDATIONS_ROW or foundation_row != references.foundation_code_pin(git("cat-file", "blob", by_path[APP + references.PREFLIGHT_PATH][0])):
         raise ValueError("Export foundational Academy code and manifest differ.")
     references.verify_bytes(references.FOUNDATIONS_PATH, git("cat-file", "blob", by_path[APP + references.FOUNDATIONS_PATH][0]), foundation_row)
+    geography_pin=references.geography_code_pin(git("cat-file","blob",by_path[APP+references.PREFLIGHT_PATH][0]))
+    if geography_pin!=references.GEOGRAPHY_ROW:
+        raise ValueError("Export Academy geography code pin differs.")
+    references.verify_bytes(references.GEOGRAPHY_PATH,git("cat-file","blob",by_path[APP+references.GEOGRAPHY_PATH][0]),geography_pin)
     records = []
     temporary = output.with_name(output.name + ".partial")
     if temporary.exists():

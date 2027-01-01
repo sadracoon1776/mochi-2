@@ -147,7 +147,7 @@ def parse_foundations_manifest(raw):
     return _foundation_pin(info["bytes"], info["sha256"])
 
 
-def foundation_code_pin(raw):
+def _literal_code_pin(raw, identifier):
     """Read a single literal code pin from signed candidate bytes; never execute code."""
     import ast
     if not 0 < len(raw) <= 100_000:
@@ -156,17 +156,21 @@ def foundation_code_pin(raw):
         tree = ast.parse(raw.decode("utf-8"))
         assignments = [node for node in tree.body if isinstance(node, ast.Assign)
                        and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
-                       and node.targets[0].id == "FOUNDATIONS_ROW"]
+                       and node.targets[0].id == identifier]
         stores = [node for node in ast.walk(tree) if isinstance(node, ast.Name)
-                  and isinstance(node.ctx, ast.Store) and node.id == "FOUNDATIONS_ROW"]
+                  and isinstance(node.ctx, ast.Store) and node.id == identifier]
         if len(assignments) != 1 or len(stores) != 1 or assignments[0].targets[0] is not stores[0]:
-            raise ValueError("Candidate foundational code pin must be a single literal declaration.")
+            raise ValueError("Candidate reference code pin must be a single literal declaration.")
         value = assignments[0].value
         if not isinstance(value, ast.Tuple) or len(value.elts) != 2 or not all(isinstance(n, ast.Constant) for n in value.elts):
-            raise ValueError("Candidate foundational code pin is not literal.")
-        return _foundation_pin(*(n.value for n in value.elts))
+            raise ValueError("Candidate reference code pin is not literal.")
+        return tuple(n.value for n in value.elts)
     except (SyntaxError, UnicodeDecodeError, RecursionError) as exc:
-        raise ValueError("Candidate foundational reference preflight is invalid.") from exc
+        raise ValueError("Candidate reference preflight is invalid.") from exc
+
+
+def foundation_code_pin(raw):
+    return _foundation_pin(*_literal_code_pin(raw, "FOUNDATIONS_ROW"))
 
 
 def foundation_local_row(root=ROOT):
@@ -195,8 +199,70 @@ def verify_data_pack(root=ROOT):
 # Independently pinned named cookbook companion; legacy 45-file updater
 # manifest remains byte-for-byte compatible with previous releases.
 COOKBOOK_PACK_PATH = "packs/world-home-cooking.zip"
-COOKBOOK_PACK_ROW = (13473, "90cbf57eeac0a7b7621cb9beff9189fb8cdf2d45c1f916f26a6d0048b4afb92a")
+COOKBOOK_PREVIOUS_ROW = (13473, "90cbf57eeac0a7b7621cb9beff9189fb8cdf2d45c1f916f26a6d0048b4afb92a")
+COOKBOOK_PACK_ROW = (18706, "c6dfee77066758aad692c134c4d5270c47bd00d703bdc02f313a73f54af9298a")
 
 def verify_cookbook_pack(root=ROOT):
     verify_bytes(COOKBOOK_PACK_PATH, local_bytes(root, COOKBOOK_PACK_PATH, 100_000), COOKBOOK_PACK_ROW)
     return COOKBOOK_PACK_ROW[0]
+
+
+def cookbook_code_pin(raw):
+    size, digest = _literal_code_pin(raw, "COOKBOOK_PACK_ROW")
+    if (type(size) is not int or not 0 < size <= 100_000
+            or not isinstance(digest, str) or len(digest) != 64
+            or any(c not in "0123456789abcdef" for c in digest)):
+        raise ValueError("Invalid cookbook companion digest.")
+    return size, digest
+
+
+PRACTICAL_PACK_PATH = "packs/practical-home-trail.zip"
+PRACTICAL_PACK_ROW = (7014, "f8c52c5e56a9baf5381a095c73578375d762432d70a64c9d926ec6a3517386e4")
+
+def verify_practical_pack(root=ROOT):
+    verify_bytes(PRACTICAL_PACK_PATH, local_bytes(root, PRACTICAL_PACK_PATH, 100_000), PRACTICAL_PACK_ROW)
+    return PRACTICAL_PACK_ROW[0]
+
+
+def practical_code_pin(raw):
+    size, digest = _literal_code_pin(raw, "PRACTICAL_PACK_ROW")
+    if (type(size) is not int or not 0 < size <= 100_000
+            or not isinstance(digest, str) or len(digest) != 64
+            or any(c not in "0123456789abcdef" for c in digest)):
+        raise ValueError("Invalid practical home and trail companion digest.")
+    return size, digest
+
+
+# Pinned compact geographic facts, separate from unchanged foundation cards.
+GEOGRAPHY_PATH = "mochi_model/academy_data/geography.json"
+GEOGRAPHY_ROW = (12094, 'f26ea3100b76495478558f0e3af33c54df1eb0e77982963a3b1650146a306d34')
+GEOGRAPHY_MAX = 24_000
+
+def verify_geography(root=ROOT):
+    verify_bytes(GEOGRAPHY_PATH, local_bytes(root, GEOGRAPHY_PATH, GEOGRAPHY_MAX), GEOGRAPHY_ROW)
+    return GEOGRAPHY_ROW[0]
+
+
+def geography_code_pin(raw):
+    """A signed older release lacking this feature may omit its pin."""
+    import ast
+    if not 0 < len(raw) <= 100_000:
+        raise ValueError("Candidate reference preflight exceeds its limit.")
+    try:
+        tree=ast.parse(raw.decode("utf-8"))
+    except (SyntaxError, UnicodeDecodeError, RecursionError) as exc:
+        raise ValueError("Candidate geography preflight is invalid.") from exc
+    stores=[node for node in ast.walk(tree) if isinstance(node,ast.Name)
+            and isinstance(node.ctx,ast.Store) and node.id=="GEOGRAPHY_ROW"]
+    if not stores:return None
+    assignments=[node for node in tree.body if isinstance(node,ast.Assign)
+                 and len(node.targets)==1 and isinstance(node.targets[0],ast.Name)
+                 and node.targets[0].id=="GEOGRAPHY_ROW"]
+    if len(stores)!=1 or len(assignments)!=1 or assignments[0].targets[0] is not stores[0]:
+        raise ValueError("Candidate geography pin must be a single literal declaration.")
+    value=assignments[0].value
+    if not isinstance(value,ast.Tuple) or len(value.elts)!=2 or not all(isinstance(n,ast.Constant) for n in value.elts):
+        raise ValueError("Candidate geography pin is not literal.")
+    size,digest=_foundation_pin(*(n.value for n in value.elts))
+    if size>GEOGRAPHY_MAX:raise ValueError("Candidate geography is oversized.")
+    return size,digest

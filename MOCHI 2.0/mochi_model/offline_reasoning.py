@@ -343,6 +343,12 @@ class Deduction:
             "context_membership": "I applied the supplied class rules in their stated direction only. A conclusion is conditional on those assumptions; conflicting support is withheld.",
             "context_requirement": "I checked whether every stated prerequisite is present and whether any is explicitly absent. Meeting listed requirements does not prove unlisted conditions.",
             "relation_transfer": "I matched the roles in two explicitly supplied relationships using their identical predicate, without transferring unprovided properties.",
+            "arithmetic_mean": "I added the explicitly supplied values and divided by their count, using exact rational arithmetic.",
+            "byte_bit_count": "I used eight bits per modern byte, without assuming storage overhead.",
+            "beat_duration": "I divided the number of beats by the constant beat rate and converted minutes to seconds.",
+            "nucleon_count": "I subtracted the supplied proton count from mass number. This does not establish that the hypothetical isotope exists.",
+            "map_scale": "I multiplied the map distance by the stated scale factor and converted centimetres to kilometres.",
+            "ingredient_scaling": "I multiplied the ingredient quantity by the ratio of requested to original portions. Cooking time and safety temperatures remain separate.",
             "propositional_logic": "I followed the stated logical implications and their contrapositives until no further literals could be derived. I checked for both a statement and its negation; an unsupported converse is not a valid inference.",
         }
         # Count words and punctuation locally; this is a display token budget,
@@ -1462,6 +1468,84 @@ def _categorical_logic(text):
     return _unknown("categorical_logic",parts)
 
 
+# Keep these compiled objects outside re's process-wide bounded pattern cache.
+# On ordinary dialogue the cheap prefix dispatch returns without evaluating a
+# regex, importing Fraction, building premises, or constructing patterns.
+_APPLIED_INTEGER = r"[0-9]{1,6}"
+_APPLIED_VALUE = r"[0-9]{1,6}(?:\.[0-9]{1,4})?"
+_APPLIED_FOOD = r"(?:dry rice|cooked rice|rice|flour|water|vegetable stock|cooked lentils|sliced vegetables)"
+_APPLIED_NUMBER_FIND = re.compile(_APPLIED_VALUE)
+_APPLIED_MEAN = re.compile(r"(?:what is (?:the )?)?(?:arithmetic )?mean of ("+_APPLIED_VALUE+r"(?:,\s*"+_APPLIED_VALUE+r"){1,12}(?:,?\s+and\s+"+_APPLIED_VALUE+r")?|"+_APPLIED_VALUE+r" and "+_APPLIED_VALUE+r")",re.I)
+_APPLIED_BITS = re.compile(r"how many bits (?:are|is) in ("+_APPLIED_INTEGER+r") bytes?",re.I)
+_APPLIED_BEAT = re.compile(r"at ("+_APPLIED_INTEGER+r") (?:beats per minute|bpm),? how many seconds (?:for|are needed for|are in) ("+_APPLIED_INTEGER+r") beats?",re.I)
+_APPLIED_NUCLEUS = re.compile(r"a (?:hypothetical )?nucleus has ("+_APPLIED_INTEGER+r") protons and (?:a )?mass number(?: of)? ("+_APPLIED_INTEGER+r")\. how many neutrons",re.I)
+_APPLIED_MAP = re.compile(r"a map at scale 1:("+_APPLIED_INTEGER+r") shows ("+_APPLIED_VALUE+r") cm\. how many (?:kilometers|kilometres) is that",re.I)
+_APPLIED_RECIPE = re.compile(r"if a recipe uses ("+_APPLIED_VALUE+r") (g|ml) ("+_APPLIED_FOOD+r") for ("+_APPLIED_INTEGER+r") (?:servings|portions),? how much ("+_APPLIED_FOOD+r") for ("+_APPLIED_INTEGER+r") (?:servings|portions)",re.I)
+_APPLIED_MEAN_PREFIX = ("mean of ", "arithmetic mean of ", "what is mean of ",
+    "what is the mean of ", "what is arithmetic mean of ", "what is the arithmetic mean of ")
+# Python re.I includes these extra Unicode case equivalents for ASCII I/K/S.
+# Preserve the previous regex semantics rather than changing accepted forms.
+_APPLIED_CASE_EQUIVS = str.maketrans({"İ":"i","ı":"i","ſ":"s","K":"k"})
+
+
+def _explicit_applied_quantities(text):
+    """Project exact supplied quantities; unrelated text takes no regex route."""
+    if len(text)>350:
+        return None
+    prefix=text[:40]
+    prefix=(prefix if prefix.isascii() else prefix.translate(_APPLIED_CASE_EQUIVS)).lower()
+    if prefix.startswith(_APPLIED_MEAN_PREFIX):
+        route="mean"
+        grammar=_APPLIED_MEAN
+    elif prefix.startswith("how many bits "):
+        route="bits"
+        grammar=_APPLIED_BITS
+    elif prefix.startswith("at "):
+        # The grammar's next character must be a digit.
+        if len(prefix)<4 or not "0"<=prefix[3]<="9":return None
+        route="beat"
+        grammar=_APPLIED_BEAT
+    elif prefix.startswith(("a nucleus has ","a hypothetical nucleus has ")):
+        route="nucleus"
+        grammar=_APPLIED_NUCLEUS
+    elif prefix.startswith("a map at scale 1:"):
+        route="map"
+        grammar=_APPLIED_MAP
+    elif prefix.startswith("if a recipe uses "):
+        route="recipe"
+        grammar=_APPLIED_RECIPE
+    else:
+        return None
+    m=grammar.fullmatch(text.rstrip(" ?."))
+    if m is None:
+        return None
+    from fractions import Fraction
+    evidence=(text,)
+    if route=="mean":
+        values=[Fraction(x) for x in _APPLIED_NUMBER_FIND.findall(m[1])]
+        if 2<=len(values)<=14:
+            return _supported("arithmetic_mean",sum(values)/len(values),evidence)
+    elif route=="bits":
+        return _supported("byte_bit_count",f"{8*int(m[1])} bits (8 bits per byte).",evidence)
+    elif route=="beat":
+        bpm,beats=map(int,m.groups())
+        if bpm==0:return _unknown("beat_duration",evidence)
+        return _supported("beat_duration",f"{Fraction(60*beats,bpm)} seconds at the stated constant pulse.",evidence)
+    elif route=="nucleus":
+        protons,mass=map(int,m.groups())
+        if not protons or mass<protons:return _unknown("nucleon_count",evidence,conflict=True)
+        return _supported("nucleon_count",f"{mass-protons} neutrons, from the stated counts.",evidence)
+    elif route=="map":
+        scale=int(m[1]);length=Fraction(m[2])
+        if not scale:return _unknown("map_scale",evidence,conflict=True)
+        return _supported("map_scale",f"{length*scale/100000} km, assuming the stated map scale.",evidence)
+    elif route=="recipe":
+        amount,unit,ingredient,old,asked,new=m.groups()
+        if ingredient.casefold()!=asked.casefold() or not int(old):return _unknown("ingredient_scaling",evidence)
+        return _supported("ingredient_scaling",f"{Fraction(amount)*int(new)/int(old)} {'mL' if unit.casefold()=='ml' else 'g'} of {ingredient}, by proportional ingredient scaling; cooking time and safety temperatures do not scale this way.",evidence)
+    return None
+
+
 def solve(question, preferred_routes=(), *, _allow_embedded=True):
     """Activate existing direct paths first; interpret only a wholly matched
     fallback proposal. All accepted answers must re-pass a validated solver.
@@ -1480,6 +1564,8 @@ def solve(question, preferred_routes=(), *, _allow_embedded=True):
     text=re.sub(r"^(If today is (?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)),\s+(?=what day )",r"\1. ",text,flags=re.I)
     frames=_meaning_frames(text)
     candidates=[]
+    if result:=_explicit_applied_quantities(text):
+        candidates.append(result)
     if result:=_quantity_story(text):
         candidates.append(result)
     if typed := _typed_surface(text):

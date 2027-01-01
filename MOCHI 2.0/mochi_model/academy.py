@@ -205,6 +205,46 @@ class AcademyPresentation(str):
         return instance
 
 
+# This is a reader projection only. Pagination and source validation still
+# operate on the original verified edition; no source bytes or pins change.
+_DISPLAY_URL = re.compile(r"""https?://[^\s<>"“”‘’]*""", re.I)
+_DISPLAY_URL_LINE = re.compile(r"^[\s;,.:!?()\[\]{}<>-]*$")
+
+
+def _display_prose(text):
+    # Most pages have no addresses at all: preserve those byte-for-byte.
+    if "://" not in text or not web_url_count(text):
+        return text
+
+    def punctuation(match):
+        token = match.group()
+        # Preserve neighboring sentence punctuation and closing delimiters.
+        end = token.rstrip(".,;:!?)]}")
+        return token[len(end):]
+
+    lines = []
+    for line in text.split("\n"):
+        if "://" not in line or not web_url_count(line):
+            lines.append(line)
+            continue
+        projected = _DISPLAY_URL.sub(punctuation, line)
+        if _DISPLAY_URL_LINE.fullmatch(projected):
+            continue
+        # Mark an inline omission, so neighboring prose cannot become a
+        # different word or claim through concatenation.
+        lines.append(_DISPLAY_URL.sub(lambda m: "[address omitted]" + punctuation(m), line))
+    return "\n".join(lines)
+
+
+def _display_source(info):
+    source = info["source"]
+    if info["gutenberg"] and source.startswith("https://www.gutenberg.org/ebooks/"):
+        number = source.rsplit("/", 1)[-1]
+        if number.isascii() and number.isdecimal():
+            return "Project Gutenberg eBook " + number
+    return _display_prose(source) or "Verified local edition (source addresses omitted)."
+
+
 def read(book_id, page=1):
     info = catalog().get(book_id)
     if info is None:
@@ -218,7 +258,7 @@ def read(book_id, page=1):
     next_page = f"\n\nNext: Book: {book_id} {page + 1}" if page < len(pages) else "\n\nEnd of book."
     return AcademyPresentation(
         f"{info['title']} — {info['author']}\n{label}\nReader page {page}/{len(pages)}\n"
-        f"Source: {info['source']}\n\n{pages[page - 1]}{next_page}","book")
+        f"Source: {_display_source(info)}\n\n{_display_prose(pages[page - 1])}{next_page}","book")
 
 
 def find(book_id, query):
@@ -231,6 +271,12 @@ def find(book_id, query):
     hits = []
     for number, page in enumerate(_pages(book_id), 1):
         flat = " ".join(page.split())
+        if "://" in flat:
+            # Never manufacture a matching passage from omission markers;
+            # match real source words first, then cut the projected excerpt.
+            if key not in flat.casefold():
+                continue
+            flat = " ".join(_display_prose(page).split())
         start = flat.casefold().find(key)
         if start >= 0:
             left, right = max(0, start - 55), min(len(flat), start + len(key) + 110)
@@ -406,14 +452,165 @@ def _ordered_planet_reference(info, by_id, prompt):
         source_text=evidence.source_text + " Derived from the source's explicit order away from the Sun, position " + str(index) + ".")
 
 
+# Bounded relation lookup inside Academy, not a model or general semantic search.
+# No data fanout on unrelated dialogue: parse finite complete frames first.
+_GEO_START = re.compile(r"^(?:what|which|name|list|how)\b", re.I)
+_GEO_CAPITAL = (
+    re.compile(r"(?:what(?: is|'s)|which city (?:is|serves as)|what city is|name) (?:the )?(?:national )?capital(?: city)? of (?P<name>.+)"),
+    re.compile(r"(?:what(?: is|'s)|which city (?:is|serves as)|name) (?P<name>.+)'s (?:national )?capital(?: city)?"),
+)
+_GEO_ROLE = (
+    re.compile(r"(?:what is|which city is|name) (?:the )?(?P<role>formal|administrative|legislative|judicial) capital of (?P<name>.+)"),
+    re.compile(r"(?:what is|which city is|name) (?P<name>.+)'s (?P<role>formal|administrative|legislative|judicial) capital"),
+)
+_GEO_SHAPE = re.compile(r"how many (?:straight )?sides (?:does (?:a|an) (?P<sing>[a-z]+) have|(?:are there )?in (?:a|an) (?P<alt>[a-z]+))")
+_GEO_SIDES = re.compile(r"(?:what|which) (?:polygon|plane polygon) (?:has|contains) (?P<num>[0-9]{1,2}|three|four|five|six|seven|eight|nine|ten|eleven|twelve) (?:straight )?sides")
+_GEO_WONDERS = re.compile(r"(?:what are|name|list) (?:the )?(?:seven|7) (?:wonders of the ancient world|ancient wonders(?: of the world)?|new wonders(?: of the world)?(?: selected in 2007)?|wonders (?:of the world )?(?:chosen|selected|announced) in 2007)")
+_GEO_CONTINENTS = re.compile(r"(?:what are|name|list) (?:the )?(?:seven|7) continents(?: of (?:the world|earth))?|how many continents (?:are there|are on earth)")
+_GEO_COUNT = {"three":3,"four":4,"five":5,"six":6,"seven":7,"eight":8,"nine":9,"ten":10,"eleven":11,"twelve":12}
+
+def _geo_demand(prompt):
+    if not isinstance(prompt,str) or not 0<len(prompt)<=150 or "\n" in prompt or "\r" in prompt or not _GEO_START.match(prompt.strip()):
+        return None
+    q = _foundation_key(prompt.strip()).replace("’","'")
+    if "capital" in q:
+        for grammar in _GEO_ROLE:
+            if m:=grammar.fullmatch(q): return "role",m["name"],m["role"]
+        for grammar in _GEO_CAPITAL:
+            if m:=grammar.fullmatch(q): return "capital",m["name"],None
+        if q in {"what are south africa's capitals","name south africa's capitals","name the capitals of south africa","what are the capitals of south africa"}:
+            return "capital","south africa",None
+    if "sides" in q:
+        if m:=_GEO_SHAPE.fullmatch(q):return "side-count",m["sing"] or m["alt"],None
+        if m:=_GEO_SIDES.fullmatch(q):return "shape",_GEO_COUNT.get(m["num"],int(m["num"]) if m["num"].isdigit() else 0),None
+    if "wonder" in q and _GEO_WONDERS.fullmatch(q):
+        return "wonders","ancient" if "ancient" in q else "2007",None
+    if "continent" in q and _GEO_CONTINENTS.fullmatch(q):
+        return "continents","count" if q.startswith("how many") else "names",None
+    return None
+
+@functools.lru_cache(maxsize=1)
+def _geo_index(raw):
+    from . import reference_preflight as references
+    references.verify_bytes(references.GEOGRAPHY_PATH,raw,references.GEOGRAPHY_ROW)
+    info=json.loads(raw)
+    if info["format"]!="mochi-academy-geography/1" or not 0<len(info["countries"])<=193:
+        raise ValueError("Invalid geographic source")
+    by_name={}
+    for code,row in info["countries"].items():
+        if not re.fullmatch("[A-Z]{3}",code):
+            raise ValueError("Invalid country code")
+        keys=[row["name"],*row["aliases"]]
+        if len(keys)>6 or any(not isinstance(k,str) or not k or len(k)>80 or web_url_count(k) for k in keys):
+            raise ValueError("Invalid country names")
+        for key in keys:
+            key=key.casefold().replace("’","'")
+            if key in by_name:raise ValueError("Ambiguous country alias")
+            by_name[key]=row
+    return info,by_name
+
+def _geography():
+    from . import reference_preflight as references
+    return _geo_index(references.local_bytes(ROOT.parent.parent,references.GEOGRAPHY_PATH,references.GEOGRAPHY_MAX))
+
+def _geo_reference(info,by_id,prompt):
+    from . import packs
+    demand=_geo_demand(prompt)
+    if not demand:return None
+    relation,subject,role=demand
+    # Continents are a projection from the existing single canonical card.
+    if relation=="continents":
+        row=by_id.get("F123")
+        if not row or row["term"]!="continents":return None
+        evidence=_foundation_reply(info,row)
+        if subject=="names":return evidence
+        answer="Seven in the conventional seven-continent model. Other conventions group land regions differently."
+        result=packs.PrivateReference(answer,display_text=answer,source_text=evidence.source_text)
+        result.foundation_row=row
+        return result
+    local,by_name=_geography()
+    def reply(answer,source,*,key=None,subjects=None):
+        r=packs.PrivateReference(answer,display_text=answer,source_text="Local Academy geography; "+source+" Reference checked "+local["checked"]+".")
+        # Panel must not bypass current owner teaching or reviewed claims.
+        r.geo_key=key
+        r.geo_subjects=frozenset((subject,) if subjects is None else subjects)
+        r.foundation_row={"question":prompt,"aliases":()}
+        return r
+    if relation in {"capital","role"}:
+        if subject=="south africa":
+            roles=local["role_sets"]["South Africa"]
+            if role and role not in roles["roles"]:return None
+            answer=roles["roles"][role]+" is South Africa's "+role+" capital." if role else "; ".join(city+" ("+kind+")" for kind,city in roles["roles"].items())+". South Africa has three capitals with different functions."
+            return reply(answer,roles["source"],key=(relation,"South Africa",role))
+        row=by_name.get(subject)
+        if not row:return None
+        # Do not treat an unqualified role or one particular governmental
+        # function as equivalent to the formal designation of Benin.
+        ident=row.get("formal_foundation_card") if role=="formal" else row.get("foundation_card") if role is None else None
+        if ident:
+            found=by_id.get(ident)
+            if not found:return None
+            result=_foundation_reply(info,found)
+            result.geo_key=(relation,row["name"],role)
+            result.geo_subjects=frozenset(k.casefold().replace("’","'") for k in (row["name"],*row["aliases"]))
+            return result
+        if role or "capital" not in row:return None
+        return reply(row["capital"]+" is the capital of "+row["name"]+".",local["source"]+(" "+row["source_note"] if "source_note" in row else ""),key=(relation,row["name"],role),subjects=(k.casefold().replace("’","'") for k in (row["name"],*row["aliases"])))
+    if relation=="wonders":
+        group=local["wonders"][subject]
+        intro="The conventional ancient list" if subject=="ancient" else "The 2007 New7Wonders public-vote list (not ranked)"
+        return reply(intro+": "+", ".join(group["names"])+".",group["source"],key=(relation,subject,None))
+    polygons=local["polygons"]
+    if relation=="side-count" and subject in polygons["sides"]:
+        return reply("A "+subject+" has "+str(polygons["sides"][subject])+" straight sides.",polygons["source"],key=("polygon",subject,None))
+    if relation=="shape":
+        names=[k for k,v in polygons["sides"].items() if v==subject]
+        if len(names)==1:return reply("A polygon with "+str(subject)+" straight sides is called a "+names[0]+".",polygons["source"],key=("polygon",names[0],None))
+    return None
+
+
+_ELEMENT_PROTON_DOES = re.compile(r"how many protons does ([a-z]{2,12}) have")
+_ELEMENT_PROTON_ATOM = re.compile(r"how many protons are in (?:an? )?([a-z]{2,12}) atom")
+_ELEMENT_CARD = re.compile(r"([A-Z][a-z]+) has the chemical symbol ([A-Z][a-z]?) and atomic number ([1-9][0-9]{0,2})\.")
+
+
+def _element_proton_reference(info, by_id, prompt, *, key=None):
+    """Project an exact relation; use the caller's already normalized key."""
+    if key is None:
+        # The standalone helper also avoids normalizing unrelated prompts.
+        if not prompt.lstrip().casefold().startswith("how") or "protons" not in prompt.casefold():
+            return None
+        key=_foundation_key(prompt.strip())
+    if not key.startswith("how many protons "):
+        return None
+    q=key
+    # Require an unambiguous full question. "How many protons does X have"
+    # and "How many protons are in a/an X atom" are the supported forms.
+    m=(_ELEMENT_PROTON_DOES.fullmatch(q) or _ELEMENT_PROTON_ATOM.fullmatch(q))
+    if not m:return None
+    cards=[r for i,r in by_id.items() if "F052"<=i<="F076"
+           and r.get("topic")=="Elements" and r.get("term")==m[1]]
+    if len(cards)!=1:return None
+    row=cards[0]
+    match=_ELEMENT_CARD.fullmatch(row["answer"])
+    if not match or match[1].casefold()!=m[1]:return None
+    definition=by_id.get("F043")
+    if not definition or definition.get("answer")!="The atomic number of an element identifies how many protons are in the nucleus of its atoms.":return None
+    answer=f"{match[1]} has {match[3]} protons per nucleus."
+    evidence=_foundation_reply(info,row,ordinary_question=False).source_text
+    from . import packs
+    return packs.PrivateReference(answer,display_text=answer,source_text=evidence+" Derived using F043: atomic number equals proton count.")
+
+
 def foundation_direct(prompt):
     if (not isinstance(prompt, str) or len(prompt) > 200
-            or not re.match(r"^(?:what|which|how|why|define|name|explain)\b", prompt.strip(), re.I)):
+            or not re.match(r"^(?:what|which|how|why|define|name|explain|list)\b", prompt.strip(), re.I)):
         return None
     try:
         info, by_key, by_id = _foundations()
-        row = by_key.get(_foundation_key(prompt.strip()))
-        return _foundation_reply(info, row) if row else _ordered_planet_reference(info, by_id, prompt)
+        key = _foundation_key(prompt.strip())
+        row = by_key.get(key)
+        return _foundation_reply(info, row) if row else (_geo_reference(info, by_id, prompt) or _ordered_planet_reference(info, by_id, prompt) or _element_proton_reference(info, by_id, prompt, key=key))
     except (OSError, ValueError, TypeError, KeyError, RuntimeError):
         # Boot and updater checks separately diagnose corrupt source assets.
         # Never provide unauthenticated content from this route.
@@ -466,11 +663,21 @@ def foundation_lesson_matches(application, agent_id, question, matches, *, all_l
         return matches
     from . import memory, consent
     keys = {_foundation_key(q) for q in (row["question"], *row["aliases"])}
+    geographic_key=getattr(answer,"geo_key",None)
+    geographic_demand=_geo_demand(question) if geographic_key else None
+    geo_subjects=getattr(answer,"geo_subjects",())
     seen = {record["memory_id"] for record, _, _ in matches}
     out = list(matches)
     for record, taught, value in (all_lessons if all_lessons is not None else memory.lessons(application, agent_id)):
-        if record["memory_id"] in seen or _foundation_key(taught.strip()) not in keys:
+        if record["memory_id"] in seen:
             continue
+        if _foundation_key(taught.strip()) not in keys:
+            if not geographic_key:
+                continue
+            other=_geo_demand(taught)
+            if (not other or not geographic_demand or other[0]!=geographic_demand[0]
+                    or other[1] not in geo_subjects or other[2]!=geographic_demand[2]):
+                continue
         if consent.protected_memory_text(value) or consent.sensitive(value):
             return None
         out.append((record, taught, value))

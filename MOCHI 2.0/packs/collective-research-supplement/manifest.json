@@ -3,10 +3,10 @@
   "id": "collective-research-supplement",
   "title": "MOCHI Collective Research Supplement",
   "author": "Arthur Godrick; AI-assisted paraphrase",
-  "version": "1.2",
+  "version": "1.3",
   "source_document": "Owner-directed experimental architecture and linked research",
   "date": "2026-12-30",
-  "verification": "Curated educational summaries; source names retained without links; not independently verified by MOCHI",
+  "verification": "Curated educational paraphrases; dedicated source cards checked against named publications; no independent replication by MOCHI",
   "retrieval_scope": "named",
   "aliases": [
     "research supplement",

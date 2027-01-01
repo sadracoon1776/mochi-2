@@ -15,7 +15,7 @@ class RuntimeExportInventory(unittest.TestCase):
     def test_launcher_modules_are_required_and_update_allowed(self):
         names=("desktop.js","translation_display.py","translation_provenance.py",
                "bilingual.py","latin_reference.py","italian.py","sumerian_reference.py",
-               "background.py","background_launcher.py","offline_bundle.py",
+               "background.py","background_launcher.py","offline_bundle.py","compositional_reference.py",
                "offline_install_manifest.json")
         for name in names:
             path=f"mochi_model/{name}"
@@ -26,7 +26,7 @@ class RuntimeExportInventory(unittest.TestCase):
         self.assertTrue(update.wanted(exporter.references.DATA_PACK_PATH))
 
     def test_runtime_data_and_generated_originals_stay_separate(self):
-        for path in ("data/memory.json","offline-kit/requirements.lock",
+        for path in ("data/memory.json","data/private_sources/MOCHI-private-compositional-facts-50000.zip","offline-kit/requirements.lock",
                      ".mochi-background/startup.log",
                      "mochi_model/.mochi-private/state.json","mochi_model/Data/owner.json",
                      "mochi_model/tests/private.json","mochi_model/build/mochi_tiny_v2.pt",
@@ -36,7 +36,7 @@ class RuntimeExportInventory(unittest.TestCase):
             self.assertNotIn(exporter.APP+"packs/"+name,exporter.required_paths())
         for ident in exporter.packs.ORIGINAL_BOOKS:
             self.assertFalse(exporter.included(exporter.packs.original_source_path(ident).as_posix()))
-        for path in ("data/memory.json","offline-kit/requirements.lock",
+        for path in ("data/memory.json","data/private_sources/MOCHI-private-compositional-facts-50000.zip","offline-kit/requirements.lock",
                      ".mochi-background/startup.log","tests/example.py","mochi_model/build/mochi_tiny_v1.pt"):
             self.assertFalse(update.wanted(path),path)
 

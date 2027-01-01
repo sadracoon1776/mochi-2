@@ -150,6 +150,11 @@ def _decide(application, owner, decision, code):
 
 def handle(application, owner, text):
     """Return None when the message isn't one of these commands."""
+    # Let the guarded chat clarify incomplete imperative roles before
+    # the panel consults any source bank. No action is selected here.
+    from . import intentions
+    if intentions.action_demand(text) is not None:
+        return None
     for reference in (kitchen.handle, academy.handle, dictionary.handle):
         # The primary HTML checks /panel before /chat. A definition the
         # owner explicitly taught must use the normal chat lesson lookup;
@@ -161,6 +166,8 @@ def handle(application, owner, text):
             return None
         result = reference(text)
         if result is not None:
+            if reference is academy.handle and getattr(result, "geo_key", (None,))[0] in {"capital","role"}:
+                return None  # preserve current reviewed evidence / teaching precedence
             if reference is academy.handle and getattr(result, "foundation_row", None) is not None:
                 matches = memory.recall_lesson_matches(application, owner, text)
                 if matches is None or matches:

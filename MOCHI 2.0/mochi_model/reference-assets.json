@@ -193,13 +193,13 @@
     },
     {
       "path": "packs/collective-journey-doctrine.zip",
-      "bytes": 11711,
-      "sha256": "d9ee8b6ca4b5c52c174efcebb6a2e921362f0f4cf5292a2fa0b93facb32d970f"
+      "bytes": 15075,
+      "sha256": "47032dbbf8b1308348344fccff77876233e550a7dd91094e7ef3fd6613803f09"
     },
     {
       "path": "packs/collective-research-supplement.zip",
-      "bytes": 20771,
-      "sha256": "ac849b7ee6d5263b7398bc96a96ca89f731b15e9f95602e38ddb95e6a236252e"
+      "bytes": 31666,
+      "sha256": "c3052b63bb07129a7f44508b2bc43ae54a82b11621de5cd250b3816b0e7e28e3"
     },
     {
       "path": "packs/mochi-academy.zip",

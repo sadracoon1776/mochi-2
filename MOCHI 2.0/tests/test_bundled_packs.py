@@ -71,7 +71,7 @@ class BundledPackTests(unittest.TestCase):
                 self.assertEqual(manifest["title"], title)
                 self.assertEqual(tuple(manifest.get("aliases", [])), aliases)
                 count += 1
-        self.assertEqual(count, 10)
+        self.assertEqual(count, 11)
 
     def test_unrelated_dispatch_never_opens_installed_reference_packs(self):
         for pack_id in packs.BUNDLED_PACKS:
@@ -83,19 +83,19 @@ class BundledPackTests(unittest.TestCase):
                 self.assertIsNone(packs.handle(self.app, "mochi-local", prompt))
             self.assertIn("Bundled local reference packs", packs.handle(self.app, "mochi-local", "bundled packs"))
         self.assertIn("rhythm", packs.handle(self.app, "mochi-local", "Study musical glossary: rhythm").lower())
-        self.assertEqual(len(packs.saved(self.app)), 10)
+        self.assertEqual(len(packs.saved(self.app)), 11)
 
     def test_fresh_boot_and_explicit_study_install(self):
         self.assertEqual(packs.saved(self.app), [])
         self.assertIn("bundled original; direct study", self.ask("packs"))
         catalog = self.ask("bundled packs")
         self.assertIn("collective-research-supplement", catalog)
-        self.assertEqual(catalog.count("direct read; no installed copy"), 10)
+        self.assertEqual(catalog.count("direct read; no installed copy"), 11)
         self.assertIn("MOCHI Collective Journey Doctrine",
                       self.ask("Study journey doctrine: reconstitution"))
         self.assertEqual(packs.saved(self.app), [])
         reply = self.ask("Install bundled pack journey doctrine")
-        self.assertIn("48 entries I can use", reply)
+        self.assertIn("64 entries I can use", reply)
         self.assertIn("2 held back", reply)
         target = packs.folder(self.app) / "collective-journey-doctrine.json"
         saved = target.read_bytes()
@@ -119,9 +119,75 @@ class BundledPackTests(unittest.TestCase):
                           self.ask(f"Install bundled pack {pack_id}"), pack_id)
         rows = {p["id"]: p for _, p in packs.saved(self.app)}
         self.assertEqual(set(rows), set(packs.BUNDLED_PACKS))
-        self.assertEqual(sum(not e["review"] for p in rows.values() for e in p["knowledge"]), 1115)
+        self.assertEqual(sum(not e["review"] for p in rows.values() for e in p["knowledge"]), 1190)
         self.assertEqual(sum(e["review"] for p in rows.values() for e in p["knowledge"]), 23)
         self.assertEqual([p_id for p_id, p in rows.items() if p["retrieval_scope"] == "general"], ["paleozoic-diet"])
+        self.calls.assert_not_called()
+
+    def test_research_supplement_named_sources_and_clean_display(self):
+        pack = packs._bundled_pack("collective-research-supplement")
+        self.assertEqual(pack["about"]["version"], "1.3")
+        self.assertEqual(pack["retrieval_scope"], "named")
+        self.assertEqual(len(pack["knowledge"]), 72)
+        self.assertEqual(len({e["topic"] for e in pack["knowledge"]}), 72)
+        before = self.app.runtime.memory.export_archive(agent_id=server.AGENT_ID)
+        cases = [
+            ("protons", "valence-quark", "U.S. Department of Energy"),
+            ("SNOLAB", "solar neutrinos", "10.1103/PhysRevLett.89.011301"),
+            ("quantum exchange", "total spin one", "Forschungszentrum Juelich"),
+            ("polaron repulsion", "zero temperature", "10.1103/x2xb-6hzv"),
+            ("which path detector", "detector sensitivity", "10.1038/36057"),
+            ("quantum entanglement", "faster-than-light", "10.1103/PhysRevLett.115.250402"),
+            ("muon g-2", "124 parts per billion", "10.1103/7clf-sm2v"),
+            ("Japanese tit", "reversed sequence", "10.1038/ncomms10986"),
+            ("whale codas", "8,719", "10.1038/s41467-024-47221-8"),
+            ("dolphins", "frequency contour", "10.1073/pnas.0509918103"),
+            ("elephants", "individual identifiers", "10.1038/s41559-024-02420-w"),
+            ("adult fly brain map", "139,255", "10.1038/s41586-024-07558-y"),
+            ("male fruit fly", "166,700", "10.1016/j.cell.2026.08.015"),
+            ("mouse cerebellum", "granule cells", "10.1038/s41586-026-10946-1"),
+            ("fungal mycelium", "construction cost", "10.1098/rspb.2007.0459"),
+            ("slime mold", "Tokyo", "10.1126/science.1177894"),
+            ("neurobiology of hallucinations", "not a diagnosis", "10.1155/2014/307106"),
+        ]
+        for term, marker, identifier in cases:
+            with self.subTest(term=term):
+                payload = self.ask_payload("Study research supplement: " + term)
+                self.assertIn(marker, payload["display_text"])
+                self.assertNotIn("MOCHI Collective Research Supplement", payload["display_text"])
+                self.assertNotIn("http://", payload["display_text"])
+                self.assertNotIn("https://", payload["text"])
+                self.assertFalse(payload["history_retained"])
+                self.assertTrue(payload["reference_only"])
+                cited = self.ask("what is your source")
+                self.assertIn("version 1.3", cited)
+                self.assertIn(identifier, cited)
+                self.assertEqual(packs.search(self.app, term), [])
+        self.assertEqual(packs.saved(self.app), [])
+        self.assertEqual(self.app.runtime.memory.export_archive(agent_id=server.AGENT_ID), before)
+        self.calls.assert_not_called()
+
+    def test_journey_extension_is_one_named_read_only_shelf(self):
+        pack = packs._bundled_pack("collective-journey-doctrine")
+        self.assertEqual(pack["about"]["version"], "1.1")
+        self.assertEqual(len(pack["knowledge"]), 66)
+        self.assertEqual(sum(e["review"] for e in pack["knowledge"]), 2)
+        before = self.app.runtime.memory.export_archive(agent_id=server.AGENT_ID)
+        fingerprint = self.app.knowledge_confidence.archive_fingerprint()
+        for number in range(49, 65):
+            q = f"Study journey doctrine: J{number}"
+            payload = self.ask_payload(q)
+            self.assertIn(f"Journey lesson J{number}", payload["text"])
+            self.assertNotIn("http", payload["display_text"].lower())
+            self.assertFalse(payload["history_retained"])
+            self.assertIn(f"Journey lesson J{number}", self.ask("What is your source?"))
+        for q in ("regex cache churn", "incomplete action frame", "weather snapshot",
+                  "compiled rule reuse", "known source retrieval"):
+            self.assertEqual(packs.search(self.app, q), [])
+        self.assertFalse(list(packs.folder(self.app).glob("*.json")))
+        self.assertIn("Held back, never used in answers (2)", self.ask("pack review journey doctrine"))
+        self.assertEqual(self.app.runtime.memory.export_archive(agent_id=server.AGENT_ID), before)
+        self.assertEqual(self.app.knowledge_confidence.archive_fingerprint(), fingerprint)
         self.calls.assert_not_called()
 
     def test_star_trek_data_is_local_named_fiction_not_training(self):

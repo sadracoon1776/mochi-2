@@ -173,6 +173,10 @@ def newer_files(data: bytes) -> dict[str, bytes]:
     incoming_manifest = None
     incoming_foundations = {}
     incoming_preflight = None
+    incoming_cookbook = None
+    cookbook_legacy = False
+    incoming_practical = None
+    incoming_geography = None
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         entries = archive.infolist()
         if len(entries) > MAX_ARCHIVE_ENTRIES:
@@ -206,6 +210,10 @@ def newer_files(data: bytes) -> dict[str, bytes]:
             if entry.is_dir():
                 continue
             parts = entry.filename.split("/", 2)
+            if (len(parts) == 3 and parts[1] == FOLDER
+                    and parts[2].casefold() in {p.casefold() for p in (references.COOKBOOK_PACK_PATH, references.PRACTICAL_PACK_PATH)}
+                    and parts[2] not in {references.COOKBOOK_PACK_PATH, references.PRACTICAL_PACK_PATH}):
+                raise ValueError("Refusing a noncanonical case variant of a pinned companion path.")
             if len(parts) == 2 and parts[1] == INTERFACE:
                 name = INTERFACE
             elif len(parts) == 2 and parts[1] in VOICE_REFERENCES:
@@ -215,7 +223,7 @@ def newer_files(data: bytes) -> dict[str, bytes]:
             elif len(parts) == 3 and parts[1] == FOLDER and wanted(parts[2]):
                 name = parts[2]
                 # Knowledge packs may be user-installed or customized; only add missing packs.
-                if name.startswith("packs/") and name.removeprefix("packs/") not in full_books.ORIGINAL_ARCHIVES and name != references.DATA_PACK_PATH and (HERE / name).exists() and (
+                if name.startswith("packs/") and name.removeprefix("packs/") not in full_books.ORIGINAL_ARCHIVES and name not in {references.DATA_PACK_PATH, references.COOKBOOK_PACK_PATH, references.PRACTICAL_PACK_PATH} and (HERE / name).exists() and (
                         not opening_manifest or name not in references.PATHS | {references.DATA_PACK_PATH}):
                     continue
             else:
@@ -227,7 +235,7 @@ def newer_files(data: bytes) -> dict[str, bytes]:
                 if (HERE / name).exists() or (HERE / name).is_symlink() or root_sample.exists() or root_sample.is_symlink():
                     continue
             key = name.casefold()
-            companion_paths = references.FOUNDATIONS_FILES | {references.PREFLIGHT_PATH, references.TAXONOMY_PATH, references.DATA_PACK_PATH}
+            companion_paths = references.FOUNDATIONS_FILES | {references.PREFLIGHT_PATH, references.TAXONOMY_PATH, references.DATA_PACK_PATH, references.COOKBOOK_PACK_PATH, references.GEOGRAPHY_PATH, references.PRACTICAL_PACK_PATH}
             if key in {p.casefold() for p in companion_paths} and name not in companion_paths:
                 raise ValueError("Refusing a noncanonical case variant of a pinned companion path.")
             if key in seen:
@@ -256,12 +264,27 @@ def newer_files(data: bytes) -> dict[str, bytes]:
                 incoming_foundations[name] = new
             if name == references.PREFLIGHT_PATH:
                 incoming_preflight = new
+            if name == references.GEOGRAPHY_PATH:
+                incoming_geography = new
             if name == references.TAXONOMY_PATH:
                 references.verify_bytes(name, new, references.TAXONOMY_ROW)
             if name == references.DATA_PACK_PATH:
                 references.verify_bytes(name, new, references.DATA_PACK_ROW)
                 if old is not None and old != new:
                     raise ValueError("Existing Data study archive differs from the shipped version; back it up before restoring.")
+            if name == references.COOKBOOK_PACK_PATH:
+                incoming_cookbook = new
+                if old is not None and old != new:
+                    old_row = (len(old), hashlib.sha256(old).hexdigest())
+                    if old_row == references.COOKBOOK_PREVIOUS_ROW:
+                        cookbook_legacy = True
+                    elif old_row != references.COOKBOOK_PACK_ROW:
+                        raise ValueError("Existing cookbook archive differs from the shipped version; back it up before restoring.")
+            if name == references.PRACTICAL_PACK_PATH:
+                incoming_practical = new
+                if old is not None and old != new:
+                    if (len(old), hashlib.sha256(old).hexdigest()) != references.PRACTICAL_PACK_ROW:
+                        raise ValueError("Existing practical archive differs from the shipped version; back it up before restoring.")
             if name == references.MANIFEST:
                 incoming_manifest = references.parse(new)
             if opening_manifest and name in references.PATHS:
@@ -273,7 +296,7 @@ def newer_files(data: bytes) -> dict[str, bytes]:
                     if pinned is None or (len(old), hashlib.sha256(old).hexdigest()) != pinned:
                         raise ValueError(f"Existing reference archive differs from the shipped version: {name}. "
                                          "Back up your local archive before restoring the verified release.")
-            if name in references.PATHS or name == references.TAXONOMY_PATH or name in references.FOUNDATIONS_FILES:
+            if name in references.PATHS or name in {references.TAXONOMY_PATH,references.GEOGRAPHY_PATH} or name in references.FOUNDATIONS_FILES:
                 same = old == new
             elif old is not None and target.suffix.lower() in {".py", ".json", ".html", ".js", ".txt", ".bat"}:
                 same = old.replace(b"\r\n", b"\n") == new.replace(b"\r\n", b"\n")
@@ -301,6 +324,28 @@ def newer_files(data: bytes) -> dict[str, bytes]:
         if row != pin:
             raise ValueError("Incoming foundational Academy manifest and signed code pin differ.")
         references.verify_bytes(references.FOUNDATIONS_PATH, incoming_foundations[references.FOUNDATIONS_PATH], row)
+    # Full release inventories must contain the companion. A partial updater
+    # may leave an unchanged pin alone but cannot remove/change it silently.
+    cookbook_pin = (references.cookbook_code_pin(incoming_preflight) if incoming_preflight is not None
+                    else references.COOKBOOK_PACK_ROW)
+    if cookbook_pin == references.COOKBOOK_PREVIOUS_ROW or (cookbook_legacy and cookbook_pin != references.COOKBOOK_PACK_ROW):
+        raise ValueError("Only the verified original cookbook 1.1 to 1.2 migration is supported; refusing downgrade or other replacement.")
+    if opening_manifest or incoming_cookbook is not None or cookbook_pin != references.COOKBOOK_PACK_ROW:
+        if incoming_cookbook is None:
+            raise ValueError("Signed release is missing the pinned World Home Cooking companion.")
+        references.verify_bytes(references.COOKBOOK_PACK_PATH, incoming_cookbook, cookbook_pin)
+    practical_pin = (references.practical_code_pin(incoming_preflight) if incoming_preflight is not None
+                     else references.PRACTICAL_PACK_ROW)
+    if opening_manifest or incoming_practical is not None or practical_pin != references.PRACTICAL_PACK_ROW:
+        if incoming_practical is None:
+            raise ValueError("Signed release is missing the pinned Practical Home and Trail companion.")
+        references.verify_bytes(references.PRACTICAL_PACK_PATH, incoming_practical, practical_pin)
+    geo_pin=(references.geography_code_pin(incoming_preflight) if incoming_preflight is not None else references.GEOGRAPHY_ROW)
+    if incoming_geography is not None:
+        if geo_pin is None:raise ValueError("Signed release geography has no code pin.")
+        references.verify_bytes(references.GEOGRAPHY_PATH,incoming_geography,geo_pin)
+    elif geo_pin is not None and (opening_manifest or geo_pin!=references.GEOGRAPHY_ROW):
+        raise ValueError("Signed release is missing pinned Academy geography.")
     return changed
 
 
@@ -381,10 +426,16 @@ def main(argv: list[str] | None = None) -> int:
             references.report(HERE)
             size = references.verify_foundations(HERE)
             print(f"Opening foundational Academy cards verified: {size:,} bytes.")
+            size=references.verify_geography(HERE)
+            print(f"Opening Academy geography verified: {size:,} bytes.")
             size = references.verify_taxonomy(HERE)
             print(f"Opening local noun taxonomy verified: {size:,} bytes.")
             size = references.verify_data_pack(HERE)
             print(f"Opening Star Trek Data study pack verified: {size:,} bytes.")
+            size = references.verify_cookbook_pack(HERE)
+            print(f"Opening World Home Cooking study pack verified: {size:,} bytes.")
+            size = references.verify_practical_pack(HERE)
+            print(f"Opening Practical Home and Trail study pack verified: {size:,} bytes.")
             full_books.report_full_books(HERE)
             full_books.report_academy_originals(HERE)
             return 0

@@ -29,6 +29,7 @@ _ROUTES = {
     "conversation_pause": ("await_input", "pause", "new user input"),
     "explicit_self_report": ("affect", "acknowledge_not_evidence", "new user input"),
     "communication_context": ("communication", "respond_without_learning", "fresh user input"),
+    "incomplete_action": ("communication", "clarify_no_execution", "explicit user input"),
     "verse_constraint_check": ("bounded_operation", "read_only_text_structure", "new explicit instruction"),
     "song_structure_check": ("bounded_operation", "read_only_text_structure", "new explicit instruction"),
     "bounded_text_transform": ("bounded_operation", "read_only_transform", "new explicit instruction"),

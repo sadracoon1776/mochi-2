@@ -769,7 +769,7 @@ def _respond_observed(application, agent_id, prompt, session_id=None):
     code = decision.get("code") if isinstance(decision,dict) else None
     protected = (consent.sensitive(prompt) or consent.sensitive(result.get("text",""))
                  or result.get("reference_only") is True
-                 or code in {"credential_protected","internal_details_withheld","possible_self_harm","possible_harm_to_others","communication_context","background_work","bounded_text_transform","song_structure_check","verse_constraint_check","season_calendar","date_arithmetic","weather_snapshot","live_weather_unavailable","sumerian_reference"}
+                 or code in {"credential_protected","internal_details_withheld","possible_self_harm","possible_harm_to_others","communication_context","incomplete_action","background_work","bounded_text_transform","song_structure_check","verse_constraint_check","season_calendar","date_arithmetic","weather_snapshot","live_weather_unavailable","sumerian_reference"}
                  or (state is not None and state.get("modelled") and result.get("history_retained") is False))
     return {**result,"private_turn":bool(protected)}
 
@@ -914,6 +914,18 @@ def _respond_turn(application, agent_id, prompt, session_id=None):
                 "history_retained":False,"communication":speech,
                 "decision":{"code":"communication_context","action":speech["kind"],
                             "reason":"The response follows the apparent speech target and context; it does not infer motive or change evidence, permissions, or memory."}}
+    if agent_id=="mochi-local" and application.runtime.consent_ledger is None and (action_frame:=intentions.action_demand(prompt)):
+        answer=intentions.action_clarification(application,agent_id,session_id,action_frame)
+        if answer is not None:
+            STATE["private"]=True
+            STATE["modelled"]=False
+            STATE["asked"]=STATE["missed"]=None
+            application.clear_claim_latch(agent_id,session_id)
+            for key in ("held","memory_conflict","recipe_source","recall_progress","draft"):
+                STATE.pop(key,None)
+            return {"text":answer,"session_id":session_id,"history_retained":False,
+                    "decision":{"code":"incomplete_action","action":"clarify_no_execution",
+                                "verb":action_frame.verb,"actor":action_frame.actor,"missing":list(action_frame.missing)}}
     from . import local_clock
     if season:=local_clock.season_reply(prompt,local_clock.clock_for(application)):
         STATE["asked"]=STATE["missed"]=None
@@ -970,6 +982,17 @@ def _respond_turn(application, agent_id, prompt, session_id=None):
         return {"text":shared or weather,"session_id":session_id,"history_retained":False,
                 "decision":{"code":"weather_snapshot" if shared else "live_weather_unavailable",
                             "action":"read_only" if shared else "withhold_live_claim"}}
+    # Explicit private source reading is a narrow, owner-local named route.
+    # It never installs a deck or forwards any source text to a model.
+    from . import compositional_reference
+    if (fact_ref := compositional_reference.handle(application, agent_id, prompt)) is not None:
+        STATE["asked"] = STATE["missed"] = None
+        STATE["private"] = True
+        STATE["modelled"] = False
+        application.clear_claim_latch(agent_id, session_id)
+        for key in ("held","memory_conflict","recipe_source","recall_progress","draft"):
+            STATE.pop(key,None)
+        return {**packs.reference_payload(application,agent_id,session_id,fact_ref),"session_id":session_id}
     # A lexical category request is read-only and cannot teach a fact or
     # create an owner classification record. Only explicit listed items
     # enter this bounded reference route.
@@ -1791,6 +1814,10 @@ def chat(application, agent_id, prompt, session_id=None):
             STATE["asked"] = STATE["missed"] = None
             STATE["private"] = True
             return {**packs.reference_payload(application, agent_id, session_id, food), "session_id": session_id}
+    if (project_source:=packs.project_reference(application,agent_id,text,session_id=session_id)) is not None:
+        STATE["asked"] = STATE["missed"] = None
+        STATE["private"] = True
+        return {**packs.reference_payload(application,agent_id,session_id,project_source), "session_id":session_id}
     for reference in (kitchen.handle, academy.handle, dictionary.handle):
         if (answer := reference(text)) is not None:
             STATE["asked"] = STATE["missed"] = None
@@ -1802,6 +1829,11 @@ def chat(application, agent_id, prompt, session_id=None):
             else:
                 result=say(answer)
             return result
+    if collective.local_owner(application,agent_id):
+        if (practical := packs.practical_direct(application,agent_id,text,session_id=session_id)) is not None:
+            STATE["asked"] = STATE["missed"] = None
+            STATE["private"] = True
+            return {**packs.reference_payload(application, agent_id, session_id, practical), "session_id": session_id}
     # Local exact lessons, Academy and conversions already had precedence.
     # Do not let the tiny model fabricate a cooking method when no recipe matched.
     if collective.local_owner(application,agent_id):
@@ -1812,6 +1844,7 @@ def chat(application, agent_id, prompt, session_id=None):
                 return {**packs.reference_payload(application, agent_id, session_id, recipe), "session_id": session_id}
             STATE["recipe_source"] = {"dish": dish, "approved": False}
             guide = (" I can review a local attachment while offline." if brain._locked() else "")
+            guide += " If you prefer a known local alternative, include its category in a new recipe request." 
             from_source = []
             for title, passage in documents.passages(application, dish, limit=3):
                 if re.search(r"(?<!\w)" + re.escape(dish) + r"(?!\w)", passage, re.I):

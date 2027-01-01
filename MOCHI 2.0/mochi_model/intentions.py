@@ -4,8 +4,171 @@ An objective is a statement of purpose. It never grants permission to act.
 Nothing here reads the model's replies: only what the user types changes anything.
 """
 import re
+from dataclasses import dataclass
 
 from . import consent
+
+@dataclass(frozen=True)
+class ActionDemand:
+    """Incomplete imperative: actor and missing semantic roles, no authority."""
+    actor: str
+    verb: str
+    object: str
+    missing: tuple[str,...]
+    sense: str
+
+
+# Fixed valency classes. A command becomes actionable only through the
+# existing supported handler, never through this advisory parse.
+_ACTION_ROLES={
+    "read":("source",),"summarize":("source",),"summarise":("source",),
+    "review":("source",),"analyze":("source",),"analyse":("source",),
+    "translate":("text","language"),"compare":("first","second"),
+    "write":("subject",),"draft":("subject",),"open":("target",),
+    "run":("object_or_destination",),"move":("object_or_destination",),
+    "search":("target","scope"),"find":("target","scope"),
+    "study":("topic_or_book",),"book":("reference_or_reservation",),
+    "plan":("goal",),"test":("target",),"check":("target",),
+    "show":("target",),
+}
+_ACTION_HEADER=re.compile(r"(?:(?:(?:can|could|would|will) you )?(?:please )?)("
+    + "|".join(sorted(_ACTION_ROLES,key=len,reverse=True))
+    + r")(?: ([a-z0-9][a-z0-9 '-]{0,100}))?(?: please)?[.!?]?:?",re.I)
+_ACTION_REFERENT=re.compile(r"(?:it|this|that|them|these|those|the thing|the stuff)")
+_MOVEMENT=re.compile(r"(?:to|towards?|around|behind|beside|across|along|away|outside|inside)(?: (.+))?")
+_SOURCE_PART=re.compile(r"(?:(?:a|the|this|that) )?(chapter|section|page)(?: (\d{1,4}))?")
+_TRANSLATE_DEST=re.compile(r"(?:this |that |it )?(?:to|into) ([a-z][a-z -]{1,30})")
+_COMPARE_INCOMPLETE=re.compile(r"([a-z][a-z0-9 '-]{0,50}) (?:to|with|and)")
+_RUN_TEST=re.compile(r"(?:the |some |my )?(?:tests?|checks?|benchmarks?|program|script|command)")
+_RUNAROUND=re.compile(r"runaround (?:behind|beside|to|around) [a-z][a-z -]{0,60}[.!?]?",re.I)
+_RUNAROUND_CONFLICT=re.compile(r"\b(?:and|or|but|if|unless|not|never)\b",re.I)
+_ACTION_CONFLICT=re.compile(r"\b(?:not|never|don't|do not|if|unless|pretend|suppose|then|because|said|told|or|but)\b")
+_ACTION_SELECTION=re.compile(r"[a-z0-9-]{1,80}")
+# Match Python's Unicode case-insensitive ASCII letter equivalence for
+# the closed verb vocabulary only (not payload or source text).
+_ACTION_VERB_FOLD=str.maketrans({"İ":"i","ı":"i","ſ":"s","K":"k"})
+
+
+def action_demand(prompt):
+    """Parse only incomplete or physically impossible whole imperatives.
+
+    A supplied object/target remains with its existing route. This parser
+    cannot execute anything, infer a user report or grant permission.
+    """
+    if not isinstance(prompt,str) or not 0<len(prompt.strip())<=150:
+        return None
+    text=prompt.strip().replace("’","'")
+    # Existing bare operator review command is not an incomplete action.
+    if text.casefold().rstrip(".!?").strip()=="review":
+        return None
+    # A contraction inside a word is not a quote. Paired quotation, mixed
+    # instructions, punctuation inside the clause or conditional speech
+    # are not incomplete commands.
+    m=_ACTION_HEADER.fullmatch(text)
+    if not m:
+        # "runaround" is a real noun as well as a possible typing error.
+        # Ask on an explicitly movement-shaped phrase; never silently
+        # correct it into an executable command.
+        if (text[:10].lower()=="runaround " and _RUNAROUND.fullmatch(text)
+                and not _RUNAROUND_CONFLICT.search(text)):
+            return ActionDemand("assistant","run","",("intended_sense",),"movement_ambiguous")
+        return None
+    verb=m[1].translate(_ACTION_VERB_FOLD).casefold();obj=(m[2] or "").strip()
+    obj=obj.casefold()
+    if obj=="please":
+        obj=""
+    elif obj.endswith(" please"):
+        obj=obj[:-7].strip()
+    if obj and _ACTION_CONFLICT.search(obj):
+        return None
+    if " and " in obj and not (verb=="compare" and _COMPARE_INCOMPLETE.fullmatch(obj)):
+        return None
+    if not obj or _ACTION_REFERENT.fullmatch(obj):
+        return ActionDemand("assistant",verb,obj,_ACTION_ROLES[verb],"missing")
+    if verb in {"run","move"}:
+        if movement:=_MOVEMENT.fullmatch(obj):
+            return ActionDemand("assistant",verb,obj,("destination",) if not movement[1] else (),
+                                "physical")
+        if verb=="run" and _RUN_TEST.fullmatch(obj):
+            return ActionDemand("assistant",verb,obj,("project_or_command",),"software")
+    if verb=="read" and (part:=_SOURCE_PART.fullmatch(obj)):
+        return ActionDemand("assistant",verb,obj,("book","part") if not part[2] else ("book",),"source_part")
+    if verb=="translate" and _TRANSLATE_DEST.fullmatch(obj):
+        return ActionDemand("assistant",verb,obj,("text",),"missing")
+    if verb=="compare" and _COMPARE_INCOMPLETE.fullmatch(obj):
+        return ActionDemand("assistant",verb,obj,("second",),"missing")
+    return None
+
+
+def _action_reply(application,agent_id,session_id,frame):
+    """Ask for a missing role without dispatching or inventing a referent."""
+    verb=frame.verb
+    if frame.sense=="movement_ambiguous":
+        return "Did you mean run around? I can't physically move, but I can help describe a scene or clarify what you mean."
+    if frame.sense=="physical":
+        return ("Where do you mean? I can't physically move, but I can help you think through directions or a scenario."
+                if frame.missing else "I can't physically move to a place or run around. If you mean a scene, exercise directions or a computer task, tell me which.")
+    if frame.sense=="software":
+        return "Which project or test command do you mean? I can help review the steps or results; I haven't run a program."
+    if verb in {"run","move"}:
+        return "Run what, or where? Do you mean a computer task or physical movement? I can't physically move or launch arbitrary software from chat." if verb=="run" else "Move what, and where? I can't physically move things."
+    if verb in {"read","summarize","summarise","review","analyze","analyse"}:
+        # No source-bank inspection for a bare verb. Only use existing
+        # owner/session selection metadata to clarify a definite reference.
+        context=application.session_references(agent_id,session_id) if frame.object else None
+        selection=context.get("book_title_selection") if context else None
+        if selection and isinstance(selection,(tuple,list)) and len(selection)==2 and _ACTION_SELECTION.fullmatch(str(selection[1])):
+            kind,ident=selection
+            if kind in {"original","academy"}:
+                if frame.sense=="source_part" and "part" not in frame.missing:
+                    return f"Do you mean {frame.object} of the local book {ident}? I haven't opened it."
+                return f"Do you mean the local book {ident}? Tell me the chapter or page so I don't choose a different source."
+        if frame.sense=="source_part":
+            if "part" not in frame.missing:
+                return f"Which book should I read {frame.object} from?"
+            return f"Which book and {frame.object.split()[-1]} should I read?"
+        return f"What should I {verb}? Paste the text or name a saved document or book."
+    if verb=="translate":
+        return "What text should I translate?" if frame.missing==("text",) else "What text should I translate, and into which language?"
+    if verb=="compare":
+        return "What should I compare it with?" if frame.missing==("second",) else "Which two things should I compare?"
+    if verb in {"write","draft"}:
+        return f"What would you like me to {verb}, and what is it about?"
+    if verb=="open":
+        return "What should I open? Name a local reference or explain the task; I haven't opened anything."
+    if verb in {"search","find"}:
+        return f"What should I {verb}, and where should I look? You can name a local source or give me some text."
+    if verb=="study":
+        return "What would you like to study? Name a topic or an exact book title."
+    if verb=="book":
+        return "Do you mean a book to read, or making a reservation? Tell me which; I haven't booked anything."
+    if verb=="plan":
+        return "What goal would you like to plan for?"
+    if verb in {"test","check"}:
+        return f"What would you like me to {verb}? Name the specific task, program or result; nothing has run."
+    if verb=="show":
+        return "What would you like me to show?"
+    return None
+
+
+def action_clarification(application,agent_id,session_id,frame):
+    """A lightweight expression layer, never an execution or factual answer."""
+    reply=_action_reply(application,agent_id,session_id,frame)
+    if not reply or frame.sense!="missing" or frame.object or frame.verb=="book":
+        return reply
+    from mochi.temporary_state import SERIOUS
+    traits=application.temperament.read()["traits"]
+    signals=application.temporary_state.read(agent_id)
+    if traits["playfulness_and_imagination"]<70 or any(k in signals for k in (*SERIOUS,"frustration","uncertainty","concentration")):
+        return reply
+    # The selected action role still determines the question. Style only
+    # changes phrasing, not scope, capability or authority.
+    if frame.verb=="run":
+        return "Run? Hehe, where are we going? Or do you mean a computer task? I can't physically move or launch arbitrary software from chat."
+    if frame.verb=="read":
+        return "Ooh, what are we reading? Paste the text or name a saved document or book."
+    return "Ooh, "+reply[0].lower()+reply[1:]
+
 
 OWNER_NOTE = "Decided by the owner in chat, on this local agent's behalf."
 

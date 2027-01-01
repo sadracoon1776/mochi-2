@@ -8,9 +8,9 @@
       "sha256": "1daff9e75152589755fbe2ef3c61cd564cf860bf2dd93ac16e803085acffad0f"
     },
     "collective-journey-doctrine": {
-      "available": 48,
+      "available": 64,
       "held": 2,
-      "sha256": "d9ee8b6ca4b5c52c174efcebb6a2e921362f0f4cf5292a2fa0b93facb32d970f"
+      "sha256": "47032dbbf8b1308348344fccff77876233e550a7dd91094e7ef3fd6613803f09"
     },
     "collective-research-supplement": {
       "available": 54,
@@ -76,8 +76,8 @@
     },
     {
       "path": "MOCHI 2.0/packs/collective-journey-doctrine.zip",
-      "sha256": "d9ee8b6ca4b5c52c174efcebb6a2e921362f0f4cf5292a2fa0b93facb32d970f",
-      "bytes": 11711
+      "sha256": "47032dbbf8b1308348344fccff77876233e550a7dd91094e7ef3fd6613803f09",
+      "bytes": 15075
     },
     {
       "path": "learning-materials/academy/MOCHI_ACADEMY_MANUAL.md",
@@ -191,8 +191,8 @@
     },
     {
       "path": "learning-materials/architecture/CROSS_REFERENCE_INDEX.json",
-      "sha256": "845521d0bba243dd2e3d7fae27b25abcc21fa2aec2cd81f85b7d47a953fa0d02",
-      "bytes": 27087
+      "sha256": "a17762d436b90c6036d4f1708255dd8b364071632fe186ac3ab08336e1701155",
+      "bytes": 32513
     },
     {
       "path": "MOCHI 2.0/packs/star-trek-data.zip",
