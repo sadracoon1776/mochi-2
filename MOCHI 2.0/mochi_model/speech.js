@@ -69,7 +69,7 @@
       result.push(rest.slice(0, cut).trim());
       rest = rest.slice(cut).trim();
     }
-    return result.filter(part => /[A-Za-z0-9]/.test(part));
+    return result.filter(part => /[\p{L}\p{N}]/u.test(part));
   }
 
   // All three local engines return PCM WAV. A bounded envelope is extracted
@@ -155,8 +155,9 @@
       // Aborting synchronously finishes the currently playing clip (if any).
       if (this.current) this.current.finish();
     }
-    async speak(text) {
+    async speak(text,locale='en') {
       this.stop();
+      if(!['en','it'].includes(locale)){this.onError('No supported local voice for this language.');return;}
       const controller = new AbortController();
       this.controller = controller;
       const {signal} = controller;
@@ -165,7 +166,9 @@
       const {pitch, rate: legacyRate, ...profile} = this.settings;
       const excitation = this.excitation ? this.excitation.slice() : null;
       if (signal.aborted) return;
-      const engine = this.engine;
+      // Italian uses only the pinned Italian Piper voice, without changing
+      // the owner's separately selected English engine or acoustic profile.
+      const engine = locale==='it'?'piper':this.engine;
       const rate = engine === "piper" ? this.clearRate : legacyRate;
       const strength = this.neuralStrength, noise = this.neuralNoise;
       try {
@@ -174,7 +177,7 @@
           const response = await fetch('/speak', {
             method: 'POST', headers: {'Content-Type': 'application/json'},
             cache: 'no-store', signal,
-            body: JSON.stringify(engine === 'openvoice' ? {text: part, rate, engine, strength, noise} : engine === 'piper' ? {text: part, rate, engine} : {text: part, pitch, rate, profile, excitation, engine})
+            body: JSON.stringify(engine === 'openvoice' ? {text: part, rate, engine, strength, noise} : engine === 'piper' ? (locale==='it'?{text:part,rate,engine,locale}:{text: part, rate, engine}) : {text: part, pitch, rate, profile, excitation, engine})
           });
           if (!response.ok) {
             let message = 'Local synthesis failed (' + response.status + ').';
@@ -244,24 +247,29 @@
   }
 
   function controls(parent, player, allowed, {expanded=false,onStatus=()=>{}}={}) {
+    // The classic fallback does not load the illustrated HUD preference.
+    const hud=window.MochiHud||{text:(node,value)=>{node.textContent=value;},attr:(node,name,value)=>node.setAttribute(name,value)};
     const add = (label, fn) => {
       const button = document.createElement('button');
       button.type = 'button';
-      button.textContent = label;
+      hud.text(button,label);
       button.addEventListener('click', fn);
       parent.appendChild(button);
     };
-    add('Voice preview', () => { if (allowed()) player.speak(DEMO); });
+    add('Voice preview', () => { if (allowed()) { if(window.MochiHud?.language==='it')player.speak('Ciao! Sono Mochi. Come stai oggi?','it');else player.speak(DEMO); } });
     add('Stop speaking', () => player.stop());
     const details = document.createElement('details');
     const summary = document.createElement('summary');
-    summary.textContent = 'Voice settings';
+    hud.text(summary,'Voice settings');
     details.appendChild(summary);
     const panel = document.createElement('div');
     if(!expanded){panel.style.maxHeight = 'min(38vh, 300px)';panel.style.overflowY = 'auto';}
     const heading = document.createElement('div');
     heading.textContent = identityName + ' · voice identity';
     panel.appendChild(heading);
+    const localeNote=document.createElement('p');
+    hud.text(localeNote,'These controls configure the English voice. Italian uses the local Italian Piper voice when available. The preview above follows the interface language.');
+    panel.appendChild(localeNote);
     const sourceLabel = document.createElement('div');
     sourceLabel.className = 'mochi-voice-source';
     const syncSource = () => {
@@ -281,12 +289,12 @@
     let editVersion = 0;
     const engineLabel = document.createElement('label');
     engineLabel.style.display = 'block';
-    engineLabel.textContent = 'Speech engine: ';
+    hud.text(engineLabel,'Speech engine: ');
     const engineSelect = document.createElement('select');
-    engineSelect.setAttribute('aria-label', 'Speech engine');
+    hud.attr(engineSelect,'aria-label','Speech engine');
     for (const [id, label] of [['piper', clearIdentity.name + ' (Piper, default)'], ['formant', 'Original synthesizer (offline alternate)'], ['openvoice', 'OpenVoice V2 (local conversion alternate)']]) {
       const choice = document.createElement('option');
-      choice.value = id; choice.textContent = label;
+      choice.value = id; hud.text(choice,label);
       engineSelect.appendChild(choice);
     }
     engineSelect.value = player.engine;
@@ -300,10 +308,10 @@
     const refreshEngineStatus = async () => {
       const version = ++statusGeneration;
       if (player.engine === 'formant') {
-        engineStatus.textContent = 'Original synthesizer: no setup required.';onStatus('amber','Built-in synthesizer selected · preview to check audio');
+        hud.text(engineStatus,'Original synthesizer: no setup required.');onStatus('amber','Built-in synthesizer selected · preview to check audio');
         return;
       }
-      engineStatus.textContent = 'Checking local neural voice files…';onStatus('amber','Checking local speech files…');
+      hud.text(engineStatus,'Checking local neural voice files…');onStatus('amber','Checking local speech files…');
       try {
         const response = await fetch('/voice/status', {cache: 'no-store'});
         const value = await response.json();
@@ -311,9 +319,10 @@
         if (version !== statusGeneration || player.engine === 'formant') return;
         const installed=player.engine==='piper'?value.piper_ready===true:value.ready===true;
         onStatus(installed?'green':'red',installed?'Selected voice installed · preview to check audio':'Selected voice not installed');
-        engineStatus.textContent = player.engine === 'piper' ? (value.piper_ready ? 'Piper is installed locally. No voice conversion.' : 'Piper is not set up. Close MOCHI and run MOCHI.bat --setup-speech once while online, or explicitly choose the original synthesizer.') : value.message + (value.ready ? ' Lower conversion noise or reference strength if vocals sound rough.' : '');
+        if(player.engine === 'piper')hud.text(engineStatus,value.piper_ready ? 'Piper is installed locally. No voice conversion.' : 'Piper is not set up. Close MOCHI and run MOCHI.bat --setup-speech once while online, or explicitly choose the original synthesizer.');
+        else engineStatus.textContent=value.message + (value.ready ? ' Lower conversion noise or reference strength if vocals sound rough.' : '');
       } catch (_) {
-        if (version === statusGeneration){engineStatus.textContent = 'Could not check the local speech installation.';onStatus('red','Voice installation status unavailable');}
+        if (version === statusGeneration){hud.text(engineStatus,'Could not check the local speech installation.');onStatus('red','Voice installation status unavailable');}
       }
     };
     const setEngine = (engine) => {
@@ -331,21 +340,21 @@
     refreshEngineStatus();
     const vowelPreview = document.createElement('button');
     vowelPreview.type = 'button';
-    vowelPreview.textContent = 'Vowel practice preview';
+    hud.text(vowelPreview,'Vowel practice preview');
     vowelPreview.addEventListener('click', () => {
       if (allowed()) player.speak(clearIdentity.preview);
     });
     panel.appendChild(vowelPreview);
     const contextualPreview = document.createElement('button');
     contextualPreview.type = 'button';
-    contextualPreview.textContent = 'Vowels in sentences';
+    hud.text(contextualPreview,'Vowels in sentences');
     contextualPreview.addEventListener('click', () => {
       if (allowed()) player.speak(clearIdentity.practice);
     });
     panel.appendChild(contextualPreview);
     const restoreClear = document.createElement('button');
     restoreClear.type = 'button';
-    restoreClear.textContent = 'Restore approved clear voice';
+    hud.text(restoreClear,'Restore approved clear voice');
     restoreClear.addEventListener('click', () => {
       player.clearRate = clearIdentity.rate;
       try { localStorage.removeItem('mochi_clear_voice_rate'); } catch (_) {}
@@ -358,11 +367,11 @@
       const title = document.createElement('span');
       const input = document.createElement('input');
       input.type = 'range'; input.min = 0; input.max = max; input.step = step;
-      input.setAttribute('aria-label', label);
+      hud.attr(input,'aria-label',label);
       const sync = () => {
         input.value = player[property];
         input.disabled = player.engine !== 'openvoice';
-        title.textContent = label + ': ' + player[property] + ' ';
+        hud.text(title,label + ': ' + player[property] + ' ');
       };
       sync();
       input.addEventListener('input', () => {
@@ -384,12 +393,12 @@
       const input = document.createElement('input');
       input.type = 'range';
       input.min = min; input.max = max; input.step = step;
-      input.setAttribute('aria-label', label);
+      hud.attr(input,'aria-label',label);
       const sync = () => {
         const selectedValue = key === 'rate' && player.engine === 'piper' ? player.clearRate : player.settings[key];
         input.value = selectedValue;
         input.disabled = player.engine !== 'formant' && key !== 'rate';
-        value.textContent = label + ': ' + selectedValue + suffix + ' ';
+        hud.text(value,label + ': ' + selectedValue + suffix + ' ');
       };
       sync();
       input.addEventListener('input', () => {
@@ -410,7 +419,7 @@
     for (const spec of profileControls) range(spec);
     const reset = document.createElement('button');
     reset.type = 'button';
-    reset.textContent = 'Reset voice identity';
+    hud.text(reset,'Reset voice identity');
     reset.addEventListener('click', () => {
       editVersion++;
       setEngine('formant');
@@ -424,7 +433,7 @@
     panel.appendChild(reset);
     const oscillator = document.createElement('button');
     oscillator.type = 'button';
-    oscillator.textContent = 'Use original oscillator';
+    hud.text(oscillator,'Use original oscillator');
     oscillator.addEventListener('click', () => {
       editVersion++;
       setEngine('formant');
@@ -442,11 +451,11 @@
     file.type = 'file';
     file.accept = '.json,application/json';
     file.hidden = true;
-    file.setAttribute('aria-label', 'Voice profile file');
+    hud.attr(file,'aria-label','Voice profile file');
     panel.appendChild(file);
     const load = document.createElement('button');
     load.type = 'button';
-    load.textContent = 'Load voice profile';
+    hud.text(load,'Load voice profile');
     load.addEventListener('click', () => { if (allowed()) file.click(); });
     file.addEventListener('change', async () => {
       const selected = file.files[0];
@@ -458,7 +467,7 @@
         const document = JSON.parse((await selected.text()).replace(/^\uFEFF/, ''));
         const checked = validateDocument(document);
         if (version !== editVersion || !allowed()) {
-          status.textContent = 'Voice profile was not loaded because the voice controls changed.';
+          hud.text(status,'Voice profile was not loaded because the voice controls changed.');
           return;
         }
         // Validate the entire document before mutating any setting.
@@ -470,7 +479,7 @@
         }
         storeExcitation(checked.excitation);
         for (const sync of rows) sync();
-        status.textContent = 'Voice profile loaded. Press Voice preview to audition it.';
+        hud.text(status,'Voice profile loaded. Press Voice preview to audition it.');
       } catch (error) {
         status.textContent = 'Voice profile not loaded: ' + error.message;
       }
@@ -478,7 +487,7 @@
     panel.appendChild(load);
     const save = document.createElement('button');
     save.type = 'button';
-    save.textContent = 'Save voice profile';
+    hud.text(save,'Save voice profile');
     save.addEventListener('click', () => {
       const document = {format: profileFormat, settings: {...player.settings}, excitation: player.excitation ? player.excitation.slice() : null};
       try { validateDocument(document); }
@@ -489,7 +498,7 @@
       window.document.body.appendChild(anchor);
       anchor.click(); anchor.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-      status.textContent = 'Voice profile exported as a local JSON file.';
+      hud.text(status,'Voice profile exported as a local JSON file.');
     });
     panel.append(save, status);
     if(expanded)parent.appendChild(panel);else{details.appendChild(panel);parent.appendChild(details);}

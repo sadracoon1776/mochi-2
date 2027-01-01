@@ -371,7 +371,10 @@ class MochiHandler(BaseHTTPRequestHandler):
                     re.fullmatch(r"[0-9a-f]{24}",os.environ.get("MOCHI_OLLAMA_SETUP_RUN",""))) else None,
                 "piper_setup_run": os.environ.get("MOCHI_PIPER_SETUP_RUN") if (
                     os.environ.get("MOCHI_PIPER_SETUP_VERIFIED")=="1" and
-                    re.fullmatch(r"[0-9a-f]{24}",os.environ.get("MOCHI_PIPER_SETUP_RUN",""))) else None})
+                    re.fullmatch(r"[0-9a-f]{24}",os.environ.get("MOCHI_PIPER_SETUP_RUN",""))) else None,
+                "piper_setup_locale": os.environ.get("MOCHI_PIPER_SETUP_LOCALE") if (
+                    os.environ.get("MOCHI_PIPER_SETUP_VERIFIED")=="1" and
+                    os.environ.get("MOCHI_PIPER_SETUP_LOCALE") in ("en","it")) else None})
         try:
             if path == "/status": return self._send_json(200, self.application.status())
             if path == "/plans": return self._send_json(200, {"plans": self.application.list_plans(AGENT_ID)})
@@ -438,8 +441,12 @@ class MochiHandler(BaseHTTPRequestHandler):
                 engine = body.get("engine", "piper")
                 if engine not in ("formant", "openvoice", "piper"):
                     return self._send_json(400, {"error": "unknown_voice_engine"})
+                locale=body.get("locale","en")
+                if locale not in ("en","it") or (locale!="en" and engine!="piper"):
+                    return self._send_json(400,{"error":"Only English and installed Italian Piper speech are supported."})
                 if engine in ("openvoice", "piper"):
                     allowed = {"engine", "text", "rate"}
+                    if engine=="piper":allowed.add("locale")
                     if engine == "openvoice":
                         allowed |= {"strength", "noise"}
                     if not set(body).issubset(allowed) or "text" not in body:
@@ -447,7 +454,8 @@ class MochiHandler(BaseHTTPRequestHandler):
                     data = Path(self.application.runtime.registry_path).parent if self.application else DATA_DIR
                     audio = neural_voice.synthesize(neural_voice.directory_for(data), body["text"], rate=body.get("rate", neural_voice.default_rate(engine)), engine=engine,
                                                     strength=body.get("strength", neural_voice.DEFAULT_STRENGTH),
-                                                    noise=body.get("noise", neural_voice.DEFAULT_CONVERSION_NOISE))
+                                                    noise=body.get("noise", neural_voice.DEFAULT_CONVERSION_NOISE),
+                                                    **({"locale":locale} if locale!="en" else {}))
                 else:
                     if not set(body).issubset({"engine", "text", "pitch", "rate", "profile", "excitation"}) or "text" not in body:
                         return self._send_json(400, {"error": "expected_text_and_optional_pitch_rate_profile_excitation"})

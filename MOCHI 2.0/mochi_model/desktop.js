@@ -1,41 +1,42 @@
 // Transient local tool controls and artifact display. Not a second chat or store.
 (function(){
+  const hud=window.MochiHud;
   const make=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n;};
-  const board=make('aside');board.id='mochi-mini-desktop';board.className='mochi-mini-desktop';board.hidden=true;board.setAttribute('aria-label','Mochi mini desktop');
-  const header=make('header'),title=make('h2','Mini desktop'),close=make('button','Close');close.type='button';close.setAttribute('aria-label','Close mini desktop');header.append(title,close);
+  const board=make('aside');board.id='mochi-mini-desktop';board.className='mochi-mini-desktop';board.hidden=true;hud.attr(board,'aria-label','Mochi mini desktop');
+  const header=make('header'),title=hud.text(make('h2'),'Mini desktop'),close=hud.text(make('button'),'Close');close.type='button';hud.attr(close,'aria-label','Close mini desktop');header.append(title,close);
   const controls=make('div');controls.className='desktop-controls';controls.hidden=true;
-  const output=make('section');output.className='desktop-output';output.setAttribute('aria-label','Tool results and displayed material');
+  const output=make('section');output.className='desktop-output';hud.attr(output,'aria-label','Tool results and displayed material');
   const kind=make('p');kind.className='desktop-kind';
-  const body=make('div');body.className='desktop-body';body.setAttribute('role','region');body.setAttribute('aria-label','Displayed material');body.setAttribute('aria-live','polite');
+  const body=make('div');body.className='desktop-body';body.setAttribute('role','region');hud.attr(body,'aria-label','Displayed material');body.setAttribute('aria-live','polite');
   const actions=make('div');actions.className='desktop-actions';
   const translation=make('section');translation.className='desktop-translation';translation.hidden=true;
-  translation.setAttribute('aria-label','Automatic translation preview');translation.setAttribute('aria-live','polite');
+  hud.attr(translation,'aria-label','Automatic translation preview');translation.setAttribute('aria-live','polite');
   output.append(kind,body,actions);board.append(header,controls,output,translation);document.body.appendChild(board);
   let objectURL=null,generation=0,tool=null,toolSerial=0,translationOnly=false,closeSerial=0;
-  const viewer=make('dialog');viewer.id='mochi-image-enlarged';viewer.setAttribute('aria-label','Enlarged local image');
-  const full=make('img');full.alt='Enlarged shared image';const dismiss=make('button','Close image');dismiss.type='button';viewer.append(dismiss,full);document.body.appendChild(viewer);
+  const viewer=make('dialog');viewer.id='mochi-image-enlarged';hud.attr(viewer,'aria-label','Enlarged local image');
+  const full=make('img');hud.attr(full,'alt','Enlarged shared image');const dismiss=hud.text(make('button'),'Close image');dismiss.type='button';viewer.append(dismiss,full);document.body.appendChild(viewer);
   dismiss.addEventListener('click',()=>viewer.close());
   function release(){generation++;if(viewer.open)viewer.close();full.removeAttribute('src');if(objectURL){URL.revokeObjectURL(objectURL);objectURL=null;}}
-  function reset(label){release();translationOnly=false;output.hidden=false;kind.textContent=label;body.replaceChildren();actions.replaceChildren();output.scrollTop=0;board.hidden=false;}
+  function reset(label){release();translationOnly=false;output.hidden=false;delete kind.dataset.mochiHudText;kind.removeAttribute('lang');kind.textContent=label;body.replaceChildren();actions.replaceChildren();output.scrollTop=0;board.hidden=false;}
   function detach(force=false){
     if(tool&&!force&&tool.canLeave&&!tool.canLeave())return false;
     const old=tool;tool=null;if(old?.cleanup)old.cleanup();
-    controls.replaceChildren();controls.hidden=true;title.textContent='Mini desktop';close.textContent='Close';close.setAttribute('aria-label','Close mini desktop');board.classList.remove('desktop-tool-open');
+    controls.replaceChildren();controls.hidden=true;hud.text(title,'Mini desktop');hud.text(close,'Close');hud.attr(close,'aria-label','Close mini desktop');board.classList.remove('desktop-tool-open');
     return true;
   }
   function clear(force=false){
     if(!detach(force))return false;
-    closeSerial++;release();body.replaceChildren();actions.replaceChildren();kind.textContent='';translation.replaceChildren();translation.hidden=true;translationOnly=false;output.hidden=false;board.hidden=true;return true;
+    closeSerial++;release();body.replaceChildren();actions.replaceChildren();delete kind.dataset.mochiHudText;kind.removeAttribute('lang');kind.textContent='';translation.replaceChildren();translation.hidden=true;translationOnly=false;output.hidden=false;board.hidden=true;return true;
   }
   function clearTranslation(){
     translation.replaceChildren();translation.hidden=true;
-    if(translationOnly){translationOnly=false;output.hidden=false;board.hidden=true;title.textContent='Mini desktop';}
+    if(translationOnly){translationOnly=false;output.hidden=false;board.hidden=true;hud.text(title,'Mini desktop');}
   }
   function showTranslation(label,value,expectedClose){
     if(expectedClose!==closeSerial||typeof value!=='string'||!value.trim()||value.length>2000)return false;
     translation.replaceChildren(make('h3',label),make('p',value));translation.hidden=false;
     if(board.hidden){
-      translationOnly=true;title.textContent='Translation preview';output.hidden=true;board.hidden=false;
+      translationOnly=true;hud.text(title,'Translation preview');output.hidden=true;board.hidden=false;
     }
     return true;
   }
@@ -44,7 +45,7 @@
   function openTool(label,node,{canLeave,cleanup}={}){
     if(typeof label!=='string'||!(node instanceof HTMLElement)||!detach())return null;
     const id=++toolSerial;tool={id,label,canLeave,cleanup};
-    title.textContent=label;close.textContent='Close tool';close.setAttribute('aria-label','Close tool');controls.replaceChildren(node);controls.hidden=false;controls.scrollTop=0;board.classList.add('desktop-tool-open');reset('Tool results');body.append(make('p','Choose a control above. Results stay here, not in your chat.'));
+    hud.text(title,label);hud.text(close,'Close tool');hud.attr(close,'aria-label','Close tool');controls.replaceChildren(node);hud.refresh(node);controls.hidden=false;controls.scrollTop=0;board.classList.add('desktop-tool-open');reset('Tool results');hud.text(kind,'Tool results');body.append(hud.text(make('p'),'Choose a control above. Results stay here, not in your chat.'));
     if(matchMedia('(max-width:1199px)').matches)requestAnimationFrame(()=>{if(active(id))board.scrollIntoView({block:'nearest'});});
     return id;
   }
@@ -53,9 +54,9 @@
     if(!active(id)||typeof value!=='string'||!value.trim()||value.length>100000)return null;
     reset(label||'Tool result');const content=make('div');content.className='desktop-tool-result';const pre=make('div',value);pre.className='desktop-text';content.appendChild(pre);body.appendChild(content);copyButton(value);return content;
   }
-  function copyButton(text){const b=make('button','Copy');b.type='button';b.addEventListener('click',async()=>{try{await navigator.clipboard.writeText(text);b.textContent='Copied';}catch{b.textContent='Select text to copy';}});actions.appendChild(b);}
+  function copyButton(text){const b=hud.text(make('button'),'Copy');b.type='button';b.addEventListener('click',async()=>{try{await navigator.clipboard.writeText(text);hud.text(b,'Copied');}catch{hud.text(b,'Select text to copy');}});actions.appendChild(b);}
   function text(label,value){if(typeof value!=='string'||!value.trim()||value.length>100000)return false;if(tool&&!detach())return false;reset(label);const pre=make('div',value);pre.className='desktop-text';body.appendChild(pre);copyButton(value);return true;}
-  function link(value){try{const u=new URL(value);if(!['http:','https:'].includes(u.protocol)||u.username||u.password||!detach())return false;reset('Shared link · not opened');body.append(make('p',u.href),make('p','A local reference only. No page was fetched or learned.'));copyButton(u.href);const open=make('a','Open in browser (optional)');open.href=u.href;open.target='_blank';open.rel='noopener noreferrer';actions.appendChild(open);return true;}catch{return false;}}
+  function link(value){try{const u=new URL(value);if(!['http:','https:'].includes(u.protocol)||u.username||u.password||!detach())return false;reset('Shared link · not opened');body.append(make('p',u.href),hud.text(make('p'),'A local reference only. No page was fetched or learned.'));copyButton(u.href);const open=hud.text(make('a'),'Open in browser (optional)');open.href=u.href;open.target='_blank';open.rel='noopener noreferrer';actions.appendChild(open);return true;}catch{return false;}}
   function file(name,size,status){if(!detach())return false;reset('Shared file');body.append(make('strong',name),make('p',Math.ceil(size/1024)+' KiB'),make('p',status||'Ready for local reference review'));return true;}
   function image(file){
     const allowed=new Set(['image/png','image/jpeg','image/webp','image/gif']);
@@ -63,7 +64,7 @@
     if(!detach())return false;reset('Shared image · local preview only');const current=generation;
     const url=URL.createObjectURL(file);objectURL=url;
     const picture=make('img');picture.alt='Shared image: '+file.name;picture.className='desktop-image';
-    picture.onload=()=>{if(generation!==current)return;if(picture.naturalWidth*picture.naturalHeight>16000000){text('Image not displayed','Image exceeds the 16-megapixel preview limit.');return;}const enlarge=make('button','Enlarge image');enlarge.type='button';enlarge.appendChild(picture);enlarge.addEventListener('click',()=>{if(generation===current){full.src=url;viewer.showModal();}});body.append(enlarge,make('p','Local display only; Mochi has not analyzed the pixels.'));};
+    picture.onload=()=>{if(generation!==current)return;if(picture.naturalWidth*picture.naturalHeight>16000000){text('Image not displayed','Image exceeds the 16-megapixel preview limit.');return;}const enlarge=hud.text(make('button'),'Enlarge image');enlarge.type='button';enlarge.appendChild(picture);enlarge.addEventListener('click',()=>{if(generation===current){full.src=url;viewer.showModal();}});body.append(enlarge,hud.text(make('p'),'Local display only; Mochi has not analyzed the pixels.'));};
     picture.onerror=()=>{if(generation===current)text('Image not displayed','The file could not be decoded as a supported image.');};
     picture.src=url;return true;
   }

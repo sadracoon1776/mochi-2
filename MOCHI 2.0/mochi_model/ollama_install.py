@@ -108,10 +108,10 @@ def launch_setup(server, application, owner, *, platform, cloud_key, confirmatio
             "message":"The separate setup process was launched. MOCHI will close this session; wait for the installer and new local interface. If setup fails, launch the normal MOCHI shortcut again."}
 
 
-def launch_piper_setup(server,application,owner,*,confirmation):
+def launch_piper_setup(server,application,owner,*,confirmation,locale="en"):
     """Prepare only the pinned local Piper voice in a separate setup process."""
-    if confirmation!=PIPER_CONFIRM:
-        raise ValueError("Explicit Piper setup confirmation required.")
+    if confirmation!=PIPER_CONFIRM or locale not in ("en","it"):
+        raise ValueError("Explicit supported Piper voice confirmation required.")
     _validate_owner(application,owner)
     status=setup_status(server)
     if not status["piper_setup_supported"]:
@@ -125,6 +125,7 @@ def launch_piper_setup(server,application,owner,*,confirmation):
     root=Path(__file__).resolve().parents[1]
     command=[sys.executable,str(root/"mochi_model"/"bootstrap.py"),"--setup-piper-session",
              "--skip-update","--skip-dependencies","--setup-console"]
+    if locale=="it":command.extend(["--piper-locale","it"])
     env=_setup_environment()
     run=secrets.token_hex(12)
     background=getattr(server,"local_stop_event",None) is not None
@@ -139,5 +140,5 @@ def launch_piper_setup(server,application,owner,*,confirmation):
     if child.poll() is not None:
         raise OSError("The voice setup process failed to start.")
     server.ollama_setup_started=True  # shared one-setup-at-a-time guard
-    return {"status":"piper_setup_started","run":run,
+    return {"status":"piper_setup_started","run":run,"locale":locale,
             "message":"The separate Piper setup was launched. MOCHI will close this session; wait for voice verification and the new interface. Cloud keys are not carried across restart. Reopen the normal MOCHI shortcut if setup fails."}

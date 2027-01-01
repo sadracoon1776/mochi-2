@@ -56,6 +56,7 @@ jobs:
         run: python -m playwright install --only-shell chromium
       - run: python tests/browser_smoke.py
       - run: python tests/browser_mini_desktop.py
+      - run: python tests/browser_hud_language.py
       - run: python tests/browser_pose_settings.py
       - run: python tests/browser_weather_settings.py
       - run: python tests/browser_auto_translation.py
@@ -63,6 +64,7 @@ jobs:
       - run: python tests/browser_ollama_install.py
       - run: python tests/browser_piper_setup.py
       - run: python tests/browser_button_edges.py
+      - run: python tests/browser_italian_voice.py
       - run: python tests/browser_ui_resources.py
       - run: python tests/browser_document_drop.py
 

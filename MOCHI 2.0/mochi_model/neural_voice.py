@@ -43,6 +43,10 @@ OPENVOICE_REVISION = "fd981100305a0e4291f93a9ad169c6d9f7bed54a"
 PIPER_REVISION = "b35e8d70c72a6e090b48d2886a80bce91d8a9593"
 OV_URL = f"https://huggingface.co/myshell-ai/OpenVoiceV2/resolve/{OPENVOICE_REVISION}/converter"
 PIPER_URL = f"https://huggingface.co/rhasspy/piper-voices/resolve/{PIPER_REVISION}/en/en_US/amy/medium"
+# Separate, optional Italian voice from the same immutable official revision.
+# LFS SHA/size verified from HF tree metadata; config/card hashed directly.
+# The official Paola card identifies the Italian CC0 dataset and 22,050 Hz.
+PIPER_IT_URL = f"https://huggingface.co/rhasspy/piper-voices/resolve/{PIPER_REVISION}/it/it_IT/paola/medium"
 
 
 @dataclass(frozen=True)
@@ -65,6 +69,23 @@ ASSETS = (
     Asset("PIPER_MODEL_CARD", PIPER_URL + "/MODEL_CARD", 461,
           "01937275ee0231667fdfb8eec381948acdc9ace98d4bab625dd30dc55c0f3cfe"),
 )
+ITALIAN_ASSETS = (
+    Asset("it_IT-paola-medium.onnx", PIPER_IT_URL + "/it_IT-paola-medium.onnx", 63221984,
+          "f9b8658aa8c01f8280aa88488f6e7643a639b6225a81514c40440a01f6364a20"),
+    Asset("it_IT-paola-medium.onnx.json", PIPER_IT_URL + "/it_IT-paola-medium.onnx.json", 6114,
+          "10e46e8534dd2d4051f1534ba6542f189f854454acea44a6d45ff464a83260fa"),
+    Asset("PIPER_IT_MODEL_CARD", PIPER_IT_URL + "/MODEL_CARD", 452,
+          "5213acedfdf04bacd511b8635697741a753aac40b769e64d9c52a58b56f78950"),
+)
+PIPER_MODELS={"en":"en_US-amy-medium","it":"it_IT-paola-medium"}
+
+
+def piper_assets(locale):
+    if locale=="en":return ASSETS[2:]
+    if locale=="it":return ITALIAN_ASSETS
+    raise ValueError("This language has no supported local Piper voice.")
+
+
 _SETUP_LOCK = threading.Lock()
 _ENGINE_LOCK = threading.RLock()
 _ENGINE = None
@@ -147,11 +168,13 @@ def _installed(package, version=None):
 
 def status(directory: Path) -> dict:
     """Cheap readiness check. No model import, download, hashing, or inference."""
-    piper_missing = [asset.file for asset in ASSETS[2:] if not _size_ok(directory / asset.file, asset)]
+    shared=[]
     if not _installed("piper-tts", PIPER_VERSION):
-        piper_missing.append(f"piper-tts {PIPER_VERSION}")
+        shared.append(f"piper-tts {PIPER_VERSION}")
     if not all(importlib.util.find_spec(module) is not None for module in ("numpy", "onnxruntime")):
-        piper_missing.append("NumPy / ONNX Runtime")
+        shared.append("NumPy / ONNX Runtime")
+    piper_missing = [asset.file for asset in piper_assets("en") if not _size_ok(directory / asset.file, asset)] + shared
+    italian_missing = [asset.file for asset in piper_assets("it") if not _size_ok(directory / asset.file, asset)] + shared
     missing = [asset.file for asset in ASSETS[:2] if not _size_ok(directory / asset.file, asset)] + piper_missing
     if importlib.util.find_spec("torch") is None:
         missing.append("PyTorch")
@@ -164,6 +187,9 @@ def status(directory: Path) -> dict:
         missing.append(str(error))
     return {"engine": "openvoice", "ready": not missing, "missing": missing,
             "piper_ready": not piper_missing, "piper_missing": piper_missing,
+            "piper_italian_ready": not italian_missing, "piper_italian_missing": italian_missing,
+            "piper_locales":{"en":{"model":PIPER_MODELS["en"],"files_present":not piper_missing},
+                             "it":{"model":PIPER_MODELS["it"],"files_present":not italian_missing}},
             "clear_identity": clear_voice_identity(),
             "message": ("OpenVoice is installed locally; the first preview loads the models."
                         if not missing else "OpenVoice is not set up. Close MOCHI and run MOCHI.bat --setup-openvoice once while online.")}
@@ -202,8 +228,10 @@ def _download(directory, asset):
     atomic_binary_write(target, render, before=before)
 
 
-def setup(directory: Path, *, piper_only: bool = False) -> dict:
+def setup(directory: Path, *, piper_only: bool = False, locale="en") -> dict:
     """Owner-chosen, one-time online installation. Never called at normal startup."""
+    if locale not in PIPER_MODELS or (locale!="en" and not piper_only):
+        raise ValueError("Only a supported standalone Piper voice can be installed for this language.")
     with _SETUP_LOCK:
         if _locked():
             raise ValueError("Offline lock is active. First-time speech setup requires an explicit online launch.")
@@ -218,16 +246,19 @@ def setup(directory: Path, *, piper_only: bool = False) -> dict:
         if packages:
             subprocess.run([sys.executable, "-m", "pip", "install", *packages], check=True, timeout=900)
         importlib.invalidate_caches()
-        for asset in ASSETS[2:] if piper_only else ASSETS:
+        chosen=piper_assets(locale) if piper_only else ASSETS
+        for asset in chosen:
             _download(directory, asset)
         if piper_only:
-            for asset in ASSETS[2:]:
+            for asset in chosen:
                 if not _verified(directory / asset.file, asset):
                     raise ValueError(f"Piper asset missing or integrity check failed: {asset.file}")
             result = status(directory)
-            if not result["piper_ready"]:
-                raise ValueError("Piper setup is incomplete: " + "; ".join(result["piper_missing"]))
-            print("Piper is ready for local use. Launch with MOCHI.bat --offline after setup.", flush=True)
+            ready_key="piper_italian_ready" if locale=="it" else "piper_ready"
+            missing_key="piper_italian_missing" if locale=="it" else "piper_missing"
+            if not result[ready_key]:
+                raise ValueError("Piper setup is incomplete: " + "; ".join(result[missing_key]))
+            print("Piper "+locale+" assets are ready for local use. Launch with MOCHI.bat --offline after setup.", flush=True)
             return result
         verify_assets(directory)
         result = status(directory)
@@ -325,24 +356,28 @@ def load_local_onnx_runtime():
 class LocalPiper:
     """A clear, CPU-only base voice; no conversion model or references needed."""
 
-    def __init__(self, directory: Path):
-        for asset in ASSETS[2:]:
+    def __init__(self, directory: Path, locale="en"):
+        self.locale=locale
+        for asset in piper_assets(locale):
             if not _verified(directory / asset.file, asset):
                 raise ValueError(f"Piper asset missing or invalid: {asset.file}")
         ort = load_local_onnx_runtime()
         import numpy as np
         from piper_tts import PiperConfig, PiperVoice, SynthesisConfig
-        # The official model's config is English/espeak, and this exact hash is
-        # verified above; no multilingual remote phonemizer can be selected.
-        config = json.loads((directory / "en_US-amy-medium.onnx.json").read_text("utf-8"))
-        if config.get("phoneme_type") != "espeak" or config["audio"]["sample_rate"] != SAMPLE_RATE:
+        # The exact official config hash was verified above; no remote
+        # phonemizer or English voice may substitute for Italian.
+        stem=PIPER_MODELS[locale]
+        config = json.loads((directory / (stem+".onnx.json")).read_text("utf-8"))
+        if (config.get("phoneme_type") != "espeak" or config["audio"]["sample_rate"] != SAMPLE_RATE
+                or locale=="it" and (config.get("espeak",{}).get("voice")!="it"
+                                      or config.get("language",{}).get("code")!="it_IT")):
             raise ValueError("Unsupported local Piper configuration.")
         options = ort.SessionOptions()
         options.intra_op_num_threads = min(3, os.cpu_count() or 1)
         options.inter_op_num_threads = 1
         self.piper = PiperVoice(
             config=PiperConfig.from_dict(config),
-            session=ort.InferenceSession(str(directory / "en_US-amy-medium.onnx"),
+            session=ort.InferenceSession(str(directory / (stem+".onnx")),
                                         sess_options=options, providers=["CPUExecutionProvider"]),
             download_dir=directory,
         )
@@ -354,7 +389,12 @@ class LocalPiper:
         chunks = []
         frames = 0
         settings = self.syn_config(length_scale=1. / rate, sentence_silence=clear_voice_identity()["sentence_silence"])
-        for chunk in self.piper.synthesize(pronunciation_text(text), syn_config=settings):
+        if self.locale=="it":
+            from .speech_text import plain_speech
+            speech=plain_speech(text)  # no English measurement or pronunciation substitutions
+        else:
+            speech=pronunciation_text(text)
+        for chunk in self.piper.synthesize(speech, syn_config=settings):
             if chunk.sample_rate != SAMPLE_RATE:
                 raise ValueError("Unexpected sample rate from Piper.")
             x = np.asarray(chunk.audio_float_array, dtype=np.float32).reshape(-1)
@@ -373,17 +413,21 @@ class LocalPiper:
         return _wav_bytes(self.base(text, rate))
 
 
-def _piper_engine(directory):
+def _piper_engine(directory,locale="en"):
     global _PIPER, _PIPER_KEY
     result = status(directory)
-    if not result["piper_ready"]:
+    if locale not in PIPER_MODELS:
+        raise ValueError("This language has no supported local Piper voice.")
+    if locale=="it" and not result["piper_italian_ready"]:
+        raise ValueError("Italian Piper voice is not installed. Choose Install Italian Piper voice. No English voice was substituted.")
+    if locale=="en" and not result["piper_ready"]:
         raise ValueError("Piper is not set up. Close MOCHI and run MOCHI.bat --setup-piper once while online, or explicitly choose the original synthesizer.")
-    key = tuple((str(p.resolve()), p.stat().st_size, p.stat().st_mtime_ns)
-                for p in (directory/a.file for a in ASSETS[2:]))
+    key = (locale, tuple((str(p.resolve()), p.stat().st_size, p.stat().st_mtime_ns)
+                for p in (directory/a.file for a in piper_assets(locale))))
     if _PIPER_KEY != key:
         _PIPER = None
         _PIPER_KEY = None
-        _PIPER = LocalPiper(directory)
+        _PIPER = LocalPiper(directory,locale=locale) if locale!="en" else LocalPiper(directory)
         _PIPER_KEY = key
     return _PIPER
 
@@ -474,7 +518,7 @@ def _engine(directory):
 
 _USE_DEFAULT_RATE = object()
 
-def synthesize(directory: Path, text, *, rate=_USE_DEFAULT_RATE, engine="openvoice", strength=DEFAULT_STRENGTH, noise=DEFAULT_CONVERSION_NOISE) -> bytes:
+def synthesize(directory: Path, text, *, rate=_USE_DEFAULT_RATE, engine="openvoice", strength=DEFAULT_STRENGTH, noise=DEFAULT_CONVERSION_NOISE, locale="en") -> bytes:
     """Read-only speech operation. No setup, downloader or cloud API path."""
     if rate is _USE_DEFAULT_RATE:
         rate = default_rate(engine)
@@ -484,13 +528,16 @@ def synthesize(directory: Path, text, *, rate=_USE_DEFAULT_RATE, engine="openvoi
         raise ValueError("OpenVoice speaking speed must be 0.75–1.30.")
     if engine not in ("openvoice", "piper"):
         raise ValueError("Unknown neural speech engine.")
+    if locale not in PIPER_MODELS or (locale!="en" and engine!="piper"):
+        raise ValueError("Only English and installed Italian Piper speech are supported.")
     if (type(strength) not in (int, float) or not 0 <= strength <= 1 or
             type(noise) not in (int, float) or not 0 <= noise <= .5):
         raise ValueError("Reference strength must be 0–1 and conversion noise 0–0.5.")
     with _ENGINE_LOCK:
         try:
             if engine == "piper":
-                return _piper_engine(Path(directory)).synthesize(text, float(rate))
+                voice=_piper_engine(Path(directory),locale=locale) if locale!="en" else _piper_engine(Path(directory))
+                return voice.synthesize(text, float(rate))
             return _engine(Path(directory)).synthesize(text, float(rate), float(strength), float(noise))
         except (ImportError, OSError, RuntimeError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
             print(f"Local OpenVoice failed: {type(error).__name__}: {error}", flush=True)

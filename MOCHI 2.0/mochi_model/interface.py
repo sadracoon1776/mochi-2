@@ -64,7 +64,7 @@ class InterfaceHandler(Base):
             return super()._send_page()
         scripts = b"<script>\n" + server.speech_script() + b"</script>"
         scripts += b"".join(b"<script>\n" + (PACKAGE / name).read_bytes() + b"</script>"
-                            for name in ("desktop.js", "bridge.js", "pats.js", "extras.js", "sakura.js", "layout.js"))
+                            for name in ("hud_i18n.js", "desktop.js", "bridge.js", "pats.js", "extras.js", "sakura.js", "layout.js"))
         page = head + scripts + tag + tail
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -138,10 +138,10 @@ class InterfaceHandler(Base):
         return self._finish_setup_handoff(result)
 
     def _launch_piper_setup(self,body):
-        if set(body)!={"action","confirm","session_id"}:
+        if set(body) not in ({"action","confirm","session_id"},{"action","confirm","session_id","locale"}):
             return self._send_json(400,{"error":"Explicit Piper setup confirmation required."})
         self.application.validate_readonly_session(server.AGENT_ID,body["session_id"])
-        result=ollama_install.launch_piper_setup(self.server,self.application,server.AGENT_ID,confirmation=body["confirm"])
+        result=ollama_install.launch_piper_setup(self.server,self.application,server.AGENT_ID,confirmation=body["confirm"],locale=body.get("locale","en"))
         return self._finish_setup_handoff(result)
 
     def _finish_setup_handoff(self,result):

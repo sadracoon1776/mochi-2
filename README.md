@@ -393,6 +393,25 @@ For an explicitly locked foreground instance, close it first and launch
 `--allow-cloud-key` explicitly permits optional key configuration in that
 new session. This mode never performs speech setup or dependency downloads.
 
+### Optional Italian reply voice
+
+For Italian interface labels and ordinary reply display, choose **Italian** in Settings → Interface language. This does not establish full native Italian input/chat fluency.
+Supported ordinary replies display the Italian rendering first and retain the
+original English in an expandable detail. Broader Italian replies still
+require an explicitly selected local model and its separate opt-in; generated
+translations are labelled unverified. If a reply cannot be translated,
+English remains visible and Italian speech is skipped, not imitated with an
+English voice.
+
+Use **Install Italian Piper voice** in Brain, Settings, Voice settings or
+Readiness to explicitly prepare the separate Paola Italian model (about 63 MB,
+plus any missing Piper runtime). The pinned setup path checks its
+assets and a short local Italian WAV before restarting. English Amy and the
+owner's original English voice controls remain unchanged. The Italian locale
+uses only Paola; no English synthesizer is substituted if Paola is missing.
+Latin and Sumerian voice output is unsupported. See the
+[Italian voice asset manifest](MOCHI%202.0/notes/PIPER_ITALIAN_VOICE.md).
+
 ### Install the local Piper voice
 
 Use **Install Piper voice** in Brain or Settings to explicitly download only

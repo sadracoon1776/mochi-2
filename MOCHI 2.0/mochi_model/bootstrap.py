@@ -204,6 +204,8 @@ def _enter_venv(args) -> int | None:
         command.append("--setup-ollama")
     if args.setup_piper_session:
         command.append("--setup-piper-session")
+    if args.piper_locale!="en":
+        command.extend(["--piper-locale",args.piper_locale])
     if args.allow_cloud_key:
         command.append("--allow-cloud-key")
     if args.setup_console:
@@ -444,11 +446,13 @@ def _prepare_piper_only(args):
         if marker.exists() or marker.is_symlink():
             raise RuntimeError("A previous update is incomplete.")
         directory=neural_voice.directory_for(core.DATA_DIR)
-        result=neural_voice.setup(directory,piper_only=True)
-        if not result.get("piper_ready"):
+        locale=getattr(args,"piper_locale","en")
+        kwargs={"locale":"it"} if locale=="it" else {}
+        result=neural_voice.setup(directory,piper_only=True,**kwargs)
+        if not result.get("piper_italian_ready" if locale=="it" else "piper_ready"):
             raise RuntimeError("Piper setup did not verify its pinned assets.")
         # An in-memory, synthetic voice smoke check; no owner text or audio.
-        audio=neural_voice.synthesize(directory,"Hello, I'm Mochi.",engine="piper")
+        audio=neural_voice.synthesize(directory,"Ciao, sono Mochi." if locale=="it" else "Hello, I'm Mochi.",engine="piper",**kwargs)
         try:
             with wave.open(io.BytesIO(audio),"rb") as wav:
                 if (wav.getnchannels()!=1 or wav.getsampwidth()!=2 or wav.getframerate()!=neural_voice.SAMPLE_RATE
@@ -465,6 +469,7 @@ def _launch_prepared_piper(args,port):
     try:
         _prepare_piper_only(args)
         os.environ["MOCHI_PIPER_SETUP_VERIFIED"]="1"
+        os.environ["MOCHI_PIPER_SETUP_LOCALE"]=getattr(args,"piper_locale","en")
         locked=os.environ.pop("MOCHI_PIPER_RESTORE_LOCKED","1")!="0"
         background=os.environ.pop("MOCHI_PIPER_RESTORE_BACKGROUND","0")=="1"
         model=os.environ.pop("MOCHI_PIPER_RESTORE_MODEL","")
@@ -505,6 +510,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--update", action="store_true", help="Explicitly check for signed updates.")
     parser.add_argument("--offline", action="store_true", help="Native-only lock; no network setup, updates or cloud providers.")
     parser.add_argument("--setup-piper-session",action="store_true",help="Explicit pinned Piper voice setup, then restart the current intended local mode.")
+    parser.add_argument("--piper-locale",choices=("en","it"),default="en",help="Choose the standalone Piper voice to install (English Amy or Italian Paola).")
     parser.add_argument("--setup-ollama",action="store_true",help="Explicit online setup of only the official Ollama package and fixed local starter; then launch locally.")
     parser.add_argument("--allow-cloud-key",action="store_true",help="Only with --setup-ollama: permit optional cloud-key configuration in the new session; never enable it automatically.")
     parser.add_argument("--setup-console",action="store_true",help=argparse.SUPPRESS)
@@ -522,6 +528,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--steps", type=int, default=3000)
     args = parser.parse_args(argv)
 
+    if args.piper_locale!="en" and not (args.setup_piper_session or args.setup_piper):
+        print("Italian voice selection requires an explicit Piper-only setup.")
+        return 2
     if args.allow_cloud_key and not args.setup_ollama:
         print("--allow-cloud-key requires --setup-ollama.")
         return 2
@@ -703,7 +712,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.setup_openvoice or args.setup_piper or args.setup_all:
             from mochi.core import DATA_DIR
             from mochi_model import neural_voice
-            neural_voice.setup(neural_voice.directory_for(DATA_DIR), piper_only=args.setup_piper or args.setup_all)
+            neural_voice.setup(neural_voice.directory_for(DATA_DIR), piper_only=args.setup_piper or args.setup_all,
+                               **({"locale":"it"} if args.setup_piper and args.piper_locale=="it" else {}))
         if args.setup_all:
             from mochi_model import voice
             from mochi.core import DATA_DIR

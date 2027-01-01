@@ -1,5 +1,6 @@
 // Connects the Mochi-2 interface to the MOCHI server on this computer.
 (function connectMochi() {
+  const hud=window.MochiHud;
   const old = document.getElementById('chatForm');
   const log = document.getElementById('messages');
   if (!old || !log) return;
@@ -28,6 +29,9 @@
       translationTarget=saved.target;autoTranslate=saved.enabled===true&&['italian','latin'].includes(saved.target);
     }
   }catch(_){}
+  // Display language is an owner UI choice, never inferred from chat text.
+  let primaryHudLanguage=window.MochiHud?.language==='it'?'it':'en',replyLanguageControls=null;
+  if(primaryHudLanguage==='it'){translationTarget='italian';autoTranslate=true;}
   const translationName=target=>({english:'English',italian:'Italian',latin:'Latin',sumerian:'Sumerian'})[target];
   function setTranslationStatus(text){translationStatusText=text;if(translationStatus?.isConnected)translationStatus.textContent=text;}
   function translationBody(text,target,useModel){
@@ -50,7 +54,26 @@
     translationRevision++;clearAutomaticTranslation();
     try{localStorage.setItem('mochi_display_translation',JSON.stringify({target,enabled:autoTranslate}));}catch(_){}
     setTranslationStatus(target==='english'?'English original selected. No translation is needed.':target==='sumerian'?'Automatic Sumerian sentence translation is unavailable. Manual checks only.':
-      autoTranslate?'Automatic '+translationName(target)+' preview is on. English stays primary.':'Automatic translation is off.');
+      autoTranslate?'Automatic '+translationName(target)+' preview is on. '+(primaryHudLanguage==='it'&&target==='italian'?'Italian reply preferred; original English retained.':'English stays primary.'):'Automatic translation is off.');
+  }
+  window.addEventListener('mochi-hud-language',event=>{
+    const language=event.detail?.language;if(!['en','it'].includes(language))return;
+    primaryHudLanguage=language;hush();
+    saveTranslationPreference(language==='it'?'italian':'english',language==='it');
+    if(replyLanguageControls){replyLanguageControls.select.value=translationTarget;replyLanguageControls.auto.checked=autoTranslate;replyLanguageControls.auto.disabled=language==='en';replyLanguageControls.fluent.checked=fluentItalian;replyLanguageControls.fluent.disabled=language==='en';}
+  });
+  function primaryItalianReply(bubble,reply,result){
+    if(primaryHudLanguage!=='it'||translationTarget!=='italian'||!localModelTranslationSource(reply)||!bubble.firstChild||bubble.firstChild.nodeType!==Node.TEXT_NODE)return false;
+    bubble.dataset.originalText=reply.text; // existing screen persistence stores the source, not a draft
+    bubble.firstChild.textContent=result.translation;
+    bubble.lang='it';
+    const marker=document.createElement('small');
+    marker.className='mochi-translation-provenance';
+    marker.textContent=result.status==='meaning_preserved'?'Traduzione locale verificata (frasi supportate).':'Bozza automatica locale non verificata.';
+    const original=document.createElement('details'),summary=document.createElement('summary'),text=document.createElement('div');
+    summary.textContent='Originale inglese / Original English';text.textContent=reply.text;text.lang='en';
+    original.append(summary,text);bubble.append(marker,original);
+    return true;
   }
   async function translateOrdinaryReply(bubble,reply,turn){
     if(!autoTranslate||!['italian','latin'].includes(translationTarget))return;
@@ -67,9 +90,11 @@
       if(result.status==='meaning_preserved'&&typeof result.translation==='string'){
         window.MochiDesktop?.showTranslation(translationName(target)+' · verified local preview',result.translation,deskToken);
         setTranslationStatus('Automatic '+translationName(target)+' preview: verified within local phrase coverage.');
+        if(primaryItalianReply(bubble,reply,result))return result.translation;
       }else if(result.status==='unverified_local_model'&&typeof result.translation==='string'){
         window.MochiDesktop?.showTranslation('Italian · unverified local model draft',result.translation,deskToken);
         setTranslationStatus('Automatic Italian draft from the selected local model. Review before relying on it.');
+        if(primaryItalianReply(bubble,reply,result))return result.translation;
       }else{
         window.MochiDesktop?.showTranslation(translationName(target)+' · preview unavailable','This reply is outside the verified coverage. English remains unchanged.',deskToken);
         setTranslationStatus('This reply is outside the verified '+translationName(target)+' coverage. English remains unchanged.');
@@ -82,7 +107,7 @@
 
   if(translationTarget==='english')translationStatusText='English original selected. No translation is needed.';
   else if(translationTarget==='sumerian')translationStatusText='Automatic Sumerian sentence translation is unavailable. Manual checks only.';
-  else if(autoTranslate)translationStatusText='Automatic '+translationName(translationTarget)+' preview is on. English stays primary.';
+  else if(autoTranslate)translationStatusText='Automatic '+translationName(translationTarget)+' preview is on. '+(primaryHudLanguage==='it'&&translationTarget==='italian'?'Italian reply preferred; original English retained.':'English stays primary.');
   let pendingConflict = null;
   let currentTool=null, toolRunning=false, toolConflict=null;
   try { session = localStorage.getItem('mochi-session'); } catch (e) {}
@@ -136,8 +161,8 @@
     else show("Voice: " + error);
   });
   function hush() { speech.stop(); }
-  function speak(text) {
-    if (aloud && !recorder && !micPending) speech.speak(text);
+  function speak(text,locale='en') {
+    if (aloud && !recorder && !micPending) speech.speak(text,locale);
   }
   async function upload(path, body, headers, signal) {
     const response = await fetch(path, {method: 'POST', headers, body, signal});
@@ -177,7 +202,7 @@
     if (!panel) return;
     const heading = panel.querySelector('h2');
     if (!heading) return;
-    const make = (tag, text) => { const el = document.createElement(tag); if (text) el.textContent = text; return el; };
+    const make = (tag, text) => { const el = document.createElement(tag); if (text) hud.text(el,text); return el; };
     const tabs = make('div'); tabs.className = 'mochi-settings-tabs'; tabs.setAttribute('role', 'tablist');
     const appearance = make('div'), weather = make('div'), connectors = make('div'), personality = make('div');
     personality.id = 'mochi-personality-settings'; personality.setAttribute('role', 'tabpanel');
@@ -198,9 +223,19 @@
       region.setAttribute('aria-labelledby', button.id);
       tabs.appendChild(button);
     }
-    panel.append(tabs, appearance, weather, connectors, personality);
+    const hudLanguageBox=make('div');hudLanguageBox.className='mochi-hud-language';
+    const hudLanguageLabel=make('label','Interface language');
+    const hudLanguage=make('select');hudLanguage.id='mochiHudLanguage';hud.attr(hudLanguage,'aria-label','Interface language');
+    // Both self-names remain readable regardless of the selected language.
+    for(const [value,name] of [['en','English'],['it','Italiano']]){
+      const option=document.createElement('option');option.value=value;option.textContent=name;hudLanguage.appendChild(option);
+    }
+    hudLanguage.value=hud.language;hudLanguageLabel.appendChild(hudLanguage);
+    hudLanguageBox.append(hudLanguageLabel,make('p','Changes controls and the language of ordinary reply previews. Original replies stay available; translation and voice depend on installed and supported resources. Commands, reference text and some status details remain unchanged.'));
+    hudLanguage.addEventListener('change',()=>hud.setLanguage(hudLanguage.value));
+    panel.append(hudLanguageBox,tabs, appearance, weather, connectors, personality);
     const clockBox=make('div'), clockLabel=make('label','Local time zone');
-    const clockZone=make('input'); clockZone.type='text'; clockZone.maxLength=64; clockZone.value='system'; clockZone.setAttribute('aria-label','Local time zone');
+    const clockZone=make('input'); clockZone.type='text'; clockZone.maxLength=64; clockZone.value='system'; hud.attr(clockZone,'aria-label','Local time zone');
     clockLabel.appendChild(clockZone); const clockInfo=make('p','Reading the local computer clock…');
     clockInfo.id='mochi-clock-status';clockInfo.setAttribute('role','status');
     const clockSave=make('button','Save time zone'); clockSave.type='button';
@@ -212,10 +247,10 @@
     if(portraitAPI&&Array.isArray(portraitAPI.poseNames)&&Array.isArray(portraitAPI.emotionNames)){
       const motionBox=make('div'),motionTitle=make('h3','Animation preview');
       const motionLabel=make('label','Existing motion or expression');
-      const selection=make('select');selection.setAttribute('aria-label','Existing motion or expression');
+      const selection=make('select');hud.attr(selection,'aria-label','Existing motion or expression');
       const readable=name=>name.replaceAll('_',' ').replace(/^./,s=>s.toUpperCase());
       for(const [kind,names,heading] of [['pose',portraitAPI.poseNames,'Body poses'],['emotion',portraitAPI.emotionNames,'Emotional expressions']]){
-        const group=make('optgroup');group.label=heading;
+        const group=make('optgroup');hud.attr(group,'label',heading);
         for(const name of names){if(typeof name!=='string'||!(/^[a-z_]+$/).test(name))continue;
           const option=make('option',readable(name));option.value=kind+':'+name;group.appendChild(option);
         }
@@ -253,7 +288,7 @@
       }catch(error){if(revision===clockRevision)clockInfo.textContent=error.message;}
     }
     clockSave.addEventListener('click',async()=>{
-      if(clockSaving||!startToolJob()){clockInfo.textContent="Finish the current chat or tool request first.";return;}
+      if(clockSaving||!startToolJob()){hud.text(clockInfo,"Finish the current chat or tool request first.");return;}
       const draft=clockZone.value.trim(),revision=++clockRevision;
       clockSaving=true;clockSave.disabled=clockZone.disabled=true;
       try{
@@ -265,28 +300,28 @@
     const status = make('p', 'Connector settings not yet checked.');
     status.id = 'mochi-connector-status'; status.setAttribute('role', 'status');
     connectors.appendChild(status);
-    const lamps=make('div');lamps.className='mochi-connection-lights';lamps.setAttribute('aria-label','Connection indicators');
+    const lamps=make('div');lamps.className='mochi-connection-lights';hud.attr(lamps,'aria-label','Connection indicators');
     function makeLamp(label){
       const item=make('p'),dot=make('span'),text=make('span',label+': not checked');
       dot.className='mochi-connection-light';dot.dataset.state='amber';dot.setAttribute('aria-hidden','true');
       item.append(dot,text);lamps.appendChild(item);return {dot,text,label};
     }
     const nativeLamp=makeLamp('Native runtime'),localLamp=makeLamp('Local Ollama'),cloudLamp=makeLamp('Cloud key');
-    function light(item,state,value){item.dot.dataset.state=state;item.text.textContent=item.label+': '+value;}
+    function light(item,state,value){item.dot.dataset.state=state;hud.text(item.text,item.label+': '+value);}
     connectors.appendChild(lamps);
     const explain = make('p', 'MOCHI’s native model works without any key. Local Ollama is optional; cloud consultations always require a separate preview and send code.');
     connectors.appendChild(explain);
     const modelLabel = make('label', 'Installed Ollama model');
-    const model = make('input'); model.type = 'text'; model.placeholder = 'e.g. qwen3.5:4b';
-    model.maxLength = 200; model.autocomplete = 'off'; model.setAttribute('aria-label','Installed Ollama model');
+    const model = make('input'); model.type = 'text'; hud.attr(model,'placeholder','e.g. qwen3.5:4b');
+    model.maxLength = 200; model.autocomplete = 'off'; hud.attr(model,'aria-label','Installed Ollama model');
     modelLabel.appendChild(model); connectors.appendChild(modelLabel);
     const local = make('button','Use local Ollama'), native = make('button','Use native brain');
-    const install = make('button','Install Ollama'),checkLocal=make('button','Check local connection'),installVoice=make('button','Install Piper voice');
-    local.type = native.type = install.type = checkLocal.type = installVoice.type = 'button'; connectors.append(local, native, install, checkLocal, installVoice);
+    const install = make('button','Install Ollama'),checkLocal=make('button','Check local connection'),installVoice=make('button','Install Piper voice'),installItalianVoice=make('button','Install Italian Piper voice');
+    local.type = native.type = install.type = checkLocal.type = installVoice.type = installItalianVoice.type = 'button'; connectors.append(local, native, install, checkLocal, installVoice,installItalianVoice);
     const keyLabel = make('label','Ollama cloud API key');
     const key = make('input'); key.type = 'password'; key.autocomplete = 'new-password';
-    key.maxLength = 512; key.setAttribute('aria-label','Ollama cloud API key');
-    key.placeholder = 'Session-only, never in chat';
+    key.maxLength = 512; hud.attr(key,'aria-label','Ollama cloud API key');
+    hud.attr(key,'placeholder','Session-only, never in chat');
     keyLabel.appendChild(key); connectors.appendChild(keyLabel);
     const enable = make('button','Enable cloud API key'), disable = make('button','Disable cloud API key');
     enable.type = disable.type = 'button'; connectors.append(enable, disable);
@@ -298,19 +333,19 @@
     // The same connector panel can live inside Settings or the Brain tool.
     // The hidden original dialog must not erase the active Brain input.
     let config = null, busySettings = false, mounted=false, connectorRevision=0;
-    model.disabled=local.disabled=install.disabled=installVoice.disabled=checkLocal.disabled=key.disabled=enable.disabled=native.disabled=true;
+    model.disabled=local.disabled=install.disabled=installVoice.disabled=installItalianVoice.disabled=checkLocal.disabled=key.disabled=enable.disabled=native.disabled=true;
     const setupDialog=make('dialog');setupDialog.id='mochi-ollama-setup-dialog';
     setupDialog.setAttribute('aria-labelledby','mochi-ollama-setup-title');
     const setupTitle=make('h2','Install Ollama');setupTitle.id='mochi-ollama-setup-title';
     const platformLabel=make('label','Choose installation platform');
-    const platform=make('select');platform.setAttribute('aria-label','Ollama installation platform');
+    const platform=make('select');hud.attr(platform,'aria-label','Ollama installation platform');
     const platformNames={windows:'Windows',linux:'Linux',macos:'macOS (Macintosh)',android16:'Android 16'};
     for(const [value,name] of Object.entries(platformNames)){const option=make('option',name);option.value=value;platform.appendChild(option);}
     platformLabel.appendChild(platform);
     const platformNote=make('p'),setupSummary=make('p','Setup closes this MOCHI session, prepares the fixed local Qwen2.5 0.5B starter (about 398 MB), checks a small local inference, and opens the new interface. The Windows Ollama package itself needs at least about 4 GB of disk space. Existing native chat and memories remain available; no paid subscription or cloud key is required.');
     platformNote.setAttribute('role','status');
     const cloudLabel=make('label','Enable optional cloud-key controls in the new session (off by default)');
-    const setupCloud=make('input');setupCloud.type='checkbox';setupCloud.setAttribute('aria-label','Allow optional cloud-key controls after setup');cloudLabel.prepend(setupCloud);
+    const setupCloud=make('input');setupCloud.type='checkbox';hud.attr(setupCloud,'aria-label','Allow optional cloud-key controls after setup');cloudLabel.prepend(setupCloud);
     const keyNote=make('p','The new session defaults to local-only; selecting cloud controls permits configuration, not automatic cloud use. Any real cloud consultation still needs its own preview and send code.');
     const official=make('a','Official Ollama download / manual instructions');official.href='https://ollama.com/download';official.target='_blank';official.rel='noopener noreferrer';
     const startSetup=make('button','Proceed with installation'),cancelSetup=make('button','Cancel');
@@ -325,14 +360,14 @@
       const allowed=!!info?.setup_supported&&selected===actual;
       startSetup.disabled=!allowed||busySettings;setupCloud.disabled=!allowed;
       if(!allowed)setupCloud.checked=false;
-      if(selected==='android16')platformNote.textContent='Android 16 has no official Ollama installer supported here. No command will run.';
+      if(selected==='android16')hud.text(platformNote,'Android 16 has no official Ollama installer supported here. No command will run.');
       else if(selected!==actual)platformNote.textContent='This computer is '+(platformNames[actual]||'an unsupported platform')+'. Select its actual operating system; cross-platform installation is not allowed.';
-      else if(!info?.handoff_allowed)platformNote.textContent='This foreground session is explicitly offline locked. Close it and run MOCHI.bat --setup-ollama (Windows), or the prepared Python bootstrap --setup-ollama command, in a fresh terminal.';
-      else if(!allowed)platformNote.textContent='Install Ollama manually using its official download first. Once installed, this tool can prepare the local starter model.';
+      else if(!info?.handoff_allowed)hud.text(platformNote,'This foreground session is explicitly offline locked. Close it and run MOCHI.bat --setup-ollama (Windows), or the prepared Python bootstrap --setup-ollama command, in a fresh terminal.');
+      else if(!allowed)hud.text(platformNote,'Install Ollama manually using its official download first. Once installed, this tool can prepare the local starter model.');
       else platformNote.textContent='Detected '+platformNames[actual]+'. '+(info.installed_executable?'Ollama is already installed; only missing starter-model data will download.':'The official Windows user-scope WinGet Ollama package will install first. Review any installer prompts.');
     }
     install.addEventListener('click',()=>{
-      if(!config||busySettings||busy||recorder||micPending){status.textContent='Finish the current chat or tool request first.';return;}
+      if(!config||busySettings||busy||recorder||micPending){hud.text(status,'Finish the current chat or tool request first.');return;}
       const actual=config.ollama_setup?.host_platform;
       platform.value=Object.hasOwn(platformNames,actual)?actual:'windows';setupCloud.checked=false;
       updateSetupPlatform();setupDialog.showModal();
@@ -359,9 +394,9 @@
         }catch(_){/* installer/new server not ready; keep the last real state */}
         finally{clearTimeout(timer);}
       }
-      status.textContent='Setup readiness was not confirmed. Check the setup console for errors, or reopen the normal MOCHI shortcut for native chat.';
+      hud.text(status,'Setup readiness was not confirmed. Check the setup console for errors, or reopen the normal MOCHI shortcut for native chat.');
     }
-    async function watchPiper(run,publish){
+    async function watchPiper(run,publish,locale="en"){
       const started=Date.now(),deadline=started+35*60*1000;
       while(Date.now()<deadline){
         await new Promise(resolve=>setTimeout(resolve,3000));
@@ -369,11 +404,11 @@
         const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),2000);
         try{
           const h=await fetch('/health',{cache:'no-store',signal:controller.signal}),health=await h.json();
-          if(!h.ok||health.piper_setup_run!==run)continue;
+          if(!h.ok||health.piper_setup_run!==run||(locale==='it'&&health.piper_setup_locale!=='it'))continue;
           const v=await fetch('/voice/status',{cache:'no-store',signal:controller.signal}),voice=await v.json();
-          if(!v.ok||voice.piper_ready!==true)continue;
+          if(!v.ok||(locale==='it'?voice.piper_italian_ready:voice.piper_ready)!==true)continue;
           light(nativeLamp,'green','new runtime ready');
-          publish('Piper assets verified and local speech smoke check passed. New MOCHI session is ready; reopen this page if needed.');
+          publish((locale==='it'?'Italian Paola ':'')+'Piper assets verified and local speech smoke check passed. New MOCHI session is ready; reopen this page if needed.');
           const reopen=make('button','Open ready MOCHI');reopen.type='button';reopen.addEventListener('click',()=>location.reload());connectors.appendChild(reopen);
           return;
         }catch(_){/* installer/new runtime not ready */}
@@ -381,39 +416,44 @@
       }
       publish('Piper readiness was not confirmed. Review setup errors and retry, or reopen the normal MOCHI shortcut for native chat and the original synthesizer.');
     }
-    async function installPiper(publish=text=>{status.textContent=text;}){
+    async function installPiper(publish=text=>{status.textContent=text;},locale="en"){
       if(busySettings||busy||recorder||micPending){publish('Finish the current chat or tool request first.');return false;}
       if(!config){
         try{const r=await fetch('/connectors',{cache:'no-store'});if(!r.ok)throw Error('Connector status unavailable');render(await r.json());}
         catch(_){publish('Cannot check voice setup availability. Retry after reconnecting MOCHI.');return false;}
       }
       if(!config?.ollama_setup?.piper_setup_supported){
-        publish('Voice setup is unavailable in this launch mode. Close MOCHI, then run MOCHI.bat --setup-piper-session in a fresh prepared terminal (Windows). Android 16 is unsupported here.');return false;
+        publish('Voice setup is unavailable in this launch mode. Close MOCHI, then run MOCHI.bat --setup-piper-session'+(locale==='it'?' --piper-locale it':'')+' in a fresh prepared terminal (Windows). Android 16 is unsupported here.');return false;
       }
-      if(!window.confirm('Install or verify the pinned local Piper voice? This explicitly downloads the Amy Medium model (about 63 MB) and required Piper package if missing, closes the current session, checks local speech, and restarts MOCHI. No cloud key is needed or copied; session-only keys must be re-entered after restart. Continue?'))return false;
+      if(!['en','it'].includes(locale))return false;
+      const voiceName=locale==='it'?'Italian Paola Medium':'English Amy Medium';
+      if(!window.confirm('Install or verify the pinned local '+voiceName+' Piper voice? This explicitly downloads its model (about 63 MB) and required Piper package if missing, closes the current session, checks local speech, and restarts MOCHI. No cloud key is needed or copied; session-only keys must be re-entered after restart. Continue?'))return false;
       if(!startToolJob())return false;
       busySettings=true;++connectorRevision;if(config)render(config);key.value='';
       publish('Starting separate Piper setup. This session closes only after the setup process launches.');
       try{
-        const result=await post('/connectors',{action:'install_piper',confirm:'install_pinned_piper',session_id:session});
+        const payload={action:'install_piper',confirm:'install_pinned_piper',session_id:session};
+        if(locale==='it')payload.locale='it';
+        const result=await post('/connectors',payload);
         if(result.status!=='piper_setup_started'||typeof result.run!=='string'||!(/^[0-9a-f]{24}$/).test(result.run))throw Error('Piper setup launch was not confirmed.');
         light(nativeLamp,'amber','restarting');light(cloudLamp,'red','session key cleared on restart');
         publish('Piper setup launched. Wait for the new interface; if setup fails, reopen the normal MOCHI shortcut for native chat.');
-        void watchPiper(result.run,publish);return true;
+        void watchPiper(result.run,publish,locale);return true;
       }catch(error){busySettings=false;finishToolJob();if(config)render(config);publish(error.message||'Piper setup could not start.');return false;}
     }
     installVoice.addEventListener('click',()=>{void installPiper();});
+    installItalianVoice.addEventListener('click',()=>{void installPiper(text=>{status.textContent=text;},'it');});
     startSetup.addEventListener('click',async()=>{
       if(startSetup.disabled||!startToolJob())return;
       const selected=platform.value,cloudRequested=setupCloud.checked;
       setupDialog.close();key.value='';busySettings=true;++connectorRevision;if(config)render(config);
-      status.textContent='Starting a separate Ollama installer. The current session will close only if the installer launches.';
+      hud.text(status,'Starting a separate Ollama installer. The current session will close only if the installer launches.');
       try{
         const result=await post('/connectors',{action:'install_ollama',platform:selected,cloud_key:cloudRequested,
           confirm:'install_ollama_and_starter',session_id:session});
         if(result.status!=='setup_started'||typeof result.run!=='string'||!(/^[0-9a-f]{24}$/).test(result.run))throw Error('Setup launch was not confirmed.');
         light(nativeLamp,'amber','restarting');light(localLamp,'amber','installing / checking');light(cloudLamp,'red','not enabled in new session');
-        status.textContent='Installing Ollama in a separate process. Review installer prompts and wait for the new interface. If setup fails, reopen the normal MOCHI shortcut for native chat.';
+        hud.text(status,'Installing Ollama in a separate process. Review installer prompts and wait for the new interface. If setup fails, reopen the normal MOCHI shortcut for native chat.');
         void watchSetup(result.run,cloudRequested);
       }catch(error){
         busySettings=false;finishToolJob();if(config)render(config);report(error);
@@ -436,7 +476,7 @@
         'Cloud key controls are disabled by this launch mode. Quit the current MOCHI instance (or run MOCHI.bat --stop-background), then explicitly launch MOCHI.bat --skip-update --skip-dependencies --no-ollama from a fresh command window. Enter the key here; ordinary chat stays native and each cloud request still requires a preview and send code.' :
         'Cloud key configuration is available in this foreground session. Enabling it does not verify the key or send a cloud request.';
       if (value.local_model && !model.value) model.value = value.local_model;
-      install.disabled=installVoice.disabled=busySettings;checkLocal.disabled=busySettings||value.ordinary_mode!=='local';
+      install.disabled=installVoice.disabled=installItalianVoice.disabled=busySettings;checkLocal.disabled=busySettings||value.ordinary_mode!=='local';
       model.disabled = local.disabled = (value.offline_locked && !value.local_ollama_allowed) || busySettings;
       key.disabled = enable.disabled = value.offline_locked || busySettings;
       native.disabled = disable.disabled = refreshButton.disabled = busySettings;
@@ -455,7 +495,7 @@
       } catch (error) { if(revision===connectorRevision){light(nativeLamp,'red','local status unavailable');light(localLamp,'amber','not checked');light(cloudLamp,'amber','not checked');report(error);} }
     }
     async function change(payload) {
-      if (busySettings||!startToolJob()){status.textContent="Finish the current chat or tool request first.";return;}
+      if (busySettings||!startToolJob()){hud.text(status,"Finish the current chat or tool request first.");return;}
       busySettings = true;
       ++connectorRevision; // ignore any status read started before this change
       if (config) render(config);
@@ -475,7 +515,7 @@
     checkLocal.addEventListener('click',()=>change({action:'check_local'}));
     native.addEventListener('click', () => change({action:'native'}));
     enable.addEventListener('click', () => {
-      if(busySettings||busy||recorder||micPending){status.textContent="Finish the current chat or tool request first.";return;}
+      if(busySettings||busy||recorder||micPending){hud.text(status,"Finish the current chat or tool request first.");return;}
       const credential = key.value; key.value = '';
       change(credential ? {action:'enable_api_key', key:credential} : {action:'enable_api_key'});
     });
@@ -502,7 +542,7 @@
         for (const [name, weight] of Object.entries(value[group])) {
           const label = make('label', name.replaceAll('_',' ') + ' ');
           const input = make('input'); input.type = 'number'; input.min = '0'; input.max = '100'; input.step = '1'; input.value = String(weight);
-          input.setAttribute('aria-label', group + ' ' + name.replaceAll('_',' '));
+          hud.attr(input,'aria-label',group + ' ' + name.replaceAll('_',' '));
           label.appendChild(input); profileFields.appendChild(label); profileInputs[group][name] = input;
         }
       }
@@ -517,7 +557,7 @@
       } catch(error) { profileStatus.textContent = error.message; }
     }
     async function persistProfile(value) {
-      if (profileBusy||!startToolJob()){profileStatus.textContent="Finish the current chat or tool request first.";return;}
+      if (profileBusy||!startToolJob()){hud.text(profileStatus,"Finish the current chat or tool request first.");return;}
       profileBusy = true; saveProfile.disabled = resetProfile.disabled = true;
       try { showProfile(await post('/temperament',value)); }
       catch(error) { profileStatus.textContent = error.message; }
@@ -526,7 +566,7 @@
     saveProfile.addEventListener('click', () => {
       const value = {traits:{}, emotional:{}};
       for (const group of Object.keys(value)) for (const [name,input] of Object.entries(profileInputs[group])) {
-        if (!input.value || !input.checkValidity()) { profileStatus.textContent = 'Use whole numbers from 0 to 100.'; return; }
+        if (!input.value || !input.checkValidity()) { hud.text(profileStatus,'Use whole numbers from 0 to 100.'); return; }
         value[group][name] = Number(input.value);
       }
       persistProfile(value);
@@ -547,13 +587,13 @@
       if (!['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) return;
       event.preventDefault();
       const i = settingsTabs.findIndex(tab => tab.getAttribute('aria-selected') === 'true');
-      const next = event.key === 'Home' ? 0 : event.key === 'End' ? 2 : (i + (event.key === 'ArrowRight' ? 1 : 2)) % 3;
+      const next = event.key === 'Home' ? 0 : event.key === 'End' ? settingsTabs.length-1 : (i + (event.key === 'ArrowRight' ? 1 : settingsTabs.length-1)) % settingsTabs.length;
       selectTab(next); settingsTabs[next].focus();
     });
     selectTab(0);
     const css = document.createElement('style');
     css.textContent = '#settingsPanel{width:min(330px,calc(100% - 24px));max-height:calc(100vh - 90px);overflow:auto}' +
-      '.mochi-settings-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:0 0 8px}.mochi-settings-tabs button{padding:7px;font-size:12px}' +
+      '.mochi-hud-language{margin:0 0 8px;padding:6px;border:1px solid #d7c5df;border-radius:7px}.mochi-hud-language label{display:grid;gap:4px;font-size:13px}.mochi-hud-language select{font:inherit;width:100%;padding:5px}.mochi-hud-language p{font-size:11px;line-height:1.4;margin:5px 0 0}.mochi-settings-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:0 0 8px}.mochi-settings-tabs button{padding:7px;font-size:12px}' +
       '#mochi-weather-settings>p{font-size:12px;line-height:1.45;margin:0 0 10px;color:#71517f}' +
       '.mochi-settings-tabs [aria-selected="true"]{background:#7b5b91;color:white}' +
       '#mochi-connector-settings p{font-size:12px;line-height:1.4;margin:8px 0;overflow-wrap:anywhere}' +
@@ -677,7 +717,7 @@
     if (!Array.isArray(actions)) return;
     const row = document.createElement('div');
     row.className = 'quick lab-actions';
-    row.setAttribute('aria-label', 'Rehabilitation Lab actions');
+    hud.attr(row,'aria-label','Rehabilitation Lab actions');
     for (const action of actions.slice(0, 24)) {
       if (!action || typeof action.label !== 'string' || typeof action.command !== 'string' ||
           !['run', 'prefill'].includes(action.mode)) continue;
@@ -704,7 +744,7 @@
     if (typeof code !== 'string' || !/^[a-f0-9]{16}$/.test(code)) return;
     const row = document.createElement('div');
     row.className = 'quick memory-conflict-actions';
-    row.setAttribute('aria-label', 'Choose which memory is current');
+    hud.attr(row,'aria-label','Choose which memory is current');
     for (const [label, choice, title] of [
       ['Yes', 'yes', 'Yes — keep the previous memory'],
       ['No', 'no', 'No — update to the other wording'],
@@ -712,8 +752,8 @@
     ]) {
       const button = document.createElement('button');
       button.type = 'button';
-      button.textContent = label;
-      button.title = title;
+      hud.text(button,label);
+      hud.attr(button,'title',title);
       button.addEventListener('click', () => {
         if (busy || pendingConflict !== code) return;
         row.querySelectorAll('button').forEach(b => { b.disabled = true; });
@@ -762,7 +802,7 @@
       return false;
     }
     const tool=currentTool,oldConflict=pendingConflict;
-    tool.status.textContent='Working locally…';
+    hud.text(tool.status,'Working locally…');
     setToolSignal(tool,'amber','Working · waiting for the local runner');
     if(!oldConflict||toolConflict?.id!==id||choice)window.MochiDesktop.toolResult(id,'Working locally…','Waiting for the local tool to finish.');
     ++turnNumber;  // invalidate an earlier asynchronous mood read, not latest chat text
@@ -776,7 +816,7 @@
       const dictionaryMissing=tool.label==='Dictionary'&&reply.text==='Bundled dictionary is missing or damaged. No network request was made.';
       const academyUnavailable=tool.label==='Academy'&&reply.text.startsWith('Academy could not open that resource:');
       setToolSignal(tool,dictionaryMissing||academyUnavailable?'red':'green',dictionaryMissing?'Bundled dictionary missing or damaged':academyUnavailable?'Local reference could not be opened':'Local runner replied · read the result');
-      tool.status.textContent=tool.label==='Skills'&&/^skills[.!?]*$/i.test(prompt)?'Skill list loaded below. Refresh to check for changes.':'Ready. You can continue chatting.';
+      hud.text(tool.status,tool.label==='Skills'&&/^skills[.!?]*$/i.test(prompt)?'Skill list loaded below. Refresh to check for changes.':'Ready. You can continue chatting.');
       const dispatch=(command,label)=>sayTool(command,label,undefined,id);
       if(reply.command&&/^review( queue)?[.!?]*$/i.test(prompt))addDecisions(result,reply.text,dispatch);
       if(/^objectives[.!?]*$/i.test(prompt))addObjectiveDecisions(result,reply.text,dispatch);
@@ -797,7 +837,7 @@
     }catch(error){
       if(choice&&oldConflict&&toolConflict?.id===id&&!pendingConflict)pendingConflict=oldConflict;
       if(window.MochiDesktop.active(id)){
-        tool.status.textContent='Tool request failed. Nothing was automatically retried.';
+        hud.text(tool.status,'Tool request failed. Nothing was automatically retried.');
         setToolSignal(tool,'red','Local request failed · see the error below');
         const detail=error.message+(error.requestId?' Reference: '+error.requestId:'');
         const result=window.MochiDesktop.toolResult(id,'Tool request failed',detail);
@@ -871,8 +911,21 @@
       if (reply.command && /^lab(?:\s|$)/i.test(prompt)) addLabActions(waiting, reply.labActions);
       if (reply.conflictCode) addConflictActions(waiting, reply.conflictCode);
       addReplyDetails(waiting,reply);
-      speak(reply.text);
-      await translateOrdinaryReply(waiting,reply,thisTurn);
+      const italianPrimary=primaryHudLanguage==='it';
+      if(!italianPrimary)speak(reply.text);
+      const localized=await translateOrdinaryReply(waiting,reply,thisTurn);
+      if(italianPrimary&&primaryHudLanguage==='it'&&thisTurn===turnNumber){
+        // Do not synthesize English through a voice labelled Italian.
+        // A failed/unsupported translation retains original content and actions.
+        if(typeof localized==='string'&&localized.trim())speak(localized,'it');
+        else{
+          const unavailable=document.createElement('small');
+          unavailable.className='mochi-translation-provenance';
+          unavailable.lang='it';
+          unavailable.textContent='Traduzione italiana non disponibile; originale inglese conservato. Voce italiana non riprodotta.';
+          waiting.appendChild(unavailable);
+        }
+      }
       // A slow or disconnected mood request may never block ordinary chat.
       void showMood(thisTurn);
     } catch (error) {
@@ -908,9 +961,9 @@
   // Left-side tools use the existing command paths; no generic executable
   // endpoint and no duplicate model/approval path.
   let toolBody;
-  const element=(tag,text)=>{const el=document.createElement(tag);if(text!==undefined)el.textContent=text;return el;};
+  const element=(tag,text)=>{const el=document.createElement(tag);if(text!==undefined)hud.text(el,text);return el;};
   function action(label,fn){const b=element('button',label);b.type='button';b.addEventListener('click',fn);toolBody.appendChild(b);return b;}
-  function input(label,max=200){const l=element('label',label),i=element('input');i.type='text';i.maxLength=max;i.autocomplete='off';i.setAttribute('aria-label',label);l.appendChild(i);toolBody.appendChild(l);return i;}
+  function input(label,max=200){const l=element('label',label),i=element('input');i.type='text';i.maxLength=max;i.autocomplete='off';hud.attr(i,'aria-label',label);l.appendChild(i);toolBody.appendChild(l);return i;}
   const toolDescriptions={
     Help:'Find supported commands and how to use the tools.',
     Notes:'Save notes you choose and view remembered personal details.',
@@ -935,23 +988,23 @@
     const {signal,light,label}=record;
     signal.dataset.signal=level;signal.replaceChildren();
     const marker=element('span');marker.className='mochi-tool-light';marker.dataset.signal=level;marker.setAttribute('aria-hidden','true');
-    signal.append(marker,document.createTextNode(message));
+    signal.append(marker);hud.text(signal,message);
     light.dataset.signal=level;
     const button=toolSignals.get(label);
-    if(button){button.title=toolDescriptions[label]+' · '+message;button.setAttribute('aria-description',button.title);}
+    if(button){const caption=toolDescriptions[label]+' · '+message;hud.attr(button,'title',caption);hud.attr(button,'aria-description',caption);}
   }
   function group(label,fn){
     const b=element('button',label);b.type='button';
     const description=toolDescriptions[label],light=element('span');
     if(description){
       light.className='mochi-tool-light';light.dataset.signal='amber';light.setAttribute('aria-hidden','true');b.prepend(light);
-      b.title=description+' · Not checked';b.setAttribute('aria-description',b.title);toolSignals.set(label,b);
+      hud.attr(b,'title',description+' · Not checked');hud.attr(b,'aria-description',description+' · Not checked');toolSignals.set(label,b);
     }
     b.addEventListener('click',()=>{
-      const panel=element('section');panel.className='mochi-tool-box';panel.setAttribute('aria-label','Tool controls');
+      const panel=element('section');panel.className='mochi-tool-box';hud.attr(panel,'aria-label','Tool controls');
       const status=element('p',description?'Choose a control; results appear in the mini desktop.':'Ready.');status.setAttribute('role','status');
       const content=element('div'),signal=description?element('p'):null;
-      if(signal){signal.className='mochi-tool-signal';signal.setAttribute('role','status');signal.setAttribute('aria-label',label+' connection status');
+      if(signal){signal.className='mochi-tool-signal';signal.setAttribute('role','status');hud.attr(signal,'aria-label',label+' connection status');
         const summary=element('p',description);summary.className='mochi-tool-summary';panel.append(summary,signal);}
       panel.append(status,content);
       let id;
@@ -965,7 +1018,7 @@
       const record={label,status,prefill:null,cleanup:null,signal,light};
       id=window.MochiDesktop?.openTool(label,panel,{canLeave,cleanup:()=>{
         record.cleanup?.();
-        if(description){light.dataset.signal='amber';b.title=description+' · Not checked in this view';b.setAttribute('aria-description',b.title);}
+        if(description){light.dataset.signal='amber';hud.attr(b,'title',description+' · Not checked in this view');hud.attr(b,'aria-description',description+' · Not checked in this view');}
         if(currentTool===record){currentTool=null;toolBody=null;}
       }});
       if(!id)return;
@@ -992,7 +1045,7 @@
   simple('Dictionary','Define ','Word or term');
   group('Academy',async record=>{
     setToolSignal(record,'amber','Checking local catalog…');
-    const select=element('select');select.setAttribute('aria-label','Local library reference');const info=element('p','Loading verified local catalog…');
+    const select=element('select');hud.attr(select,'aria-label','Local library reference');const info=element('p','Loading verified local catalog…');
     const page=input('Reader page or chapter',40);page.value='1';const query=input('Find a topic or passage',100);
     toolBody.prepend(select,info);let items=[];
     const selected=()=>items[Number(select.value)];
@@ -1010,9 +1063,9 @@
       if(!pick)return;
       // The chat receives the exact validated book or pack command, never a
       // bare display title. User chooses whether to send and may edit it.
-      if(busy||recorder||micPending){record.status.textContent='Finish the current chat or recording first.';return;}
+      if(busy||recorder||micPending){hud.text(record.status,'Finish the current chat or recording first.');return;}
       box.value=pick.command;box.focus();
-      record.status.textContent='The selected reference command is in chat. Press Send or Enter to read it.';
+      hud.text(record.status,'The selected reference command is in chat. Press Send or Enter to read it.');
     });
     action('Find or study',()=>{const item=selected(),q=query.value.trim();if(!item||!q)return;
       if(item.kind==='pack'&&item.state==='disabled'){info.textContent='Enable the selected pack first.';return;}
@@ -1025,7 +1078,7 @@
     action('Show reference catalog',()=>sayTool('academy'));
     try{const r=await fetch('/library',{cache:'no-store'});if(!r.ok)throw Error('Local library unavailable');const data=await r.json();
       items=[...data.books,...data.packs].filter(x=>typeof x.title==='string'&&/^[a-z0-9-]{1,80}$/.test(x.id)&&['academy','original','pack'].includes(x.kind));
-      items.forEach((item,index)=>{const option=element('option',item.title+(item.kind==='pack'?' · '+(item.state==='disabled'?'disabled':item.state==='local-copy'?'local copy':'bundled pack'):''));option.value=String(index);select.appendChild(option);});
+      items.forEach((item,index)=>{const option=document.createElement('option');option.textContent=item.title+(item.kind==='pack'?' · '+(item.state==='disabled'?'disabled':item.state==='local-copy'?'local copy':'bundled pack'):'');option.value=String(index);select.appendChild(option);});
       info.textContent=items.length+' local references · open in place. No extra pack copy needed.';
       setToolSignal(record,items.length?'green':'amber',items.length?'Local catalog returned · references verified when opened':'No local references listed');
     }catch(error){info.textContent=error.message;setToolSignal(record,'red','Local catalog unavailable');}
@@ -1039,20 +1092,21 @@
       else setToolSignal(record,'amber','Supported phrases only · choose text to check');
     };
     signalForLanguage();
-    const select=element('select');select.setAttribute('aria-label','Translation language');
+    const select=element('select');hud.attr(select,'aria-label','Translation language');
     for(const [value,name] of [['english','English'],['italian','Italian'],['latin','Latin'],['sumerian','Sumerian']]){const o=element('option',name);o.value=value;select.appendChild(o);}
     select.value=translationTarget;
     const autoLabel=element('label','Auto-translate supported replies');
     const auto=element('input');auto.type='checkbox';auto.checked=autoTranslate;auto.disabled=!['italian','latin'].includes(translationTarget);
-    auto.setAttribute('aria-label','Auto-translate supported replies');autoLabel.appendChild(auto);
+    hud.attr(auto,'aria-label','Auto-translate supported replies');autoLabel.appendChild(auto);
     const fluentLabel=element('label','Use selected local model for broader Italian');
     const fluent=element('input');fluent.type='checkbox';fluent.checked=fluentItalian;fluent.disabled=!['italian','english'].includes(translationTarget);
-    fluent.setAttribute('aria-label','Use selected local model for broader Italian');fluentLabel.appendChild(fluent);
+    hud.attr(fluent,'aria-label','Use selected local model for broader Italian');fluentLabel.appendChild(fluent);
     const fluentNote=element('p','Optional English/Italian machine translation: enable an installed local Ollama model in Settings → Connectors, then check this box. Drafts are not independently verified; protected replies stay excluded. This choice resets on reload.');
     fluent.addEventListener('change',()=>{fluentItalian=['italian','english'].includes(select.value)&&fluent.checked;translationRevision++;clearAutomaticTranslation();
       setTranslationStatus(fluentItalian?'Broader English/Italian drafts enabled for this page only. Original text remains visible.':'Broader Italian drafts off. Only verified phrases are translated.');});
     const autoNote=element('p',translationStatusText);autoNote.setAttribute('role','status');translationStatus=autoNote;
-    record.cleanup=()=>{if(translationStatus===autoNote)translationStatus=null;};
+    replyLanguageControls={select,auto,fluent};
+    record.cleanup=()=>{if(translationStatus===autoNote)translationStatus=null;if(replyLanguageControls?.select===select)replyLanguageControls=null;};
     select.addEventListener('change',()=>{
       // Choosing a supported translation language is the automatic-preview
       // opt-in. English restores the source; unavailable Sumerian stays off.
@@ -1079,7 +1133,7 @@
         status.textContent='Showing the original reply. No translation requested.';setToolSignal(record,'green','Original reply displayed · no translation needed');return;
       }
       if(!source||!id||source.length>(useModel?800:200)){status.textContent='No suitable short chat reply is available.';return;}
-      if(!startToolJob()){status.textContent='Finish the current chat or tool request first.';return;}
+      if(!startToolJob()){hud.text(status,'Finish the current chat or tool request first.');return;}
       status.textContent=useModel?'Preparing Italian translation (may take up to a minute on this computer)…':'Checking local translation…';
       setToolSignal(record,'amber','Checking requested translation…');
       const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),useModel?65000:2000);
@@ -1107,7 +1161,7 @@
     const sourceLabel=element('label','From (input language)');sourceLabel.appendChild(typedSource);
     const targetLabel=element('label','To (output language)');targetLabel.appendChild(typedTarget);
     const typed=element('textarea');typed.maxLength=800;typed.rows=3;typed.autocomplete='off';
-    typed.setAttribute('aria-label','Text to translate');
+    hud.attr(typed,'aria-label','Text to translate');
     const typedLabel=element('label');const typedDirection=element('span');typedLabel.append(typedDirection,typed);
     const typedModelLabel=element('label','Use selected local model for typed English/Italian only');
     const typedModel=element('input');typedModel.type='checkbox';typedModel.setAttribute('aria-label','Use selected local model for typed English/Italian');typedModelLabel.appendChild(typedModel);
@@ -1132,8 +1186,8 @@
       const identity=from===targetCodes[target],source=identity?typed.value:typed.value.trim();
       const useModel=typedModel.checked&&(from==='en'&&target==='italian'||from==='it'&&target==='english');
       const id=currentTool?.id;
-      if(!source.trim()||!id||source.length>(useModel||identity?800:200)){status.textContent='Enter suitable text to translate.';return;}
-      if(!startToolJob()){status.textContent='Finish the current chat or tool request first.';return;}
+      if(!source.trim()||!id||source.length>(useModel||identity?800:200)){hud.text(status,'Enter suitable text to translate.');return;}
+      if(!startToolJob()){hud.text(status,'Finish the current chat or tool request first.');return;}
       status.textContent='Translating supplied text…';setToolSignal(record,'amber','Checking requested translation…');
       const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),useModel?65000:2000);
       try{
@@ -1158,17 +1212,17 @@
   });
   group('Readiness',record=>{
     const status=element('p','Checking local runtime…'),controlsParent=toolBody;controlsParent.appendChild(status);
-    const voiceReady=element('p');voiceReady.className='mochi-tool-signal';voiceReady.setAttribute('role','status');voiceReady.setAttribute('aria-label','Piper voice readiness');
+    const voiceReady=element('p');voiceReady.className='mochi-tool-signal';voiceReady.setAttribute('role','status');hud.attr(voiceReady,'aria-label','Piper voice readiness');
     controlsParent.appendChild(voiceReady);
     function paintVoice(level,message){
       voiceReady.dataset.signal=level;const light=element('span');light.className='mochi-tool-light';light.dataset.signal=level;light.setAttribute('aria-hidden','true');
-      voiceReady.replaceChildren(light,document.createTextNode(message));
+      voiceReady.replaceChildren(light);hud.text(voiceReady,message);
     }
     let checking=false;
     const refresh=action('Refresh readiness',async()=>{
       if(checking)return;
       checking=true;refresh.disabled=true;setToolSignal(record,'amber','Checking local readiness…');
-      status.textContent='Checking local command runner and voice…';paintVoice('amber','Checking Piper installation…');quit.remove();
+      hud.text(status,'Checking local command runner and voice…');paintVoice('amber','Checking Piper installation…');quit.remove();
       const check=async path=>{
         const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),3000);
         try{const r=await fetch(path,{cache:'no-store',signal:controller.signal});return r.ok?await r.json():null;}
@@ -1193,14 +1247,15 @@
     });
     quit.remove();
     if(connectorSettings?.installPiper)action('Install Piper voice',()=>{void connectorSettings.installPiper(message=>{if(status.isConnected){status.textContent=message;setToolSignal(record,'amber','Voice setup · read status below');}});});
+    if(connectorSettings?.installPiper)action('Install Italian Piper voice',()=>{void connectorSettings.installPiper(message=>{if(status.isConnected){status.textContent=message;setToolSignal(record,'amber','Italian voice setup · read status below');}},'it');});
     refresh.click();
   });
   function addButton(label, title, parent, onClick) {
     const button = document.createElement('button');
     button.type = 'button';
-    button.textContent = label;
-    button.title = title;
-    button.setAttribute('aria-label', title);
+    hud.text(button,label);
+    hud.attr(button,'title',title);
+    hud.attr(button,'aria-label',title);
     button.addEventListener('click', () => onClick(button));
     parent.appendChild(button);
     return button;
@@ -1211,7 +1266,7 @@
     aloud = !aloud;
     try { localStorage.setItem('mochi_aloud', aloud ? 'on' : 'off'); } catch (e) {}
     if (!aloud) hush();
-    button.textContent = readLabel();
+    hud.text(button,readLabel());
     button.setAttribute('aria-pressed', String(aloud));
   });
   aloudButton.setAttribute('aria-pressed', String(aloud));
@@ -1219,9 +1274,16 @@
   MochiSpeech.controls(voiceControls, speech, () => !busy && !recorder && !micPending, {expanded:true,onStatus:(level,message)=>{
     voiceSignal=[level,message];if(currentTool?.label==='Voice settings')setToolSignal(currentTool,...voiceSignal);
   }});
-  group('Voice settings',record=>{toolBody.appendChild(voiceControls);setToolSignal(record,...voiceSignal);});
+  group('Voice settings',record=>{
+    toolBody.appendChild(voiceControls);hud.refresh(voiceControls);setToolSignal(record,...voiceSignal);
+    const italianStatus=element('p','Checking optional Italian Piper voice…');toolBody.appendChild(italianStatus);
+    void fetch('/voice/status',{cache:'no-store'}).then(r=>r.json()).then(value=>{
+      if(italianStatus.isConnected)hud.text(italianStatus,value.piper_italian_ready?'Italian Paola voice files present · used only for Italian replies.':'Italian Paola voice not installed. No English voice substitutes for it; Latin and Sumerian speech are unsupported.');
+    }).catch(()=>{if(italianStatus.isConnected)hud.text(italianStatus,'Italian voice status unavailable.');});
+    if(connectorSettings?.installPiper)action('Install Italian Piper voice',()=>{void connectorSettings.installPiper(message=>{if(italianStatus.isConnected)italianStatus.textContent=message;},'it');});
+  });
   async function clearConversation(){
-    if (busy||recorder||micPending){if(currentTool)currentTool.status.textContent='Finish the current chat or recording first.';return;}
+    if (busy||recorder||micPending){if(currentTool)hud.text(currentTool.status,'Finish the current chat or recording first.');return;}
     busy = true;
     hush();
     let failure = null;

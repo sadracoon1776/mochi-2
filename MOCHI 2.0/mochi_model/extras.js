@@ -56,7 +56,7 @@
     let from = 0;
     all.forEach((bubble, i) => { if (bubble.matches('.user') && /^forget\b/i.test(bubble.textContent)) from = i; });
     const keep = all.slice(from).slice(-40)
-      .map((bubble) => [bubble.className, bubble.firstChild ? bubble.firstChild.textContent : ''])
+      .map((bubble) => [bubble.className, typeof bubble.dataset.originalText==='string' ? bubble.dataset.originalText : bubble.firstChild ? bubble.firstChild.textContent : ''])
       .filter(([, text]) => text && text !== 'Thinking\u2026');
     try { sessionStorage.setItem(KEY, JSON.stringify(keep)); } catch (e) {}
   }

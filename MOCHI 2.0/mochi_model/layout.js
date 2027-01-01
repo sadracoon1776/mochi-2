@@ -1,5 +1,6 @@
 // Keep primary chat clear; relocate the existing controls, never duplicate them.
 (function workspaceLayout(){
+ const hud=window.MochiHud;
  const stage=document.getElementById('stage');
  const form=document.getElementById('chatForm');
  const settings=document.getElementById('settingsButton');
@@ -8,12 +9,12 @@
  const quick=form.previousElementSibling;
  if(!quick||!quick.classList.contains('quick'))return;
  const rail=document.createElement('aside');
- rail.className='mochi-control-rail';rail.setAttribute('aria-label','MOCHI tools and voice');
- const title=document.createElement('h2');title.textContent='MOCHI controls';
- const sub=document.createElement('p');sub.textContent='Local tools and voice · Green: local response or checked readiness. Amber: not checked, working or limited. Red: unavailable.';
+ rail.className='mochi-control-rail';hud.attr(rail,'aria-label','MOCHI tools and voice');
+ const title=document.createElement('h2');hud.text(title,'MOCHI controls');
+ const sub=document.createElement('p');hud.text(sub,'Local tools and voice · Green: local response or checked readiness. Amber: not checked, working or limited. Red: unavailable.');
  rail.append(title,sub);document.body.appendChild(rail);
  const mobile=document.createElement('details');mobile.className='mochi-mobile-tools';
- const summary=document.createElement('summary');summary.textContent='Tools & voice';
+ const summary=document.createElement('summary');hud.text(summary,'Tools & voice');
  mobile.appendChild(summary);form.before(mobile);
  const desktop=window.matchMedia('(min-width:1080px)');
  function place(){
@@ -25,7 +26,7 @@
  // existing floating-button family without attaching any controller or agent.
  const game=document.createElement('button');game.type='button';
  game.id='gamingButton';game.className='settings-bubble mochi-gaming-bubble';
- game.setAttribute('aria-label','Gaming');game.setAttribute('aria-expanded','false');
+ hud.attr(game,'aria-label','Gaming');game.setAttribute('aria-expanded','false');
  game.setAttribute('aria-controls','gamingPanel');
  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
  svg.setAttribute('width','25');svg.setAttribute('height','25');svg.setAttribute('viewBox','0 0 24 24');
@@ -35,11 +36,11 @@
  }
  game.appendChild(svg);settings.after(game);
  const panel=document.createElement('section');panel.className='settings-panel mochi-gaming-panel';
- panel.id='gamingPanel';panel.hidden=true;panel.setAttribute('role','dialog');panel.setAttribute('aria-label','Gaming interface');
- const heading=document.createElement('h2');heading.textContent='Gaming';
- const status=document.createElement('p');status.className='mochi-game-status';status.setAttribute('role','status');status.textContent='Not connected';const light=document.createElement('span');light.className='mochi-tool-light';light.dataset.signal='red';light.setAttribute('aria-hidden','true');status.prepend(light);
- const info=document.createElement('p');info.textContent='Reserved for your future game and MOCHI bot adapter. No game control is installed, enabled, or authorized.';
- const close=document.createElement('button');close.type='button';close.textContent='Close';
+ panel.id='gamingPanel';panel.hidden=true;panel.setAttribute('role','dialog');hud.attr(panel,'aria-label','Gaming interface');
+ const heading=document.createElement('h2');hud.text(heading,'Gaming');
+ const status=document.createElement('p');status.className='mochi-game-status';status.setAttribute('role','status');hud.text(status,'Not connected');const light=document.createElement('span');light.className='mochi-tool-light';light.dataset.signal='red';light.setAttribute('aria-hidden','true');status.prepend(light);
+ const info=document.createElement('p');hud.text(info,'Reserved for your future game and MOCHI bot adapter. No game control is installed, enabled, or authorized.');
+ const close=document.createElement('button');close.type='button';hud.text(close,'Close');
  panel.append(heading,status,info,close);game.after(panel);
  function toggle(open){panel.hidden=!open;game.setAttribute('aria-expanded',String(open));if(open){settingsPanel.hidden=true;settings.setAttribute('aria-expanded','false');close.focus();}}
  game.addEventListener('click',()=>toggle(panel.hidden));
