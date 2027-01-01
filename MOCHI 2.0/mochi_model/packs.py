@@ -294,6 +294,14 @@ def _names(pack):
     return {pack["id"], pack["title"].casefold(), *pack.get("aliases", [])}
 
 
+def _unique_object(pairs):
+    """An ambiguous JSON object has no authoritative value for any repeated key."""
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("Duplicate JSON object key in knowledge pack.")
+    return result
+
+
 def saved(application):
     """Installed packs, oldest first. An unreadable one is skipped."""
     found = []
@@ -306,13 +314,13 @@ def saved(application):
             continue
     for _, path in sorted(candidates):
         try:
-            pack = json.loads(path.read_text(encoding="utf-8"))
+            pack = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object)
             found.append((path, {"id": str(pack["id"]), "title": str(pack["title"]),
                                  "knowledge": list(pack["knowledge"]), "speech": list(pack["speech"]),
                                  "about": dict(pack.get("about", {})),
                                  "retrieval_scope": _scope(pack.get("retrieval_scope", "general")),
                                  "aliases": _aliases(pack.get("aliases", []))}))
-        except (OSError, ValueError, KeyError, TypeError):
+        except (OSError, ValueError, KeyError, TypeError, RecursionError):
             continue
     return found
 
@@ -321,7 +329,8 @@ def _lines(bundle, name):
     info = bundle.getinfo(name)
     if info.file_size > MAX_FILE_BYTES:
         raise ValueError(f"{name} is too big.")
-    rows = [json.loads(line) for line in bundle.read(name).decode("utf-8-sig").splitlines() if line.strip()]
+    decoder = json.JSONDecoder(object_pairs_hook=_unique_object)
+    rows = [decoder.decode(line) for line in bundle.read(name).decode("utf-8-sig").splitlines() if line.strip()]
     if not 1 <= len(rows) <= MAX_ENTRIES or not all(isinstance(r, dict) for r in rows):
         raise ValueError(f"{name} needs 1 to {MAX_ENTRIES} entries, one per line.")
     return rows
@@ -358,10 +367,17 @@ def _decode_pack(raw):
         raise ValueError("A knowledge pack must be under 5 MB and not empty.")
     try:
         with zipfile.ZipFile(io.BytesIO(raw)) as bundle:
+            required = {"manifest.json", "knowledge.jsonl", "speech_chunks.jsonl"}
+            seen = set()
+            for member in bundle.infolist():
+                if member.filename in required:
+                    if member.filename in seen:
+                        raise ValueError("Duplicate required member in knowledge pack.")
+                    seen.add(member.filename)
             info = bundle.getinfo("manifest.json")
             if info.file_size > MAX_FILE_BYTES:
                 raise ValueError("manifest.json is too big.")
-            manifest = json.loads(bundle.read("manifest.json").decode("utf-8-sig"))
+            manifest = json.loads(bundle.read("manifest.json").decode("utf-8-sig"), object_pairs_hook=_unique_object)
             if not isinstance(manifest, dict) or manifest.get("format") not in (FORMAT, NAMED_FORMAT):
                 raise ValueError(f'The manifest format must be "{FORMAT}" or "{NAMED_FORMAT}".')
             pack_id = manifest.get("id")

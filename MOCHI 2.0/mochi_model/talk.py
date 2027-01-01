@@ -774,19 +774,52 @@ def _respond_observed(application, agent_id, prompt, session_id=None):
     return {**result,"private_turn":bool(protected)}
 
 
+_DIAGNOSTIC_FENCE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.I | re.S)
+
+
 def _memory_diagnostic(prompt):
     """Interpret a reported failure as untrusted data, not an instruction to write."""
     text=prompt.strip()
-    if text.lower().startswith("diagnose:"):
+    explicit = text[:9].lower()=="diagnose:"
+    if explicit:
         text=text[len("diagnose:"):].strip()
-    match=re.fullmatch(r"```(?:json)?\s*(.*?)\s*```",text,re.I|re.S)
-    if match:
+    if text.startswith("```") and (match:=_DIAGNOSTIC_FENCE.fullmatch(text)):
         text=match[1]
     if not text.startswith("{") or len(text)>4000:
         return None
+    # Default json.loads silently overwrites a repeated key (including a
+    # contradictory saved=true/false). Record ambiguity while decoding only
+    # to recognize a diagnostic frame; never use collapsed status fields.
+    malformed = False
+    diagnostic_code = False
+    def unique_fields(pairs):
+        nonlocal malformed, diagnostic_code
+        result = {}
+        for key,value in pairs:
+            if key in result:
+                malformed = True
+            if key == "code" and value == "MEMORY_WRITE_FAILED":
+                diagnostic_code = True
+            result[key] = value
+        return result
+    def invalid_constant(_value):
+        nonlocal malformed
+        malformed = True
+        return None
+    def finite_float(value):
+        import math
+        number = float(value)
+        return number if math.isfinite(number) else invalid_constant(value)
     try:
-        report=json.loads(text)
+        report=json.loads(text,object_pairs_hook=unique_fields,parse_constant=invalid_constant,
+                          parse_float=finite_float)
     except (ValueError,RecursionError):
+        return None
+    if malformed:
+        if explicit or diagnostic_code:
+            return ("The diagnostic report contains duplicate fields or nonfinite numeric values. "
+                    "Its saved status is uncertain. Check the existing saved record before deciding what to do. "
+                    "No repair or write was attempted.")
         return None
     if not isinstance(report,dict) or not isinstance(report.get("error"),dict):
         return None

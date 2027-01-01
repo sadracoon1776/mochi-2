@@ -271,7 +271,10 @@ def observe(application,owner,question,result):
                     expendable=next((r for r in data["records"] if r["state"] in {"observed","resolved_reference","addressed_teaching"}
                                      and not protected_question(r)),None)
                     if expendable is None:
-                        return ""
+                        # Do not evict unresolved work or imply that this
+                        # new demand was parked. This notice is turn-only.
+                        return ("\nDeferred recall is full. I haven't added this unresolved question "
+                                "to the deferred shelf. Review Deferred recall or discard a record to make room.")
                     data["records"].remove(expendable)
                 row={"id":ident,"key":key,"question":question,"attempts":1,"fingerprint":fingerprint,"history":[]}
                 _event(row,"observed",code)

@@ -342,11 +342,24 @@ def note_signature(text):
     return ("literal", original)
 
 
+# The nominal phrase "my workplace" names the same owner-reported
+# employment locus as "where do I work", not live physical presence, a
+# job title, or the employer's address. Recognize complete clauses only.
+_CURRENT_WORKPLACE_QUESTION = re.compile(
+    r"(?:what is my (?:current |present )?workplace(?: now)?|"
+    r"what's my (?:current |present )?workplace(?: now)?|"
+    r"what my (?:current |present )?workplace is(?: now)?)"
+)
+
+
 def work_question(question):
     q=normalized(question)
     q=re.sub(r"^(?:do you remember |can you tell me |could you remind me |remind me )","",q)
     if re.fullmatch(r"where do i work(?: now)?[?,]? and (?:for how long|how long have i been there)",q):
         return ("location_duration",None)
+    if (len(question) <= 160 and "\n" not in question and "\r" not in question
+            and "workplace" in q and _CURRENT_WORKPLACE_QUESTION.fullmatch(q)):
+        return ("location",None)
     if q in {"where do i work","where i work","where did i say i work","where did i tell you i work","where do i work now","where do i currently work","where do i work currently"}:
         return ("location",None)
     if q in {"do i work","did i tell you i work","did i say i work","whether i work"}:

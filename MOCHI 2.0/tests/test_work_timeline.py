@@ -32,6 +32,27 @@ class WorkTimelineTests(unittest.TestCase):
         self.assertNotIn("farm",self.ask("Where do I work now?"))
         self.assertIn("don't know the start date",self.ask("How long did I work at a farm?"))
         self.assertNotIn("garden center",self.ask("Where do you work?"))
+    def test_nominal_workplace_recall_reuses_owner_timeline(self):
+        self.ask("I worked at a kiln, but I changed jobs in 2023 and now I work at a seed nursery.")
+        self.boot()
+        before=self.app.runtime.memory.export_archive(agent_id=self.owner)
+        for question in ("What is my current workplace?", "What's my present workplace?",
+                         "Can you tell me what my workplace is?", "Remind me what my workplace is now."):
+            with self.subTest(question=question):
+                self.assertEqual(consolidation.work_question(question),("location",None))
+                self.assertEqual(consolidation.demand_signature(question),consolidation.demand_signature("Where do I work?"))
+                answer=self.ask(question)
+                self.assertIn("seed nursery",answer)
+                self.assertNotIn("kiln",answer)
+        for question in ("What is your workplace?", "What was my workplace?", "What is my workplace address?",
+                         "What is my ideal workplace?", "If I work, what is my workplace?",
+                         'Someone said "what is my workplace?"', "What is my workplace? And what is yours?",
+                         "What is my\nworkplace?"):
+            with self.subTest(question=question):
+                self.assertIsNone(consolidation.work_question(question))
+                self.assertNotIn("seed nursery",self.ask(question))
+        self.assertEqual(before,self.app.runtime.memory.export_archive(agent_id=self.owner))
+
     def test_exact_dates_and_out_of_order_reports_do_not_use_write_date(self):
         self.ask("I worked at a gallery, but I changed jobs in 2024 and now I work at a museum.")
         self.ask("I used to work at a cafe, but on 2020-06-15 I started working at a gallery and still work there.")

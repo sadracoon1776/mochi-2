@@ -384,6 +384,57 @@ class BackendSupportTests(unittest.TestCase):
         self.assertEqual(status,200)
         self.assertIn("conflicting or incomplete",result["text"])
 
+    def test_pasted_diagnostic_duplicate_and_nonfinite_fields_withheld(self):
+        from mochi_model import talk
+        valid = ('{"status":"failed","error":{"code":"MEMORY_WRITE_FAILED",'
+                 '"stage":"memory.write","reason":"storage_unavailable",'
+                 '"saved":false,"retryable":true}}')
+        malformed = [
+            valid.replace('"saved":false','"saved":true,"saved":false'),
+            valid.replace('"saved":false','"saved":false,"saved":true'),
+            valid.replace('"saved":false','"saved":false,"saved":false'),
+            valid.replace('"retryable":true','"retryable":false,"retryable":true'),
+            valid.replace('"stage":"memory.write"','"stage":"other","stage":"memory.write"'),
+            valid.replace('"status":"failed"','"status":"ok","status":"failed"'),
+            valid.replace('"code":"MEMORY_WRITE_FAILED"','"code":"other","code":"MEMORY_WRITE_FAILED"'),
+            valid.replace('"code":"MEMORY_WRITE_FAILED"','"code":"MEMORY_WRITE_FAILED","code":"other"'),
+            valid.replace('"saved":false','"sa'+chr(92)+'u0076ed":true,"saved":false'),
+            valid[:-1]+',"metadata":{"value":1,"value":2}}',
+            valid[:-1]+',"metadata":[{"value":1,"value":2}]}',
+            valid[:-1]+',"metadata":NaN}',
+            valid[:-1]+',"metadata":Infinity}',
+            valid[:-1]+',"metadata":-Infinity}',
+            valid[:-1]+',"metadata":1e999}',
+            valid[:-1]+',"metadata":{"value":-1e999}}',
+            valid.replace('"saved":false','"saved":NaN'),
+            valid.replace('"retryable":true','"retryable":Infinity'),
+            valid[:-1]+',"error":{}}',
+        ]
+        fence=chr(96)*3
+        before=self.app.runtime.memory.records_for_agent(server.AGENT_ID)
+        for i,raw in enumerate(malformed):
+            with self.subTest(i=i):
+                for wrapped in (raw, "Diagnose: "+raw, fence+"json\n"+raw+"\n"+fence):
+                    answer=talk._memory_diagnostic(wrapped)
+                    self.assertIn("duplicate fields or nonfinite",answer)
+                    self.assertIn("uncertain",answer)
+                    self.assertNotIn("retry",answer.casefold())
+                status,result=self.request("/chat",json.dumps({"prompt":"Diagnose: "+raw,"session_id":f"malformed-diagnostic-{i}"}).encode())
+                self.assertEqual(status,200)
+                self.assertEqual(result["diagnostic"]["authority"],"unverified_report")
+                self.assertFalse(result["diagnostic"]["performed"])
+                self.assertIn("uncertain",result["text"])
+                self.assertNotIn("retry",result["text"].casefold())
+        for raw in (valid, "Diagnose: "+valid, fence+"json\n"+valid+"\n"+fence, valid[:-1]+',"metadata":1.25}'):
+            self.assertIn("read it back",talk._memory_diagnostic(raw))
+        unverified=valid.replace('"storage_unavailable"','"write_verification_unavailable"').replace('"saved":false','"saved":null').replace('"retryable":true','"retryable":false')
+        self.assertIn("may already be saved",talk._memory_diagnostic(unverified))
+        for raw in ("Hello", "What is a diagnostic?", 'Quote: '+valid, '{"x":1,"x":2}',
+                    '{"value":NaN}', '{"status":"failed","error":{"code":"OTHER"}}'):
+            self.assertIsNone(talk._memory_diagnostic(raw))
+        self.assertEqual(self.app.runtime.memory.records_for_agent(server.AGENT_ID),before)
+        self.assertFalse(any(self.app.runtime.telemetry.internal_fault_snapshot(server.AGENT_ID).values()))
+
     def test_running_installation_refuses_second_backend_and_updater(self):
         with installation_lease(self.data):
             with patch.object(server, "REPO_ROOT", self.data), patch.object(server, "build_application") as build:

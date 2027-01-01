@@ -168,6 +168,48 @@ class DeferredRecallTests(unittest.TestCase):
         app.knowledge_ledger.path.write_text(json.dumps(corrupted))
         self.assertIn("integrity failed",self.h.ask("Scrutinize source 1: claim")["text"])
 
+    def test_full_parked_shelf_refuses_new_demand_with_one_turn_notice(self):
+        app=self.h.app
+        result={"text":"I don't know that yet.","decision":{"code":"information_gap"},"reasoning":{}}
+        # Populate exactly 40 unrelated synthetic demands through the real
+        # observe path, not a fabricated archive or reduced capacity.
+        for i in range(deferred_recall.LIMIT):
+            q=f"What is the synthetic archive item number {1000+i}?"
+            self.assertEqual(deferred_recall.observe(app,self.owner,q,result),"")
+            self.assertIn("parked",deferred_recall.observe(app,self.owner,q,result))
+        rows=self.records()
+        self.assertEqual(len(rows),40)
+        self.assertTrue(all(row["state"]=="parked" for row in rows))
+        path=deferred_recall._path(app,self.owner)
+        before=(path.read_bytes(),path.stat().st_mtime_ns)
+        bank=app.runtime.memory.records_for_agent(self.owner)
+        # Actual HTTP handler appends the explanatory notice for the 41st
+        # eligible question, without exposing any protected question or ID.
+        q="What is the synthetic archive item number 9001?"
+        with patch.object(deferred_recall,"_write",side_effect=AssertionError("capacity path wrote archive")):
+            reply=self.h.ask(q,session="capacity-new")
+            self.assertIn("Deferred recall is full",reply["text"])
+            self.assertIn("haven't added",reply["text"])
+            self.assertNotIn("parked as deferred recall",reply["text"])
+            self.assertTrue(all(row["id"] not in reply["text"] for row in rows))
+            for ordinary in ("What is 8 plus 9?","Hello","What is an integer?",'What does "clear the moon archive" mean?'):
+                self.assertNotIn("Deferred recall is full",self.h.ask(ordinary,session="capacity-controls")["text"])
+            self.assertEqual(deferred_recall.observe(app,"visitor",q,result),"")
+            self.assertEqual(deferred_recall.observe(app,self.owner,"What is my bank password?",result),"")
+        self.assertEqual((path.read_bytes(),path.stat().st_mtime_ns),before)
+        self.assertEqual(self.records(),rows)
+        self.assertEqual(app.runtime.memory.records_for_agent(self.owner),bank)
+        # Explicit discard opens exactly one slot. Existing first-observation
+        # and second-park semantics remain unchanged.
+        self.assertIn("discarded",self.h.ask("Discard deferred "+rows[0]["id"])["text"])
+        first=self.h.ask(q,session="capacity-new")
+        self.assertNotIn("Deferred recall is full",first["text"])
+        self.assertNotIn("parked as deferred recall",first["text"])
+        self.assertEqual(len(self.records()),40)
+        self.assertIn("parked",self.h.ask(q,session="capacity-new")["text"])
+        self.assertEqual(self.records()[-1]["state"],"parked")
+
 
 if __name__=="__main__":
     unittest.main()
+
