@@ -99,6 +99,31 @@ class FirstRunTests(unittest.TestCase):
             shortcut.assert_called_once_with(self.root)
             self.assertEqual(launch.call_count,2)
 
+    def test_shortcut_failure_can_retry_on_healthy_running_worker(self):
+        args=SimpleNamespace(first_run_selected="complete",offline_kit=None,
+            skip_dependencies=True,wheelhouse=None,setup_speech=True)
+        with patch.object(bootstrap,"_existing_mochi",side_effect=[False,True]),patch.object(offline_bundle,"installed_speech_missing",return_value={"piper":[],"vosk":[]}),patch.object(neural_voice,"status",return_value={"piper_missing":[]}),patch.object(neural_voice,"load_local_onnx_runtime"),patch.object(voice,"ready",return_value=True),patch.dict(bootstrap.sys.modules,{"piper_tts":MagicMock()}),patch.object(bg,"launch_background",return_value=0) as launch,patch.object(bg,"create_desktop_shortcut",side_effect=[False,True]) as shortcut,patch.object(bootstrap,"_ensure_dependencies") as deps:
+            self.assertEqual(bootstrap._background_prepared(args,8123),0)
+            self.assertEqual(bootstrap._first_run_record()["profile"],"complete")
+            self.assertEqual(bootstrap._background_prepared(args,8123),0)
+            self.assertEqual(shortcut.call_count,2)
+            launch.assert_called_once()
+            deps.assert_not_called()
+            self.assertEqual(bootstrap._first_run_record()["profile"],"complete")
+
+    def test_first_run_completed_profile_retries_shortcut_on_main_early_return(self):
+        bootstrap._record_first_run("complete")
+        cwd=Path.cwd()
+        try:
+            with patch.object(bootstrap,"_existing_mochi",return_value=True),patch.object(bg,"create_desktop_shortcut",return_value=True) as shortcut,patch.object(bootstrap,"_enter_venv") as install,patch.object(bootstrap,"_prepare_first_run") as setup,patch("builtins.input") as ask:
+                self.assertEqual(bootstrap._first_run(),0)
+                shortcut.assert_called_once_with(self.root)
+                install.assert_not_called()
+                setup.assert_not_called()
+                ask.assert_not_called()
+        finally:
+            os.chdir(cwd)
+
     def test_bat_prerequisite_path_is_explicit_and_isolated_from_offline_modes(self):
         bat=(Path(__file__).resolve().parents[1]/"MOCHI.bat").read_text()
         self.assertIn('if "%~1"=="" if exist "offline-kit\\requirements.lock" goto offline_kit',bat)

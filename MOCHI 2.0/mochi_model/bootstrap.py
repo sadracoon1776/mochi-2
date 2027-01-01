@@ -272,12 +272,23 @@ def _ensure_dependencies(*, offline=False, wheelhouse: Path | None = None) -> No
     subprocess.run(command, cwd=ROOT, check=True)
 
 
+def _refresh_desktop_shortcuts():
+    """Report desktop convenience separately from a healthy MOCHI runtime."""
+    from mochi_model import background_launcher
+    if background_launcher.create_desktop_shortcut(ROOT):
+        print("Desktop shortcut check completed; existing shortcuts preserved.")
+    elif (os.name == "nt" and not os.environ.get("MOCHI_NO_BROWSER")
+          and not os.environ.get("MOCHI_DESKTOP_LAUNCH")):
+        print("MOCHI is ready, but desktop shortcuts could not be prepared. Relaunch MOCHI.bat to retry without reinstalling.")
+
+
 def _background_prepared(args,port):
     from mochi_model import background_launcher,offline_bundle
     from mochi_model.runtime_guard import installation_lease,INCOMPLETE_UPDATE_NAME
     # The startup lease serializes preparations and the launch handshake.
     with installation_lease(ROOT,purpose="startup"):
         if _existing_mochi(port):
+            _refresh_desktop_shortcuts()
             return 0
         # Avoid setup racing a foreground instance or updater.
         with installation_lease(ROOT):
@@ -321,7 +332,7 @@ def _background_prepared(args,port):
                 except (OSError,ValueError):
                     print("MOCHI is ready, but setup completion could not be saved. No shortcut was created; review the background control folder.")
                     return 2
-            background_launcher.create_desktop_shortcut(ROOT)
+            _refresh_desktop_shortcuts()
         return code
 
 
@@ -812,6 +823,8 @@ def main(argv: list[str] | None = None) -> int:
             if args.setup_openvoice or args.setup_piper or args.setup_all or args.setup_speech or args.first_run_selected:
                 print("Quit the existing MOCHI instance or use MOCHI.bat --stop-background before setup.")
                 return 2
+            if args.background:
+                _refresh_desktop_shortcuts()
             return 0
     except RuntimeError as error:
         print(error)
