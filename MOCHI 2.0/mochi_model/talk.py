@@ -769,7 +769,7 @@ def _respond_observed(application, agent_id, prompt, session_id=None):
     code = decision.get("code") if isinstance(decision,dict) else None
     protected = (consent.sensitive(prompt) or consent.sensitive(result.get("text",""))
                  or result.get("reference_only") is True
-                 or code in {"credential_protected","internal_details_withheld","possible_self_harm","possible_harm_to_others","communication_context","background_work","bounded_text_transform","song_structure_check","verse_constraint_check"}
+                 or code in {"credential_protected","internal_details_withheld","possible_self_harm","possible_harm_to_others","communication_context","background_work","bounded_text_transform","song_structure_check","verse_constraint_check","season_calendar","live_weather_unavailable","sumerian_reference"}
                  or (state is not None and state.get("modelled") and result.get("history_retained") is False))
     return {**result,"private_turn":bool(protected)}
 
@@ -839,6 +839,11 @@ def _respond_turn(application, agent_id, prompt, session_id=None):
         STATES.pop((agent_id, session_id), None)
         _use(agent_id, session_id)
     STATE["session_epoch"] = epoch
+    STATE["positive_checkin_pending"]=STATE.pop("positive_checkin",False)
+    if re.match(r"^(?:let(?:'s| us) |can we |please )?(?:role[ -]?play|pretend|act as|play the part)\b",prompt.strip(),re.I):
+        STATE["intro_roleplay"]=True
+    elif re.fullmatch(r"(?:stop|end|leave) (?:the )?role[ -]?play[.!]?|out of character[.!]?",prompt.strip(),re.I):
+        STATE.pop("intro_roleplay",None)
     # The implicit answer offer is single-use and applies only to the
     # immediately preceding unanswered question. Durable missed questions
     # remain in the separate owner review queue, not in this active latch.
@@ -909,6 +914,25 @@ def _respond_turn(application, agent_id, prompt, session_id=None):
                 "history_retained":False,"communication":speech,
                 "decision":{"code":"communication_context","action":speech["kind"],
                             "reason":"The response follows the apparent speech target and context; it does not infer motive or change evidence, permissions, or memory."}}
+    from . import local_clock
+    if season:=local_clock.season_reply(prompt,local_clock.clock_for(application)):
+        STATE["asked"]=STATE["missed"]=None
+        STATE["private"]=True
+        STATE["modelled"]=False
+        application.clear_claim_latch(agent_id,session_id)
+        for key in ("held","memory_conflict","recipe_source","recall_progress","draft"):
+            STATE.pop(key,None)
+        return {"text":season,"session_id":session_id,"history_retained":False,
+                "decision":{"code":"season_calendar","action":"read_only"}}
+    if weather:=local_clock.live_weather_reply(prompt):
+        STATE["asked"]=STATE["missed"]=None
+        STATE["private"]=True
+        STATE["modelled"]=False
+        application.clear_claim_latch(agent_id,session_id)
+        for key in ("held","memory_conflict","recipe_source","recall_progress","draft"):
+            STATE.pop(key,None)
+        return {"text":weather,"session_id":session_id,"history_retained":False,
+                "decision":{"code":"live_weather_unavailable","action":"withhold_live_claim"}}
     # A lexical category request is read-only and cannot teach a fact or
     # create an owner classification record. Only explicit listed items
     # enter this bounded reference route.
@@ -1012,6 +1036,17 @@ def _respond_turn(application, agent_id, prompt, session_id=None):
             for key in ("held","memory_conflict","recipe_source","recall_progress"):
                 STATE.pop(key,None)
             return {**translation,"session_id":session_id}
+        from . import sumerian_reference
+        if (sumerian:=sumerian_reference.handle(prompt)) is not None:
+            STATE["private"]=True
+            STATE["asked"]=STATE["missed"]=None
+            STATE["modelled"]=False
+            application.clear_claim_latch(agent_id,session_id)
+            for key in ("held","memory_conflict","recipe_source","recall_progress","draft"):
+                STATE.pop(key,None)
+            return {"text":sumerian,"session_id":session_id,"history_retained":False,
+                    "decision":{"code":"sumerian_reference","action":"read_only"},
+                    "language_reference":{"authority":"read_only","learned":False,"language":"sux"}}
         language = bilingual.handle(prompt)
         dictionary_result = None if language is not None else latin_reference.lookup_result(
             Path(application.runtime.registry_path).parent,prompt)
@@ -1412,6 +1447,40 @@ def _respond(application, agent_id, prompt, session_id):
         if candidate and memory.pet_color(candidate) and not consent.sensitive(candidate) and not re.search(SAFETY,prompt.lower()):
             STATE["asked"] = STATE["missed"] = None
             return {"text": memory.revise_pet_color(application,agent_id,candidate), "session_id":session_id}
+    # A brief response to our immediate wellbeing question is dialogue,
+    # not a bare identity, invented mood, or implicit memory.
+    wellbeing_followup=STATE.pop("positive_checkin_pending",False)
+    if agent_id=="mochi-local" and application.runtime.consent_ledger is None:
+        from mochi.personality import contextual_positive_reply
+        if len(prompt)<=80 and not consent.sensitive(prompt):
+            prior=application.last_public_exchange(agent_id,session_id)
+            # A single immediate clarification may follow a private
+            # acknowledgment, which is deliberately not put in history.
+            context=prior[1] if prior else ("How are you?" if wellbeing_followup and re.match(r"^i(?: am|'m) saying ",prompt,re.I) else "")
+            if positive:=contextual_positive_reply(prompt,context):
+                STATE["asked"]=STATE["missed"]=None
+                STATE["private"]=True
+                if not wellbeing_followup:
+                    STATE["positive_checkin"]=True
+                return {"text":positive,"session_id":session_id,"history_retained":False}
+    # A bare self-introduction is distinct from a state or role. Only local
+    # proper-person evidence can nominate the existing explicit name route.
+    if (agent_id=="mochi-local" and application.runtime.consent_ledger is None
+            and not explicit_self_report(prompt) and not consent.sensitive(prompt)
+            and not re.search(SAFETY,prompt.lower().replace("’","'"))
+            and (intro:=memory.bare_introduction(prompt))):
+        previous=application.last_public_exchange(agent_id,session_id)
+        roleplay=STATE.get("intro_roleplay") or previous and re.search(r"\b(?:role[ -]?play|pretend|fiction(?:al)?|character|act(?:ing)? as|play the part)\b",previous[0],re.I)
+        if roleplay:
+            STATE["intro_roleplay"]=True
+        STATE["asked"]=STATE["missed"]=None
+        if intro[0]=="name" and not roleplay:
+            # Reuse conflict resolution, explicit-name normalization and
+            # existing verified memory writer. No implicit identity rewrite.
+            prompt="my name is "+intro[1]
+        else:
+            STATE["private"]=True
+            return {"text":"Are you introducing yourself, or describing a state or character? If it's your name, say 'My name is ...'. I haven't saved it.","session_id":session_id,"history_retained":False}
     if len(prompt) <= 8000 and (proposal := memory_conflicts.propose_new(application, agent_id, session_id, prompt)):
         # The opening assertion and proposed decision are not written to
         # chat history until an explicit answer. Sensitive saves have already
@@ -1675,8 +1744,10 @@ def chat(application, agent_id, prompt, session_id=None):
             kind = "academy" if reference is academy.handle else "dictionary" if reference is dictionary.handle else "kitchen"
             reference_reply = packs.reference_view(answer, kind)
             if isinstance(reference_reply, packs.PrivateReference):
-                return {**packs.reference_payload(application, agent_id, session_id, reference_reply), "session_id": session_id}
-            return say(answer)
+                result={**packs.reference_payload(application, agent_id, session_id, reference_reply), "session_id": session_id}
+            else:
+                result=say(answer)
+            return result
     # Local exact lessons, Academy and conversions already had precedence.
     # Do not let the tiny model fabricate a cooking method when no recipe matched.
     if collective.local_owner(application,agent_id):

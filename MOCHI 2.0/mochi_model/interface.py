@@ -63,7 +63,7 @@ class InterfaceHandler(Base):
             return super()._send_page()
         scripts = b"<script>\n" + server.speech_script() + b"</script>"
         scripts += b"".join(b"<script>\n" + (PACKAGE / name).read_bytes() + b"</script>"
-                            for name in ("bridge.js", "pats.js", "extras.js", "sakura.js", "layout.js"))
+                            for name in ("desktop.js", "bridge.js", "pats.js", "extras.js", "sakura.js", "layout.js"))
         page = head + scripts + tag + tail
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -80,12 +80,29 @@ class InterfaceHandler(Base):
         path = self._request_path()
         if path is None:
             return
-        if path not in ("/classic", "/mood", "/connectors", "/temperament", "/clock"):
+        if path not in ("/classic", "/mood", "/connectors", "/temperament", "/clock", "/library"):
             return super().do_GET()
         if not self._request_allowed():
             return
         if path == "/classic":
             return Base._send_page(self)
+        if path == "/library":
+            if self._origin():
+                return self._send_json(403, {"error":"origin_not_allowed"})
+            from . import academy
+            try:
+                # No pack import, source copying, model call or user-memory
+                # write. The selected reader verifies its own original.
+                books=[{"id":b["id"],"title":b["title"],"kind":"academy"} for b in academy.catalog().values()]
+                originals=[{"id":ident,"title":title,"kind":"original","sections":packs.ORIGINAL_BOOKS[ident][4]=="TEXT"}
+                           for ident,title in packs.ORIGINAL_TITLES.items()]
+                bundles=[{"id":ident,"title":item[0],"kind":"pack","state":
+                          "local-copy" if packs._present_target(self.application,ident) else
+                          "disabled" if packs._mount_disabled(self.application,ident) else "bundled"}
+                         for ident,item in packs.BUNDLED_PACKS.items()]
+                return self._send_json(200,{"books":books+originals,"packs":bundles,"direct_read":True})
+            except (OSError,ValueError,KeyError,TypeError):
+                return self._send_json(503,{"error":"local_library_unavailable"})
         if path == "/clock":
             if self._origin():
                 return self._send_json(403, {"error":"origin_not_allowed"})

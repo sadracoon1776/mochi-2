@@ -253,7 +253,7 @@ def main():
                     expect(engine).to_have_value("piper")
                     expect(page.get_by_role("slider", name="Speed", exact=True)).to_have_value("0.95")
                     expect(page.get_by_role("slider", name="Pitch", exact=True)).to_be_disabled()
-                    expect(page.locator(".mochi-voice-engine-status")).to_contain_text("run MOCHI.bat --setup-piper")
+                    expect(page.locator(".mochi-voice-engine-status")).to_contain_text("run MOCHI.bat --setup-speech")
                     # Exercise neural selection, controls and payload contract with a
                     # deterministic WAV fixture (real model inference tested separately).
                     with patch.object(neural_voice, "status", return_value={"ready": True, "piper_ready":True, "message":"Local models ready"}), \
@@ -377,7 +377,9 @@ def main():
                     # Whole-project operator paths are exercised through the same
                     # canonical page, not separate HTML mockups or direct API shortcuts.
                     page.get_by_role("button", name="Brain", exact=True).click()
-                    reply("offline by default")
+                    expect(page.locator("#mochi-connector-settings")).to_be_visible()
+                    page.locator("#settingsButton").click()
+                    say("Brain help", "offline by default")
                     say("Brain status", "my own tiny model")
                     say("Brain cloud prepare model:cloud: synthetic question", "Cloud consultation PREVIEW")
                     say("Brain cancel", "Nothing sent")
@@ -413,20 +415,26 @@ def main():
                     say("Forget that", "I forgot: I keep my golden button in the box.")
                     assert not any("golden button" in r["content"] for r in app.runtime.memory.records_for_agent("mochi-local"))
                     page.get_by_role("button", name="Dictionary", exact=True).click()
+                    page.get_by_role("button", name="Dictionary help", exact=True).click()
                     reply("147,306 words/phrases")
+                    page.get_by_role("button", name="Close tool", exact=True).click()
                     say("Define: bank", "financial institution")
                     say("Synonyms: happy", "Related synonyms")
                     say("Define: zzyyzziqqqq", "I found no entry")
                     say("Sense: distinction | she earned high status and eminence.", "Likely sense")
                     say("Sense: distinction | they made a distinction.", "Possible meanings")
                     page.get_by_role("button", name="Academy", exact=True).click()
+                    page.get_by_role("button", name="Show reference catalog", exact=True).click()
                     reply("Household Tales")
+                    page.get_by_role("button", name="Close tool", exact=True).click()
                     say("Book: helpful-stories 1", "Fiction: not factual evidence")
                     say("Study: proprioception", "body position and movement")
                     say("Book: language-reasoning 1", "Language, Meaning and Reasoning")
                     say("What is the difference between observation and inference?", "available input or instrument")
                     page.get_by_role("button", name="Convert", exact=True).click()
+                    page.get_by_role("button", name="Conversion help", exact=True).click()
                     reply("Offline kitchen converter")
+                    page.get_by_role("button", name="Close tool", exact=True).click()
                     say("Convert: 250 ml flour to g", "132.1 g")
                     say("Convert: 250 ml water to g", "250 g")
                     say("Convert: 1 cup to ml", "236.588 ml")
@@ -458,6 +466,7 @@ def main():
                     say("Analyze text: Badge is inside box. Box is inside trunk. || Question: Where is badge?", "Inside the box in the trunk")
 
                     page.get_by_role("button", name="Memory Compiler", exact=True).click()
+                    page.get_by_role("button", name="Compiler overview", exact=True).click()
                     reply("Memory consolidation compiler")
                     say("Remember I like coffee", "remember that")
                     say("Remember I LIKE COFFEE.", "already have that")
@@ -486,6 +495,7 @@ def main():
                     assert not any(r.get("category") == "note" and "I like coffee" in r["content"] for r in app.runtime.memory.records_for_agent("mochi-local"))
                     conflict3 = say("I like coffee", "Is that still true?")
                     page.get_by_role("button", name="Memory Compiler", exact=True).click()
+                    page.get_by_role("button", name="Compiler overview", exact=True).click()
                     reply("Memory consolidation compiler")
                     expect(conflict3.get_by_role("button", name="Yes", exact=True)).to_be_disabled()
                     assert any(r.get("category") == "note" and "I dislike coffee" in r["content"] for r in app.runtime.memory.records_for_agent("mochi-local"))
@@ -542,7 +552,9 @@ def main():
                     say("Change style: concise.", "Proposed, not applied yet")
                     say("Accept identity change", "Changed.")
                     page.get_by_role("button", name="Workspace", exact=True).click()
+                    page.get_by_role("button", name="Workspace guide", exact=True).click()
                     reply("Private workspace")
+                    page.get_by_role("button", name="Close tool", exact=True).click()
                     say("Workspace write build.txt: private build draft", "Saved private draft")
                     say("Workspace read build.txt", "private build draft")
                     say("Workspace journal: private reflection fixture", "Saved private journal entry")
@@ -552,7 +564,9 @@ def main():
                     assert all("private build draft" not in item["content"] for item in
                                app.runtime.memory.recall_agent("mochi-local", limit=100))
                     page.get_by_role("button", name="Rehabilitation Lab", exact=True).click()
+                    page.get_by_role("button", name="Open lab guide", exact=True).click()
                     help_message = reply("Agent Rehabilitation Lab")
+                    page.get_by_role("button", name="Close tool", exact=True).click()
                     source = inbox / "Visitor"
                     source.mkdir()
                     original = "import subprocess\n"
@@ -622,7 +636,9 @@ def main():
                     # A refresh restores the text but not old approval controls. Reopen to resume.
                     page.reload(wait_until="domcontentloaded")
                     page.get_by_role("button", name="Rehabilitation Lab", exact=True).click()
+                    page.get_by_role("button", name="Open lab guide", exact=True).click()
                     help_message = reply("Agent Rehabilitation Lab")
+                    page.get_by_role("button", name="Close tool", exact=True).click()
                     action(help_message, "Show cases")
                     resumed = reply(wid)
                     action(resumed, f"Open {wid}")

@@ -144,6 +144,20 @@ _SELF_REPORT_GROUPS = {
 _SELF_REPORT_LABELS = {label: group for group, labels in _SELF_REPORT_GROUPS.items() for label in labels}
 
 
+def contextual_positive_reply(prompt, previous_reply):
+    """Short answers to a just-asked wellbeing question, not stored facts."""
+    import re
+    if not isinstance(prompt,str) or not isinstance(previous_reply,str) or len(prompt)>80:
+        return None
+    if not re.search(r"(?:^|[.!]\s+)(?:how are you(?: doing)?|how is it going|how's it going)\?\s*$",previous_reply,re.I):
+        return None
+    vocabulary=set(_SELF_REPORT_GROUPS["positive"]) | {"fantastic","great","good","well","excellent","wonderful","amazing","fine"}
+    match=re.fullmatch(r"(?:(?:i am|i'm|i am saying|I'm saying) )?([a-z]+)[.!]?",prompt.strip().replace("’","'"),re.I)
+    if not match or match[1].casefold() not in vocabulary:
+        return None
+    return "I'm glad to hear that! What would you like to talk about?"
+    
+
 def explicit_self_report(prompt):
     """Return (explicit label, group, remainder) or None; no inference/persistence."""
     import re

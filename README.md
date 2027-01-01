@@ -41,8 +41,11 @@ the `.bat` extension). Bootstrap runs automatically. Do not open
    in `offline-kit\prerequisites`; keep pip, venv and the Python launcher
    enabled. The matching Microsoft VC runtime is supplied there if needed.
 3. Double-click **`MOCHI.bat`**. It detects the kit, verifies and installs
-   its local assets and dependencies, then opens the chat. Keep the command
-   window open while chatting. No Ollama, API key or web connection is required.
+   its local assets and dependencies, then opens the chat. Setup stays visible;
+   once the native server is ready, the command window closes and MOCHI stays
+   running locally in the background. No Ollama, API key or web connection is
+   required; prerequisite installers are never run automatically. Use Quit
+   in the interface or `MOCHI.bat --stop-background` before updating.
 4. Try `Hello`, `Define apple` or `Book: breads-pizza 1`.
 
 The kit is separate from this repository's source ZIP and needs approximately
@@ -53,11 +56,19 @@ installation and its personal data backed up; a fresh kit is not a signed update
 
 1. Extract the repository (Code > Download ZIP).
 2. Install Python 3.10 or newer.
-3. Double-click `MOCHI 2.0\MOCHI.bat`. It prepares an isolated environment
-   (the first dependency installation may need the internet), verifies the
-   bundled native model and opens MOCHI. Normal startup does not train or
-   replace the model.
+3. Double-click `MOCHI 2.0\MOCHI.bat`. Ordinary launches are native-only
+   and offline; they check the isolated environment without downloading.
+   For a fresh source checkout with missing dependencies or speech files,
+   obtain the complete verified personal offline kit, or choose the explicit
+   online setup below. Normal startup does not train or replace the model.
 4. The main `Mochi-2 Interface.html` chat page opens at http://127.0.0.1:8000
+
+**For a source-only installation that needs speech**, close MOCHI and explicitly run
+`MOCHI.bat --setup-speech` while online. It prepares Piper Amy Medium and
+Vosk English only, verifies their assets and starts the native offline chat.
+It does not install Ollama or enable cloud chat. No ordinary launch downloads
+speech files. If prerequisites are absent, the prepared private offline kit
+is the recommended path.
 
 **Stop here if you only want the native Mochi.** The following setup is optional.
 
@@ -83,8 +94,11 @@ dependency assets; Ollama and its model are separately downloaded by setup.
 
 For subsequent sessions:
 
-- `MOCHI.bat` opens the native model by default.
-- `MOCHI.bat --offline` enforces the native-only offline lock.
+- `MOCHI.bat` opens the native model offline in the background by default.
+- `MOCHI.bat --offline` uses the foreground native-only mode for diagnostics.
+- `MOCHI.bat --stop-background` stops only this installation's owned worker,
+  allowing a signed update. The background startup-only log is capped in
+  `MOCHI 2.0/.mochi-background/startup.log`.
 - `MOCHI.bat --local-ollama` starts the installed local provider, disables
   web/cloud/downloads/updates, and falls back to native MOCHI if unavailable.
 - Settings → Connectors lets you select an installed local model or native

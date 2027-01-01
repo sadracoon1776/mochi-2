@@ -16,3 +16,9 @@ mochi-update.zip.sig
 # OS-released local runtime/update lease
 .mochi-runtime.lock
 .mochi-update-incomplete
+
+# Local background worker state and OS-released startup/control leases
+.mochi-background/
+.mochi-startup.lock
+.mochi-venv.lock
+.mochi-control.lock

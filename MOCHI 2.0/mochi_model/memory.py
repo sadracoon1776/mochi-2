@@ -157,6 +157,8 @@ def owner_fact_question(text):
         return None
     q=consolidation.normalized(text)
     q=re.sub(r"^(?:(?:can|could|would) you (?:tell me|remind me)|please tell me|do you remember) ","",q)
+    if re.fullmatch(r"(?:do you know )?(?:where(?: is|'s|s) my home(?: located)?|where my home is|where is home for me)",q):
+        return ("owner_home","","reported")
     if m:=re.fullmatch(r"(?:do i (?:currently |still )?own|did i (?:say i )?(?:used to )?own) (.+)",q):
         if subject:=_owned_object(m[1]):
             # 'Did I say I own' asks about current recorded wording, while
@@ -185,6 +187,43 @@ def owner_fact_answer(application,agent_id,question):
     # Query only current own local notes and verified supersession metadata.
     # Read-only: no history re-injection, new evidence, or inference by word overlap.
     active=[r for r in notes(application,agent_id) if not consent.protected_memory_text(r["content"]) and not consent.sensitive(r["content"])]
+    if kind=="owner_home":
+        locations={}
+        address_like=False
+        for record in active:
+            original=record["content"].strip().rstrip(".! ")
+            match=re.fullmatch(r"(?:i live|my home is) (in|at|on|near) (.{1,80})",original,re.I)
+            if not match:
+                continue
+            relation,place=match.groups()
+            # Never derive a user's address from metadata, and don't echo
+            # an address-like saved value on this broad home question.
+            if re.search(r"\d|\b(?:street|road|avenue|lane|boulevard|drive|unit|suite|apt|apartment|postal code|zip code)\b",place,re.I):
+                address_like=True
+                continue
+            value=consolidation.statement_normalized(place)
+            if not consolidation._storage_plain(value) or re.search(
+                    r"\b(?:weekdays?|weekends?|during|temporarily|formerly|previously|pretend|fiction|story|imaginary|perhaps|reportedly|allegedly|used to|at present)\b",value):
+                continue
+            if value in {"home","the moment","a house","an apartment","the present","a dream"}:
+                continue
+            locations.setdefault((relation.casefold(),value),(relation.casefold(),place))
+        if len(locations)>1:
+            return "I have more than one saved residence report. Which one is your current home? I can't verify where you are physically."
+        if len(locations)==1:
+            relation,place=next(iter(locations.values()))
+            return f"You told me your home or residence is {relation} {place}. That's your saved report, not a check of your current physical location."
+        if address_like:
+            return "I have an address-like residence note, but I won't display a private address in this broad recall. You can tell me your city or region if you'd like."
+        # A colloquial home question can admit light playfulness, but
+        # the existing temperament and serious-tone boundary take priority.
+        from mochi.temporary_state import SERIOUS
+        casual=consolidation.normalized(question) in {"wheres my home","where's my home"}
+        traits=application.temperament.read()["traits"]
+        signals=application.temporary_state.read(agent_id)
+        if casual and traits["playfulness_and_imagination"]>=70 and not any(k in signals for k in (*SERIOUS,"frustration","uncertainty","concentration")):
+            return "My little home is this computer! But I don't have a saved home or residence location for you yet. Tell me your city if you like; I can't see where you are."
+        return "I don't have a saved home or residence location for you. You can tell me, for example, 'I live in [city]'. I can't determine your physical location."
     if kind=="relative":
         matches=set()
         for r in active:
@@ -517,6 +556,53 @@ def natural_name(text):
     name = match[1].strip()
     return name.title() if name.islower() else name
 
+
+def bare_introduction(text):
+    """A bounded, local name hypothesis, not a general analysis of 'I am'.
+
+    Existing WordNet proper-person senses support a bare introduction.
+    Unknown words and common-word/name homonyms need explicit name wording.
+    No names list, model inference, or durable classification is added.
+    """
+    if not isinstance(text,str) or len(text)>60:
+        return None
+    m=re.fullmatch(r"i(?: am|'m) ([A-Za-z][A-Za-z'-]{1,29})[.!]?",text.strip().replace("’","'"),re.I)
+    if not m:
+        return None
+    word=m[1]
+    from . import dictionary,taxonomy
+    import json,sqlite3,lzma
+    try:
+        con=dictionary._connect()
+        try:
+            rows=con.execute("SELECT w.pos,w.offset,s.synonyms FROM word w JOIN sense s ON w.pos=s.pos AND w.offset=s.offset WHERE w.lemma=? LIMIT 25",(word.casefold(),)).fetchall()
+        finally:
+            con.close()
+        if not rows or len(rows)>24:
+            return ("ambiguous",word)
+        proper=[]
+        common=False
+        for pos,offset,raw in rows:
+            labels=json.loads(raw)
+            if pos=="n" and any(v.casefold()==word.casefold() and v[0].isupper() for v in labels):
+                proper.append(offset)
+            else:
+                common=True
+        if not proper:
+            return None
+        ancestors=taxonomy._closure(taxonomy._load_graph())
+        # WordNet 3.0 pinned noun offsets: person (7846) and fictional
+        # character (9587565). A place, object, publication, etc. sharing a
+        # person's spelling is ambiguous; fictional names alone aren't proof.
+        paths=[ancestors(node) for node in proper]
+        if not any(7846 in path for path in paths):
+            return None
+        if common or any(not ({7846,9587565}&path) for path in paths):
+            return ("ambiguous",word)
+        return ("name",word.title() if word.islower() or word.isupper() else word)
+    except (OSError,ValueError,TypeError,KeyError,sqlite3.Error,lzma.LZMAError,dictionary.DictionaryError,taxonomy.TaxonomyError):
+        return ("ambiguous",word)
+    
 
 def likes_query(text):
     """Exact generic preference-recall forms; do not infer a subject category."""

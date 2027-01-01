@@ -13,20 +13,23 @@ class RuntimeBusyError(OSError):
 
 
 @contextmanager
-def installation_lease(root):
+def installation_lease(root, *, purpose="runtime"):
     """Hold a nonblocking, OS-released file lock for the operation's lifetime.
 
     Keep the lock file itself in place: deleting it could let two processes
     lock different inodes. It holds no credentials or application data.
     Separate installation directories remain independent.
     """
-    path = Path(root) / ".mochi-runtime.lock"
-    if path.is_symlink():
+    if purpose not in {"runtime","startup","venv","control"}:
+        raise ValueError("Unknown installation lock purpose")
+    path = Path(root) / f".mochi-{purpose}.lock"
+    if path.is_symlink() or getattr(path,"is_junction",lambda: False)():
         raise OSError("Refusing a symbolic-link runtime lock.")
     flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
     fd = os.open(path, flags, 0o600)
     try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
+        info=os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1 or getattr(info,"st_file_attributes",0)&0x400:
             raise OSError("Runtime lock must be a regular file.")
         try:
             if os.name == "nt":

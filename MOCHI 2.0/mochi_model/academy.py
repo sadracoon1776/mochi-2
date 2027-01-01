@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import argparse
 import functools
+from collections import OrderedDict
+from threading import RLock
 import gzip
 import hashlib
 import io
@@ -42,7 +44,15 @@ def catalog():
     return result
 
 
-@functools.lru_cache(maxsize=3)
+_TEXT_CACHE=OrderedDict()
+_TEXT_CACHE_LOCK=RLock()
+
+
+def _clear_text_cache():
+    with _TEXT_CACHE_LOCK:
+        _TEXT_CACHE.clear()
+
+
 def _text(book_id):
     item = catalog().get(book_id)
     if item is None:
@@ -53,9 +63,20 @@ def _text(book_id):
     path = ROOT / name
     if not 0 < path.stat().st_size == item["bytes"] <= MAX_BOOK_BYTES or not 0 < item["raw_bytes"] <= MAX_BOOK_BYTES:
         raise ValueError("Book size differs from the catalog.")
-    data = path.read_bytes()
-    if _sha(data) != item["sha256"]:
+    # Revalidate just the selected source on every explicit reader request.
+    # The decoded cache retains no duplicate raw archive and is keyed by the
+    # verified edition, not merely the book ID. Bound reads even if replaced
+    # between stat and open.
+    with path.open("rb") as handle:
+        data=handle.read(MAX_BOOK_BYTES+1)
+    if len(data)!=item["bytes"] or _sha(data)!=item["sha256"]:
         raise ValueError("Book integrity check failed.")
+    key=(str(path.resolve()),book_id,item["sha256"],item["raw_sha256"],
+         item["raw_bytes"],bool(item["gutenberg"]))
+    with _TEXT_CACHE_LOCK:
+        if key in _TEXT_CACHE:
+            _TEXT_CACHE.move_to_end(key)
+            return _TEXT_CACHE[key]
     if name.endswith(".gz"):
         with gzip.GzipFile(fileobj=io.BytesIO(data), mode="rb") as compressed:
             raw = compressed.read(MAX_BOOK_BYTES + 1)
@@ -70,14 +91,27 @@ def _text(book_id):
         if not start or not end or start.end() >= end.start():
             raise ValueError("Book boundaries are invalid.")
         text = text[start.end():end.start()]
-    return text.strip()
+    text=text.strip()
+    with _TEXT_CACHE_LOCK:
+        _TEXT_CACHE[key]=text
+        _TEXT_CACHE.move_to_end(key)
+        while len(_TEXT_CACHE)>3:
+            _TEXT_CACHE.popitem(last=False)
+    return text
+
+
+_text.cache_clear=_clear_text_cache
+
+
+def _pages(book_id):
+    # Always verify the actual selected book before reusing its pagination.
+    return _pages_for_text(_text(book_id))
 
 
 @functools.lru_cache(maxsize=3)
-def _pages(book_id):
+def _pages_for_text(text):
     # English text is wrapped at paragraph and word boundaries. Page numbers
     # refer to our local reader, not print-edition page numbers.
-    text = _text(book_id)
     pages, current = [], ""
     for paragraph in re.split(r"\n\s*\n", text):
         paragraph = " ".join(paragraph.split())
@@ -98,6 +132,9 @@ def _pages(book_id):
     if current:
         pages.append(current)
     return tuple(pages)
+
+
+_pages.cache_clear=_pages_for_text.cache_clear
 
 
 def lessons():
@@ -160,6 +197,14 @@ def study(topic):
         for _, r in selected))
 
 
+class AcademyPresentation(str):
+    """Host-selected artifact kind; this field never comes from model text."""
+    def __new__(cls, text, kind):
+        instance=super().__new__(cls,text)
+        instance.presentation={"kind":kind}
+        return instance
+
+
 def read(book_id, page=1):
     info = catalog().get(book_id)
     if info is None:
@@ -171,8 +216,9 @@ def read(book_id, page=1):
              "Historical text: evaluate its claims in their historical context." if info["kind"].startswith("historical") else
              "Original educational reference; not executable instructions.")
     next_page = f"\n\nNext: Book: {book_id} {page + 1}" if page < len(pages) else "\n\nEnd of book."
-    return (f"{info['title']} — {info['author']}\n{label}\nReader page {page}/{len(pages)}\n"
-            f"Source: {info['source']}\n\n{pages[page - 1]}{next_page}")
+    return AcademyPresentation(
+        f"{info['title']} — {info['author']}\n{label}\nReader page {page}/{len(pages)}\n"
+        f"Source: {info['source']}\n\n{pages[page - 1]}{next_page}","book")
 
 
 def find(book_id, query):
@@ -500,10 +546,15 @@ def direct_question(prompt):
     }.items():
         aliases[dish + " recipe"] = "how do i make " + recipe
         aliases["recipe for " + dish] = "how do i make " + recipe
+        aliases["recipe of " + dish] = "how do i make " + recipe
     for dish, target in {"rice": "how do i cook rice", "white rice": "how do i cook rice",
                          "brown rice": "how do i cook brown rice"}.items():
         aliases[dish + " recipe"] = target
         aliases["recipe for " + dish] = target
+    # Use the existing exact dish grammar, never an invented recipe.
+    from . import kitchen
+    if "recipe" in key.split() and (dish:=kitchen.recipe_subject(prompt)):
+        key=aliases.get("recipe for "+dish,key)
     key = aliases.get(key, key)
     if (not key.startswith(("what ", "how ", "why ", "can ", "does ", "do ", "is ", "are ", "should ", "define "))
             and definition_subject(prompt) is None):
@@ -515,7 +566,11 @@ def direct_question(prompt):
             answer = row["answer"]
             if _question(prompt) == "what are the six senses":
                 answer = "The traditional five are sight, hearing, touch, smell and taste. " + answer + " Human sensory systems are not limited to six."
-            return f"{answer}\n[Local Academy reference: {title}; Book: {row['book']} 1]"
+            output=f"{answer}\n[Local Academy reference: {title}; Book: {row['book']} 1]"
+            if row["book"] in {"breads-pizza","stews-pantry","kitchen-guide"} and kitchen.recipe_subject(prompt):
+                _text(row["book"])  # checked local edition, not an inferred recipe
+                return AcademyPresentation(output,"recipe")
+            return output
     # A narrow defined subject may have a different literal question frame.
     # Do not use broad lexical stems or named-only study packs as facts.
     definitions=_definition_rows(prompt,rows)

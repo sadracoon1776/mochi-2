@@ -55,6 +55,8 @@ jobs:
       - if: runner.os == 'Windows'
         run: python -m playwright install --only-shell chromium
       - run: python tests/browser_smoke.py
+      - run: python tests/browser_mini_desktop.py
+      - run: python tests/browser_document_drop.py
 
   rehabilitation:
     name: Ubuntu restricted rehabilitation fixture

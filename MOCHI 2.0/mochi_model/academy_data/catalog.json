@@ -132,13 +132,13 @@
       "title": "Language, Meaning and Reasoning",
       "author": "MOCHI Academy (original; owner-curated topics)",
       "kind": "language and reasoning primer",
-      "source": "Original educational explanations based on owner-supplied vocabulary notes; bundled Princeton WordNet provides separate lexical entries. Quantum reference: University of Waterloo Quantum 101 glossary, https://uwaterloo.ca/institute-for-quantum-computing/outreach/quantum-101/glossary.",
+      "source": "Original educational explanations based on owner-supplied vocabulary notes; bundled Princeton WordNet provides separate lexical entries. Quantum reference: University of Waterloo Quantum 101 glossary, https://uwaterloo.ca/institute-for-quantum-computing/outreach/quantum-101/glossary. Conversation and humor appendix: OpenAssistant OASST1 (Apache-2.0), https://huggingface.co/datasets/OpenAssistant/oasst1 ; The New Pun Book (1906), https://www.gutenberg.org/ebooks/22495 ; original explanations, no source corpus copied.",
       "rights": "Original educational text and examples written for MOCHI; no externally downloaded thesaurus entries or articles reproduced.",
       "file": "language-reasoning.txt",
-      "bytes": 48749,
-      "sha256": "b65f48e311370fa195f31341c05bb25dbda90aeeccee2e6fcf53f36931db49b2",
-      "raw_sha256": "b65f48e311370fa195f31341c05bb25dbda90aeeccee2e6fcf53f36931db49b2",
-      "raw_bytes": 48749,
+      "bytes": 53772,
+      "sha256": "a9d900b29067c18c299365d18dbe781d36faf61d2b3b5238e37e9d80790a7b77",
+      "raw_sha256": "a9d900b29067c18c299365d18dbe781d36faf61d2b3b5238e37e9d80790a7b77",
+      "raw_bytes": 53772,
       "gutenberg": false
     },
     {

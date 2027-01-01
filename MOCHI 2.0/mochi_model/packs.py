@@ -70,10 +70,11 @@ BOOK_TITLE_SHORTHANDS = {"paleozoic-diet": ("paleozoic",)}
 
 class PrivateReference(str):
     """Explicit named/held-reference display, never ordinary model history."""
-    def __new__(cls, text, *, display_text=None, source_text=None):
+    def __new__(cls, text, *, display_text=None, source_text=None, presentation=None):
         item = super().__new__(cls, text)
         item.display_text = display_text
         item.source_text = source_text
+        item.presentation = presentation
         return item
 
 
@@ -160,7 +161,10 @@ def reference_view(text, kind):
         if match and sep and passage:
             sources.append(match[1]); display = "Closest matching passage:\n"+passage
     if sources and display and display != text:
-        return PrivateReference(text, display_text=display, source_text="Source reference"+("s" if len(sources)>1 else "")+":\n"+"\n".join(dict.fromkeys(sources)))
+        return PrivateReference(text, display_text=display, source_text="Source reference"+("s" if len(sources)>1 else "")+":\n"+"\n".join(dict.fromkeys(sources)),
+                                presentation=getattr(text,"presentation",None))
+    if getattr(text,"presentation",None):
+        return PrivateReference(text,presentation=text.presentation)
     return text
 
 
@@ -169,6 +173,8 @@ def reference_payload(application, agent_id, session_id, reply):
     result = {"text": str(reply), "reference_only": True, "history_retained": False, "private_turn": True}
     if reply.display_text is not None:
         result["display_text"] = reply.display_text
+    if reply.presentation is not None:
+        result["presentation"] = reply.presentation
     if reply.source_text is not None:
         context = application.session_references(agent_id, session_id)
         if context is not None:
@@ -189,12 +195,34 @@ def _present_target(application, pack_id):
     return path.exists() or path.is_symlink()
 
 
+def _mount_disabled(application, pack_id):
+    marker = folder(application) / f".{pack_id}.disabled"
+    return marker.exists() or marker.is_symlink()
+
+
+def _mounted_pack(application, pack_id):
+    if _present_target(application, pack_id) or _mount_disabled(application, pack_id):
+        return None
+    return _bundled_pack(pack_id)
+
+
+def _detach_mount(application, pack_id):
+    from mochi.core import atomic_text_write
+    folder(application).mkdir(parents=True, exist_ok=True)
+    marker = folder(application) / f".{pack_id}.disabled"
+    if not _mount_disabled(application, pack_id):
+        atomic_text_write(marker, lambda handle: handle.write("disabled\n"))
+
+
 def bundled_list(application):
     rows = ["Bundled local reference packs (available directly from verified originals):"]
     for pack_id, (title, _, _) in BUNDLED_PACKS.items():
-        state = "local copy present" if _present_target(application, pack_id) else "direct read; no installed copy"
+        state = ("local copy present" if _present_target(application, pack_id)
+                 else "disabled by owner" if _mount_disabled(application, pack_id)
+                 else "direct read; no installed copy" if _mounted_pack(application, pack_id) is not None
+                 else "unavailable; verification failed")
         rows.append(f"- {title} ({pack_id}): {state}")
-    rows.append("Use Study PACK-ID: topic, or name a book. Install bundled pack PACK-ID is optional.")
+    rows.append("Use Study PACK-ID: topic, or name a book. Enable bundled pack PACK-ID restores a removed mount; install is optional.")
     rows.append("Named packs require an explicit study request. The Paleozoic Diet pack preserves personal author accounts, not medical proof.")
     return "\n".join(rows)
 
@@ -224,7 +252,11 @@ def install_bundled(application, name):
         if _present_target(application, pack_id):
             return f"A local copy of {title} is already present. I did not replace it."
         try:
-            return install(application, _read_bundled_bytes(pack_id), replace_existing=False)
+            reply = install(application, _read_bundled_bytes(pack_id), replace_existing=False)
+            marker = folder(application) / f".{pack_id}.disabled"
+            if _mount_disabled(application, pack_id):
+                marker.unlink()
+            return reply
         except (OSError, ValueError):
             return (f"I couldn't verify or install the bundled {title}. Nothing was replaced. "
                     "Use a verified source package, or explicitly add a reviewed ZIP through Add document.")
@@ -488,7 +520,15 @@ def search(application, message, limit=3, agent_id=None, *, session_id=None, sel
         return []
     scored = []
     phrase = _definition_phrase(message) if selected_pack is None else None
-    for _, pack in snapshot if snapshot is not None else saved(application):
+    available = snapshot if snapshot is not None else saved(application)
+    # The sole general bundled pack is an author's food/health account.
+    # Automatic reference requires its explicit subject, not incidental food,
+    # disease or research vocabulary. Named bundles never enter this path.
+    if selected_pack is None and re.search(r"\bpaleozoic\b", message, re.I):
+        original = _mounted_pack(application, "paleozoic-diet")
+        if original is not None and original["retrieval_scope"] == "general":
+            available = available + [(None, original)]
+    for _, pack in available:
         if selected_pack is None and pack["retrieval_scope"] == "named":
             continue
         if selected_pack is not None and pack["id"] != selected_pack:
@@ -517,7 +557,7 @@ def search(application, message, limit=3, agent_id=None, *, session_id=None, sel
     scored.sort(key=lambda item: item[0], reverse=True)
     if scored and selected_pack is None and CURE.search(message):
         # A question about curing something gets the author's own "what it did and didn't do" first
-        scored = [(0, pack, e) for _, pack in saved(application) for e in pack["knowledge"]
+        scored = [(0, pack, e) for _, pack in available for e in pack["knowledge"]
                   if pack["retrieval_scope"] != "named" and e["status"] == "author_account" and not e["review"] and re.search(r"\bcure\b", e["text"])
                   and pack["id"] == scored[0][1]["id"]][-1:] + scored
     selected_rows = scored[:limit]
@@ -669,11 +709,12 @@ def _book_reference_request(application, command, context):
     # The original bundled ZIP is already on disk. An explicit title lookup
     # can verify its presence without installing a new JSON/cache copy.
     for ident, (label, aliases, _) in BUNDLED_PACKS.items():
-        if ident in installed_ids or key not in {_phrase_key(n) for n in
+        if ident in installed_ids or _present_target(application, ident) or _mount_disabled(application, ident) or key not in {_phrase_key(n) for n in
                 (label, ident, *aliases, *BOOK_TITLE_SHORTHANDS.get(ident, ()))}:
             continue
         try:
-            _read_bundled_bytes(ident)
+            if _mounted_pack(application, ident) is None:
+                continue
         except (OSError, ValueError):
             continue
         matches.append(("bundled", label, ident, False))
@@ -1024,7 +1065,23 @@ def handle(application, agent_id, prompt, *, session_id=None):
         return book_reply
     if agent_id == "mochi-local" and command in ("bundled packs", "show bundled packs"):
         return bundled_list(application)
-    if agent_id == "mochi-local" and (bundled := re.fullmatch(r"install bundled pack ([^:]{1,80})", command)):
+    if enable := re.fullmatch(r"enable bundled pack ([^:]{1,80})", command):
+        from . import collective
+        if not collective.local_owner(application, agent_id):
+            return "Changing local packs requires authorized local owner access."
+        ident = _bundled_id(enable[1])
+        if ident is None or _bundled_pack(ident) is None or _present_target(application, ident):
+            return "I couldn't enable a verified original without overriding a local copy."
+        with _INSTALL_LOCK:
+            marker = folder(application) / f".{ident}.disabled"
+            if _mount_disabled(application, ident):
+                marker.unlink()
+                application.clear_session_references("packs", "pack_narration", "viewer_reference_source", "book_title_selection")
+        return f"{BUNDLED_PACKS[ident][0]} is available directly from its verified original. No copy installed."
+    if bundled := re.fullmatch(r"install bundled pack ([^:]{1,80})", command):
+        from . import collective
+        if not collective.local_owner(application, agent_id):
+            return "Changing local packs requires authorized local owner access."
         return install_bundled(application, bundled[1])
     if re.fullmatch(r"(?:is|would) (?:this|that|the|my|the paleozoic|paleozoic) diet (?:healthy|safe)(?: for me)?", command):
         if context is not None:
@@ -1057,15 +1114,15 @@ def handle(application, agent_id, prompt, *, session_id=None):
     packs = saved(application)
     if study:
         name, query = study.groups()
-        matches = [p for _, p in packs if p["retrieval_scope"] == "named" and name.strip() in _names(p)]
+        matches = [p for _, p in packs if name.strip() in _names(p)]
         if context is not None:
             context.pop("packs", None)
         if not matches and (pack_id := _bundled_id(name.strip())) and not _present_target(application, pack_id):
-            pack = _bundled_pack(pack_id)
+            pack = _mounted_pack(application, pack_id)
             if pack is not None:
                 matches = [pack]
         if len(matches) != 1:
-            return "I couldn't identify one named study pack. Type 'packs' to list installed packs."
+            return "I couldn't identify one available study pack. Type 'packs' to list local references."
         found = search(application, query, limit=1, agent_id=agent_id,
                        session_id=session_id, selected_pack=matches[0]["id"], _selected_snapshot=matches[0])
         if not found:
@@ -1076,7 +1133,7 @@ def handle(application, agent_id, prompt, *, session_id=None):
         candidates=[(number,pack) for number,(_,pack) in enumerate(packs,1)]
         ident=_bundled_id(query)
         if ident and not any(p["id"]==ident for _,p in candidates) and not _present_target(application,ident):
-            original=_bundled_pack(ident)
+            original=_mounted_pack(application, ident)
             if original is not None:
                 candidates.append((None,original))
         for number, pack in candidates:
@@ -1095,14 +1152,23 @@ def handle(application, agent_id, prompt, *, session_id=None):
         ids={p["id"] for _,p in packs}
         lines=[f"- {p['title']} (installed reference)" for _,p in packs]
         lines += [f"- {title} (bundled original; direct study)" for ident,(title,_,_) in BUNDLED_PACKS.items()
-                  if ident not in ids and not _present_target(application,ident)]
+                  if ident not in ids and _mounted_pack(application, ident) is not None]
         return "\n".join(lines) if lines else "No local knowledge packs."
     if found := removal:
+        from . import collective
+        if not collective.local_owner(application, agent_id):
+            return "Changing local packs requires authorized local owner access."
         for number, (path, pack) in enumerate(packs, 1):
             if found.group(1) in (str(number), pack["id"], pack["title"].lower()):
+                if pack["id"] in BUNDLED_PACKS:
+                    _detach_mount(application, pack["id"])
                 path.unlink()
-                application.clear_session_references("packs", "pack_narration")
+                application.clear_session_references("packs", "pack_narration", "viewer_reference_source", "book_title_selection")
                 return f"Removed {pack['title']}."
+        if (ident := _bundled_id(found.group(1))) and _mounted_pack(application, ident) is not None:
+            _detach_mount(application, ident)
+            application.clear_session_references("packs", "pack_narration", "viewer_reference_source", "book_title_selection")
+            return f"Removed {BUNDLED_PACKS[ident][0]} from active references; original retained."
         return "There's no pack with that name. Type 'packs'."
     if found := reviewing:
         requested=found.group(1)
@@ -1111,7 +1177,7 @@ def handle(application, agent_id, prompt, *, session_id=None):
         installed_ids={p["id"] for p in candidates}
         for bundled_id in BUNDLED_PACKS:
             if (requested is None or ident==bundled_id) and bundled_id not in installed_ids and not _present_target(application,bundled_id):
-                original=_bundled_pack(bundled_id)
+                original=_mounted_pack(application, bundled_id)
                 if original is not None:
                     candidates.append(original)
         selected=[p for p in candidates if requested is None or requested in _names(p) or p["id"]==ident]
@@ -1131,7 +1197,7 @@ def handle(application, agent_id, prompt, *, session_id=None):
             if pack["id"] == pack_id and position + 1 < len(pack["speech"]):
                 return _speak(context, pack, position + 1)
         if pack_id in BUNDLED_PACKS and not _present_target(application,pack_id):
-            original=_bundled_pack(pack_id)
+            original=_mounted_pack(application, pack_id)
             if original is not None and position+1<len(original["speech"]):
                 return _speak(context,original,position+1)
         context.pop("pack_narration", None)
@@ -1141,7 +1207,7 @@ def handle(application, agent_id, prompt, *, session_id=None):
         plain = lambda name: re.sub(r"^(?:the|my) ", "", name.lower())
         ident = _bundled_id(asked)
         if ident and not any(p["id"] == ident for _,p in packs) and not _present_target(application,ident):
-            original = _bundled_pack(ident)
+            original = _mounted_pack(application, ident)
             if original is not None:
                 return _speak(context,original,0)
         for _, pack in packs:

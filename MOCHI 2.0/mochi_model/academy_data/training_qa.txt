@@ -818,6 +818,18 @@ A: Cue overload occurs when one retrieval cue fits too many competing records to
 Q: What is word-sense linking?
 A: Word-sense linking identifies a meaningful span in a sentence and connects it to a context-appropriate sense. Contrastive disambiguation compares candidate meanings; similar wording does not prove equivalence.
 
+[Source: MOCHI Academy: Language, Meaning and Reasoning]
+Q: What is conversational pragmatics?
+A: Conversational pragmatics is how words convey intent in context. A greeting may need a greeting, a correction changes the affected detail, and an indirect request may imply an action. Use the current referent and ask a focused question only when uncertainty changes the answer; never invent certainty.
+
+[Source: MOCHI Academy: Language, Meaning and Reasoning]
+Q: How do grammar and punctuation change meaning?
+A: Grammar relates words, tense and negation; punctuation marks questions, boundaries and quotations. Compare “Let’s eat, Grandpa” with “Let’s eat Grandpa.” Missing punctuation can be harmless, but changed scope, negation or quoted speech may change the meaning. Interpret context and preserve important distinctions.
+
+[Source: MOCHI Academy: Language, Meaning and Reasoning]
+Q: How does conversational humor work?
+A: Humor often creates an expectation and then surprises it. A pun plays with multiple meanings or similar sounds; irony differs from its literal wording; satire criticizes an idea or conduct. Consider tone and target: a joke label does not make an attack harmless. Explain or move on if the joke misses.
+
 [Source: MOCHI Academy deterministic unit exercises; NIST]
 Q: Convert 1 metric cup to ml.
 A: 1 metric cup = 250 ml.

@@ -121,3 +121,85 @@ def recall_on(application, owner, text):
     return header + "\n" + "\n".join(
         f"- {retrieval.preview(row['content'], topic or row['content'])} (saved {clock.saved_date(row)})"
         for row in rows[:6]) + (f"\n{len(rows)-6} more; add a specific topic to narrow recall." if len(rows) > 6 else "")
+
+
+# Temperate-zone calendar conventions; not a weather forecast or a location
+# inference. Exact astronomical dates/times vary by year and time zone.
+_SEASONS=("winter","spring","summer","autumn")
+_MONTH_RANGES=("December through February","March through May","June through August","September through November")
+_ASTRO_RANGES=("around the December solstice (December 21) to the March equinox (March 20)",
+               "around the March equinox (March 20) to the June solstice (June 21)",
+               "around the June solstice (June 21) to the September equinox (September 22)",
+               "around the September equinox (September 22) to the December solstice (December 21)")
+_SEASON_WORD=r"winter|spring|summer|autumn|fall"
+_HEMISPHERE=r"(?:the )?(northern|southern) hemisphere"
+_MONTH_NAMES=("january","february","march","april","may","june","july","august","september","october","november","december")
+
+
+def season_reply(prompt,clock=None):
+    """Only complete calendar questions; no inferred geography or exact solar dates."""
+    if not isinstance(prompt,str) or len(prompt)>180:
+        return None
+    text=" ".join(prompt.casefold().strip().rstrip("?! .").split())
+    if not re.search(r"\b(?:season|winter|spring|summer|fall|autumn)\b",text):
+        return None
+    # An explicitly named hemisphere is the only geography used here.
+    where=re.search(r"\s+in "+_HEMISPHERE+r"$",text)
+    hemisphere=where[1] if where else None
+    if where:text=text[:where.start()]
+    mode=None
+    q=re.fullmatch(r"(?:when is|when does|what months (?:are|make up|are in)|what are the months of) (?:the )?(?:(meteorological|astronomical) )?("+_SEASON_WORD+r")(?: (start|begin|end|occur))?(?: (meteorologically|astronomically))?",text)
+    if not q:
+        q=re.fullmatch(r"when (?:is the (?:start|end) of|does the) (?:(meteorological|astronomical) )?("+_SEASON_WORD+r")(?: (start|begin|end))?(?: (meteorologically|astronomically))?",text)
+    if q:
+        explicit,season,_,adverb=q.groups()
+        mode=explicit or ({"meteorologically":"meteorological","astronomically":"astronomical"}.get(adverb))
+        if explicit and adverb and mode!={"meteorologically":"meteorological","astronomically":"astronomical"}[adverb]:
+            return None
+        season="autumn" if season=="fall" else season
+        index=_SEASONS.index(season)
+        lines=[]
+        for side in ([hemisphere] if hemisphere else ["northern","southern"]):
+            n=(index+(2 if side=="southern" else 0))%4
+            details=[]
+            if mode!="astronomical":details.append("meteorological: "+_MONTH_RANGES[n])
+            if mode!="meteorological":details.append("astronomical: "+_ASTRO_RANGES[n])
+            lines.append(f"{side.capitalize()} Hemisphere {season}: "+"; ".join(details)+".")
+        if mode!="meteorological":lines.append("Astronomical dates are approximate and vary by year and time zone.")
+        if hemisphere is None:lines.append("Which hemisphere do you mean?")
+        return " ".join(lines)
+    now=re.fullmatch(r"(?:what|which) (?:meteorological )?season is it(?: (?:now|today|currently))?|what season are we in(?: now)?",text)
+    month=re.fullmatch(r"(?:what|which) (?:meteorological )?season is (?:it in )?("+ "|".join(_MONTH_NAMES)+r")",text)
+    if not (now or month):return None
+    if now:
+        if clock is None:return None
+        day=clock.local().date()
+        m=day.month
+        label=f"Using the computer's local date ({day.isoformat()})"
+    else:
+        m=_MONTH_NAMES.index(month[1])+1
+        label=month[1].capitalize()
+    index=(m%12)//3
+    pieces=[f"{side.capitalize()} Hemisphere: {_SEASONS[(index+(2 if side=='southern' else 0))%4]}"
+            for side in ([hemisphere] if hemisphere else ["northern","southern"])]
+    return label+", by meteorological seasons: "+"; ".join(pieces)+". Astronomical seasons change near the equinoxes and solstices instead."
+
+def live_weather_reply(prompt):
+    """Answer only clear current-weather requests, without accessing a provider."""
+    if not isinstance(prompt,str) or len(prompt)>160:
+        return None
+    q=" ".join(prompt.casefold().replace("’","'").strip().rstrip("?.! ").split())
+    if q in {"what is weather","whats weather","what's weather"}:
+        return None
+    # A place suffix is syntactic only. It is neither resolved nor saved.
+    place=r"(?: in [a-z][a-z .'-]{0,55})?"
+    when=r"(?: today| now| right now| currently| tomorrow| tonight)?"
+    direct=r"(?:how(?:'s|s| is) (?:the )?weather|what(?:'s|s| is) (?:the )?(?:current )?weather(?: like)?|what(?:'s|s| is) (?:the )?(?:weather )?forecast|is it (?:raining|snowing)(?: outside)?|what(?:'s|s| is) (?:the )?(?:outside|outdoor|current) temperature)"
+    if not re.fullmatch(direct+place+when,q) and not re.fullmatch(direct+when+place,q):
+        return None
+    # Avoid reading a historical/general time phrase as a place.
+    if re.search(r"\b(?:usually|generally|typically|on average|in winter|in summer|in spring|in autumn|in fall|in january|in february|in march|in april|in may|in june|in july|in august|in september|in october|in november|in december|historically|year)\b",q):
+        return None
+    return ("I don't have live weather observations or a forecast in my offline knowledge. "
+            "I won't guess your location or the conditions. Share a current forecast or observation, "
+            "and I can help interpret it. A live answer needs an explicitly enabled weather source.")

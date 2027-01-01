@@ -71,11 +71,12 @@ def prepare_candidate(steps):
     return candidate
 
 
-def main(argv=None):
+def main(argv=None, *, serve=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--steps", type=int, default=3000)
     parser.add_argument("--retrain", action="store_true", help="Build a separate experimental candidate; do not deploy it.")
     args = parser.parse_args(argv)
+    start = serve or (lambda: subprocess.run([sys.executable, "-m", "mochi_model.interface"], cwd=ROOT).returncode)
     if selected := os.environ.get("MOCHI_LOCAL_CHECKPOINT"):
         path = Path(selected)
         if args.retrain:
@@ -84,7 +85,7 @@ def main(argv=None):
         if not path.is_file():
             print(f"Selected checkpoint does not exist: {path}")
             return 2
-        return subprocess.run([sys.executable, "-m", "mochi_model.interface"], cwd=ROOT).returncode
+        return start()
     if args.retrain:
         try:
             prepare_candidate(args.steps)
@@ -101,7 +102,7 @@ def main(argv=None):
         print("The bundled model or matching corpus is missing or changed. Restore the verified pair from your trusted MOCHI checkout.")
         print("Use --retrain only to create a separate candidate for evaluation; startup will not overwrite your model.")
         return 2
-    return subprocess.run([sys.executable, "-m", "mochi_model.interface"], cwd=ROOT).returncode
+    return start()
 
 
 if __name__ == "__main__":

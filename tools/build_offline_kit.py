@@ -32,13 +32,21 @@ Extract this entire archive to a normal local NTFS folder; do not run it from in
 2. Open MOCHI 2.0/MOCHI.bat with no arguments. It detects the offline kit,
    creates its own virtual environment, verifies every pinned file, installs
    all 30 wheels without an index, and copies the verified reference/voice assets.
-   Once MOCHI opens, you can disconnect networking. It is offline locked from
-   the start and needs no network during setup. On a previously installed
-   different Python version use a fresh folder; never wipe personal data.
+   Setup remains visible. After the offline local server reports ready, the
+   browser opens and the command window closes. Subsequent runs check the
+   same pinned assets and packages without reinstalling a prepared environment.
+   No network or privileged installer is started automatically. On a previously
+   installed different Python version use a fresh folder; never wipe personal data.
+   Keep the kit available; it includes Piper Amy Medium and Vosk. Missing signed
+   prerequisites should be installed manually from step 1, then retry.
 3. Try Latin dictionary: puella, Define apple, and the microphone and speaker.
+   Use the interface Quit control (if present) or MOCHI.bat --stop-background
+   to stop only this installation's background worker before UPDATE.bat.
    UPDATE.bat stays separate and accepts only signed update archives.
-   Keep the kit folder for one-click offline boot, or move it aside after
-   installation and use MOCHI.bat --offline for subsequent launches.
+   Keep the kit folder for one-click verified offline boot, or move it aside after
+   installation and use MOCHI.bat --offline for the foreground diagnostic mode.
+   If the background launch fails, the command window remains visible; its
+   capped startup-only diagnostic is in MOCHI 2.0/.mochi-background/startup.log.
    Optional Ollama: with internet, run MOCHI.bat --setup-all once to prepare
    Ollama and its starter model; afterwards use MOCHI.bat --local-ollama.
    This personal kit does not redistribute Ollama or its model weights.

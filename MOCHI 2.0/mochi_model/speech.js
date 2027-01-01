@@ -310,7 +310,7 @@
         const value = await response.json();
         if (!response.ok) throw new Error(value.error || 'Status unavailable');
         if (version !== statusGeneration || player.engine === 'formant') return;
-        engineStatus.textContent = player.engine === 'piper' ? (value.piper_ready ? 'Piper is installed locally. No voice conversion.' : 'Piper is not set up. Close MOCHI and run MOCHI.bat --setup-piper once while online, or explicitly choose the original synthesizer.') : value.message + (value.ready ? ' Lower conversion noise or reference strength if vocals sound rough.' : '');
+        engineStatus.textContent = player.engine === 'piper' ? (value.piper_ready ? 'Piper is installed locally. No voice conversion.' : 'Piper is not set up. Close MOCHI and run MOCHI.bat --setup-speech once while online, or explicitly choose the original synthesizer.') : value.message + (value.ready ? ' Lower conversion noise or reference strength if vocals sound rough.' : '');
       } catch (_) {
         if (version === statusGeneration) engineStatus.textContent = 'Could not check the local speech installation.';
       }

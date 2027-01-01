@@ -183,9 +183,18 @@ def _enter_venv(args) -> int | None:
                 f"The existing virtual environment is incomplete: {VENV_DIR}. "
                 "Repair or remove that folder, then launch MOCHI again."
             )
-        print("Creating MOCHI's isolated Python environment...")
-        subprocess.run([sys.executable, "-m", "venv", str(VENV_DIR)], cwd=ROOT, check=True)
+        if args.background:
+            from mochi_model.runtime_guard import installation_lease
+            with installation_lease(ROOT,purpose="venv"):
+                if not python.is_file():
+                    print("Creating MOCHI's isolated Python environment...")
+                    subprocess.run([sys.executable, "-m", "venv", str(VENV_DIR)], cwd=ROOT, check=True)
+        else:
+            print("Creating MOCHI's isolated Python environment...")
+            subprocess.run([sys.executable, "-m", "venv", str(VENV_DIR)], cwd=ROOT, check=True)
     command = [str(python), str(Path(__file__).resolve()), "--skip-update"]
+    if args.background:
+        command.append("--background")
     if args.skip_dependencies:
         command.append("--skip-dependencies")
     if args.setup_all:
@@ -206,6 +215,8 @@ def _enter_venv(args) -> int | None:
         command.append("--setup-openvoice")
     if args.setup_piper:
         command.append("--setup-piper")
+    if args.setup_speech:
+        command.append("--setup-speech")
     command.extend(["--steps", str(args.steps)])
     return subprocess.run(command, cwd=ROOT, check=False).returncode
 
@@ -248,8 +259,90 @@ def _ensure_dependencies(*, offline=False, wheelhouse: Path | None = None) -> No
     subprocess.run(command, cwd=ROOT, check=True)
 
 
+def _background_prepared(args,port):
+    from mochi_model import background_launcher,offline_bundle
+    from mochi_model.runtime_guard import installation_lease,INCOMPLETE_UPDATE_NAME
+    # The startup lease serializes preparations and the launch handshake.
+    with installation_lease(ROOT,purpose="startup"):
+        if _existing_mochi(port):
+            return 0
+        # Avoid setup racing a foreground instance or updater.
+        with installation_lease(ROOT):
+            marker=ROOT/INCOMPLETE_UPDATE_NAME
+            if marker.exists() or marker.is_symlink():
+                raise RuntimeError("A previous update is incomplete. Review the signed updater's backup first.")
+            if args.offline_kit:
+                offline_bundle.install(args.offline_kit,ROOT/"data")
+            elif not args.skip_dependencies:
+                _ensure_dependencies(offline=True,wheelhouse=args.wheelhouse)
+            from mochi_model import neural_voice,voice
+            # Kit installation has just verified every source and destination
+            # voice asset. A source-only launch checks the same installed
+            # pinned files read-only before reporting readiness.
+            missing={"piper":[],"vosk":[]} if args.offline_kit else offline_bundle.installed_speech_missing(ROOT/"data")
+            piper=neural_voice.status(neural_voice.directory_for(ROOT/"data"))
+            piper_missing=list(dict.fromkeys(piper["piper_missing"]+missing["piper"]))
+            if not piper_missing:
+                try:
+                    import onnxruntime  # noqa: F401
+                    import piper  # noqa: F401
+                except (ImportError,OSError):
+                    piper_missing.append("Piper / ONNX native runtime (check Microsoft VC++ prerequisite)")
+            vosk_missing=missing["vosk"]
+            try:recognizer_ready=voice.ready(ROOT/"data"/"voice")
+            except (ImportError,OSError):recognizer_ready=False
+            if not recognizer_ready:
+                vosk_missing=vosk_missing+["Vosk package or model directory (check Microsoft VC++ prerequisite)"]
+            piper_ready=not piper_missing
+            vosk_ready=not vosk_missing
+            print("Piper Amy Medium: "+("ready" if piper_ready else "missing or invalid: "+", ".join(piper_missing)))
+            print("Vosk small English: "+("ready" if vosk_ready else "missing or invalid: "+", ".join(vosk_missing)))
+            if (args.offline_kit or args.setup_speech) and not (piper_ready and vosk_ready):
+                raise RuntimeError("Offline speech dependencies are not ready. Check Python 3.13 x64 and Microsoft VC++ prerequisite installation.")
+            if not (piper_ready and vosk_ready):
+                print("Text chat remains available. For ready offline speech, extract the complete verified offline kit, or quit and explicitly run MOCHI.bat --setup-speech while online. No downloads are attempted during ordinary launch.")
+        return background_launcher.launch_background(ROOT,port,no_browser=bool(os.environ.get("MOCHI_NO_BROWSER")))
+
+
+def _prepare_speech(args,port):
+    """Explicit network preparation of the two existing native voice paths."""
+    from mochi_model import offline_bundle,neural_voice,voice
+    from mochi_model.runtime_guard import installation_lease,INCOMPLETE_UPDATE_NAME
+    data=ROOT/"data"
+    with installation_lease(ROOT,purpose="startup"):
+        with installation_lease(ROOT):
+            marker=ROOT/INCOMPLETE_UPDATE_NAME
+            if marker.exists() or marker.is_symlink():
+                raise RuntimeError("A previous update is incomplete. Review its backup before setup.")
+            # Do not silently overwrite an owner's different or damaged voice
+            # files. The pinned kit can supply missing files without changing
+            # existing ones; full model replacement is an explicit decision.
+            missing=offline_bundle.installed_speech_missing(data)
+            for names in missing.values():
+                for relative in names:
+                    target=data/relative
+                    if target.exists() or target.is_symlink():
+                        raise RuntimeError("An existing speech asset differs from the pinned version; no overwrite. Restore it or use a fresh installation folder.")
+            if missing["vosk"] and (data/"voice"/voice.NAME).exists():
+                raise RuntimeError("Existing Vosk model is incomplete. Restore missing verified kit files or use a fresh installation folder.")
+            print("Explicit online speech setup: preparing pinned Piper Amy Medium and Vosk English; no Ollama or cloud chat setup.")
+            _ensure_dependencies(offline=False)
+            neural_voice.setup(neural_voice.directory_for(data),piper_only=True)
+            voice.setup(data/"voice")
+            if any(offline_bundle.installed_speech_missing(data).values()):
+                raise RuntimeError("Speech setup did not produce every pinned asset. No background instance was started.")
+    # From this point, the normal readiness handshake is strictly native-only.
+    os.environ.update(MOCHI_OFFLINE_LOCK="1",MOCHI_BRAIN="off",MOCHI_MODEL_PROVIDER="local")
+    os.environ.pop("MOCHI_ALLOW_LOCAL_OLLAMA",None)
+    args.offline=True
+    args.skip_dependencies=True
+    return _background_prepared(args,port)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--background",action="store_true",help="Native offline background worker; no console after ready.")
+    parser.add_argument("--stop-background",action="store_true",help="Ask the owned local background worker to stop after its current request.")
     parser.add_argument("--skip-update", action="store_true")
     parser.add_argument("--update", action="store_true", help="Explicitly check for signed updates.")
     parser.add_argument("--offline", action="store_true", help="Native-only lock; no network setup, updates or cloud providers.")
@@ -261,23 +354,51 @@ def main(argv: list[str] | None = None) -> int:
     speech_setup = parser.add_mutually_exclusive_group()
     speech_setup.add_argument("--setup-openvoice", action="store_true", help="Explicit one-time online setup of the alternate local conversion voice.")
     speech_setup.add_argument("--setup-piper", action="store_true", help="Explicit one-time online setup of the default local Piper voice.")
+    speech_setup.add_argument("--setup-speech",action="store_true",help="Explicit one-time online Piper Amy Medium and Vosk preparation; then open native offline chat without Ollama.")
     parser.add_argument("--no-ollama", action="store_true")
     parser.add_argument("--retrain", action="store_true")
     parser.add_argument("--steps", type=int, default=3000)
     args = parser.parse_args(argv)
 
+    if args.stop_background:
+        # This command is deliberately standalone and uses only stdlib.
+        raw=list(sys.argv[1:] if argv is None else argv)
+        if raw!=["--stop-background"]:
+            print("--stop-background must be used alone.")
+            return 2
+        from mochi_model.background_launcher import stop_background
+        try:return stop_background(ROOT)
+        except (OSError,ValueError) as error:
+            print(f"Could not request background stop: {error}")
+            return 2
+    if args.background:
+        if (args.setup_all or args.local_ollama or args.setup_openvoice or args.setup_piper or args.setup_speech
+                or args.update or args.retrain):
+            print("Background mode is native offline only; use the existing foreground command for explicit setup, training or Ollama.")
+            return 2
+        args.offline=True
+        # The existing explicit foreground mode remains the opt-in provider path.
+        os.environ["MOCHI_MODEL_PROVIDER"]="local"
+    if args.setup_speech:
+        if (args.setup_all or args.offline or args.local_ollama or args.offline_kit
+                or args.wheelhouse or args.skip_dependencies or args.update or args.retrain
+                or os.environ.get("MOCHI_OFFLINE_LOCK")=="1"):
+            print("--setup-speech is an explicit online preparation; use the verified kit for offline setup.")
+            return 2
+        os.environ.update(MOCHI_BRAIN="off",MOCHI_MODEL_PROVIDER="local")
+        os.environ.pop("MOCHI_ALLOW_LOCAL_OLLAMA",None)
     if sys.version_info < (3, 10):
         print("MOCHI requires Python 3.10 or newer.")
         return 2
 
     if args.setup_all and (args.local_ollama or args.offline or args.offline_kit or args.wheelhouse
                            or args.skip_dependencies or args.no_ollama or args.update or args.retrain
-                           or args.setup_piper or args.setup_openvoice
+                           or args.setup_piper or args.setup_openvoice or args.setup_speech
                            or os.environ.get("MOCHI_OFFLINE_LOCK") == "1"):
         print("--setup-all requires an explicit online setup; do not combine it with other setup/offline/update modes.")
         return 2
     if args.local_ollama:
-        if args.no_ollama or args.setup_piper or args.setup_openvoice or args.update or args.retrain:
+        if args.no_ollama or args.setup_piper or args.setup_openvoice or args.setup_speech or args.update or args.retrain:
             print("--local-ollama accepts only prepared local dependencies and models.")
             return 2
         args.offline = True
@@ -322,15 +443,15 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         if _existing_mochi(port):
-            if args.setup_openvoice or args.setup_piper or args.setup_all:
-                print("Close the existing MOCHI window before running setup.")
+            if args.setup_openvoice or args.setup_piper or args.setup_all or args.setup_speech:
+                print("Quit the existing MOCHI instance or use MOCHI.bat --stop-background before setup.")
                 return 2
             return 0
     except RuntimeError as error:
         print(error)
         return 2
 
-    if not args.setup_all and not args.offline and not args.skip_update and (args.update or os.environ.get("MOCHI_AUTO_UPDATE") == "1"):
+    if not args.setup_all and not args.setup_speech and not args.offline and not args.skip_update and (args.update or os.environ.get("MOCHI_AUTO_UPDATE") == "1"):
         try:
             # Prefer the existing isolated interpreter: it has the verifier even
             # when the system Python does not. Never install unverified code.
@@ -370,6 +491,10 @@ def main(argv: list[str] | None = None) -> int:
         venv_result = _enter_venv(args)
         if venv_result is not None:
             return venv_result
+        if args.setup_speech:
+            return _prepare_speech(args,port)
+        if args.background:
+            return _background_prepared(args,port)
         if args.offline_kit:
             from mochi_model import offline_bundle
             offline_bundle.install(args.offline_kit, ROOT / "data")

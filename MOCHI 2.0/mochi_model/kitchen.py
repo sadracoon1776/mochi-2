@@ -286,7 +286,7 @@ def recipe_subject(prompt):
     q = " ".join(prompt.casefold().strip().rstrip(".?!").split())
     q = re.sub(r"^(?:mochi,? |please )+", "", q)
     explicit = re.fullmatch(
-        r"(?:(?:give me|can you give me|show me|i need|i want) (?:a )?)?recipe (?:for )?(.+)", q)
+        r"(?:(?:give me|can you give me|show me|i need|i want) (?:a )?)?recipe (?:(?:for|of) )?(.+)", q)
     trailing = re.fullmatch(r"(.+?) recipe", q)
     cooking = re.fullmatch(r"(?:(?:how (?:do i |can i |should i |to )?|can you |could you |please ))?"
                            r"(?:cook|bake|roast|boil|fry|steam) (.+)", q)

@@ -210,11 +210,11 @@ class AcademyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             path = root / "lessons.txt"
-            self.assertEqual(len(academy.lessons()), 205)
-            self.assertEqual(academy.export_lessons(path), 267)
+            self.assertEqual(len(academy.lessons()), 208)
+            self.assertEqual(academy.export_lessons(path), 270)
             self.assertEqual(path.read_bytes(), (academy.ROOT / "training_qa.txt").read_bytes())
             rows = records(path.read_text(encoding="utf-8"))
-            self.assertEqual(len(rows), 267)
+            self.assertEqual(len(rows), 270)
             train, heldout, _ = grouped_split(path.read_text(encoding="utf-8"))
             validate_split(render(train), render(heldout))
             self.assertTrue(all(s.startswith("MOCHI Academy") for s, _, _ in rows))

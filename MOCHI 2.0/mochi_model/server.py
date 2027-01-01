@@ -364,7 +364,8 @@ class MochiHandler(BaseHTTPRequestHandler):
             return self._send_json(200, neural_voice.status(neural_voice.directory_for(data)))
         if path == "/health":
             return self._send_json(200, {"status": "ready", "agent": AGENT_ID,
-                "model": self.application.model_info["model"], "provider": self.application.model_info["provider"], "protocol": "MOCHI/1.0", "offline_locked": brain._locked(), "local_ollama_allowed": brain._local_ollama_allowed()})
+                "model": self.application.model_info["model"], "provider": self.application.model_info["provider"], "protocol": "MOCHI/1.0", "offline_locked": brain._locked(), "local_ollama_allowed": brain._local_ollama_allowed(),
+                "background_shutdown_available": getattr(self.server,"local_stop_event",None) is not None})
         try:
             if path == "/status": return self._send_json(200, self.application.status())
             if path == "/plans": return self._send_json(200, {"plans": self.application.list_plans(AGENT_ID)})
@@ -377,13 +378,48 @@ class MochiHandler(BaseHTTPRequestHandler):
         if not self._request_allowed(): return
         path = self._request_path()
         if path is None: return
+        if path == "/runtime/quit":
+            # Not a general process-control API. The built-in same-origin GUI
+            # may request only this owned background instance's graceful exit.
+            if (len(self.headers.get_all("Origin", [])) != 1
+                    or self.headers.get("Origin") != f"http://{self.headers.get('Host', '')}"):
+                return self._reject_unread(403, {"error":"same_origin_quit_required"})
+            if not self._has_content_type("application/json"):
+                return self._reject_unread(415, {"error":"content_type_must_be_application_json"})
+            try:
+                body = self._read_json(512, size_error="invalid_quit_request")
+                if (not isinstance(body,dict) or set(body)!={"confirm","session_id"}
+                        or body["confirm"]!="quit_mochi"):
+                    raise ValueError("Explicit quit confirmation required.")
+                self.application.validate_readonly_session(AGENT_ID,body["session_id"])
+            except RequestBodyError as error:
+                return self._body_error(error)
+            except PermissionError:
+                return self._send_json(403,{"error":"session_not_owned"})
+            except (ValueError,TypeError,KeyError):
+                return self._send_json(400,{"error":"explicit_quit_confirmation_required"})
+            stop=getattr(self.server,"local_stop_event",None)
+            if stop is None:
+                return self._send_json(409,{"error":"foreground_instance","message":"Stop the foreground MOCHI from its command window."})
+            # Flush the acknowledgement before the serial server exits.
+            self._send_json(200,{"status":"stopping"},close=True)
+            stop.set()
+            return
         if path in {"/listen", "/document"}: return self._receive_file(path)
-        if path not in {"/chat", "/memory", "/plans", "/objectives", "/actions", "/speak"}: return self._reject_unread(404, {"error": "not_found"})
+        if path not in {"/chat", "/memory", "/plans", "/objectives", "/actions", "/speak", "/translate-display"}: return self._reject_unread(404, {"error": "not_found"})
         if not self._has_content_type("application/json"):
             return self._reject_unread(415, {"error": "content_type_must_be_application_json"})
-        try: body = self._read_json()
+        if path == "/translate-display" and (len(self.headers.get_all("Origin", [])) != 1
+                        or self.headers.get("Origin") != f"http://{self.headers.get('Host', '')}"):
+            return self._reject_unread(403,{"error":"same_origin_translation_required"})
+        try: body = self._read_json(2048 if path == "/translate-display" else MAX_BODY_BYTES)
         except RequestBodyError as exc: return self._body_error(exc)
         try:
+            if path == "/translate-display":
+                if set(body)!={"text","target"} or not isinstance(body["text"],str) or not isinstance(body["target"],str):
+                    return self._send_json(400,{"error":"expected_text_and_target"})
+                from .translation_display import preview
+                return self._send_json(200,preview(body["text"],body["target"]))
             if path == "/speak":
                 # No external extension (even an authorized chat extension) may
                 # use the local utility. It never invokes the conversation model.
@@ -481,7 +517,7 @@ class LocalHTTPServer(HTTPServer):
         super().server_bind()
 
 
-def main():
+def main(*, stop_requested=None, on_ready=None):
     try:
         port = int(os.environ.get("MOCHI_LOCAL_PORT", str(DEFAULT_PORT)))
         if not 1 <= port <= 65535:
@@ -516,7 +552,18 @@ def main():
                 print(brain.status(application, AGENT_ID))
                 if not os.environ.get("MOCHI_NO_BROWSER"):
                     webbrowser.open(f"http://{HOST}:{port}")
-                web.serve_forever()
+                if stop_requested is None:
+                    web.serve_forever()
+                else:
+                    # Owned background mode: the serial HTTP request lane is
+                    # unchanged. Stop is checked only between complete
+                    # requests; in-flight storage writes finish first.
+                    web.local_stop_event=threading.Event()
+                    web.timeout=.35
+                    if on_ready is not None:
+                        on_ready()
+                    while not web.local_stop_event.is_set() and not stop_requested():
+                        web.handle_request()
             except KeyboardInterrupt:
                 print("\nStopping MOCHI.")
             finally:

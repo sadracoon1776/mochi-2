@@ -160,8 +160,12 @@ Extract the kit to a local NTFS folder and run the existing `MOCHI.bat`
 with no arguments. It detects `offline-kit/requirements.lock` and uses
 `--offline-kit`; it starts offline-locked, verifies the payload, installs
 the 30 wheels into its isolated venv and prepares the pinned language and
-speech assets. If the folder already has an incompatible venv, use a
-clean installation directory rather than deleting any personal data.
+speech assets. The visible setup exits successfully after the native background
+worker's readiness handshake; use the interface Quit control or
+`MOCHI.bat --stop-background` before applying a signed update. Existing
+foreground `MOCHI.bat --offline` and opt-in local Ollama modes remain
+available. If the folder already has an incompatible venv, use a clean
+installation directory rather than deleting any personal data.
 
 To reproduce the private package from a prepared payload:
 
