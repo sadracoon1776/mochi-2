@@ -1,12 +1,13 @@
 // Exercise the actual microphone callback using deterministic browser API doubles.
 // Includes decode rejection, recorder startup failure, successful cycles, and page departure.
 const fs=require('fs'), vm=require('vm'), assert=require('assert/strict'), path=require('path');
-const raw=fs.readFileSync(process.argv[2] || path.join(__dirname,'../mochi_model/bridge.js'),'utf8');
-const start=raw.indexOf('  function wav(samples, rate)');
-const end=raw.indexOf("  talk.className = 'tool';",start);
+const classic=process.argv[2]==='--classic';
+const raw=fs.readFileSync(classic ? path.join(__dirname,'../mochi_model/chat.html') : process.argv[2] || path.join(__dirname,'../mochi_model/bridge.js'),'utf8');
+const start=raw.indexOf(classic?'function wav(samples, rate)':'  function wav(samples, rate)');
+const end=raw.indexOf(classic?'\nstate.messages.forEach':"  talk.className = 'tool';", start);
 assert(start>=0 && end>start);
 let counts={opened:0,closed:0,tracks:0,stopped:0,uploads:0,said:0};
-let activeRecorder, click, button={textContent:''}, mode='invalid', errors=[], events={}, timer=0;
+let activeRecorder, click, button={textContent:'',addEventListener:(event,fn)=>{assert.equal(event,'click');click=fn;}}, mode='invalid', errors=[], events={}, timer=0;
 class AudioContext {
  constructor(){counts.opened++;}
  async decodeAudioData(){if(mode==='invalid')throw Error('invalid audio');return {duration:.1};}
@@ -25,7 +26,9 @@ const context=vm.createContext({AudioContext,OfflineAudioContext,MediaRecorder,A
  navigator:{mediaDevices:{async getUserMedia(){counts.tracks++;return {getTracks:()=>[{stop(){counts.stopped++;}}]};}}},
  window:{addEventListener:(e,f)=>events[e]=f},setTimeout:()=>++timer,clearTimeout(){}, 
  addButton:(a,b,c,d)=>{click=()=>d(button);return button;},form:{},hush(){},show(x){errors.push(x);},
- async say(){counts.said++;},async upload(){counts.uploads++;return 'test';}});
+ async say(){counts.said++;},async upload(){counts.uploads++;return 'test';},
+ $:id=>{assert.equal(id,'talk');return button;},add:(who,error)=>{assert.equal(who,'mochi');errors.push(error);},
+ async send(route){assert.equal(route,'/listen');counts.uploads++;return 'test';}});
 vm.runInContext('let recorder=null, micPending=false,busy=false;'+raw.slice(start,end),context);
 const settle=()=>new Promise(setImmediate);
 async function cycle(m){mode=m;await click();await click();await settle();await settle();}

@@ -106,7 +106,7 @@ class Smoke:
         self.events.append({"checkpoint": name, **details})
         (self.logs / "checkpoints.json").write_text(json.dumps(self.events, indent=2), encoding="utf-8")
 
-    def run(self, name, *args, timeout=180, offline=False, expected=0, batch="MOCHI.bat"):
+    def run(self, name, *args, timeout=180, offline=False, expected=(0,), batch="MOCHI.bat", nul=False):
         env = dict(self.env)
         if offline:
             # Deliberately do not set MOCHI_OFFLINE_LOCK: ordinary restart
@@ -115,11 +115,15 @@ class Smoke:
                        HTTPS_PROXY="http://127.0.0.1:1", ALL_PROXY="http://127.0.0.1:1",
                        NO_PROXY="127.0.0.1,localhost")
         path = self.logs / (name + ".log")
+        # Windows NUL can report isatty() true even though it only returns
+        # EOF. Use a genuine empty anonymous pipe to exercise non-TTY
+        # refusal; separately exercise safe EOF cancellation from NUL.
+        stdin = {"stdin": subprocess.DEVNULL} if nul else {"input": b""}
         with path.open("wb") as output:
             proc = subprocess.run([SHELL, "/d", "/c", batch, *args], cwd=self.root,
-                                  env=env, stdin=subprocess.DEVNULL, stdout=output,
-                                  stderr=subprocess.STDOUT, timeout=timeout, check=False)
-        require(proc.returncode == expected, f"{name} exited {proc.returncode}; see {path.name}")
+                                  env=env, stdout=output,
+                                  stderr=subprocess.STDOUT, timeout=timeout, check=False, **stdin)
+        require(proc.returncode in expected, f"{name} exited {proc.returncode}; see {path.name}")
         return path.read_text(encoding="utf-8", errors="replace")
 
     def request(self, path, data=None, content_type="application/json"):
@@ -230,12 +234,20 @@ def main():
         try:
             # A non-interactive no-argument launch must not auto-consent to
             # downloads. This actual exit exercises the batch menu gate.
-            refusal = smoke.run("no-implicit-consent", expected=2)
+            refusal = smoke.run("no-implicit-consent", expected=(2,))
             require("Interactive first launch needs your approval" in refusal,
                     "No-argument fresh launch didn't refuse redirected stdin")
             require(not any((root / name).exists() for name in ("data", ".venv", ".mochi-background")),
                     "Fresh refusal created runtime state")
-            smoke.record("fresh-no-implicit-consent")
+            # Windows NUL is a character device and CPython can treat it as
+            # interactive. Menu + EOF cancellation (0), or direct refusal
+            # (2), are both safe; neither may create installation state.
+            eof = smoke.run("no-implicit-consent-nul", expected=(0, 2), nul=True)
+            require("Setup cancelled." in eof or "Interactive first launch needs your approval" in eof,
+                    "NUL EOF neither cancelled nor refused setup")
+            require(not any((root / name).exists() for name in ("data", ".venv", ".mochi-background")),
+                    "Fresh NUL EOF created runtime state")
+            smoke.record("fresh-no-implicit-consent", pipe_refused=True, nul_cancelled_or_refused=True)
             first = smoke.run("selected-italian-profile", "--first-run-selected", "italian", timeout=1250)
             require("Pinned Vosk model loaded" in first and "MOCHI ready offline" in first,
                     "First launch missed pinned speech or native readiness")

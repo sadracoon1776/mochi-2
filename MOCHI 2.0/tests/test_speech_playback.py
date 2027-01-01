@@ -19,6 +19,12 @@ class SpeechPlaybackTests(unittest.TestCase):
         subprocess.run(["node", str(root / "tests/speech_capture_events.js")],
                        cwd=root, check=True, capture_output=True, timeout=20)
 
+    @unittest.skipUnless(shutil.which("node"), "Node is required for capture event simulation")
+    def test_classic_microphone_resources_released_after_success_and_failure(self):
+        root = Path(__file__).resolve().parents[1]
+        subprocess.run(["node", str(root / "tests/speech_capture_events.js"), "--classic"],
+                       cwd=root, check=True, capture_output=True, timeout=20)
+
     @unittest.skipUnless(shutil.which("node"), "Node is required for media event simulation")
     def test_waveform_and_media_events_from_local_endpoint(self):
         root = Path(__file__).resolve().parents[1]

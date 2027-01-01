@@ -113,9 +113,34 @@ def main():
                 talk.click()
                 expect(talk).to_have_text("Stop", timeout=15000)
                 page.wait_for_timeout(1600)  # capture at least one real bounded MediaRecorder chunk
+                # Hold the real transcription HTTP request and try the send
+                # and Clear controls in the same browser while it is pending.
+                held, competing = [], []
+                def hold(record):
+                    held.append(record)
+                def observe(record):
+                    if record.method == "POST" and record.url.endswith("/chat"):
+                        competing.append(record.post_data_json["prompt"])
+                page.route("**/listen", hold)
+                page.on("request", observe)
+                talk.click()
+                for _ in range(100):
+                    if held: break
+                    page.wait_for_timeout(50)
+                assert len(held) == 1
+                box = page.locator("#box")
+                box.fill("This draft must not disappear")
+                page.locator("#send").click()
+                page.locator("#clear").click()
+                page.wait_for_timeout(100)
+                assert not competing, ("A chat or Clear escaped the microphone lane", competing)
+                expect(box).to_have_value("This draft must not disappear")
                 with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/listen"), timeout=30000) as heard:
-                    talk.click()
+                    held[0].continue_()
+                page.unroute("**/listen", hold)
                 assert heard.value.ok and heard.value.json()["text"] == "What is seven plus eight?"
+                expect(box).to_have_value("This draft must not disappear")
+                page.remove_listener("request", observe)
                 expect(talk).to_have_text("Talk")
                 expect(page.locator("#log .msg.mochi").last).to_contain_text("15", timeout=15000)
                 recognize.assert_called_once()
