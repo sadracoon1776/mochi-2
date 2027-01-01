@@ -416,13 +416,14 @@ class MochiHandler(BaseHTTPRequestHandler):
         except RequestBodyError as exc: return self._body_error(exc)
         try:
             if path == "/translate-display":
-                if (not {"text","target"}<=set(body) or not set(body)<={"text","target","local_model"}
+                if (not {"text","target"}<=set(body) or not set(body)<={"text","target","local_model","source"}
                         or not isinstance(body["text"],str) or not isinstance(body["target"],str)
-                        or type(body.get("local_model",False)) is not bool):
+                        or type(body.get("local_model",False)) is not bool
+                        or body.get("source","en") not in ("en","it")):
                     return self._send_json(400,{"error":"expected_text_target_optional_local_model"})
                 from .translation_display import preview_with_local_model
                 return self._send_json(200,preview_with_local_model(body["text"],body["target"],
-                    self.application,AGENT_ID,enabled=body.get("local_model",False)))
+                    self.application,AGENT_ID,enabled=body.get("local_model",False),source=body.get("source","en")))
             if path == "/speak":
                 # No external extension (even an authorized chat extension) may
                 # use the local utility. It never invokes the conversation model.

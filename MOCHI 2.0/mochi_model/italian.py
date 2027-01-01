@@ -89,6 +89,7 @@ PHRASES=(
  ("i'm sorry","mi dispiace"),("no problem","nessun problema"),
  ("i don't know","non lo so"),("are you ready?","sei pronto?"),
  ("i am ready","sono pronto"),("what time is it?","che ore sono?"),
+ ("are we all set?","ci siamo?"),("happy new year","buon anno"),
 )
 
 def normalize(s):

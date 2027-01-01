@@ -103,8 +103,7 @@ def main():
                 expect(say("Thank you")).to_contain_text("You're welcome.")
                 assert len(calls())==n
                 auto=open_translation();board.get_by_label("Translation language").select_option("italian")
-                expect(auto).not_to_be_checked()
-                auto.check()
+                expect(auto).to_be_checked()
                 # Switching the opt-in off during a held display request
                 # cannot publish stale translated text on completion.
                 held=[]
@@ -181,7 +180,28 @@ def main():
                         expect(board.get_by_label("Automatic translation preview")).to_contain_text("unverified local model draft")
                     assert calls()[-1]=={"text":english,"target":"italian","local_model":True}
                     assert [item[0] for item in local_calls]==["/api/tags","/api/chat"]*2
-                    auto.uncheck();fluent.uncheck()
+                    # All four languages are explicit. Selecting English
+                    # restores the exact source and never calls translation.
+                    before_english=len(calls())
+                    select=board.get_by_label("Translation language")
+                    assert select.locator("option").all_text_contents()==["English","Italian","Latin","Sumerian"]
+                    select.select_option("english")
+                    expect(auto).to_be_disabled();expect(auto).not_to_be_checked()
+                    expect(board.get_by_label("Automatic translation preview")).to_be_hidden()
+                    expect(board.get_by_label("Displayed material",exact=True)).to_have_text(english)
+                    board.get_by_role("button",name="Translate latest reply").click()
+                    assert len(calls())==before_english
+                    assert len(local_calls)==4
+                    select.select_option("latin")
+                    expect(auto).to_be_checked();expect(fluent).to_be_disabled()
+                    select.select_option("sumerian")
+                    expect(auto).not_to_be_checked();expect(auto).to_be_disabled()
+                    select.select_option("english")
+                    board.get_by_label("Text to translate").fill("Ci siamo ? Buon anno !")
+                    board.get_by_role("button",name="Translate text").click()
+                    expect(board.get_by_label("Displayed material",exact=True)).to_contain_text("Are we all set? Happy New Year!")
+                    assert calls()[-1]=={"text":"Ci siamo ? Buon anno !","target":"english","source":"it"}
+                    assert len(local_calls)==4
                     app._adapters["mochi-local"].choice=None
                 assert app.runtime.memory.records_for_agent("mochi-local")==before
                 assert adapter.calls==0

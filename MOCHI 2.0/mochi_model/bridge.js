@@ -24,11 +24,11 @@
   let translationStatusText='Automatic translation is off.';
   try{
     const saved=JSON.parse(localStorage.getItem('mochi_display_translation')||'null');
-    if(saved&&['italian','latin','sumerian'].includes(saved.target)){
-      translationTarget=saved.target;autoTranslate=saved.enabled===true&&saved.target!=='sumerian';
+    if(saved&&['english','italian','latin','sumerian'].includes(saved.target)){
+      translationTarget=saved.target;autoTranslate=saved.enabled===true&&['italian','latin'].includes(saved.target);
     }
   }catch(_){}
-  const translationName=target=>({italian:'Italian',latin:'Latin',sumerian:'Sumerian'})[target];
+  const translationName=target=>({english:'English',italian:'Italian',latin:'Latin',sumerian:'Sumerian'})[target];
   function setTranslationStatus(text){translationStatusText=text;if(translationStatus?.isConnected)translationStatus.textContent=text;}
   function translationBody(text,target,useModel){
     return useModel?{text,target,local_model:true}:{text,target};
@@ -44,16 +44,16 @@
     window.MochiDesktop?.clearTranslation();
   }
   function saveTranslationPreference(target,enabled){
-    if(!['italian','latin','sumerian'].includes(target))return;
-    translationTarget=target;autoTranslate=enabled===true&&target!=='sumerian';
-    if(target!=='italian')fluentItalian=false;
+    if(!['english','italian','latin','sumerian'].includes(target))return;
+    translationTarget=target;autoTranslate=enabled===true&&['italian','latin'].includes(target);
+    if(!['italian','english'].includes(target))fluentItalian=false;
     translationRevision++;clearAutomaticTranslation();
     try{localStorage.setItem('mochi_display_translation',JSON.stringify({target,enabled:autoTranslate}));}catch(_){}
-    setTranslationStatus(target==='sumerian'?'Automatic Sumerian sentence translation is unavailable. Manual checks only.':
+    setTranslationStatus(target==='english'?'English original selected. No translation is needed.':target==='sumerian'?'Automatic Sumerian sentence translation is unavailable. Manual checks only.':
       autoTranslate?'Automatic '+translationName(target)+' preview is on. English stays primary.':'Automatic translation is off.');
   }
   async function translateOrdinaryReply(bubble,reply,turn){
-    if(!autoTranslate||translationTarget==='sumerian')return;
+    if(!autoTranslate||!['italian','latin'].includes(translationTarget))return;
     const target=translationTarget,revision=translationRevision,deskToken=window.MochiDesktop?.translationToken();
     const useModel=fluentItalian&&target==='italian'&&localModelTranslationSource(reply);
     if(!ordinaryTranslationSource(reply)||reply.text.length>(useModel?800:200)){
@@ -80,7 +80,8 @@
     }finally{clearTimeout(timeout);}
   }
 
-  if(translationTarget==='sumerian')translationStatusText='Automatic Sumerian sentence translation is unavailable. Manual checks only.';
+  if(translationTarget==='english')translationStatusText='English original selected. No translation is needed.';
+  else if(translationTarget==='sumerian')translationStatusText='Automatic Sumerian sentence translation is unavailable. Manual checks only.';
   else if(autoTranslate)translationStatusText='Automatic '+translationName(translationTarget)+' preview is on. English stays primary.';
   let pendingConflict = null;
   let currentTool=null, toolRunning=false, toolConflict=null;
@@ -278,15 +279,23 @@
     keyLabel.appendChild(key); connectors.appendChild(keyLabel);
     const enable = make('button','Enable cloud API key'), disable = make('button','Disable cloud API key');
     enable.type = disable.type = 'button'; connectors.append(enable, disable);
+    const cloudModeNote = make('p','Cloud key availability will be checked against the local runtime.');
+    cloudModeNote.id='mochi-cloud-mode-note';connectors.appendChild(cloudModeNote);
     connectors.appendChild(make('p', 'Key is kept only in the local server process, cleared on disable or restart. Blank uses OLLAMA_API_KEY if configured locally. Setting a key sends nothing to Ollama.'));
     connectors.appendChild(make('p', 'For a cloud question: Brain cloud prepare MODEL: your question. Review the exact destination and question, then use the single-use send code. Direct cloud calls use https://ollama.com.'));
     const refreshButton = make('button','Refresh connector status'); refreshButton.type = 'button'; connectors.appendChild(refreshButton);
-    let config = null, busySettings = false;
+    // The same connector panel can live inside Settings or the Brain tool.
+    // The hidden original dialog must not erase the active Brain input.
+    let config = null, busySettings = false, mounted=false, connectorRevision=0;
+    model.disabled=local.disabled=key.disabled=enable.disabled=native.disabled=true;
     function render(value) {
       config = value;
-      status.textContent = value.offline_locked && !value.local_ollama_allowed ? 'Offline lock active. Native brain only.' :
-        ('Ordinary chat: ' + (value.ordinary_mode === 'local' ? 'local Ollama' + (value.local_model ? ' · ' + value.local_model : '') : 'native MOCHI') +
-         '. Direct cloud API: ' + (value.api_enabled ? 'enabled (key configured, not verified)' : 'disabled') + (value.local_ollama_allowed ? '. Offline local Ollama mode; web and cloud disabled.' : '.'));
+      status.textContent = 'Ordinary chat: ' + (value.ordinary_mode === 'local' ? 'local Ollama' + (value.local_model ? ' · ' + value.local_model : '') : 'native MOCHI') +
+        '. Direct cloud API: ' + (value.api_enabled ? 'enabled (key configured, not verified)' : 'disabled') +
+        (value.offline_locked ? (value.local_ollama_allowed ? '. Offline local Ollama mode; web and cloud disabled.' : '. Offline lock active. Native brain only.') : '.');
+      cloudModeNote.textContent = value.offline_locked ?
+        'Cloud key controls are disabled by this launch mode. Quit the current MOCHI instance (or run MOCHI.bat --stop-background), then explicitly launch MOCHI.bat --skip-update --skip-dependencies --no-ollama from a fresh command window. Enter the key here; ordinary chat stays native and each cloud request still requires a preview and send code.' :
+        'Cloud key configuration is available in this foreground session. Enabling it does not verify the key or send a cloud request.';
       if (value.local_model && !model.value) model.value = value.local_model;
       model.disabled = local.disabled = (value.offline_locked && !value.local_ollama_allowed) || busySettings;
       key.disabled = enable.disabled = value.offline_locked || busySettings;
@@ -296,16 +305,19 @@
       status.textContent = error.message || 'Connector settings unavailable.';
     }
     async function refresh() {
+      if(busySettings)return;
+      const revision=++connectorRevision;
       try {
         const r = await fetch('/connectors', {cache:'no-store'});
         const value = await r.json();
         if (!r.ok) throw new Error(value.error || 'Connector status unavailable.');
-        render(value);
-      } catch (error) { report(error); }
+        if(revision===connectorRevision)render(value);
+      } catch (error) { if(revision===connectorRevision)report(error); }
     }
     async function change(payload) {
       if (busySettings||!startToolJob()){status.textContent="Finish the current chat or tool request first.";return;}
       busySettings = true;
+      ++connectorRevision; // ignore any status read started before this change
       if (config) render(config);
       try { render(await post('/connectors', payload)); }
       catch (error) { report(error); }
@@ -321,12 +333,17 @@
     local.addEventListener('click', () => change({action:'select_local', model:model.value.trim()}));
     native.addEventListener('click', () => change({action:'native'}));
     enable.addEventListener('click', () => {
+      if(busySettings||busy||recorder||micPending){status.textContent="Finish the current chat or tool request first.";return;}
       const credential = key.value; key.value = '';
       change(credential ? {action:'enable_api_key', key:credential} : {action:'enable_api_key'});
     });
     disable.addEventListener('click', () => { key.value = ''; change({action:'disable_api_key'}); });
     refreshButton.addEventListener('click', refresh);
-    new MutationObserver(() => { if(panel.hidden) key.value = ''; }).observe(panel,{attributes:true,attributeFilter:['hidden']});
+    // Canonical settings close on every outside pointerdown, including
+    // clicks inside the relocated Brain controls. Only clear this input when
+    // it actually belongs to the hidden Settings dialog; Brain cleanup below
+    // clears it on close or navigation.
+    new MutationObserver(() => { if(panel.hidden&&!mounted) key.value = ''; }).observe(panel,{attributes:true,attributeFilter:['hidden']});
     personality.appendChild(make('p', 'No mind should have to become smaller to belong.'));
     personality.appendChild(make('p', 'Stable temperament, not current emotions or a morality score. Values guide style and temporary cues; they do not grant permissions or change evidence standards.'));
     const profileStatus = make('p', 'Loading temperament…'); profileStatus.setAttribute('role','status');
@@ -409,7 +426,6 @@
     document.head.appendChild(css);
     const home=document.createComment('connector settings home');
     connectors.before(home);
-    let mounted=false;
     document.getElementById('settingsButton')?.addEventListener('click',event=>{
       if(mounted&&!window.MochiDesktop?.clear()){
         event.preventDefault();event.stopImmediatePropagation();
@@ -807,26 +823,43 @@
   group('Memory Compiler',()=>{action('Memory lifecycle',()=>sayTool('memory lifecycle'));action('Review candidates',()=>sayTool('memory candidates'));action('Compiler overview',()=>sayTool('memory compiler'));});
   group('Translation',record=>{
     const select=element('select');select.setAttribute('aria-label','Translation language');
-    for(const [value,name] of [['italian','Italian'],['latin','Latin'],['sumerian','Sumerian']]){const o=element('option',name);o.value=value;select.appendChild(o);}
+    for(const [value,name] of [['english','English'],['italian','Italian'],['latin','Latin'],['sumerian','Sumerian']]){const o=element('option',name);o.value=value;select.appendChild(o);}
     select.value=translationTarget;
     const autoLabel=element('label','Auto-translate supported replies');
-    const auto=element('input');auto.type='checkbox';auto.checked=autoTranslate;auto.disabled=translationTarget==='sumerian';
+    const auto=element('input');auto.type='checkbox';auto.checked=autoTranslate;auto.disabled=!['italian','latin'].includes(translationTarget);
     auto.setAttribute('aria-label','Auto-translate supported replies');autoLabel.appendChild(auto);
     const fluentLabel=element('label','Use selected local model for broader Italian');
-    const fluent=element('input');fluent.type='checkbox';fluent.checked=fluentItalian;fluent.disabled=translationTarget!=='italian';
+    const fluent=element('input');fluent.type='checkbox';fluent.checked=fluentItalian;fluent.disabled=!['italian','english'].includes(translationTarget);
     fluent.setAttribute('aria-label','Use selected local model for broader Italian');fluentLabel.appendChild(fluent);
-    const fluentNote=element('p','Optional Italian machine translation: enable an installed local Ollama model in Settings → Connectors, then check this box. Drafts are not independently verified; protected replies stay excluded. This choice resets on reload.');
-    fluent.addEventListener('change',()=>{fluentItalian=select.value==='italian'&&fluent.checked;translationRevision++;clearAutomaticTranslation();
-      setTranslationStatus(fluentItalian?'Broader Italian drafts enabled for this page only. English remains primary.':'Broader Italian drafts off. Only verified phrases are translated.');});
+    const fluentNote=element('p','Optional English/Italian machine translation: enable an installed local Ollama model in Settings → Connectors, then check this box. Drafts are not independently verified; protected replies stay excluded. This choice resets on reload.');
+    fluent.addEventListener('change',()=>{fluentItalian=['italian','english'].includes(select.value)&&fluent.checked;translationRevision++;clearAutomaticTranslation();
+      setTranslationStatus(fluentItalian?'Broader English/Italian drafts enabled for this page only. Original text remains visible.':'Broader Italian drafts off. Only verified phrases are translated.');});
     const autoNote=element('p',translationStatusText);autoNote.setAttribute('role','status');translationStatus=autoNote;
     record.cleanup=()=>{if(translationStatus===autoNote)translationStatus=null;};
-    select.addEventListener('change',()=>{saveTranslationPreference(select.value,auto.checked);auto.checked=autoTranslate;auto.disabled=translationTarget==='sumerian';fluent.checked=fluentItalian;fluent.disabled=translationTarget!=='italian';});
+    select.addEventListener('change',()=>{
+      // Choosing a supported translation language is the automatic-preview
+      // opt-in. English restores the source; unavailable Sumerian stays off.
+      saveTranslationPreference(select.value,['italian','latin'].includes(select.value));
+      auto.checked=autoTranslate;auto.disabled=!['italian','latin'].includes(translationTarget);fluent.checked=fluentItalian;fluent.disabled=!['italian','english'].includes(translationTarget);
+      const id=currentTool?.id;
+      if(id){
+        if(translationTarget==='english'&&lastTranslationText){
+          window.MochiDesktop?.toolResult(id,'Original English',lastTranslationText);
+        }else{
+          window.MochiDesktop?.toolResult(id,translationName(translationTarget),'Latest replies stay in the chat. Choose Translate latest reply to preview the current reply.');
+        }
+      }
+    });
     auto.addEventListener('change',()=>saveTranslationPreference(select.value,auto.checked));
     toolBody.append(element('p','Optional offline translation of the most recent ordinary chat reply. English stays unchanged. Verified phrases are preferred; broader Italian is opt-in.'),select,autoLabel,fluentLabel,fluentNote,autoNote);
-    const status=element('p','Choose a language.');toolBody.appendChild(status);
+    const status=element('p','Choose a language; supported languages automatically translate new ordinary replies.');toolBody.appendChild(status);
     action('Translate latest reply',async()=>{
       const source=lastTranslationText,turn=turnNumber,target=select.value,revision=translationRevision;
       const useModel=fluentItalian&&target==='italian'&&lastTranslationModelAllowed,id=currentTool?.id;
+      if(target==='english'&&source&&id){
+        window.MochiDesktop?.toolResult(id,'Original English',source);
+        status.textContent='Showing the original reply. No translation requested.';return;
+      }
       if(!source||!id||source.length>(useModel?800:200)){status.textContent='No suitable short chat reply is available.';return;}
       if(!startToolJob()){status.textContent='Finish the current chat or tool request first.';return;}
       status.textContent=useModel?'Preparing Italian translation (may take up to a minute on this computer)…':'Checking local translation…';
@@ -841,6 +874,36 @@
           status.textContent='Machine translation, not independently verified. Review meaning and grammar.';
         }else status.textContent=useModel?'Italian translation unavailable. Check that an installed local model is selected. English remains unchanged.':'This reply is outside the verified translation coverage. The English remains unchanged.';
       }catch(e){if(status.isConnected&&revision===translationRevision)status.textContent='Translation unavailable. English remains unchanged.';}finally{clearTimeout(timeout);finishToolJob();}
+    });
+    const typed=element('textarea');typed.maxLength=800;typed.rows=3;typed.autocomplete='off';
+    typed.setAttribute('aria-label','Text to translate');
+    const typedLabel=element('label');const typedDirection=element('span');typedLabel.append(typedDirection,typed);
+    function updateTextDirection(){
+      const from=select.value==='english'?'Italian':'English';
+      typedDirection.textContent=from+' text to translate into '+translationName(select.value);
+      typed.placeholder=from==='Italian'?'Ci siamo? Buon anno!':'Enter English text…';
+    }
+    updateTextDirection();select.addEventListener('change',updateTextDirection);
+    toolBody.appendChild(typedLabel);
+    action('Translate text',async()=>{
+      const source=typed.value.trim(),target=select.value,revision=translationRevision;
+      const from=target==='english'?'it':'en',useModel=fluentItalian&&['english','italian'].includes(target);
+      const id=currentTool?.id;
+      if(!source||!id||source.length>(useModel?800:200)){status.textContent='Enter suitable text to translate.';return;}
+      if(!startToolJob()){status.textContent='Finish the current chat or tool request first.';return;}
+      status.textContent='Translating supplied text…';
+      const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),useModel?65000:2000);
+      try{
+        const body=translationBody(source,target,useModel);if(from==='it')body.source='it';
+        const r=await post('/translate-display',body,controller.signal);
+        if(revision!==translationRevision||!status.isConnected||source!==typed.value.trim()||select.value!==target)return;
+        if(['meaning_preserved','unverified_local_model'].includes(r.status)&&typeof r.translation==='string'){
+          const label=translationName(target)+(r.status==='meaning_preserved'?' · verified local preview':' · unverified local model draft');
+          window.MochiDesktop?.toolResult(id,label,r.translation+'\n\nOriginal: '+source);
+          status.textContent=r.status==='meaning_preserved'?'Verified within supported local phrases; context may affect idioms.':'Machine translation; review before relying on it.';
+        }else status.textContent='Translation unavailable for this text. Original remains unchanged.';
+      }catch(e){if(status.isConnected&&revision===translationRevision)status.textContent='Translation unavailable. Original remains unchanged.';}
+      finally{clearTimeout(timeout);finishToolJob();}
     });
   });
   group('Readiness',async()=>{const status=element('p','Checking local runtime…');toolBody.appendChild(status);

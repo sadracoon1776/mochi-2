@@ -297,7 +297,11 @@ Click **Brain** or type `Brain help`:
   session-only key entered here (or `OLLAMA_API_KEY`); disabling it removes the
   key from MOCHI's process and cancels any pending cloud preview. No key is
   stored in the repository, conversation, browser storage or backups. The
-  locked offline mode prohibits cloud use. See [Ollama's official setup](https://docs.ollama.com/quickstart).
+  locked offline mode prohibits cloud use. To explicitly open a prepared
+  native foreground session with optional cloud controls, quit the existing
+  MOCHI instance (or run `MOCHI.bat --stop-background`), then use
+  `MOCHI.bat --skip-update --skip-dependencies --no-ollama` in a fresh command
+  window. Your normal shortcut remains offline. See [Ollama's official setup](https://docs.ollama.com/quickstart).
   Every external consultation requires its own explicit question preview and
   single-use send code; ordinary chat never uses the cloud API automatically.
 - `MOCHI.bat --offline` locks the instance offline, disables update checks, web
@@ -322,15 +326,21 @@ not a claim of factual reasoning or general intelligence.
 
 ### Italian display translation
 
-The Translation tool in the miniature desktop preserves the original English
-reply. Its default offline path verifies a limited Italian phrasebook and
-present-tense grammar; it is not a general-purpose translator.
+The Translation tool in the miniature desktop supports English (the original
+reply), Italian, Latin, and Sumerian. Choosing Italian or Latin automatically
+previews supported ordinary chat replies; English restores the original and
+Sumerian remains a glossary-only reference, not a sentence translator.
+The default offline path verifies a limited Italian phrasebook and present-tense
+grammar, not general-purpose fluency. Choose English and enter Italian text
+in **Text to translate** for reverse translation (for example, *Ci siamo?* and
+*Buon anno!*). Typed translation is a read-only utility, not a chat command.
 
-For longer ordinary Italian replies, launch an installed local Ollama model
+For broader English/Italian translation, launch an installed local Ollama model
 with `MOCHI.bat --local-ollama` (or select the installed model in Settings →
 Connectors where allowed). Open **Translation**, select **Italian**, and check
 **Use selected local model for broader Italian**. Choose **Translate latest
-reply**, or turn on **Auto-translate supported replies**. Known phrases still
+reply** or **Translate text**. Selecting Italian enables automatic reply previews;
+you can turn them off while keeping manual translation. Known phrases still
 use the verified path first.
 
 Broader responses up to 800 characters may produce an **unverified local model

@@ -59,6 +59,7 @@ jobs:
       - run: python tests/browser_pose_settings.py
       - run: python tests/browser_weather_settings.py
       - run: python tests/browser_auto_translation.py
+      - run: python tests/browser_cloud_key.py
       - run: python tests/browser_ui_resources.py
       - run: python tests/browser_document_drop.py
 

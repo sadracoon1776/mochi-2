@@ -1,6 +1,6 @@
 """Read-only display projections preserve full typed English meaning."""
 import unittest
-from mochi_model.translation_display import preview
+from mochi_model.translation_display import preview,preview_italian_to_english
 class TranslationDisplay(unittest.TestCase):
     def test_existing_latin_and_held_italian_grammar(self):
         for text,target,expected in (
@@ -32,3 +32,16 @@ class TranslationDisplay(unittest.TestCase):
             self.assertIsNone(preview(text,target,**kw)["translation"])
     def test_invalid_target(self):
         with self.assertRaises(ValueError):preview("hello","klingon")
+
+    def test_italian_to_english_bounded_input(self):
+        for text,expected in (
+            ("Ci siamo ?","Are we all set?"),("Buon anno !","Happy New Year!"),
+            ("Ci siamo ? Buon anno !","Are we all set? Happy New Year!"),
+            ("Ci siamo ?\nBuon anno !","Are we all set?\nHappy New Year!"),
+            ("La ragazza legge il libro.","The girl reads the book."),
+        ):
+            r=preview_italian_to_english(text)
+            self.assertEqual((r["status"],r["translation"]),("meaning_preserved",expected))
+        for text in ("Ci siamo.","Ieri ho perso il treno.","Buon anno! Non conosco questa parola."):
+            self.assertEqual(preview_italian_to_english(text)["status"],"unavailable")
+        self.assertEqual(preview("Buon anno!","english")["translation"],"Buon anno!")

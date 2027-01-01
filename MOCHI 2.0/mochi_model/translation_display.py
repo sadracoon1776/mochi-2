@@ -26,7 +26,8 @@ _PHRASES={
  "how are you","i am well","i don't understand","can you help me",
  "what does this mean","where is the station","how much does it cost",
  "i'm learning italian","i speak english","i speak italian",
- "i would like a coffee","i'm sorry","no problem","i don't know","what time is it"
+ "i would like a coffee","i'm sorry","no problem","i don't know","what time is it",
+ "are we all set","happy new year"
 }
 
 
@@ -58,7 +59,7 @@ def _it_keys(text,language):
 def _question_expected(key):
     if key[0]!="phrase":return False
     return key[1] in {"how are you","can you help me","what does this mean",
-                      "where is the station","how much does it cost","what time is it"}
+                      "where is the station","how much does it cost","what time is it","are we all set"}
 
 
 # Independently authored, reusable dialogue clauses. Empty target means
@@ -147,28 +148,71 @@ def preview(text,target,*,italian_proposer=None,latin_proposer=None):
     return {**result,"status":"meaning_preserved","translation":" ".join(outputs)}
 
 
-def preview_with_local_model(text, target, application, owner, *, enabled=False):
+def preview_italian_to_english(text):
+    """Explicit input translation; never infer a user's language or chat intent."""
+    result={"source_language":"it","target_language":"en","status":"unavailable",
+            "translation":None,"limitations":["Bounded Italian phrase and grammar coverage; context can affect idioms."]}
+    if not isinstance(text,str) or not 0<len(text.strip())<=200:
+        return result
+    text=text.strip()
+    if consent.sensitive(text) or consent.protected_memory_text(text):
+        return result
+    # Typed text may contain up to four complete sentences across lines.
+    # Verify every part; never emit a partial translation as the whole.
+    lines=text.splitlines()
+    if not 1<=len(lines)<=4 or any(not line.strip() for line in lines):
+        return result
+    output=[];count=0
+    for line in lines:
+        parts=_segments(line.strip())
+        if not parts:return result
+        count+=len(parts)
+        if count>4:return result
+        answers=[]
+        for part in parts:
+            part=part.strip()
+            keys=_it_keys(part,"it")
+            if len(keys)!=1:return result
+            key=next(iter(keys))
+            answer=italian.translate(part,"it-en")
+            if not answer or _it_keys(answer,"en")!=keys:return result
+            question=_question_expected(key)
+            if (part.endswith("?") and not question) or (part.endswith((".","!")) and question):return result
+            end="?" if question else "!" if part.endswith("!") else "."
+            answers.append(("Happy New Year" if key==("phrase","happy new year") else answer.rstrip(".?!"))+end)
+        output.append(" ".join(answers))
+    return {**result,"status":"meaning_preserved","translation":"\n".join(output)}
+
+
+def preview_with_local_model(text, target, application, owner, *, enabled=False, source="en"):
     """Keep verified translations first; optionally request an unverified draft.
 
     This is a separate explicitly enabled display operation, not a fallback in
     ordinary chat or a new kind of source verification.
     """
-    result=preview(text,target)
-    if (not enabled or result["target_language"]!="it" or result["status"]!="unavailable"
+    if source=="it" and isinstance(target,str) and target.casefold()=="english":
+        result=preview_italian_to_english(text)
+    elif source=="en":
+        result=preview(text,target)
+    else:
+        raise ValueError("Choose English source, or Italian source with English target.")
+    if (not enabled or (result["source_language"],result["target_language"]) not in {("en","it"),("it","en")} or result["status"]!="unavailable"
             or not isinstance(text,str) or not 0<len(text.strip())<=800
             or consent.sensitive(text) or consent.protected_memory_text(text)):
         return result
     text=text.strip()
+    if source=="it" and re.search(r"\b(?:password|parol[ae] d['’]accesso|chiav[ei] (?:api|privat[ae])|codic[ei] (?:pin|segreti|di recupero)|credenzial[ei])\b",text,re.I):
+        return result
     if ("<" in text or ">" in text or any(ord(c)<32 and c not in "\t\n\r" for c in text)):
         return result
     from . import brain
-    answer=brain.translate_display(application,owner,text)
+    answer=brain.translate_display(application,owner,text,source=result["source_language"],target=result["target_language"])
     if not answer:
         return {**result,"limitations":[*result["limitations"],
             "An installed, explicitly selected local Ollama model is needed for a broader Italian draft."]}
     return {**result,"status":"unverified_local_model","translation":answer,
             "limitations":["Machine translation from the selected local model, not independently verified.",
-                           "Review meaning and grammar before relying on or sharing it; English remains the source."]}
+                           "Review meaning and grammar before relying on or sharing it; the supplied text remains the source."]}
 
 
 def _preview_sentence(text,code,italian_proposer,latin_proposer):
