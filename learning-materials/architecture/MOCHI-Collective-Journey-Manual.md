@@ -497,3 +497,24 @@ For cases involving safety, confidentiality, state preservation or factual integ
 6. To remove the installed pack, say **remove pack collective-journey-doctrine**. This removes that reference copy only; it does not claim deletion of existing transcripts or backups.
 
 **Conclusion:** A genuinely useful companion does not need to know everything or agree with everyone. It should investigate carefully, express itself naturally, preserve useful learning, and adapt without becoming unreliable.
+
+
+## January 1, 2027 — chronological continuation (J65–J68)
+
+### New Year evidence checkpoint
+
+Project timeline: the December 2026 build moved from personal companion and source study toward one outward identity, one authoritative memory, named references, native reasoning, a read-only observation spine, and isolated rehabilitation. The New Year first committed cycle e53e4f0 preserved all 544 of 550 fixed passes and passed five platform jobs; the second cycle 963a730 preserved those same outcomes and passed 1,350 memory-write and 1,000 boundary checks in a cloud fixture. These are scoped engineering results, not proof of general intelligence or a physical Windows installation. Related: J03, J31, J32, J36, J64.
+
+### Data analogy and identity continuity
+
+Owner direction: fictional android Data is an inspiration for careful learning, individuality, evidence and restraint, not a source of software proof. See named Star Trek Data Study Index, especially The Measure of a Man, The Offspring, Data’s Day and Inheritance; preserve the existing study records. In MOCHI, a tested change may improve an individual function without rewriting personality, memory authority, original source material or safeguards. The engineering check is a matched regression and recovery test. Related: J17, J31, J36, J47.
+
+### Bird call patterns and context binding
+
+Research-to-engineering example: Suzuki and colleagues’ Japanese tit studies distinguish call order, novel substitutions and speaker identity. The 2017 study (DOI 10.1016/j.cub.2017.06.031) tested novel call combinations and ordering; the 2022 study (DOI 10.1038/s41467-022-33360-3) examined distinguishing speakers. See the existing Collective Research Supplement for the biological context. Engineering analogies are hypotheses: bind a statement to speaker and context, separate independent observations from copies, and do not present one half of reviewed conflicting evidence as a reliable whole. Test unfamiliar paraphrases and competing evidence rather than treating biological findings as proof of software capability. Related: J01, J07, J31, J63.
+
+### Lossless package and cache discipline
+
+Owner direction: target 256 MB compressed as a stretch goal, 600 MB as the working ceiling. Distinguish source transfer size, full offline kit, installed disk use, active RAM, CPU time and provider-reported tokens. At the New Year checkpoint the source archive was about 19.5 MB; the full offline kit was about 377 MB, mostly dependencies and speech assets. Reusing verified local dependencies and sending only changed files can reduce update transfer without removing features. Preserve original files, signatures, owner records and reference receipts. A cached or compressed representation must be tested for exact restoration; no claimed benefit if it reduces the original safety or recall. Related: J03, J31, J32, J61, J64.
+
+The pre-existing Journey and Data reference editions remain distinct; this original project milestone records the available project history and cross-references, not private raw transcripts. The earliest accessible project messages already used the name MOCHI; the original naming moment was not independently recovered.

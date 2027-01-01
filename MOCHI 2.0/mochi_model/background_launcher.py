@@ -231,7 +231,84 @@ def worker(root,run,port):
         finally:_set_state(root,run,port,"stopped" if code==0 else "failed",owned=True)
     return code
 
+# A Windows desktop shortcut is a convenience entry point, not a second
+# runtime, update channel, application, or automatic login/startup task.
+_SHORTCUT_PS = r"""
+$ErrorActionPreference = 'Stop'
+$shell = New-Object -ComObject WScript.Shell
+$desktop = $shell.SpecialFolders.Item('Desktop')
+if ([String]::IsNullOrEmpty($desktop) -or -not [IO.Directory]::Exists($desktop)) { exit 2 }
+$target = [IO.Path]::Combine($desktop, 'MOCHI.lnk')
+if ([IO.File]::Exists($target) -or [IO.Directory]::Exists($target)) { exit 0 }
+$tmp = [IO.Path]::Combine($desktop, 'MOCHI-' + [Guid]::NewGuid().ToString('N') + '.lnk')
+try {
+    $link = $shell.CreateShortcut($tmp)
+    $link.TargetPath = $env:MOCHI_SHORTCUT_PYTHON
+    $link.Arguments = '-m mochi_model.background_launcher --desktop'
+    $link.WorkingDirectory = $env:MOCHI_SHORTCUT_ROOT
+    $link.Description = 'Launch MOCHI offline'
+    $link.Save()
+    # .NET Move does not overwrite an existing destination, including a
+    # shortcut created by the owner or another concurrent installation.
+    [IO.File]::Move($tmp, $target)
+} finally {
+    if ([IO.File]::Exists($tmp)) { [IO.File]::Delete($tmp) }
+}
+"""
+
+def create_desktop_shortcut(root):
+    """Best effort on prepared Windows only; no elevation or overwrite."""
+    if os.name != "nt" or os.environ.get("MOCHI_NO_BROWSER") or os.environ.get("MOCHI_DESKTOP_LAUNCH"):
+        return False
+    try:
+        root=Path(root).resolve()
+        interpreter=root/".venv"/"Scripts"/"pythonw.exe"
+        if not interpreter.is_file():
+            return False
+        env=dict(os.environ, MOCHI_SHORTCUT_PYTHON=str(interpreter), MOCHI_SHORTCUT_ROOT=str(root))
+        system=Path(os.environ.get("SystemRoot",r"C:\Windows"))
+        powershell=system/"System32"/"WindowsPowerShell"/"v1.0"/"powershell.exe"
+        if not powershell.is_file():
+            return False
+        result=subprocess.run([str(powershell),"-NoProfile","-NonInteractive","-Command",_SHORTCUT_PS],
+            env=env,cwd=root,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,creationflags=subprocess.CREATE_NO_WINDOW,timeout=15,check=False)
+        return result.returncode==0
+    except (OSError,subprocess.TimeoutExpired):
+        return False
+
+def _desktop_command(root):
+    """The exact existing offline bootstrap command; no shell or user text."""
+    root=Path(root).resolve()
+    command=[str(root/".venv"/"Scripts"/"python.exe"),str(root/"mochi_model"/"bootstrap.py"),"--background","--offline"]
+    kit=root/"offline-kit"
+    if (kit/"requirements.lock").is_file():
+        command.extend(["--offline-kit",str(kit)])
+    return command
+
+def desktop_launch(root):
+    if os.name!="nt":
+        return 2
+    root=Path(root).resolve()
+    env=dict(os.environ,MOCHI_DESKTOP_LAUNCH="1",MOCHI_OFFLINE_LOCK="1",MOCHI_BRAIN="off",MOCHI_MODEL_PROVIDER="local")
+    env.pop("MOCHI_ALLOW_LOCAL_OLLAMA",None)
+    env.pop("MOCHI_OLLAMA_MODEL",None)
+    try:
+        result=subprocess.run(_desktop_command(root),cwd=root,env=env,stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,creationflags=subprocess.CREATE_NO_WINDOW,check=False)
+        code=result.returncode
+    except OSError:
+        code=2
+    if code:
+        # No duplicate dashboard or diagnostic disclosure. This is shown only
+        # for a failed launch; the existing batch remains the repair path.
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(None,"MOCHI could not start. Open MOCHI.bat to see the setup or repair message.","MOCHI",0x10)
+    return code
+
 def main(argv):
+    if argv == ["--desktop"]:
+        return desktop_launch(ROOT)
     if (len(argv)!=3 or argv[0]!="--worker" or not re.fullmatch(r"[a-f0-9]{48}",argv[1])
             or not argv[2].isdigit() or not 1<=int(argv[2])<=65535):
         return 2

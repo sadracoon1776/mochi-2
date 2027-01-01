@@ -301,7 +301,10 @@ def _background_prepared(args,port):
                 raise RuntimeError("Offline speech dependencies are not ready. Check Python 3.13 x64 and Microsoft VC++ prerequisite installation.")
             if not (piper_ready and vosk_ready):
                 print("Text chat remains available. For ready offline speech, extract the complete verified offline kit, or quit and explicitly run MOCHI.bat --setup-speech while online. No downloads are attempted during ordinary launch.")
-        return background_launcher.launch_background(ROOT,port,no_browser=bool(os.environ.get("MOCHI_NO_BROWSER")))
+        code=background_launcher.launch_background(ROOT,port,no_browser=bool(os.environ.get("MOCHI_NO_BROWSER")))
+        if code==0:
+            background_launcher.create_desktop_shortcut(ROOT)
+        return code
 
 
 def _prepare_speech(args,port):

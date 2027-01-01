@@ -95,7 +95,7 @@ class BundledPackTests(unittest.TestCase):
                       self.ask("Study journey doctrine: reconstitution"))
         self.assertEqual(packs.saved(self.app), [])
         reply = self.ask("Install bundled pack journey doctrine")
-        self.assertIn("64 entries I can use", reply)
+        self.assertIn("68 entries I can use", reply)
         self.assertIn("2 held back", reply)
         target = packs.folder(self.app) / "collective-journey-doctrine.json"
         saved = target.read_bytes()
@@ -119,7 +119,7 @@ class BundledPackTests(unittest.TestCase):
                           self.ask(f"Install bundled pack {pack_id}"), pack_id)
         rows = {p["id"]: p for _, p in packs.saved(self.app)}
         self.assertEqual(set(rows), set(packs.BUNDLED_PACKS))
-        self.assertEqual(sum(not e["review"] for p in rows.values() for e in p["knowledge"]), 1190)
+        self.assertEqual(sum(not e["review"] for p in rows.values() for e in p["knowledge"]), 1194)
         self.assertEqual(sum(e["review"] for p in rows.values() for e in p["knowledge"]), 23)
         self.assertEqual([p_id for p_id, p in rows.items() if p["retrieval_scope"] == "general"], ["paleozoic-diet"])
         self.calls.assert_not_called()
@@ -169,12 +169,16 @@ class BundledPackTests(unittest.TestCase):
 
     def test_journey_extension_is_one_named_read_only_shelf(self):
         pack = packs._bundled_pack("collective-journey-doctrine")
-        self.assertEqual(pack["about"]["version"], "1.1")
-        self.assertEqual(len(pack["knowledge"]), 66)
+        self.assertEqual(pack["about"]["version"], "1.2")
+        self.assertEqual(len(pack["knowledge"]), 70)
         self.assertEqual(sum(e["review"] for e in pack["knowledge"]), 2)
+        with zipfile.ZipFile(packs.BUNDLED_DIR / "collective-journey-doctrine.zip") as source:
+            raw=source.read("knowledge.jsonl")
+        old_rows=b"\n".join(raw.splitlines()[:66])+b"\n"
+        self.assertEqual(hashlib.sha256(old_rows).hexdigest(), "9dc0fbbacdaeed1792c038655f6dfb6f113c747af7792db432d793c3beff1e43")
         before = self.app.runtime.memory.export_archive(agent_id=server.AGENT_ID)
         fingerprint = self.app.knowledge_confidence.archive_fingerprint()
-        for number in range(49, 65):
+        for number in range(49, 69):
             q = f"Study journey doctrine: J{number}"
             payload = self.ask_payload(q)
             self.assertIn(f"Journey lesson J{number}", payload["text"])

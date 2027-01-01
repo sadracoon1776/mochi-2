@@ -47,7 +47,7 @@ BUNDLED_PACKS = {
     "academy-master": ("MOCHI Academy Master Textbook", ("master textbook", "academy master"),
         "1daff9e75152589755fbe2ef3c61cd564cf860bf2dd93ac16e803085acffad0f"),
     "collective-journey-doctrine": ("MOCHI Collective Journey Doctrine", ("journey doctrine", "build journey", "collective lessons"),
-        "47032dbbf8b1308348344fccff77876233e550a7dd91094e7ef3fd6613803f09"),
+        "e041909f4c5ce91d256a2b6ed3801242be57a48947cc5354114210c84d247fd7"),
     "collective-research-supplement": ("MOCHI Collective Research Supplement", ("research supplement", "collective research", "mochi research"),
         "c3052b63bb07129a7f44508b2bc43ae54a82b11621de5cd250b3816b0e7e28e3"),
     "mochi-academy": ("MOCHI Academy", ("academy", "mochi academy"),
