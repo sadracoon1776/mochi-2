@@ -233,6 +233,24 @@ def practical_code_pin(raw):
     return size, digest
 
 
+# Pinned original history/civics companion; legacy inventory remains unchanged.
+HISTORY_CIVICS_PATH = "packs/history-civics.zip"
+HISTORY_CIVICS_ROW = (39223, "8a17aedb208bb49c385366032c57245995384dc99add9cf6348eaf42c52b2adf")
+
+def verify_history_civics(root=ROOT):
+    verify_bytes(HISTORY_CIVICS_PATH, local_bytes(root, HISTORY_CIVICS_PATH, 100_000), HISTORY_CIVICS_ROW)
+    return HISTORY_CIVICS_ROW[0]
+
+
+def history_civics_code_pin(raw):
+    size, digest = _literal_code_pin(raw, "HISTORY_CIVICS_ROW")
+    if (type(size) is not int or not 0 < size <= 100_000
+            or not isinstance(digest, str) or len(digest) != 64
+            or any(c not in "0123456789abcdef" for c in digest)):
+        raise ValueError("Invalid history and civics companion digest.")
+    return size, digest
+
+
 # Pinned compact geographic facts, separate from unchanged foundation cards.
 GEOGRAPHY_PATH = "mochi_model/academy_data/geography.json"
 GEOGRAPHY_ROW = (12094, 'f26ea3100b76495478558f0e3af33c54df1eb0e77982963a3b1650146a306d34')

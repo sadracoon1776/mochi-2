@@ -41,6 +41,11 @@
       "available": 189,
       "held": 0,
       "sha256": "2a6672fbe31c65bb1e8fedca505c4ee5e0c1d319ef68a6495f4cd2052e5fdff9"
+    },
+    "history-civics": {
+      "available": 135,
+      "held": 0,
+      "sha256": "8a17aedb208bb49c385366032c57245995384dc99add9cf6348eaf42c52b2adf"
     }
   },
   "evaluation_public_regression_counts": {
@@ -198,6 +203,21 @@
       "path": "MOCHI 2.0/packs/star-trek-data.zip",
       "bytes": 11304,
       "sha256": "2a6672fbe31c65bb1e8fedca505c4ee5e0c1d319ef68a6495f4cd2052e5fdff9"
+    },
+    {
+      "path": "MOCHI 2.0/packs/history-civics.zip",
+      "sha256": "8a17aedb208bb49c385366032c57245995384dc99add9cf6348eaf42c52b2adf",
+      "bytes": 39223
+    },
+    {
+      "path": "learning-materials/history-civics/source-registry.json",
+      "sha256": "0963c7ff0247102498375ff2eb2972d6ff00c093e9d2f803df8371be81b77c3b",
+      "bytes": 28362
+    },
+    {
+      "path": "learning-materials/history-civics/chapter-index.json",
+      "sha256": "42bdf0ce7eb37fa3473dfa5f9a1fc7b8de2a601b76e1144c45016dce878bbb38",
+      "bytes": 7280
     }
   ]
 }

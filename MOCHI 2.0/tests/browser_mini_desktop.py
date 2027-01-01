@@ -63,7 +63,12 @@ def main():
                 expect(skills.locator(".mochi-tool-light")).to_have_attribute("data-signal","amber")
                 page.get_by_role("button",name="Academy",exact=True).click()
                 library=page.get_by_label("Local library reference");expect(library).to_be_visible()
-                expect(library.locator("option")).to_have_count(35)
+                expect(library.locator("option")).to_have_count(36)
+                expect(library.locator("option").filter(has_text="MOCHI History, Civics and Classical Philosophy")).to_have_count(1)
+                library.select_option(label="MOCHI History, Civics and Classical Philosophy · bundled pack")
+                board.get_by_role("button",name="Open selected",exact=True).click()
+                expect(board.get_by_label("Displayed material",exact=True)).to_contain_text("Government, rights and political ideas",timeout=15000)
+                expect(page.locator("#messages > .msg")).to_have_count(0)
                 expect(library.locator("option").filter(has_text="MOCHI World Home Cooking")).to_have_count(1)
                 expect(library.locator("option").filter(has_text="MOCHI Practical Home and Trail")).to_have_count(1)
                 for title,attribution in (

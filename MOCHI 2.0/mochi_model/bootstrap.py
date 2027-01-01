@@ -864,6 +864,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Opening World Home Cooking study pack verified: {size:,} bytes.")
         size = reference_preflight.verify_practical_pack(ROOT)
         print(f"Opening Practical Home and Trail study pack verified: {size:,} bytes.")
+        size = reference_preflight.verify_history_civics(ROOT)
+        print(f"Opening history and civics study pack verified: {size:,} bytes.")
         from mochi_model import packs
         packs.report_full_books(ROOT)
         packs.report_academy_originals(ROOT)

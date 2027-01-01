@@ -44,6 +44,25 @@ class LearningMaterialsCatalogTests(unittest.TestCase):
                 self.assertEqual(held, record["held"])
                 self.assertEqual(len(decoded["knowledge"]) - held, record["available"])
 
+    def test_history_civics_source_registry_and_chapter_index(self):
+        folder=REPO/"learning-materials/history-civics"
+        registry=json.loads((folder/"source-registry.json").read_text(encoding="utf-8"))
+        chapters=json.loads((folder/"chapter-index.json").read_text(encoding="utf-8"))
+        pack=packs._bundled_pack("history-civics")
+        cards={entry["keywords"][0]:entry for entry in pack["knowledge"] if entry["status"]=="cited_reference"}
+        self.assertEqual(len(registry),79)
+        self.assertEqual(len(chapters),9)
+        self.assertEqual(len(cards),126)
+        self.assertEqual(sorted(cards),sorted(ident for chapter in chapters for ident in chapter["entry_ids"]))
+        for ident, card in cards.items():
+            _, source_ids, _ = card["source"].split(" | ",2)
+            primary, *_ = source_ids.split(", ")
+            self.assertEqual(card["about"]["origin"],registry[primary]["url"])
+            self.assertTrue(all(source in registry for source in source_ids.split(", ")))
+        for chapter in chapters:
+            for ident in chapter["entry_ids"]:
+                self.assertIn(chapter["title"], cards[ident]["text"])
+
     def test_evaluation_counts_are_distinct(self):
         manifest = json.loads(CATALOG.read_text(encoding="utf-8"))
         for name, count in manifest["evaluation_public_regression_counts"].items():

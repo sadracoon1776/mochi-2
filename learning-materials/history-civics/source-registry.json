@@ -1,0 +1,555 @@
+{
+  "PS12": {
+    "id": "PS12",
+    "title": "OpenStax Political Science §1.2: Public Policy, Public Interest, and Power",
+    "url": "https://openstax.org/books/introduction-political-science/pages/1-2-public-policy-public-interest-and-power",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "PS16": {
+    "id": "PS16",
+    "title": "OpenStax Political Science §1.6: Individuals, Groups and Institutions",
+    "url": "https://openstax.org/books/introduction-political-science/pages/1-6-individuals-groups-institutions-and-international-relations",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "PS21": {
+    "id": "PS21",
+    "title": "OpenStax Political Science §2.1: What Goals Should We Seek in Politics?",
+    "url": "https://openstax.org/books/introduction-political-science/pages/2-1-what-goals-should-we-seek-in-politics",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "PS2K": {
+    "id": "PS2K",
+    "title": "OpenStax Political Science Ch. 2 key terms",
+    "url": "https://openstax.org/books/introduction-political-science/pages/2-key-terms",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "PS4K": {
+    "id": "PS4K",
+    "title": "OpenStax Political Science Ch. 4 key terms",
+    "url": "https://openstax.org/books/introduction-political-science/pages/4-key-terms",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "PS131": {
+    "id": "PS131",
+    "title": "OpenStax Political Science §13.1: Power, Legitimacy, and Authority",
+    "url": "https://openstax.org/books/introduction-political-science/pages/13-1-contemporary-government-regimes-power-legitimacy-and-authority",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "PS132": {
+    "id": "PS132",
+    "title": "OpenStax Political Science §13.2: Categorizing Contemporary Regimes",
+    "url": "https://openstax.org/books/introduction-political-science/pages/13-2-categorizing-contemporary-regimes",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "AG11": {
+    "id": "AG11",
+    "title": "OpenStax American Government 3e §1.1: What Is Government?",
+    "url": "https://openstax.org/books/american-government-3e/pages/1-1-what-is-government",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "PS92": {
+    "id": "PS92",
+    "title": "OpenStax Political Science §9.2: Parliamentary and Presidential Systems",
+    "url": "https://openstax.org/books/introduction-political-science/pages/9-2-what-is-the-difference-between-parliamentary-and-presidential-systems",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "PS101": {
+    "id": "PS101",
+    "title": "OpenStax Political Science §10.1: Democratic executive regimes",
+    "url": "https://openstax.org/books/introduction-political-science/pages/10-1-democracies-parliamentary-presidential-and-semi-presidential-regimes",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "PS10K": {
+    "id": "PS10K",
+    "title": "OpenStax Political Science Ch. 10 key terms",
+    "url": "https://openstax.org/books/introduction-political-science/pages/10-key-terms",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "PS116": {
+    "id": "PS116",
+    "title": "OpenStax Political Science §11.6: Judicial Review and Sovereignty",
+    "url": "https://openstax.org/books/introduction-political-science/pages/11-6-judicial-review-versus-executive-sovereignty",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "PS34": {
+    "id": "PS34",
+    "title": "OpenStax Political Science §3.4: Nationalism, Communism, Fascism and Authoritarianism",
+    "url": "https://openstax.org/books/introduction-political-science/pages/3-4-nationalism-communism-fascism-and-authoritarianism",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "PS3K": {
+    "id": "PS3K",
+    "title": "OpenStax Political Science Ch. 3 key terms",
+    "url": "https://openstax.org/books/introduction-political-science/pages/3-key-terms",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "PS36": {
+    "id": "PS36",
+    "title": "OpenStax Political Science §3.6: Contemporary Ideologies Further to the Political Left",
+    "url": "https://openstax.org/books/introduction-political-science/pages/3-6-contemporary-ideologies-further-to-the-political-left",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "PS33": {
+    "id": "PS33",
+    "title": "OpenStax Political Science §3.3: Varieties of Liberalism",
+    "url": "https://openstax.org/books/introduction-political-science/pages/3-3-the-development-of-varieties-of-liberalism",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "PS35": {
+    "id": "PS35",
+    "title": "OpenStax Political Science §3.5: Contemporary Democratic Liberalism",
+    "url": "https://openstax.org/books/introduction-political-science/pages/3-5-contemporary-democratic-liberalism",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "WH263": {
+    "id": "WH263",
+    "title": "OpenStax World History v2 §6.3: Capitalism and the First Industrial Revolution",
+    "url": "https://openstax.org/books/world-history-volume-2/pages/6-3-capitalism-and-the-first-industrial-revolution",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "UKC": {
+    "id": "UKC",
+    "title": "UK Parliament: Parliament and Crown",
+    "url": "https://www.parliament.uk/about/how/role/relations-with-other-institutions/parliament-crown/",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "UKMC": {
+    "id": "UKMC",
+    "title": "UK Parliament: Magna Carta (1215)",
+    "url": "https://www.parliament.uk/about/living-heritage/evolutionofparliament/originsofparliament/birthofparliament/overview/magnacarta/",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Charter 1215; explanatory page undated"
+  },
+  "UKCON": {
+    "id": "UKCON",
+    "title": "House of Commons Library research briefing CBP-9881: Constitutional conventions",
+    "url": "https://commonslibrary.parliament.uk/research-briefings/cbp-9881/",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "WH1131": {
+    "id": "WH1131",
+    "title": "OpenStax World History v1 §13.1: Post-Roman West in the Early Middle Ages",
+    "url": "https://openstax.org/books/world-history-volume-1/pages/13-1-the-post-roman-west-in-the-early-middle-ages",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "WH113K": {
+    "id": "WH113K",
+    "title": "OpenStax World History v1 Ch. 13 key terms",
+    "url": "https://openstax.org/books/world-history-volume-1/pages/13-key-terms",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "WH1164": {
+    "id": "WH1164",
+    "title": "OpenStax World History v1 §16.4: Long-Term Effects of Global Transformation",
+    "url": "https://openstax.org/books/world-history-volume-1/pages/16-4-the-long-term-effects-of-global-transformation",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "WH1163": {
+    "id": "WH1163",
+    "title": "OpenStax World History v1 §16.3: Black Death from East to West",
+    "url": "https://openstax.org/books/world-history-volume-1/pages/16-3-the-black-death-from-east-to-west",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "EHT": {
+    "id": "EHT",
+    "title": "English Heritage: History of Totnes Castle",
+    "url": "https://www.english-heritage.org.uk/visit/places/totnes-castle/history/",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "EHK": {
+    "id": "EHK",
+    "title": "English Heritage: Medieval Warfare (castle architecture)",
+    "url": "https://www.english-heritage.org.uk/learn/story-of-england/medieval/war/",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "WH162": {
+    "id": "WH162",
+    "title": "OpenStax World History v1 §6.2: Ancient Greece",
+    "url": "https://openstax.org/books/world-history-volume-1/pages/6-2-ancient-greece",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "WH16S": {
+    "id": "WH16S",
+    "title": "OpenStax World History v1 Ch. 6 section summary",
+    "url": "https://openstax.org/books/world-history-volume-1/pages/6-section-summary",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "WH16K": {
+    "id": "WH16K",
+    "title": "OpenStax World History v1 Ch. 6 key terms",
+    "url": "https://openstax.org/books/world-history-volume-1/pages/6-key-terms",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "OP112": {
+    "id": "OP112",
+    "title": "OpenStax Introduction to Philosophy §11.2: Forms of Government",
+    "url": "https://openstax.org/books/introduction-philosophy/pages/11-2-forms-of-government",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "SEPAP": {
+    "id": "SEPAP",
+    "title": "Stanford Encyclopedia of Philosophy: Ancient Political Philosophy",
+    "url": "https://plato.stanford.edu/entries/ancient-political/",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "SEPAR": {
+    "id": "SEPAR",
+    "title": "Stanford Encyclopedia of Philosophy: Aristotle's Political Theory",
+    "url": "https://plato.stanford.edu/entries/aristotle-politics/",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "SEPPL": {
+    "id": "SEPPL",
+    "title": "Stanford Encyclopedia of Philosophy: Plato",
+    "url": "https://plato.stanford.edu/entries/plato/",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "SEPSC": {
+    "id": "SEPSC",
+    "title": "Stanford Encyclopedia of Philosophy: Socrates",
+    "url": "https://plato.stanford.edu/entries/socrates/",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "SEPME": {
+    "id": "SEPME",
+    "title": "Stanford Encyclopedia of Philosophy: Plato's Middle-Period Metaphysics and Epistemology",
+    "url": "https://plato.stanford.edu/entries/plato-metaphysics/",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "SEPRP": {
+    "id": "SEPRP",
+    "title": "Stanford Encyclopedia of Philosophy: Plato's Ethics and Politics in the Republic",
+    "url": "https://plato.stanford.edu/entries/plato-ethics-politics/",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "SEPET": {
+    "id": "SEPET",
+    "title": "Stanford Encyclopedia of Philosophy: Plato's Ethics, An Overview",
+    "url": "https://plato.stanford.edu/entries/plato-ethics/",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "WH164": {
+    "id": "WH164",
+    "title": "OpenStax World History v1 §6.4: The Roman Republic",
+    "url": "https://openstax.org/books/world-history-volume-1/pages/6-4-the-roman-republic",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "WH165": {
+    "id": "WH165",
+    "title": "OpenStax World History v1 §6.5: The Age of Augustus",
+    "url": "https://openstax.org/books/world-history-volume-1/pages/6-5-the-age-of-augustus",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "WH175": {
+    "id": "WH175",
+    "title": "OpenStax World History v1 §7.5: Regions of Rome",
+    "url": "https://openstax.org/books/world-history-volume-1/pages/7-5-the-regions-of-rome",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "EICN": {
+    "id": "EICN",
+    "title": "UK National Archives: Living in the 17th century",
+    "url": "https://www.nationalarchives.gov.uk/currency-converter/living-in-the-17th-century/",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "EICP": {
+    "id": "EICP",
+    "title": "UK Parliament: East India Company and Raj, 1785-1858",
+    "url": "https://www.parliament.uk/about/living-heritage/evolutionofparliament/legislativescrutiny/parliament-and-empire/parliament-and-the-american-colonies-before-1765/east-india-company-and-raj-1785-1858/",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "VOC": {
+    "id": "VOC",
+    "title": "Rijksmuseum: Dutch East India Company (VOC), collection theme",
+    "url": "https://www.rijksmuseum.nl/en/collection/node/The-Dutch-East-India-Company-VOC--45d4a3daf93e41baae6017768c3d93df",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "VOCT": {
+    "id": "VOCT",
+    "title": "Rijksmuseum: Colonial Trade",
+    "url": "https://www.rijksmuseum.nl/en/collection/node/Colonial-Trade--cdb1c6c24821429e98dca0e4264e9172",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "WH253": {
+    "id": "WH253",
+    "title": "OpenStax World History v2 §5.3: The Mercantilist Economy",
+    "url": "https://openstax.org/books/world-history-volume-2/pages/5-3-the-mercantilist-economy",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "WH262": {
+    "id": "WH262",
+    "title": "OpenStax World History v2 §6.2: The Rise of a Global Economy",
+    "url": "https://openstax.org/books/world-history-volume-2/pages/6-2-the-rise-of-a-global-economy",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "WH293": {
+    "id": "WH293",
+    "title": "OpenStax World History v2 §9.3: Colonial Empires",
+    "url": "https://openstax.org/books/world-history-volume-2/pages/9-3-colonial-empires",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "WH222": {
+    "id": "WH222",
+    "title": "OpenStax World History v2 §2.2: The Malacca Sultanate",
+    "url": "https://openstax.org/books/world-history-volume-2/pages/2-2-the-malacca-sultanate",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "WH273": {
+    "id": "WH273",
+    "title": "OpenStax World History v2 §7.3: Revolutions in America, France and Haiti",
+    "url": "https://openstax.org/books/world-history-volume-2/pages/7-3-revolutions-america-france-and-haiti",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "WH251": {
+    "id": "WH251",
+    "title": "OpenStax World History v2 §5.1: Protestant Reformation",
+    "url": "https://openstax.org/books/world-history-volume-2/pages/5-1-the-protestant-reformation",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "WW11": {
+    "id": "WW11",
+    "title": "OpenStax World History v2 §11.1: Alliances, Expansion and Conflict",
+    "url": "https://openstax.org/books/world-history-volume-2/pages/11-1-alliances-expansion-and-conflict",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "WW12": {
+    "id": "WW12",
+    "title": "OpenStax World History v2 §11.2: Collapse of Ottomans and Coming of War",
+    "url": "https://openstax.org/books/world-history-volume-2/pages/11-2-the-collapse-of-the-ottomans-and-the-coming-of-war",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "WW1K": {
+    "id": "WW1K",
+    "title": "OpenStax World History v2 Ch. 11 key terms",
+    "url": "https://openstax.org/books/world-history-volume-2/pages/11-key-terms",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "WW13": {
+    "id": "WW13",
+    "title": "OpenStax World History v2 §11.3: Total War",
+    "url": "https://openstax.org/books/world-history-volume-2/pages/11-3-total-war",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "WW14": {
+    "id": "WW14",
+    "title": "OpenStax World History v2 §11.4: War on the Homefront",
+    "url": "https://openstax.org/books/world-history-volume-2/pages/11-4-war-on-the-homefront",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "WW15": {
+    "id": "WW15",
+    "title": "OpenStax World History v2 §11.5: The War Ends",
+    "url": "https://openstax.org/books/world-history-volume-2/pages/11-5-the-war-ends",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "WW121": {
+    "id": "WW121",
+    "title": "OpenStax World History v2 §12.1: Recovering from World War I",
+    "url": "https://openstax.org/books/world-history-volume-2/pages/12-1-recovering-from-world-war-i",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "WW12S": {
+    "id": "WW12S",
+    "title": "OpenStax World History v2 Ch. 12 section summary",
+    "url": "https://openstax.org/books/world-history-volume-2/pages/12-section-summary",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "WW2S": {
+    "id": "WW2S",
+    "title": "OpenStax World History v2 Ch. 13 section summary",
+    "url": "https://openstax.org/books/world-history-volume-2/pages/13-section-summary",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "WW231": {
+    "id": "WW231",
+    "title": "OpenStax World History v2 §13.1: An Unstable Peace",
+    "url": "https://openstax.org/books/world-history-volume-2/pages/13-1-an-unstable-peace",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "WW232": {
+    "id": "WW232",
+    "title": "OpenStax World History v2 §13.2: Theaters of War",
+    "url": "https://openstax.org/books/world-history-volume-2/pages/13-2-theaters-of-war",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "WW233": {
+    "id": "WW233",
+    "title": "OpenStax World History v2 §13.3: Keeping the Home Fires Burning",
+    "url": "https://openstax.org/books/world-history-volume-2/pages/13-3-keeping-the-home-fires-burning",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "WW234": {
+    "id": "WW234",
+    "title": "OpenStax World History v2 §13.4: Out of the Ashes",
+    "url": "https://openstax.org/books/world-history-volume-2/pages/13-4-out-of-the-ashes",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "WW2I": {
+    "id": "WW2I",
+    "title": "OpenStax World History v2 Ch. 13 introduction",
+    "url": "https://openstax.org/books/world-history-volume-2/pages/13-introduction",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "USH": {
+    "id": "USH",
+    "title": "US Holocaust Memorial Museum: Introduction to the Holocaust",
+    "url": "https://encyclopedia.ushmm.org/content/en/article/introduction-to-the-holocaust",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "UNH": {
+    "id": "UNH",
+    "title": "United Nations: History of the UN (1945)",
+    "url": "https://www.un.org/en/about-us/history-of-the-un",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "UN began 1945; explanatory page undated"
+  },
+  "UNC": {
+    "id": "UNC",
+    "title": "United Nations Charter (1945)",
+    "url": "https://www.un.org/en/about-us/un-charter",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Charter signed and in force 1945"
+  },
+  "UDHR": {
+    "id": "UDHR",
+    "title": "United Nations: History of the Declaration (1948)",
+    "url": "https://www.un.org/en/about-us/udhr/history-of-the-declaration",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Declaration adopted 1948; explanatory page undated"
+  },
+  "WH241": {
+    "id": "WH241",
+    "title": "OpenStax World History v2 §14.1: The Cold War Begins",
+    "url": "https://openstax.org/books/world-history-volume-2/pages/14-1-the-cold-war-begins",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "WH243": {
+    "id": "WH243",
+    "title": "OpenStax World History v2 §14.3: The Non-Aligned Movement",
+    "url": "https://openstax.org/books/world-history-volume-2/pages/14-3-the-non-aligned-movement",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "WH244": {
+    "id": "WH244",
+    "title": "OpenStax World History v2 §14.4: Global Tensions and Decolonization",
+    "url": "https://openstax.org/books/world-history-volume-2/pages/14-4-global-tensions-and-decolonization",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "WH24S": {
+    "id": "WH24S",
+    "title": "OpenStax World History v2 Ch. 14 section summary",
+    "url": "https://openstax.org/books/world-history-volume-2/pages/14-section-summary",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "IEPAC": {
+    "id": "IEPAC",
+    "title": "Internet Encyclopedia of Philosophy: Plato, The Academy",
+    "url": "https://iep.utm.edu/plato-academy/",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "ROYAL": {
+    "id": "ROYAL",
+    "title": "UK Royal Household: The role of the Monarchy",
+    "url": "https://www.royal.uk/the-role-of-the-monarchy",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "ROYALC": {
+    "id": "ROYALC",
+    "title": "UK Royal Household: Consort to Her Majesty The Queen",
+    "url": "https://www.royal.uk/consort-her-majesty-queen?os=win",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "EICPAR": {
+    "id": "EICPAR",
+    "title": "UK Parliament: Parliament and the East India Company",
+    "url": "https://www.parliament.uk/about/living-heritage/evolutionofparliament/legislativescrutiny/parliament-and-empire/parliament-and-the-american-colonies-before-1765/parliament-and-the-east-india-company/",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "METGK": {
+    "id": "METGK",
+    "title": "Metropolitan Museum of Art: List of Rulers of the Ancient Greek World",
+    "url": "https://www.metmuseum.org/de/toah/hd/gkru/hd_gkru.htm",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Page publication date not established; stable section or article ID supplied"
+  },
+  "JOWETT": {
+    "id": "JOWETT",
+    "title": "Plato, Republic, Benjamin Jowett translation, Clarendon Press 1888 chiefly; 1908 numbering; Gutenberg 55201",
+    "url": "https://www.gutenberg.org/files/55201/55201-h/55201-h.htm",
+    "editorial_access": "2027-01-01",
+    "publication_or_event_date": "Clarendon Press third edition 1888 chiefly; Stephanus numbering from 1908; Gutenberg released 2017-07-26, updated 2026-04-01"
+  }
+}

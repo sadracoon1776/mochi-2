@@ -64,6 +64,8 @@ BUNDLED_PACKS = {
         "c6dfee77066758aad692c134c4d5270c47bd00d703bdc02f313a73f54af9298a"),
     "practical-home-trail": ("MOCHI Practical Home and Trail", ("practical home and trail", "home and wilderness", "housekeeping and hiking"),
         "f8c52c5e56a9baf5381a095c73578375d762432d70a64c9d926ec6a3517386e4"),
+    "history-civics": ("MOCHI History, Civics and Classical Philosophy", ("history civics", "history and civics", "classical philosophy"),
+        "8a17aedb208bb49c385366032c57245995384dc99add9cf6348eaf42c52b2adf"),
     "universal-musical-language": ("Universal Musical Language", ("universal musical language", "music language", "northern resonance"),
         "ff1c3b14d5fc26569b68e1ccc6a94891a73803324650a6b62f2397caa5a726dd"),
 }
@@ -537,7 +539,7 @@ def search(application, message, limit=3, agent_id=None, *, session_id=None, sel
                 return found[:limit]
             # Episode titles and codes are a closed catalog, not fuzzy general
             # knowledge. Shared words such as "episode" cannot identify a title.
-            if selected_pack in {"star-trek-data", "world-home-cooking", "practical-home-trail"}:
+            if selected_pack in {"star-trek-data", "world-home-cooking", "practical-home-trail", "history-civics"}:
                 if context is not None:
                     context.pop("packs", None)
                 return []
@@ -634,6 +636,10 @@ def study_presentation(title, entry, *, presentation=None):
     # Do not conceal material uncertainty in substantive claim categories.
     if entry["status"] in {"hypothesis", "author_account", "author_checked", "unchecked_science"}:
         body += "\n\n" + LABELS[entry["status"]].capitalize() + "."
+    # History questions need a visible title, chapter and source, not merely
+    # provenance stored behind the follow-up. The body already names its chapter.
+    if title == BUNDLED_PACKS["history-civics"][0]:
+        body += "\n\nReference: " + title + "; " + entry["source"]
     return PrivateReference(describe(title, entry), display_text=body, presentation=presentation)
 
 
@@ -1421,6 +1427,34 @@ def practical_direct(application, agent_id, prompt, *, session_id=None):
     if context is not None:
         context["packs"]=[(pack["title"],_source_snapshot(pack,entry))]
     return study_presentation(pack["title"],entry, presentation={"kind": "recipe" if entry["status"] == "recipe_record" else "reference"})
+
+
+def history_civics_direct(application, agent_id, prompt, *, session_id=None):
+    """Only complete exact reviewed questions can read the pinned original."""
+    from . import collective, history_civics_routes
+    if not collective.local_owner(application, agent_id):
+        return None
+    if not isinstance(prompt, str) or len(prompt) > 160 or "\n" in prompt or "\r" in prompt:
+        return None
+    query = " ".join(prompt.casefold().replace("’", "'").split()).rstrip("?! .")
+    ident = history_civics_routes.QUESTIONS.get(query)
+    if ident is None:
+        return None
+    context = application.session_references(agent_id, session_id)
+    if context is not None:
+        context.pop("packs", None)
+        context.pop("viewer_reference_source", None)
+    pack = _mounted_pack(application, "history-civics")
+    if pack is None:
+        return PrivateReference("The verified local history and civics reference is unavailable or disabled. Check Academy; I won't guess.")
+    matches = [entry for entry in pack["knowledge"] if not entry["review"] and
+               entry["status"] == "cited_reference" and ident in entry["keywords"]]
+    if len(matches) != 1:
+        return PrivateReference("I couldn't verify one matching local history and civics passage. I won't guess.")
+    entry = matches[0]
+    if context is not None:
+        context["packs"] = [(pack["title"], _source_snapshot(pack, entry))]
+    return study_presentation(pack["title"], entry, presentation={"kind": "reference"})
 
 
 def cookbook_recipe(application, agent_id, dish, *, session_id=None):

@@ -32,7 +32,7 @@ class OpeningReferencesTests(unittest.TestCase):
         count, size = references.verify(root)
         self.assertEqual(count, 45)
         self.assertGreater(size, 8_000_000)
-        self.assertEqual(set(references.PACK_IDS) | {"star-trek-data","world-home-cooking","practical-home-trail"}, set(packs.BUNDLED_PACKS))
+        self.assertEqual(set(references.PACK_IDS) | {"star-trek-data","world-home-cooking","practical-home-trail","history-civics"}, set(packs.BUNDLED_PACKS))
         self.assertEqual({row["file"] for row in academy.catalog().values() if "archive" not in row} |
                          {"catalog.json", "lessons.json", "training_qa.txt"},
                          set(references.ACADEMY_NAMES))
@@ -41,6 +41,8 @@ class OpeningReferencesTests(unittest.TestCase):
         self.assertTrue(update.wanted(references.COOKBOOK_PACK_PATH))
         self.assertEqual(references.verify_practical_pack(root),references.PRACTICAL_PACK_ROW[0])
         self.assertTrue(update.wanted(references.PRACTICAL_PACK_PATH))
+        self.assertEqual(references.verify_history_civics(root),references.HISTORY_CIVICS_ROW[0])
+        self.assertTrue(update.wanted(references.HISTORY_CIVICS_PATH))
         self.assertEqual(references.verify_classics(root),references.CLASSICS_ROW[0])
         self.assertTrue(update.wanted(references.CLASSICS_PATH))
         for name in references.PATHS:
@@ -85,7 +87,7 @@ class OpeningReferencesTests(unittest.TestCase):
                 if tamper == references.COOKBOOK_PACK_PATH:
                     raw += b"tampering"
                 z.writestr("repo/MOCHI 2.0/" + references.COOKBOOK_PACK_PATH, raw)
-            for companion in (references.FOUNDATIONS_FILES | {references.GEOGRAPHY_PATH, references.PRACTICAL_PACK_PATH, references.CLASSICS_PATH}) - {omit}:
+            for companion in (references.FOUNDATIONS_FILES | {references.GEOGRAPHY_PATH, references.PRACTICAL_PACK_PATH, references.HISTORY_CIVICS_PATH, references.CLASSICS_PATH}) - {omit}:
                 raw = (root / companion).read_bytes()
                 if tamper == companion:
                     raw += b"tampering"
@@ -104,7 +106,7 @@ class OpeningReferencesTests(unittest.TestCase):
             (root / "data/memory.json").write_bytes(b"owner memory")
             archive = self.archive()
             changed = update.newer_files(archive)
-            self.assertEqual(set(changed), references.PATHS | {references.MANIFEST, references.TAXONOMY_PATH, references.DATA_PACK_PATH, references.COOKBOOK_PACK_PATH, references.GEOGRAPHY_PATH, references.PRACTICAL_PACK_PATH, references.CLASSICS_PATH} | references.FOUNDATIONS_FILES | {"packs/"+name for name in packs.ORIGINAL_ARCHIVES})
+            self.assertEqual(set(changed), references.PATHS | {references.MANIFEST, references.TAXONOMY_PATH, references.DATA_PACK_PATH, references.COOKBOOK_PACK_PATH, references.GEOGRAPHY_PATH, references.PRACTICAL_PACK_PATH, references.HISTORY_CIVICS_PATH, references.CLASSICS_PATH} | references.FOUNDATIONS_FILES | {"packs/"+name for name in packs.ORIGINAL_ARCHIVES})
             update.install_files(changed)
             self.assertEqual(references.verify(root)[0], 45)
             self.assertEqual(references.verify_geography(root), references.GEOGRAPHY_ROW[0])
@@ -132,6 +134,8 @@ class OpeningReferencesTests(unittest.TestCase):
                             self.archive(tamper=references.COOKBOOK_PACK_PATH),
                             self.archive(omit=references.PRACTICAL_PACK_PATH),
                             self.archive(tamper=references.PRACTICAL_PACK_PATH),
+                            self.archive(omit=references.HISTORY_CIVICS_PATH),
+                            self.archive(tamper=references.HISTORY_CIVICS_PATH),
                             self.archive(omit=references.CLASSICS_PATH),
                             self.archive(tamper=references.CLASSICS_PATH),
                             self.archive(omit=references.FOUNDATIONS_PATH),

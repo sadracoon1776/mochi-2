@@ -178,6 +178,7 @@ def newer_files(data: bytes) -> dict[str, bytes]:
     incoming_cookbook = None
     cookbook_legacy = False
     incoming_practical = None
+    incoming_history_civics = None
     incoming_geography = None
     incoming_classics = None
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
@@ -214,8 +215,8 @@ def newer_files(data: bytes) -> dict[str, bytes]:
                 continue
             parts = entry.filename.split("/", 2)
             if (len(parts) == 3 and parts[1] == FOLDER
-                    and parts[2].casefold() in {p.casefold() for p in (references.COOKBOOK_PACK_PATH, references.PRACTICAL_PACK_PATH, references.CLASSICS_PATH)}
-                    and parts[2] not in {references.COOKBOOK_PACK_PATH, references.PRACTICAL_PACK_PATH, references.CLASSICS_PATH}):
+                    and parts[2].casefold() in {p.casefold() for p in (references.COOKBOOK_PACK_PATH, references.PRACTICAL_PACK_PATH, references.HISTORY_CIVICS_PATH, references.CLASSICS_PATH)}
+                    and parts[2] not in {references.COOKBOOK_PACK_PATH, references.PRACTICAL_PACK_PATH, references.HISTORY_CIVICS_PATH, references.CLASSICS_PATH}):
                 raise ValueError("Refusing a noncanonical case variant of a pinned companion path.")
             if len(parts) == 2 and parts[1] == INTERFACE:
                 name = INTERFACE
@@ -226,7 +227,7 @@ def newer_files(data: bytes) -> dict[str, bytes]:
             elif len(parts) == 3 and parts[1] == FOLDER and wanted(parts[2]):
                 name = parts[2]
                 # Knowledge packs may be user-installed or customized; only add missing packs.
-                if name.startswith("packs/") and name.removeprefix("packs/") not in full_books.ORIGINAL_ARCHIVES and name not in {references.DATA_PACK_PATH, references.COOKBOOK_PACK_PATH, references.PRACTICAL_PACK_PATH, references.CLASSICS_PATH} and (HERE / name).exists() and (
+                if name.startswith("packs/") and name.removeprefix("packs/") not in full_books.ORIGINAL_ARCHIVES and name not in {references.DATA_PACK_PATH, references.COOKBOOK_PACK_PATH, references.PRACTICAL_PACK_PATH, references.HISTORY_CIVICS_PATH, references.CLASSICS_PATH} and (HERE / name).exists() and (
                         not opening_manifest or name not in references.PATHS | {references.DATA_PACK_PATH}):
                     continue
             else:
@@ -238,7 +239,7 @@ def newer_files(data: bytes) -> dict[str, bytes]:
                 if (HERE / name).exists() or (HERE / name).is_symlink() or root_sample.exists() or root_sample.is_symlink():
                     continue
             key = name.casefold()
-            companion_paths = references.FOUNDATIONS_FILES | {references.PREFLIGHT_PATH, references.TAXONOMY_PATH, references.DATA_PACK_PATH, references.COOKBOOK_PACK_PATH, references.GEOGRAPHY_PATH, references.PRACTICAL_PACK_PATH, references.CLASSICS_PATH}
+            companion_paths = references.FOUNDATIONS_FILES | {references.PREFLIGHT_PATH, references.TAXONOMY_PATH, references.DATA_PACK_PATH, references.COOKBOOK_PACK_PATH, references.GEOGRAPHY_PATH, references.PRACTICAL_PACK_PATH, references.HISTORY_CIVICS_PATH, references.CLASSICS_PATH}
             if key in {p.casefold() for p in companion_paths} and name not in companion_paths:
                 raise ValueError("Refusing a noncanonical case variant of a pinned companion path.")
             if key in seen:
@@ -288,6 +289,11 @@ def newer_files(data: bytes) -> dict[str, bytes]:
                 if old is not None and old != new:
                     if (len(old), hashlib.sha256(old).hexdigest()) != references.PRACTICAL_PACK_ROW:
                         raise ValueError("Existing practical archive differs from the shipped version; back it up before restoring.")
+            if name == references.HISTORY_CIVICS_PATH:
+                incoming_history_civics = new
+                if old is not None and old != new:
+                    if (len(old), hashlib.sha256(old).hexdigest()) != references.HISTORY_CIVICS_ROW:
+                        raise ValueError("Existing history and civics archive differs from the shipped version; back it up before restoring.")
             if name == references.CLASSICS_PATH:
                 incoming_classics=new
                 references.verify_bytes(name,new,references.CLASSICS_ROW)
@@ -350,6 +356,12 @@ def newer_files(data: bytes) -> dict[str, bytes]:
         if incoming_practical is None:
             raise ValueError("Signed release is missing the pinned Practical Home and Trail companion.")
         references.verify_bytes(references.PRACTICAL_PACK_PATH, incoming_practical, practical_pin)
+    history_pin = (references.history_civics_code_pin(incoming_preflight) if incoming_preflight is not None
+                   else references.HISTORY_CIVICS_ROW)
+    if opening_manifest or incoming_history_civics is not None or history_pin != references.HISTORY_CIVICS_ROW:
+        if incoming_history_civics is None:
+            raise ValueError("Signed release is missing the pinned history and civics companion.")
+        references.verify_bytes(references.HISTORY_CIVICS_PATH, incoming_history_civics, history_pin)
     geo_pin=(references.geography_code_pin(incoming_preflight) if incoming_preflight is not None else references.GEOGRAPHY_ROW)
     if incoming_geography is not None:
         if geo_pin is None:raise ValueError("Signed release geography has no code pin.")
@@ -447,6 +459,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Opening World Home Cooking study pack verified: {size:,} bytes.")
             size = references.verify_practical_pack(HERE)
             print(f"Opening Practical Home and Trail study pack verified: {size:,} bytes.")
+            size = references.verify_history_civics(HERE)
+            print(f"Opening history and civics study pack verified: {size:,} bytes.")
             full_books.report_full_books(HERE)
             full_books.report_academy_originals(HERE)
             return 0

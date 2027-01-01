@@ -1885,6 +1885,10 @@ def chat(application, agent_id, prompt, session_id=None):
             STATE["asked"] = STATE["missed"] = None
             STATE["private"] = True
             return {**packs.reference_payload(application, agent_id, session_id, practical), "session_id": session_id}
+        if (history_civics := packs.history_civics_direct(application,agent_id,text,session_id=session_id)) is not None:
+            STATE["asked"] = STATE["missed"] = None
+            STATE["private"] = True
+            return {**packs.reference_payload(application, agent_id, session_id, history_civics), "session_id": session_id}
     # Local exact lessons, Academy and conversions already had precedence.
     # Do not let the tiny model fabricate a cooking method when no recipe matched.
     if collective.local_owner(application,agent_id):
