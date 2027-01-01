@@ -1,6 +1,7 @@
 """Memory commands handled by plain Python, so the small model isn't needed."""
 import ast
 import operator
+from math import isqrt
 from decimal import Decimal, localcontext
 from fractions import Fraction
 import re
@@ -356,7 +357,7 @@ def _exact_numeric_expression(text):
     """
     if not 0 < len(text) <= 140 or not re.search(r"[0-9]",text):
         return None
-    if not re.search(r"[+*/x×÷−-]|\b(?:plus|minus|times|multiplied by|divided by)\b",text):
+    if not re.search(r"[+*/^x×÷−-]|\b(?:plus|minus|times|multiplied by|divided by)\b",text):
         return None
     statement = re.fullmatch(r"(.+?)(?:\s+(?:is equal to|equal to|equals|is)\s+|\s*=\s*)(.+)", text)
     sides = statement.groups() if statement else (text,)
@@ -369,7 +370,8 @@ def _exact_numeric_expression(text):
         values = []
         steps = []
         operators = {ast.Add:(operator.add, "+"), ast.Sub:(operator.sub, "−"),
-                     ast.Mult:(operator.mul, "×"), ast.Div:(operator.truediv, "÷")}
+                     ast.Mult:(operator.mul, "×"), ast.Div:(operator.truediv, "÷"),
+                     ast.Pow:(None,"^")}
         node_count = 0
         parsed = []
         fractional_notation = False
@@ -379,9 +381,9 @@ def _exact_numeric_expression(text):
             for words, sign in (("plus","+"),("minus","-"),("times","*"),
                                 ("multiplied by","*"),("divided by","/")):
                 source = re.sub(rf"(?<=[0-9.)])\s*\b{words}\b\s*(?=[0-9.(+\-])", f" {sign} ", source)
-            if not re.fullmatch(r"[0-9.,\s+*/()\-]+", source) or "**" in source or "//" in source:
+            if not re.fullmatch(r"[0-9.,\s+*/^()\-]+", source) or "**" in source or "//" in source:
                 return None
-            source = _normalize_literals(source)
+            source = _normalize_literals(source).replace("^","**")
             node = ast.parse(source, mode="eval").body
             nodes = tuple(ast.walk(node))
             node_count += len(nodes)
@@ -407,13 +409,22 @@ def _exact_numeric_expression(text):
                 if isinstance(part, ast.BinOp) and type(part.op) in operators:
                     left,right = run(part.left),run(part.right)
                     op,glyph = operators[type(part.op)]
-                    value = op(left,right)
+                    if isinstance(part.op,ast.Pow):
+                        if right.denominator!=1 or abs(right.numerator)>12:
+                            raise ArithmeticError("Power exponents must be integers from -12 to 12.")
+                        if not left and right<=0:
+                            raise ArithmeticError("Zero to a nonpositive power is undefined in this calculator.")
+                        if max(left.numerator.bit_length(),left.denominator.bit_length())*max(1,abs(right.numerator))>512:
+                            raise ArithmeticError("That power exceeds my bounded exact calculator.")
+                        value=left**right.numerator
+                    else:
+                        value = op(left,right)
                     steps.append(f"{_exact_render(left)} {glyph} {_exact_render(right)} = {_exact_render(value)}")
                     return value
                 raise ValueError("unsupported numeric expression")
 
             values.append(run(node))
-            expressions.append(source.translate(str.maketrans({"*":"×","/":"÷","-":"−"})))
+            expressions.append(source.replace("**","^").translate(str.maketrans({"*":"×","/":"÷","-":"−"})))
         if not steps:
             return None
         rendered = tuple(_exact_render(value) for value in values)
@@ -433,13 +444,61 @@ def _exact_numeric_expression(text):
             # that UI contract without converting or rounding the rational.
             if fractional_notation and values[0].denominator == 1:
                 result = str(values[0].numerator) + ".0"
-        proof["explanation"] = (". ".join(steps) + ". " + explanation if statement or len(steps)>1
+        proof["explanation"] = (". ".join(steps) + ". " + explanation if statement or len(steps)>1 or ("^" in text and not steps[-1].endswith(" = "+rendered[0]))
                                 else steps[0] + ". Calculated exactly.")
         return result, proof
     except ZeroDivisionError:
         return "I can't divide by zero.", None
+    except ArithmeticError as error:
+        return str(error),None
     except (SyntaxError,ValueError,TypeError,OverflowError,RecursionError):
         return None
+
+
+# Fixed grammar is compiled once, outside per-turn regex-cache probes.
+_VERBAL_TOKEN_GRAMMAR=r"\b(?:multiplied by|divided by|is equal to|equal to|equals|plus|minus|times|x)\b|[+×*/÷−=()]|(?<![a-wy-z])-(?![a-wy-z])|(?<=\d)x\b"
+_VERBAL_SOLVE=re.compile(r"(?:solve for x|solve(?: the equation)?|what is x if|x if)[:,]?\s+(.+)")
+_VERBAL_OPERATOR=re.compile(r"\b(?:equals|equal to|plus|minus|times|multiplied by|divided by)\b")
+_VERBAL_VARIABLE=re.compile(r"\bx\b|(?<=\d)x")
+_VERBAL_NEGATIVE=re.compile(r"negative ("+_NUMBER_DIGITS+r")")
+_VERBAL_TOKENS=re.compile(_VERBAL_TOKEN_GRAMMAR)
+
+
+def _verbal_linear(command):
+    """Normalize a complete explicitly requested one-variable equation.
+
+    The existing affine AST verifier does all solving; this only maps
+    recognized operator and number tokens. No prose extraction or units.
+    """
+    if len(command)>140:return None
+    requested=_VERBAL_SOLVE.fullmatch(command.strip().lower().rstrip(".?! "))
+    if not requested:return None
+    body=requested[1]
+    if not _VERBAL_OPERATOR.search(body):return None
+    if not _VERBAL_VARIABLE.search(body):return None
+    ops={"plus":"+","minus":"-","times":"*","multiplied by":"*","divided by":"/",
+         "equals":"=","is equal to":"=","equal to":"="}
+    pos=0;parts=[]
+    def operand(raw):
+        raw=raw.strip()
+        if mixed:=_VERBAL_NEGATIVE.fullmatch(raw):
+            if mixed[1].startswith("-"):return None
+            raw="-"+mixed[1]
+        return _number_operand(raw) if raw else ""
+    for token in _VERBAL_TOKENS.finditer(body):
+        chunk=operand(body[pos:token.start()])
+        if chunk is None:return None
+        if chunk:parts.append(chunk)
+        symbol=ops.get(token[0],token[0]).translate(str.maketrans({"×":"*","÷":"/","−":"-"}))
+        parts.append(symbol);pos=token.end()
+    chunk=operand(body[pos:])
+    if chunk is None:return None
+    if chunk:parts.append(chunk)
+    # Disallow adjacent numeric chunks, and ambiguous adjacency of variables.
+    if any(a=="x" and b=="x" for a,b in zip(parts,parts[1:])):return None
+    normalized=" ".join(parts)
+    if normalized.count("=")!=1:return None
+    return normalized
 
 
 def linear_equation_proof(command):
@@ -450,7 +509,10 @@ def linear_equation_proof(command):
     one deterministic proof over shared premises, not independent sources.
     """
     text=command.strip().lower().rstrip(".?! ")
-    text=re.sub(r"^(?:solve for x|solve(?: the equation)?|what is x if)[:,]?\s*","",text)
+    original=text
+    if (verbal:=_verbal_linear(text)) is not None:
+        text=verbal
+    text=re.sub(r"^(?:solve for x|solve(?: the equation)?|what is x if|x if)[:,]?\s*","",text)
     text=text.translate(str.maketrans({"×":"*","÷":"/","−":"-"}))
     if text.startswith(r"\(") and text.endswith(r"\)"):
         text=text[2:-2]
@@ -515,7 +577,7 @@ def linear_equation_proof(command):
         r0,r1=residual(Fraction(0)),residual(Fraction(1))
         if r0!=intercept or r1-r0!=slope:
             return "The two bounded verification paths disagree; I won't guess a solution.",None
-        proof={"operation":"linear_equation","status":"supported","source":"local_deterministic","evidence":[text],
+        proof={"operation":"linear_equation","status":"supported","source":"local_deterministic","evidence":[original if verbal is not None else text],
                "numeric_expression":compact,"normalized_coefficients":[str(slope),str(intercept)],
                "verification_paths":["affine reduction","two point evaluation after affine validation"]}
         if not slope:
@@ -540,6 +602,47 @@ def linear_equation_proof(command):
         return None
 
 
+_ROOT_QUERY=re.compile(r"(?:the )?square root of (.+)")
+_POWER_QUERY=re.compile(r"(.+?) (?:to the power of|raised to the power of) (.+)")
+_POWER_SHORT_QUERY=re.compile(r"(.+?)(?: (squared|cubed)|([²³]))")
+
+
+def _explicit_power_root(text):
+    """Single explicit bounded power/root; never guess operations in prose."""
+    if len(text)>140 or not (text.startswith(("square root of ", "the square root of ")) or " to the power of " in text or text.endswith((" squared", " cubed", "²", "³"))):
+        return None
+    root=_ROOT_QUERY.fullmatch(text)
+    power=_POWER_QUERY.fullmatch(text)
+    short=_POWER_SHORT_QUERY.fullmatch(text)
+    if not (root or power or short):return None
+    base=_number_operand((root or power or short)[1])
+    if base is None:return None
+    if root:
+        value=Fraction(base)
+        if value<0:return "That has no real square root.",None
+        a,b=isqrt(value.numerator),isqrt(value.denominator)
+        if a*a!=value.numerator or b*b!=value.denominator:
+            # Integer scaling gives a rigorous eight-place truncation, not a
+            # guessed float. Mark approximation explicitly, never teach it as exact.
+            scale=10**8
+            approx=isqrt((value.numerator*scale*scale)//value.denominator)
+            return f"√({base}) is approximately {approx//scale}.{approx%scale:08d} (truncated to eight decimal places).",None
+        result=Fraction(a,b);expr=f"√({base})"
+        rendered=_exact_render(result)
+        proof={"operation":"word_arithmetic","status":"supported","evidence":[text],"numeric_expression":expr,
+               "explanation":f"{rendered} × {rendered} = {_exact_render(value)}. The principal square root is {rendered}.",
+               "source":"local_deterministic"}
+        return rendered,proof
+    exp=_number_operand(power[2]) if power else ("2" if short[2]=="squared" or short[3]=="²" else "3")
+    if exp is None:return None
+    exponent=Fraction(exp)
+    if exponent.denominator!=1 or abs(exponent)>12:return "Power exponents must be integers from -12 to 12.",None
+    answer=_exact_numeric_expression(f"({base}) ^ ({exponent.numerator})")
+    if answer and answer[1]:
+        answer[1]["evidence"]=[text]
+    return answer
+
+
 def arithmetic_proof(command):
     """Exact bounded fraction arithmetic and explicit aggregate-count requests.
 
@@ -562,6 +665,8 @@ def arithmetic_proof(command):
         return word_calculation
     if directed := _directed_arithmetic(text):
         return directed
+    if power:=_explicit_power_root(text):
+        return power
     number = _NUMBER_DIGITS
     fraction = rf"(-?{_INTEGER_DIGITS})(?:\s*/\s*|\s+over\s+)({_INTEGER_DIGITS})"
     operation = None

@@ -21,7 +21,13 @@ COMMON = set("about after also and any are because been but can could does for f
              "over said say says she should some such tell than that the their them then there these "
              "they this those very was way well were what when where which who why will with would "
              "you your document documents file summarize summary please give explain say again "
-             "detail example another something anything thing".split())
+             "detail example another something anything thing "
+             "whom whose therefore thus hence however nevertheless otherwise whereas although "
+             "furthermore moreover thereby meanwhile yours ours theirs hers".split())
+# Lexical ranking only. Original message, labels, punctuation, quoted
+# phrase and proof evidence are never rewritten with this token view.
+_WORD_TOKEN = re.compile(r"[a-z0-9']{3,}")
+_QUOTED_LOOKUP = re.compile('(?:"([^"\\r\\n]{1,180})"|“([^”\\r\\n]{1,180})”|‘([^’\\r\\n]{1,180})’|\'([^\'\\r\\n]{1,180})\')')
 
 
 def folder(application):
@@ -346,7 +352,49 @@ def _parts(text):
 
 
 def _words(text):
-    return {w.rstrip("s") for w in re.findall(r"[a-z0-9']{3,}", text.lower()) if w not in COMMON}
+    return {w.rstrip("s") for w in _WORD_TOKEN.findall(text.lower()) if w not in COMMON}
+
+
+def _matched_words(text,wanted):
+    """Exact projection of the ranking vocabulary onto this query only.
+
+    If a short query term cannot occur even as a substring of the source
+    body, none of its original lexical tokens can match (the existing
+    suffix removal only removes trailing s). Never apply the prefilter
+    to original phrase, entity, authority or evidence checks.
+    """
+    if not wanted:
+        return set()
+    lower=text.lower()
+    if len(wanted)<=8 and not any(w in lower for w in wanted):
+        return set()
+    return {stem for raw in _WORD_TOKEN.findall(lower) if raw not in COMMON
+            and (stem:=raw.rstrip("s")) in wanted}
+
+
+def _literal_lookup(message):
+    """An entire paired quoted term/title is an exact lookup, not bag-of-words."""
+    match=_QUOTED_LOOKUP.fullmatch(message.strip())
+    return next((p for p in match.groups() if p is not None),None) if match else None
+
+
+def _literal_key(text):
+    # Normalize spacing and case only. Keep negation, conjunction,
+    # punctuation, and whole quoted title/phrase identity intact.
+    return " ".join(text.casefold().split())
+
+def _literal_contains(part,key):
+    """Match a quoted span without treating a substring as a whole word."""
+    value=_literal_key(part)
+    start=0
+    while (index:=value.find(key,start))>=0:
+        end=index+len(key)
+        if ((not key[0].isalnum() or index==0 or not value[index-1].isalnum()) and
+                (not key[-1].isalnum() or end==len(value) or not value[end].isalnum())):
+            return True
+        start=index+1
+    return False
+
 
 
 def _current_cached_passages(application, entries):
@@ -387,7 +435,7 @@ def follow(application, agent_id, message, *, session_id=None):
         return found
     if found:
         context["documents"] = found
-    elif _words(message):  # a new subject, so the old passages no longer apply
+    elif _words(message) or _literal_lookup(message) is not None:  # a new subject, so the old passages no longer apply
         context.pop("documents", None)
     elif "documents" in context:
         valid=_current_cached_passages(application,context["documents"])
@@ -426,7 +474,7 @@ def version_conflict(application,message):
                     text=_projection_text(application,path,records)
                 except (OSError,ValueError,UnicodeError):
                     continue
-                if wanted & _words(text):
+                if _matched_words(text,wanted):
                     matches.append(n)
             if len(matches)>1:
                 return ("I have more than one matching version of that HTML source. "
@@ -441,9 +489,10 @@ def version_conflict(application,message):
 def passages(application, message, limit=3, *, allow_competing_versions=False):
     """(title, passage) pairs that bear on the message, best first."""
     files = saved(application)
+    literal = _literal_lookup(message)
     asked = re.search(r"\b(?:summari[sz]e|summary of|what'?s in|what is in)\b.*?\b(?:document|file)s?\b ?(\d+)?",
                       message, re.I)
-    if asked and files:
+    if asked and files and literal is None:
         number = int(asked.group(1) or len(files))
         if 1 <= number <= len(files):
             path = files[number - 1]
@@ -452,7 +501,7 @@ def passages(application, message, limit=3, *, allow_competing_versions=False):
             except (OSError,ValueError,UnicodeError):
                 return []
     wanted = _words(message)
-    if not wanted:
+    if not wanted and literal is None:
         return []
     # Same ranking as the original formula, with bounded active data.
     # Passages sharing exactly the same query-term intersection have equal
@@ -469,6 +518,28 @@ def passages(application, message, limit=3, *, allow_competing_versions=False):
     except (OSError,ValueError,UnicodeError):
         verified_records=None
     competing=set().union(*_competing_projections(verified_records or [])) if not allow_competing_versions else set()
+    if literal is not None:
+        key=_literal_key(literal)
+        if not key:
+            return []
+        # Exact quoted titles take precedence over body occurrences. Keep
+        # competing-version/projection checks and return bounded original
+        # text only; an absent phrase does not fall back to loose keywords.
+        eligible_files=[p for p in files if p.name not in competing and
+                        not (verified_records is None and p.name.lower().endswith((".html.txt",".htm.txt")))]
+        exact=[p for p in eligible_files if _literal_key(_title(p))==key]
+        matches=[]
+        for path in exact or eligible_files:
+            try:
+                content=_projection_text(application,path,verified_records or [])
+            except (OSError,ValueError,UnicodeError):
+                continue
+            for part in _parts(content):
+                if exact or _literal_contains(part,key):
+                    matches.append((_title(path),part))
+                    if len(matches)>=limit:
+                        return matches
+        return matches
     def rows():
         for path in files:
             if path.name in competing:
@@ -480,7 +551,7 @@ def passages(application, message, limit=3, *, allow_competing_versions=False):
             except (OSError,ValueError,UnicodeError):
                 continue
             for part in _parts(content):
-                yield _title(path), part, frozenset(wanted & _words(part))
+                yield _title(path), part, frozenset(_matched_words(part,wanted))
     for idx, (title, part, match) in enumerate(rows()):
         total += 1
         for word in match:

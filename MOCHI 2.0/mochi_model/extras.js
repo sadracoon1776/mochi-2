@@ -17,7 +17,8 @@
     button.addEventListener('click', () => submit(text));
     parent.appendChild(button);
   }
-  addButton(quick, 'Objectives', 'objectives');
+  // Left rail Objectives is provided by the shared desktop in bridge.js.
+  // The following actions remain for an explicitly typed chat command.
 
   // only under MOCHI's answer to "objectives", never under other words from the model
   function decisions(bubble) {

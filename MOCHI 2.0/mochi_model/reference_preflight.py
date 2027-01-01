@@ -114,7 +114,7 @@ def verify_taxonomy(root=ROOT):
 # two ordinary JSON assets. The content file has exactly one canonical copy.
 FOUNDATIONS_PATH = "mochi_model/academy_data/foundations.json"
 FOUNDATIONS_MANIFEST = "mochi_model/academy_data/foundations-manifest.json"
-FOUNDATIONS_ROW = (56389, "879daacbf2f9b4bb0f423a16c3c167a85e54b29429651ab7cbe624eba5a04fea")
+FOUNDATIONS_ROW = (75242, "8ad4e3f5ff9ebef257fc4a9554a3f6eadcadfabfe4ad6175e2766e6402046f47")
 FOUNDATIONS_MAX = 120_000
 FOUNDATIONS_FILES = frozenset({FOUNDATIONS_PATH, FOUNDATIONS_MANIFEST})
 PREFLIGHT_PATH = "mochi_model/reference_preflight.py"
@@ -190,3 +190,13 @@ DATA_PACK_ROW = (11304, "2a6672fbe31c65bb1e8fedca505c4ee5e0c1d319ef68a6495f4cd20
 def verify_data_pack(root=ROOT):
     verify_bytes(DATA_PACK_PATH, local_bytes(root, DATA_PACK_PATH, 100_000), DATA_PACK_ROW)
     return DATA_PACK_ROW[0]
+
+
+# Independently pinned named cookbook companion; legacy 45-file updater
+# manifest remains byte-for-byte compatible with previous releases.
+COOKBOOK_PACK_PATH = "packs/world-home-cooking.zip"
+COOKBOOK_PACK_ROW = (13473, "90cbf57eeac0a7b7621cb9beff9189fb8cdf2d45c1f916f26a6d0048b4afb92a")
+
+def verify_cookbook_pack(root=ROOT):
+    verify_bytes(COOKBOOK_PACK_PATH, local_bytes(root, COOKBOOK_PACK_PATH, 100_000), COOKBOOK_PACK_ROW)
+    return COOKBOOK_PACK_ROW[0]

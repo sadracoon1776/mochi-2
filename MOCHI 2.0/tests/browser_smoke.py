@@ -85,6 +85,12 @@ def main():
                         expect(form).not_to_have_attribute("aria-busy", "true", timeout=15000)
                         return messages.filter(has_text=expected).last
 
+                    def tool_reply(expected):
+                        result=page.locator("#mochi-mini-desktop .desktop-tool-result")
+                        expect(result).to_contain_text(expected,timeout=15000)
+                        expect(form).not_to_have_attribute("aria-busy","true",timeout=15000)
+                        return result
+
                     def say(text, expected):
                         box.fill(text)
                         box.press("Enter")
@@ -137,9 +143,22 @@ def main():
                         page.evaluate("MochiPortrait.setPose('resting')")
                         page.wait_for_function("MochiPortrait.getCurrentCel() === 'resting'")
                         assert page.evaluate("MochiPortrait.getAnimationPhase()") == "rest"
-                    page.evaluate("MochiPortrait.setPose('joyful_bounce')")
-                    page.wait_for_function("MochiPortrait.getCurrentCel() === 'joyful_bounce_01'")
-                    page.evaluate("MochiPortrait.setPose('dreamy')")
+                    # Catch the actual transient cel inside Chromium rather
+                    # than polling across process scheduling delays.
+                    page.evaluate("""() => {
+                      const node=document.getElementById('character');
+                      window.__observedInterrupt=false;
+                      const observer=new MutationObserver(()=>{
+                        if(MochiPortrait.getCurrentCel()==='joyful_bounce_01'){
+                          window.__observedInterrupt=true;
+                          observer.disconnect();
+                          MochiPortrait.setPose('dreamy');
+                        }
+                      });
+                      observer.observe(node,{attributes:true,attributeFilter:['data-mochi-cel']});
+                      MochiPortrait.setPose('joyful_bounce');
+                    }""")
+                    page.wait_for_function("window.__observedInterrupt===true")
                     page.wait_for_function("MochiPortrait.getCurrentCel() === 'dreamy'")
                     page.wait_for_function("MochiPortrait.getCurrentCel() === 'resting'",timeout=10000)
                     page.evaluate("MochiPortrait.playRestingIdle()")
@@ -232,6 +251,7 @@ def main():
                     expect(clock).to_have_value("system")
                     assert page.evaluate("fetch('/clock').then(r=>r.json()).then(x=>x.zone)") == "system"
 
+                    page.get_by_role("tab",name="Weather",exact=True).click()
                     tree=page.locator("#mochiSakura")
                     expect(tree).to_be_visible()
                     assert page.evaluate("getComputedStyle(document.getElementById('mochiSakura')).animationName") == "sakura-breeze"
@@ -246,7 +266,7 @@ def main():
                     page.get_by_role("button", name="Settings", exact=True).click()
                     # Exercise the real original voice over loopback, without Vosk,
                     # OS voices, or a model. Chromium actually plays the returned WAV.
-                    page.get_by_text("Voice settings", exact=True).click()
+                    page.get_by_role("button", name="Voice settings", exact=True).click()
                     expect(page.get_by_role("slider", name="Pitch", exact=True)).to_have_value("175")
                     expect(page.get_by_role("slider", name="Formant scale")).to_have_value("0.9")
                     engine = page.get_by_role("combobox", name="Speech engine")
@@ -366,7 +386,7 @@ def main():
                     page.wait_for_function("document.querySelector('audio[data-mochi-speech]')?.currentTime > 0.15", timeout=15000)
                     page.get_by_role("button", name="Stop speaking", exact=True).click()
                     expect(page.locator("audio[data-mochi-speech]")).to_have_count(0)
-                    page.get_by_text("Voice settings", exact=True).click()
+                    page.get_by_role("button", name="Voice settings", exact=True).click()
                     page.get_by_role("button", name="Read her replies aloud").click()
                     with page.expect_response(lambda r: r.url == url + "/speak" and r.status == 200) as spoken:
                         say("Brain status", "my own tiny model")
@@ -416,7 +436,7 @@ def main():
                     assert not any("golden button" in r["content"] for r in app.runtime.memory.records_for_agent("mochi-local"))
                     page.get_by_role("button", name="Dictionary", exact=True).click()
                     page.get_by_role("button", name="Dictionary help", exact=True).click()
-                    reply("147,306 words/phrases")
+                    tool_reply("147,306 words/phrases")
                     page.get_by_role("button", name="Close tool", exact=True).click()
                     say("Define: bank", "financial institution")
                     say("Synonyms: happy", "Related synonyms")
@@ -425,7 +445,7 @@ def main():
                     say("Sense: distinction | they made a distinction.", "Possible meanings")
                     page.get_by_role("button", name="Academy", exact=True).click()
                     page.get_by_role("button", name="Show reference catalog", exact=True).click()
-                    reply("Household Tales")
+                    tool_reply("Household Tales")
                     page.get_by_role("button", name="Close tool", exact=True).click()
                     say("Book: helpful-stories 1", "Fiction: not factual evidence")
                     say("Study: proprioception", "body position and movement")
@@ -433,7 +453,7 @@ def main():
                     say("What is the difference between observation and inference?", "available input or instrument")
                     page.get_by_role("button", name="Convert", exact=True).click()
                     page.get_by_role("button", name="Conversion help", exact=True).click()
-                    reply("Offline kitchen converter")
+                    tool_reply("Offline kitchen converter")
                     page.get_by_role("button", name="Close tool", exact=True).click()
                     say("Convert: 250 ml flour to g", "132.1 g")
                     say("Convert: 250 ml water to g", "250 g")
@@ -467,7 +487,7 @@ def main():
 
                     page.get_by_role("button", name="Memory Compiler", exact=True).click()
                     page.get_by_role("button", name="Compiler overview", exact=True).click()
-                    reply("Memory consolidation compiler")
+                    tool_reply("Memory consolidation compiler")
                     say("Remember I like coffee", "remember that")
                     say("Remember I LIKE COFFEE.", "already have that")
                     say("I enjoy coffee", "remember that")
@@ -496,8 +516,12 @@ def main():
                     conflict3 = say("I like coffee", "Is that still true?")
                     page.get_by_role("button", name="Memory Compiler", exact=True).click()
                     page.get_by_role("button", name="Compiler overview", exact=True).click()
-                    reply("Memory consolidation compiler")
-                    expect(conflict3.get_by_role("button", name="Yes", exact=True)).to_be_disabled()
+                    expect(page.get_by_label("Tool controls")).to_contain_text("pending memory choice")
+                    expect(conflict3.get_by_role("button", name="Yes", exact=True)).to_be_enabled()
+                    conflict3.get_by_role("button", name="Yes", exact=True).click()
+                    reply("keep the previous memory")
+                    page.get_by_role("button", name="Compiler overview", exact=True).click()
+                    tool_reply("Memory consolidation compiler")
                     assert any(r.get("category") == "note" and "I dislike coffee" in r["content"] for r in app.runtime.memory.records_for_agent("mochi-local"))
 
                     say("My favorite color is teal", "remember that")
@@ -553,7 +577,7 @@ def main():
                     say("Accept identity change", "Changed.")
                     page.get_by_role("button", name="Workspace", exact=True).click()
                     page.get_by_role("button", name="Workspace guide", exact=True).click()
-                    reply("Private workspace")
+                    tool_reply("Private workspace")
                     page.get_by_role("button", name="Close tool", exact=True).click()
                     say("Workspace write build.txt: private build draft", "Saved private draft")
                     say("Workspace read build.txt", "private build draft")
@@ -565,8 +589,9 @@ def main():
                                app.runtime.memory.recall_agent("mochi-local", limit=100))
                     page.get_by_role("button", name="Rehabilitation Lab", exact=True).click()
                     page.get_by_role("button", name="Open lab guide", exact=True).click()
-                    help_message = reply("Agent Rehabilitation Lab")
+                    tool_reply("Agent Rehabilitation Lab")
                     page.get_by_role("button", name="Close tool", exact=True).click()
+                    help_message = say("Lab help","Agent Rehabilitation Lab")
                     source = inbox / "Visitor"
                     source.mkdir()
                     original = "import subprocess\n"
@@ -637,8 +662,9 @@ def main():
                     page.reload(wait_until="domcontentloaded")
                     page.get_by_role("button", name="Rehabilitation Lab", exact=True).click()
                     page.get_by_role("button", name="Open lab guide", exact=True).click()
-                    help_message = reply("Agent Rehabilitation Lab")
+                    tool_reply("Agent Rehabilitation Lab")
                     page.get_by_role("button", name="Close tool", exact=True).click()
+                    help_message = say("Lab help","Agent Rehabilitation Lab")
                     action(help_message, "Show cases")
                     resumed = reply(wid)
                     action(resumed, f"Open {wid}")
@@ -675,6 +701,7 @@ def main():
                         if Path(path)==app._session_path:
                             raise OSError("synthetic conversation deletion unavailable")
                         return original_session_write(path,value)
+                    page.get_by_role("button",name="Clear",exact=True).click()
                     clear = page.get_by_role("button", name="Clear the screen and forget this conversation", exact=True)
                     with patch("mochi.application.atomic_json_write",side_effect=fail_forget):
                         with page.expect_response(lambda r:r.url==url+"/chat" and r.status==503) as failed_clear:

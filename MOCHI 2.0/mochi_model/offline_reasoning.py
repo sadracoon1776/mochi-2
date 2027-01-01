@@ -2335,6 +2335,9 @@ _CHAIN_DEMANDS=(
  ("composition",rf"what material is used by the supplier of (?:the )?({_CHAIN_ENTITY})"),
  ("composition",rf"what material does the supplier providing (?:the )?({_CHAIN_ENTITY}) use"),
 )
+# Compile this fixed reviewed-demand grammar once: sequentially probing its
+# patterns must not evict unrelated hot expressions in the interpreter cache.
+_CHAIN_DEMAND_PATTERNS=tuple((kind,re.compile(pattern,re.I)) for kind,pattern in _CHAIN_DEMANDS)
 # Ordered typed hops followed by the display noun. The types prevent a district,
 # region and province from being silently treated as interchangeable.
 _CHAIN_COMPOSE={"location":("storage","district","district"),
@@ -2355,8 +2358,8 @@ def reviewed_chain_demand(question):
     m=re.match(r"(?:according to|based on) (?:my|the|your) reviewed (?:sources|records),? ",q,re.I)
     explicit=bool(m)
     if m:q=q[m.end():]
-    for kind,pattern in _CHAIN_DEMANDS:
-        if (m:=re.fullmatch(pattern,q,re.I)) and (subject:=_chain_entity(m[1])):
+    for kind,pattern in _CHAIN_DEMAND_PATTERNS:
+        if (m:=pattern.fullmatch(q)) and (subject:=_chain_entity(m[1])):
             return kind,subject,explicit
     return None
 

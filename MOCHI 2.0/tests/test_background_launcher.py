@@ -131,6 +131,35 @@ class BackgroundLifecycleTests(unittest.TestCase):
                 self.assertEqual(offline_bundle.installed_speech_missing(data)["piper"],["voice/openvoice/en_US-amy-medium.onnx"])
                 self.assertEqual(a.read_bytes(),b"changed fixture!")
 
+    def test_readiness_opts_out_before_first_piper_import(self):
+        import builtins
+        import sys
+        import types
+        from mochi_model import neural_voice,voice
+        ort=types.SimpleNamespace(disable_telemetry_events=MagicMock())
+        original_import=builtins.__import__
+        seen=[]
+        def checked_import(name,*args,**kwargs):
+            if name in {"onnxruntime","piper_tts"}:
+                self.assertEqual(os.environ.get("ORT_DISABLE_TELEMETRY"),"1")
+                seen.append(name)
+                if name=="piper_tts":
+                    ort.disable_telemetry_events.assert_called_once()
+                    return object()
+                return ort
+            return original_import(name,*args,**kwargs)
+        with tempfile.TemporaryDirectory() as td,patch.object(bootstrap,"ROOT",Path(td)),patch.dict(os.environ,{"ORT_DISABLE_TELEMETRY":"0"}),patch.dict(sys.modules):
+            sys.modules.pop("onnxruntime",None)
+            args=types.SimpleNamespace(offline_kit=None,skip_dependencies=True,wheelhouse=None,setup_speech=False)
+            with patch.object(bootstrap,"_existing_mochi",return_value=False),patch.object(offline_bundle,"installed_speech_missing",return_value={"piper":[],"vosk":[]}),patch.object(neural_voice,"status",return_value={"piper_missing":[]}),patch.object(voice,"ready",return_value=True),patch.object(bg,"launch_background",return_value=0),patch("builtins.__import__",side_effect=checked_import):
+                self.assertEqual(bootstrap._background_prepared(args,8123),0)
+                self.assertEqual(seen,["onnxruntime","piper_tts"])
+                # No native readiness import at all when prepared assets are missing.
+                seen.clear()
+                with patch.object(offline_bundle,"installed_speech_missing",return_value={"piper":["missing model"],"vosk":[]}):
+                    self.assertEqual(bootstrap._background_prepared(args,8123),0)
+                    self.assertEqual(seen,[])
+
     def test_pinned_prepared_kit_skips_redundant_install_but_checks_pip(self):
         with tempfile.TemporaryDirectory() as td:
             root=Path(td)

@@ -151,12 +151,109 @@ def ownership_fact(text):
     return None
 
 
+# Fixed grammar is compiled once, outside per-turn regex-cache probes.
+_RECALL_CATEGORY=r"[a-z][a-z -]{0,29}"
+_RECALL_ROLE=rf"(?:{_FAMILY_ROLE}|{_PET_KIND}|friend|pet)"
+_RECALL_SLOT_GRAMMAR=rf"(?:name|birthday|job|car|hobby|pastime|favou?rite {_RECALL_CATEGORY})"
+_RECALL_PUNCT=re.compile(r"[?!;:]")
+_RECALL_QUOTE=re.compile(r"(?<!\w)'[^']+'(?!\w)")
+_RECALL_VOCATIVE=re.compile(r"^(?:hey(?: mochi)?|hi(?: mochi)?|hello(?: mochi)?|mochi|so|well|anyway),\s*")
+_RECALL_WRAPPER=re.compile(r"(?:(?:can|could|would|will) you (?:please )?(?:tell me|remind me)|please (?:tell me|remind me)|do you (?:know|remember)|i (?:was wondering|wonder)) (.+)")
+_RECALL_AMBIGUITY=re.compile(r"\b(?:and|or|but|if|unless|not|never|pretend|suppose|fiction|hypothetical)\b")
+_RECALL_SLOT=re.compile(rf"what my ({_RECALL_SLOT_GRAMMAR}) is(?: (now|currently|at the moment))?")
+_RECALL_ROLE_NAME=re.compile(rf"what my ({_RECALL_ROLE})'s name is|what my ({_RECALL_ROLE}) is (?:called|named)")
+_RECALL_PET_NAMES=re.compile(rf"what my ({_PET_KIND})s are (?:called|named)|what the names of my ({_PET_KIND})s are")
+_RECALL_PET_COUNT=re.compile(rf"how many ({_PET_KIND})s i have")
+_RECALL_LIVE_WORK=re.compile(r"where i (live|work)(?: (now|currently))?")
+_RECALL_RELATIVE=re.compile(rf"where my ({_FAMILY_ROLE})(?: ([a-z][a-z'-]{{0,29}}))? (?:lives|resides)")
+_RECALL_STORAGE=re.compile(r"where i (?:keep|store) ((?:my|the) [a-z][a-z -]{0,49})")
+_RECALL_OWN=re.compile(r"whether i (?:currently )?own (.+)")
+_RECALL_LIKES=re.compile(r"what i (?:like|enjoy)")
+_RECALL_KIND=re.compile(rf"what (?:kind|type|sort) of ({_RECALL_CATEGORY}) i (?:like|enjoy)")
+_RECALL_DIRECT=re.compile(rf"what is my ({_RECALL_SLOT_GRAMMAR})|what is my ({_RECALL_ROLE})'s name|where do i live|who am i")
+
+
+def owner_recall_surface(text):
+    """Canonicalize an explicit interrogative wrapper over a known owner slot.
+
+    Only a full present-tense owner question is rewritten. The actor,
+    relation, object and qualifiers remain intact; past and negative
+    forms not supported by the existing verifiers are left untouched.
+    No generic "remember" statements, quoted text or compound commands.
+    """
+    if not isinstance(text,str) or len(text)>180 or any(c in text for c in '\n\r"“”‘'):
+        return None
+    q=consolidation.normalized(text)
+    if not q.startswith(("can you ","could you ","would you ","will you ","please ","do you ","i was wondering ","i wonder ", "hey,", "hey mochi,", "hi,", "hi mochi,", "hello,", "hello mochi,", "mochi,", "so,", "well,", "anyway,")):
+        return None
+    # Internal punctuation is not a single grammatical question.
+    if _RECALL_PUNCT.search(q) or _RECALL_QUOTE.search(q):
+        return None
+    q=_RECALL_VOCATIVE.sub("",q)
+    wrapper=_RECALL_WRAPPER.fullmatch(q)
+    if not wrapper:
+        return None
+    body=wrapper[1]
+    if _RECALL_AMBIGUITY.search(body):
+        return None
+    # A wrapper binds the following embedded question, never a declaration.
+    # Current facts only; retain explicit current modifiers on supported slots.
+    if m:=_RECALL_SLOT.fullmatch(body):
+        if not consolidation._plain_object(m[1]):
+            return None
+        if m[2] and not m[1].startswith(("favorite ","favourite ")):
+            return None
+        return "What is my "+m[1]+(" "+m[2] if m[2] else "")+"?"
+    if m:=_RECALL_ROLE_NAME.fullmatch(body):
+        return "What is my "+(m[1] or m[2])+"'s name?"
+    if m:=_RECALL_PET_NAMES.fullmatch(body):
+        return "What are the names of my "+(m[1] or m[2])+"s?"
+    if m:=_RECALL_PET_COUNT.fullmatch(body):
+        return "How many "+m[1]+"s do I have?"
+    if m:=_RECALL_LIVE_WORK.fullmatch(body):
+        if m[1]=="live" and m[2]:
+            return None  # current residence vs live location is not inferred
+        return "Where do I "+m[1]+(" "+m[2] if m[2] else "")+"?"
+    if m:=_RECALL_RELATIVE.fullmatch(body):
+        return "Where does my "+m[1]+(" "+m[2] if m[2] else "")+" live?"
+    if m:=_RECALL_STORAGE.fullmatch(body):
+        if consolidation._storage_plain(m[1]):
+            return "Where do I keep "+m[1]+"?"
+    if m:=_RECALL_OWN.fullmatch(body):
+        if _owned_object(m[1]):
+            return "Do I own "+m[1]+"?"
+    if _RECALL_LIKES.fullmatch(body):
+        return "What do I like?"
+    if m:=_RECALL_KIND.fullmatch(body):
+        if consolidation._plain_object(m[1]):
+            return "What kind of "+m[1]+" do I like?"
+    # Direct wh-order retained only for already supported, bounded owner
+    # questions. No arbitrary general question or model-facing rewrite.
+    if (owner_fact_question(body) or consolidation.work_question(body)
+            or likes_query(body) or preference_topic(body)
+            or _RECALL_DIRECT.fullmatch(body)):
+        return body+"?"
+    return None
+
+
+_CURRENT_WHEREABOUTS=re.compile(r"(?:do you know )?(?:where am i|where i am|what(?: is|'s) my (?:current |present )?location|which (?:city|town|place) (?:am i|i am) in)(?: (?:right now|now|currently|at the moment))?")
+_PAST_WHEREABOUTS=re.compile(r"(?:do you know )?(?:where was i|where i was)(?: (?:yesterday|last night|this morning|earlier|last week))")
+
+
 def owner_fact_question(text):
     """Only complete owner-specific questions; no generic biography lookup."""
     if not isinstance(text,str) or len(text)>160 or "\n" in text:
         return None
     q=consolidation.normalized(text)
     q=re.sub(r"^(?:(?:can|could|would) you (?:tell me|remind me)|please tell me|do you remember) ","",q)
+    # Exact first-person whereabouts, not a home/residence fact and not
+    # a request to expose metadata. Full-clause grammar avoids quotes,
+    # hypothetical/fictional statements and compound requests.
+    where_query=q.removeprefix("do you know ")
+    if where_query.startswith(("where am i","where i am","what is my ","what's my ","which city ","which town ","which place ")) and _CURRENT_WHEREABOUTS.fullmatch(q):
+        return ("owner_whereabouts","","current")
+    if where_query.startswith(("where was i","where i was")) and _PAST_WHEREABOUTS.fullmatch(q):
+        return ("owner_whereabouts","","past")
     if re.fullmatch(r"(?:do you know )?(?:where(?: is|'s|s) my home(?: located)?|where my home is|where is home for me)",q):
         return ("owner_home","","reported")
     if m:=re.fullmatch(r"(?:do i (?:currently |still )?own|did i (?:say i )?(?:used to )?own) (.+)",q):
@@ -184,6 +281,12 @@ def owner_fact_answer(application,agent_id,question):
         return "Personal fact recall requires authorized local owner access."
     from . import consent
     kind,target,scope=request
+    if kind=="owner_whereabouts":
+        # No memory lookup or source inference at all; residence, a
+        # reported event and physical presence are different relations.
+        if scope=="past":
+            return "I can't verify where you were then. If you previously told me about a particular event, ask me about that saved report; your home doesn't establish your past whereabouts."
+        return "I can't see where you are right now. Even a saved home or residence wouldn't tell me where you are physically. If you'd like, tell me where you are."
     # Query only current own local notes and verified supersession metadata.
     # Read-only: no history re-injection, new evidence, or inference by word overlap.
     active=[r for r in notes(application,agent_id) if not consent.protected_memory_text(r["content"]) and not consent.sensitive(r["content"])]

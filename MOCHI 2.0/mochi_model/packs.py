@@ -60,6 +60,8 @@ BUNDLED_PACKS = {
         "10231add5216d8298d604affc0730c1875c505b6191cf74adc53c48e102b1d36"),
     "star-trek-data": ("Star Trek Data Study Index", ("star trek data", "data study", "commander data"),
         "2a6672fbe31c65bb1e8fedca505c4ee5e0c1d319ef68a6495f4cd2052e5fdff9"),
+    "world-home-cooking": ("MOCHI World Home Cooking", ("cultural cookbook", "world cooking", "world home cooking"),
+        "90cbf57eeac0a7b7621cb9beff9189fb8cdf2d45c1f916f26a6d0048b4afb92a"),
     "universal-musical-language": ("Universal Musical Language", ("universal musical language", "music language", "northern resonance"),
         "ff1c3b14d5fc26569b68e1ccc6a94891a73803324650a6b62f2397caa5a726dd"),
 }
@@ -495,6 +497,10 @@ def search(application, message, limit=3, agent_id=None, *, session_id=None, sel
         snapshot = [(None, selected)] if selected is not None and selected["id"] == selected_pack else []
         key = lambda value: " ".join(value.casefold().split()).rstrip(".?! ")
         query = key(message)
+        # Cookbook lookups accept a complete known dish, section, or narrow
+        # recipe prefix; never choose a plausible dish from shared ingredients.
+        if selected_pack == "world-home-cooking":
+            query = re.sub(r"^recipe for ", "", query)
         if snapshot:
             candidates = [e for e in selected["knowledge"] if not e["review"]]
             exact_topics = [e for e in candidates if key(e["topic"]) == query]
@@ -507,7 +513,7 @@ def search(application, message, limit=3, agent_id=None, *, session_id=None, sel
                 return found[:limit]
             # Episode titles and codes are a closed catalog, not fuzzy general
             # knowledge. Shared words such as "episode" cannot identify a title.
-            if selected_pack == "star-trek-data":
+            if selected_pack in {"star-trek-data", "world-home-cooking"}:
                 if context is not None:
                     context.pop("packs", None)
                 return []
@@ -551,7 +557,7 @@ def search(application, message, limit=3, agent_id=None, *, session_id=None, sel
                 narrow_lookup = bool(overlap) and len(wanted) <= 2
                 if len(overlap) < 2 and not topic_match and not narrow_lookup:
                     continue
-            score = 2 * len(overlap) + len(wanted & documents._words(entry["text"]))
+            score = 2 * len(overlap) + len(documents._matched_words(entry["text"],wanted))
             if score >= 2:  # one passing word is not enough to bring a book into the talk
                 scored.append((score, pack, entry))
     scored.sort(key=lambda item: item[0], reverse=True)
@@ -1057,6 +1063,67 @@ def _full_book_reader(prompt):
         return PrivateReference("I can't verify the complete original edition locally. I won't substitute a summary or another book.")
 
 
+# This small closed index is intentionally separate from the general pack
+# search. Ordinary identity, animation, rice quantity and unknown questions
+# never open the cookbook. Each label must also match the pinned card exactly.
+CULINARY_IDENTITY_TERMS = frozenset({
+    "senegalese ceebu jën", "ceebu jën", "ceebu jen", "thiéboudiène",
+    "thieboudienne", "senegalese ceebu jen", "puerto rican arroz con gandules",
+    "arroz con gandules", "japanese bakudan onigiri", "bakudan onigiri",
+    "bakudan-onigiri", "japanese kankoro mochi", "kankoro mochi", "kankoro-mochi",
+})
+
+def cookbook_identity(application, agent_id, prompt, *, session_id=None):
+    """Read a uniquely named culinary identity only on an explicit definition."""
+    if not isinstance(prompt, str) or len(prompt)>120 or "\n" in prompt:
+        return None
+    query=" ".join(prompt.strip().casefold().split()).rstrip("?! .")
+    target=None
+    for prefix in ("what is ", "what's ", "define: ", "define ", "tell me about "):
+        if query.startswith(prefix):
+            target=query[len(prefix):]
+            break
+    if target not in CULINARY_IDENTITY_TERMS:
+        return None
+    pack=_mounted_pack(application,"world-home-cooking")
+    if pack is None:
+        return None
+    key=lambda value:" ".join(value.casefold().split())
+    matches=[entry for entry in pack["knowledge"] if not entry["review"]
+             and entry["status"]=="cited_reference"
+             and target in {key(entry["topic"]),*(key(x) for x in entry["keywords"])}]
+    if len(matches)!=1:
+        return None
+    entry=matches[0]
+    context=application.session_references(agent_id,session_id)
+    if context is not None:
+        context["packs"]=[(pack["title"],_source_snapshot(pack,entry))]
+    return study_presentation(pack["title"],entry)
+
+
+def cookbook_recipe(application, agent_id, dish, *, session_id=None):
+    """An explicit culinary request for a uniquely named bundled recipe.
+
+    Ordinary chat never searches this pack, and an owner-installed/custom
+    replacement is only available through explicit named study. The fresh
+    verified original requires no local install or persistent writes.
+    """
+    pack = _mounted_pack(application, "world-home-cooking")
+    if pack is None:
+        return None
+    key = lambda value: " ".join(value.casefold().split()).rstrip(".?! ")
+    target = key(dish)
+    matches = [entry for entry in pack["knowledge"]
+               if not entry["review"] and entry["status"] == "recipe_record"
+               and target in {key(entry["topic"]), *(key(x) for x in entry["keywords"])}]
+    if len(matches) != 1:
+        return None
+    context = application.session_references(agent_id, session_id)
+    if context is not None:
+        context["packs"] = [(pack["title"], _source_snapshot(pack, matches[0]))]
+    return study_presentation(pack["title"], matches[0])
+
+
 def handle(application, agent_id, prompt, *, session_id=None):
     """Return a reply if this is a pack command or a request to hear a pack, otherwise None."""
     command = " ".join(prompt.strip().lower().split()).rstrip(".?! ")
@@ -1126,7 +1193,10 @@ def handle(application, agent_id, prompt, *, session_id=None):
         found = search(application, query, limit=1, agent_id=agent_id,
                        session_id=session_id, selected_pack=matches[0]["id"], _selected_snapshot=matches[0])
         if not found:
-            return "I don't have a usable matching reference in that named pack. Try a more specific topic."
+            message = "I don't have a usable matching reference in that named pack. Try a more specific topic."
+            if matches[0]["id"] == "world-home-cooking":
+                return PrivateReference(message + " Choose an exact dish, section, or its listed alias.")
+            return message
         return study_presentation(*found[0])
     if found := info:
         query=found.group(1)

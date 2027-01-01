@@ -284,9 +284,9 @@ def _background_prepared(args,port):
             piper_missing=list(dict.fromkeys(piper["piper_missing"]+missing["piper"]))
             if not piper_missing:
                 try:
-                    import onnxruntime  # noqa: F401
-                    import piper  # noqa: F401
-                except (ImportError,OSError):
+                    neural_voice.load_local_onnx_runtime()
+                    import piper_tts  # noqa: F401
+                except (ImportError,OSError,ValueError):
                     piper_missing.append("Piper / ONNX native runtime (check Microsoft VC++ prerequisite)")
             vosk_missing=missing["vosk"]
             try:recognizer_ready=voice.ready(ROOT/"data"/"voice")

@@ -308,6 +308,20 @@ def pronunciation_text(text: str) -> str:
     return re.sub(r"\bmochi\b", "Mowchee", text, flags=re.IGNORECASE)
 
 
+def load_local_onnx_runtime():
+    """Set the startup opt-out before either readiness or inference imports ORT."""
+    # Official ORT builds can initialize native telemetry before its Python
+    # disable_telemetry_events() API is callable. See ONNX Runtime
+    # docs/Privacy.md (Disabling Telemetry). The runtime API additionally
+    # suppresses non-essential events on builds using older telemetry backends.
+    if "onnxruntime" in sys.modules and os.environ.get("ORT_DISABLE_TELEMETRY") != "1":
+        raise ValueError("Restart MOCHI before loading Piper; ONNX Runtime was already initialized without the startup privacy opt-out.")
+    os.environ["ORT_DISABLE_TELEMETRY"] = "1"
+    import onnxruntime as ort
+    ort.disable_telemetry_events()
+    return ort
+
+
 class LocalPiper:
     """A clear, CPU-only base voice; no conversion model or references needed."""
 
@@ -315,22 +329,14 @@ class LocalPiper:
         for asset in ASSETS[2:]:
             if not _verified(directory / asset.file, asset):
                 raise ValueError(f"Piper asset missing or invalid: {asset.file}")
-        # Official ORT builds can initialize native telemetry before its
-        # Python disable_telemetry_events() API is callable. Opt out of
-        # startup telemetry before loading the runtime, even on an online
-        # machine. See ONNX Runtime docs/Privacy.md (Disabling Telemetry).
-        if "onnxruntime" in sys.modules and os.environ.get("ORT_DISABLE_TELEMETRY") != "1":
-            raise ValueError("Restart MOCHI before loading Piper; ONNX Runtime was already initialized without the startup privacy opt-out.")
-        os.environ["ORT_DISABLE_TELEMETRY"] = "1"
+        ort = load_local_onnx_runtime()
         import numpy as np
-        import onnxruntime as ort
         from piper_tts import PiperConfig, PiperVoice, SynthesisConfig
         # The official model's config is English/espeak, and this exact hash is
         # verified above; no multilingual remote phonemizer can be selected.
         config = json.loads((directory / "en_US-amy-medium.onnx.json").read_text("utf-8"))
         if config.get("phoneme_type") != "espeak" or config["audio"]["sample_rate"] != SAMPLE_RATE:
             raise ValueError("Unsupported local Piper configuration.")
-        ort.disable_telemetry_events()
         options = ort.SessionOptions()
         options.intra_op_num_threads = min(3, os.cpu_count() or 1)
         options.inter_op_num_threads = 1

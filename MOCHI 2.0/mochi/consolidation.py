@@ -289,13 +289,13 @@ def explicit_interest_target(text):
     if not isinstance(text,str) or len(text)>140 or "?" in text or "\n" in text:
         return None
     s=statement_normalized(text)
-    m=re.fullmatch(r"i(?:'m| am) (?:really into|really fond of|a big fan of) ([a-z][a-z ' -]{1,39})",s)
-    if not m or not _plain_object(m[1]):
+    m=re.fullmatch(r"(?:i(?:'m| am) (?:really into|(?:really )?fond of|a big fan of)|i (?:really|particularly|quite) (?:like|enjoy)) ([a-z][a-z ' -]{1,39})",s)
+    if not m or not _storage_plain(m[1]):
         return None
     value=m[1].strip()
     if re.match(r"^(?:my|your|our|the (?:building|office|house|account|room)|you|it|this|that|him|her|them)\b",value):
         return None
-    if re.search(r"\b(?:debt|trouble|weeks?|months?|years?|hours?|minutes?|today|tomorrow|yesterday|currently|right now|pretend|suppose|maybe|probably|formerly|used to|story|fiction|said|told|wish|would|could|should|only|instead|at|from|until|since|ago)\b",value):
+    if re.search(r"\b(?:debt|trouble|weeks?|months?|years?|hours?|minutes?|today|tomorrow|yesterday|currently|right now|pretend|suppose|maybe|probably|formerly|used to|story|fiction|said|told|wish|would|could|should|only|instead|at|from|until|since|ago|on weekends?|on weekdays?|tonight|this morning|this afternoon|this evening|recently|for now|during|because|when|while|after|before)\b",value):
         return None
     return value
 
@@ -645,10 +645,10 @@ def ranked(store, owner, message, *, records=None):
     Document frequency counts concepts, not repeated wordings. The best
     original variant supplies the record and source; no synthesized facts.
     """
-    concepts = compile_owned(store, owner, records)
     query = retrieval.words(message)
     if not query:
-        return []
+        return []  # unchanged no-anchor result; do not compile the owner archive
+    concepts = compile_owned(store, owner, records)
     # A question interpretation is pure and identical across records.
     # Reuse it only inside this call; no cross-turn memory cache.
     query_signature = question_signature(message)

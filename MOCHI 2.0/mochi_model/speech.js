@@ -243,7 +243,7 @@
     }
   }
 
-  function controls(parent, player, allowed) {
+  function controls(parent, player, allowed, {expanded=false}={}) {
     const add = (label, fn) => {
       const button = document.createElement('button');
       button.type = 'button';
@@ -258,8 +258,7 @@
     summary.textContent = 'Voice settings';
     details.appendChild(summary);
     const panel = document.createElement('div');
-    panel.style.maxHeight = 'min(38vh, 300px)';
-    panel.style.overflowY = 'auto';
+    if(!expanded){panel.style.maxHeight = 'min(38vh, 300px)';panel.style.overflowY = 'auto';}
     const heading = document.createElement('div');
     heading.textContent = identityName + ' · voice identity';
     panel.appendChild(heading);
@@ -491,8 +490,7 @@
       status.textContent = 'Voice profile exported as a local JSON file.';
     });
     panel.append(save, status);
-    details.appendChild(panel);
-    parent.appendChild(details);
+    if(expanded)parent.appendChild(panel);else{details.appendChild(panel);parent.appendChild(details);}
   }
   window.MochiSpeech = {Player, controls, lipFrame};
 })();

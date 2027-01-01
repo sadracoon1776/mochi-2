@@ -769,7 +769,7 @@ def _respond_observed(application, agent_id, prompt, session_id=None):
     code = decision.get("code") if isinstance(decision,dict) else None
     protected = (consent.sensitive(prompt) or consent.sensitive(result.get("text",""))
                  or result.get("reference_only") is True
-                 or code in {"credential_protected","internal_details_withheld","possible_self_harm","possible_harm_to_others","communication_context","background_work","bounded_text_transform","song_structure_check","verse_constraint_check","season_calendar","live_weather_unavailable","sumerian_reference"}
+                 or code in {"credential_protected","internal_details_withheld","possible_self_harm","possible_harm_to_others","communication_context","background_work","bounded_text_transform","song_structure_check","verse_constraint_check","season_calendar","date_arithmetic","weather_snapshot","live_weather_unavailable","sumerian_reference"}
                  or (state is not None and state.get("modelled") and result.get("history_retained") is False))
     return {**result,"private_turn":bool(protected)}
 
@@ -924,6 +924,40 @@ def _respond_turn(application, agent_id, prompt, session_id=None):
             STATE.pop(key,None)
         return {"text":season,"session_id":session_id,"history_retained":False,
                 "decision":{"code":"season_calendar","action":"read_only"}}
+    if calendar:=local_clock.date_arithmetic_reply(prompt,local_clock.clock_for(application)):
+        STATE["asked"]=STATE["missed"]=None
+        STATE["private"]=True
+        STATE["modelled"]=False
+        application.clear_claim_latch(agent_id,session_id)
+        for key in ("held","memory_conflict","recipe_source","recall_progress","draft"):
+            STATE.pop(key,None)
+        return {"text":calendar,"session_id":session_id,"history_retained":False,
+                "decision":{"code":"date_arithmetic","action":"read_only"}}
+    if local_clock.weather_snapshot_command(prompt):
+        STATE["asked"]=STATE["missed"]=None
+        STATE["private"]=True
+        STATE["modelled"]=False
+        application.clear_claim_latch(agent_id,session_id)
+        for key in ("held","memory_conflict","recipe_source","recall_progress","draft"):
+            STATE.pop(key,None)
+        if not collective.local_owner(application,agent_id):
+            reply="Weather snapshots require authorized local owner access."
+        elif prompt.strip().casefold()=="weather snapshot help":
+            reply=("Paste Weather snapshot: followed by JSON containing source, location, observed_at (ISO timestamp with offset), "
+                   "temperature, unit (C or F), and conditions (such as clear, cloudy, or rain). "
+                   "The observation stays only in this conversation and is usable for up to an hour after it was observed, never in durable memory. Use Clear weather snapshot to discard it.")
+        elif prompt.strip().casefold()=="clear weather snapshot":
+            STATE.pop("weather_snapshot",None)
+            reply="Weather snapshot discarded. Nothing was saved."
+        else:
+            STATE.pop("weather_snapshot",None)
+            try:
+                STATE["weather_snapshot"]=local_clock.parse_weather_snapshot(prompt)
+                reply="Observation received for this conversation only. Ask about the weather to use it while fresh; I haven't verified its source."
+            except (ValueError,TypeError,OverflowError,RecursionError):
+                reply="I couldn't accept that observation. Use Weather snapshot help. Nothing was saved."
+        return {"text":reply,"session_id":session_id,"history_retained":False,
+                "decision":{"code":"weather_snapshot","action":"session_only"}}
     if weather:=local_clock.live_weather_reply(prompt):
         STATE["asked"]=STATE["missed"]=None
         STATE["private"]=True
@@ -931,8 +965,11 @@ def _respond_turn(application, agent_id, prompt, session_id=None):
         application.clear_claim_latch(agent_id,session_id)
         for key in ("held","memory_conflict","recipe_source","recall_progress","draft"):
             STATE.pop(key,None)
-        return {"text":weather,"session_id":session_id,"history_retained":False,
-                "decision":{"code":"live_weather_unavailable","action":"withhold_live_claim"}}
+        shared=(local_clock.weather_snapshot_reply(STATE.get("weather_snapshot"),prompt)
+                if collective.local_owner(application,agent_id) else None)
+        return {"text":shared or weather,"session_id":session_id,"history_retained":False,
+                "decision":{"code":"weather_snapshot" if shared else "live_weather_unavailable",
+                            "action":"read_only" if shared else "withhold_live_claim"}}
     # A lexical category request is read-only and cannot teach a fact or
     # create an owner classification record. Only explicit listed items
     # enter this bounded reference route.
@@ -1481,6 +1518,12 @@ def _respond(application, agent_id, prompt, session_id):
         else:
             STATE["private"]=True
             return {"text":"Are you introducing yourself, or describing a state or character? If it's your name, say 'My name is ...'. I haven't saved it.","session_id":session_id,"history_retained":False}
+    original_recall_prompt=prompt
+    recall_surface=(memory.owner_recall_surface(prompt)
+                    if agent_id=="mochi-local" and application.runtime.consent_ledger is None
+                    and not consent.sensitive(prompt) else None)
+    if recall_surface is not None:
+        prompt=recall_surface
     if len(prompt) <= 8000 and (proposal := memory_conflicts.propose_new(application, agent_id, session_id, prompt)):
         # The opening assertion and proposed decision are not written to
         # chat history until an explicit answer. Sensitive saves have already
@@ -1524,6 +1567,8 @@ def _respond(application, agent_id, prompt, session_id):
     extra = _memory_talk(application, agent_id, _plain(prompt), session_id)
     if extra:
         STATE["asked"] = STATE["missed"] = None
+        if recall_surface is not None:
+            STATE["private"]=True
         return {"text": extra, "session_id": session_id}
     reply = notes.handle(application, agent_id, prompt)
     if reply:
@@ -1531,12 +1576,14 @@ def _respond(application, agent_id, prompt, session_id):
         if taught and memory.matching_lessons(application, agent_id, taught[1]):
             _forget_missed(application, agent_id, taught[1])
         STATE["asked"] = STATE["missed"] = None
+        if recall_surface is not None:
+            STATE["private"]=True
         return {"text": reply, "session_id": session_id}
     if location_boundary:=memory.ownership_location_boundary(application,agent_id,prompt):
         STATE["asked"]=STATE["missed"]=None
         STATE["private"]=True
         return {"text":location_boundary,"session_id":session_id,"history_retained":False}
-    return chat(application, agent_id, prompt, session_id=session_id)
+    return chat(application, agent_id, original_recall_prompt if recall_surface is not None else prompt, session_id=session_id)
 
 
 def _recall_page(application, agent_id, topic, *, continuing=False):
@@ -1737,6 +1784,13 @@ def chat(application, agent_id, prompt, session_id=None):
             return {**say(output), "history_retained": False, "decision": {
                 "code": "bounded_text_transform", "action": status,
                 "operation": operation, "source": "user_supplied_text"}}
+    # A complete, explicitly requested food name can resolve through the
+    # bounded cookbook identity index, never by incidental mention of rice or Mochi.
+    if collective.local_owner(application,agent_id):
+        if (food := packs.cookbook_identity(application,agent_id,text,session_id=session_id)) is not None:
+            STATE["asked"] = STATE["missed"] = None
+            STATE["private"] = True
+            return {**packs.reference_payload(application, agent_id, session_id, food), "session_id": session_id}
     for reference in (kitchen.handle, academy.handle, dictionary.handle):
         if (answer := reference(text)) is not None:
             STATE["asked"] = STATE["missed"] = None
@@ -1754,6 +1808,8 @@ def chat(application, agent_id, prompt, session_id=None):
         if dish := kitchen.recipe_subject(text):
             STATE["asked"] = STATE["missed"] = None
             STATE["private"] = True
+            if (recipe := packs.cookbook_recipe(application, agent_id, dish, session_id=session_id)) is not None:
+                return {**packs.reference_payload(application, agent_id, session_id, recipe), "session_id": session_id}
             STATE["recipe_source"] = {"dish": dish, "approved": False}
             guide = (" I can review a local attachment while offline." if brain._locked() else "")
             from_source = []
@@ -1946,7 +2002,11 @@ def chat(application, agent_id, prompt, session_id=None):
                "recovery":"Are you asking for alternatives to an existing task? Give me its exact title.",
                "affect":"Would you like to talk about how you are feeling, or focus on a practical next step?"}
         from mochi.temporary_state import reference_only
-        if hint and hint["intent"] in hints and not (hint["intent"] == "affect" and reference_only(text)):
+        # The learned rank uses shared words/bigrams ("I am" etc.);
+        # it cannot establish a user's emotion. Only an explicit
+        # self-report can authorize an affect-oriented clarification.
+        if hint and hint["intent"] in hints and (hint["intent"]!="affect" or
+                (explicit_self_report(text) and not reference_only(text))):
             reply += "\n"+hints[hint["intent"]]
             result={**result,"intent_hint":hint}
         return {**result, "text": reply, "decision": {"code": "information_gap",

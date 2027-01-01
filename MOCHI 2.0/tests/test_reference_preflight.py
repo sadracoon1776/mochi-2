@@ -17,11 +17,13 @@ class OpeningReferencesTests(unittest.TestCase):
         count, size = references.verify(root)
         self.assertEqual(count, 45)
         self.assertGreater(size, 8_000_000)
-        self.assertEqual(set(references.PACK_IDS) | {"star-trek-data"}, set(packs.BUNDLED_PACKS))
+        self.assertEqual(set(references.PACK_IDS) | {"star-trek-data","world-home-cooking"}, set(packs.BUNDLED_PACKS))
         self.assertEqual({row["file"] for row in academy.catalog().values()} |
                          {"catalog.json", "lessons.json", "training_qa.txt"},
                          set(references.ACADEMY_NAMES))
         self.assertEqual(references.verify_data_pack(root), references.DATA_PACK_ROW[0])
+        self.assertEqual(references.verify_cookbook_pack(root), references.COOKBOOK_PACK_ROW[0])
+        self.assertTrue(update.wanted(references.COOKBOOK_PACK_PATH))
         for name in references.PATHS:
             self.assertTrue(update.wanted(name), name)
 

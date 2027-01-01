@@ -52,7 +52,8 @@ class HomeRecallTests(unittest.TestCase):
         self.ask("Remember: I live in Cardiff on weekends.")
         self.assertIn("don't have a saved home",self.ask("Where's my home?")["text"])
         self.assertIn("authorized",memory.owner_fact_answer(self.app,"guest","Where is my home?"))
-        for q in ("Where am I now?","What is a home?","Where is my home key?","Where is my sister's home?","Where is your home?","Where is my home screen?"):
+        self.assertEqual(memory.owner_fact_question("Where am I now?")[0],"owner_whereabouts")
+        for q in ("What is a home?","Where is my home key?","Where is my sister's home?","Where is your home?","Where is my home screen?"):
             self.assertIsNone(memory.owner_fact_question(q))
     def test_address_and_conflicting_active_notes(self):
         store=self.app.runtime.memory

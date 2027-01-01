@@ -16,7 +16,58 @@
   let busy = false;
   let turnNumber = 0;
   let lastTranslationText = null;
+  // Local display preference only. English remains primary, and the
+  // verified display endpoint is never treated as a model or memory route.
+  let translationTarget='italian',autoTranslate=false,translationRevision=0,translationStatus=null;
+  let translationStatusText='Automatic translation is off.';
+  try{
+    const saved=JSON.parse(localStorage.getItem('mochi_display_translation')||'null');
+    if(saved&&['italian','latin','sumerian'].includes(saved.target)){
+      translationTarget=saved.target;autoTranslate=saved.enabled===true&&saved.target!=='sumerian';
+    }
+  }catch(_){}
+  const translationName=target=>({italian:'Italian',latin:'Latin',sumerian:'Sumerian'})[target];
+  function setTranslationStatus(text){translationStatusText=text;if(translationStatus?.isConnected)translationStatus.textContent=text;}
+  function clearAutomaticTranslation(){
+    window.MochiDesktop?.clearTranslation();
+  }
+  function saveTranslationPreference(target,enabled){
+    if(!['italian','latin','sumerian'].includes(target))return;
+    translationTarget=target;autoTranslate=enabled===true&&target!=='sumerian';
+    translationRevision++;clearAutomaticTranslation();
+    try{localStorage.setItem('mochi_display_translation',JSON.stringify({target,enabled:autoTranslate}));}catch(_){}
+    setTranslationStatus(target==='sumerian'?'Automatic Sumerian sentence translation is unavailable. Manual checks only.':
+      autoTranslate?'Automatic '+translationName(target)+' preview is on. English stays primary.':'Automatic translation is off.');
+  }
+  async function translateOrdinaryReply(bubble,reply,turn){
+    if(!autoTranslate||translationTarget==='sumerian')return;
+    const target=translationTarget,revision=translationRevision,deskToken=window.MochiDesktop?.translationToken();
+    if(reply.command||reply.referenceOnly||reply.privateTurn||reply.conflictCode||
+       reply.reasoning||reply.writing||typeof reply.text!=='string'||reply.text.length>200){
+      setTranslationStatus('Automatic '+translationName(target)+': skipped this nonordinary or protected reply. English remains unchanged.');
+      return;
+    }
+    const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),2000);
+    try{
+      const result=await post('/translate-display',{text:reply.text,target},controller.signal);
+      if(turn!==turnNumber||revision!==translationRevision||!autoTranslate||target!==translationTarget||!bubble.isConnected)return;
+      if(result.status==='meaning_preserved'&&typeof result.translation==='string'){
+        window.MochiDesktop?.showTranslation(translationName(target)+' · verified local preview',result.translation,deskToken);
+        setTranslationStatus('Automatic '+translationName(target)+' preview: verified within local phrase coverage.');
+      }else{
+        window.MochiDesktop?.showTranslation(translationName(target)+' · preview unavailable','This reply is outside the verified coverage. English remains unchanged.',deskToken);
+        setTranslationStatus('This reply is outside the verified '+translationName(target)+' coverage. English remains unchanged.');
+      }
+    }catch(error){
+      if(revision===translationRevision&&turn===turnNumber&&autoTranslate)
+        setTranslationStatus('Automatic '+translationName(target)+' preview unavailable. English remains unchanged.');
+    }finally{clearTimeout(timeout);}
+  }
+
+  if(translationTarget==='sumerian')translationStatusText='Automatic Sumerian sentence translation is unavailable. Manual checks only.';
+  else if(autoTranslate)translationStatusText='Automatic '+translationName(translationTarget)+' preview is on. English stays primary.';
   let pendingConflict = null;
+  let currentTool=null, toolRunning=false, toolConflict=null;
   try { session = localStorage.getItem('mochi-session'); } catch (e) {}
 
   const NEW_COMMANDS = '\n\nReview and skills:\nSkill: name: step; step\nReview\n' +
@@ -61,7 +112,11 @@
   let recorder = null;
   let micPending = false;
   try { aloud = localStorage.getItem('mochi_aloud') === 'on'; } catch (e) {}
-  const speech = new MochiSpeech.Player(error => show("Voice: " + error));
+  const speech = new MochiSpeech.Player(error => {
+    if(currentTool?.label==='Voice settings'&&window.MochiDesktop?.active(currentTool.id))
+      window.MochiDesktop.toolResult(currentTool.id,'Voice status',"Voice: "+error);
+    else show("Voice: " + error);
+  });
   function hush() { speech.stop(); }
   function speak(text) {
     if (aloud && !recorder && !micPending) speech.speak(text);
@@ -72,9 +127,9 @@
     if (!response.ok) throw new Error(data.error || response.status);
     return data.text;
   }
-  async function post(path, body) {
+  async function post(path, body, signal) {
     const response = await fetch(path, {
-      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body),
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body), signal,
     });
     const data = await response.json();
     if (!response.ok) {
@@ -89,6 +144,14 @@
     }
     return data;
   }
+  function startToolJob(){
+    if(busy||recorder||micPending)return false;
+    busy=toolRunning=true;form.setAttribute('aria-busy','true');
+    return true;
+  }
+  function finishToolJob(){
+    busy=toolRunning=false;form.setAttribute('aria-busy','false');
+  }
   // Extend the existing appearance settings with local connector controls.
   // Secrets never go through /chat, into localStorage, or into reply text.
   function installConnectorSettings() {
@@ -98,19 +161,26 @@
     if (!heading) return;
     const make = (tag, text) => { const el = document.createElement(tag); if (text) el.textContent = text; return el; };
     const tabs = make('div'); tabs.className = 'mochi-settings-tabs'; tabs.setAttribute('role', 'tablist');
-    const appearance = make('div'), connectors = make('div'), personality = make('div');
+    const appearance = make('div'), weather = make('div'), connectors = make('div'), personality = make('div');
     personality.id = 'mochi-personality-settings'; personality.setAttribute('role', 'tabpanel');
-    appearance.id = 'mochi-appearance-settings'; connectors.id = 'mochi-connector-settings';
-    appearance.setAttribute('role', 'tabpanel'); connectors.setAttribute('role', 'tabpanel');
-    for (const child of [...panel.children]) if (child !== heading) appearance.appendChild(child);
-    const appearanceTab = make('button', 'Appearance'), connectorTab = make('button', 'Connectors'), personalityTab = make('button', 'Personality');
-    for (const [button, region] of [[appearanceTab, appearance], [connectorTab, connectors], [personalityTab, personality]]) {
+    appearance.id = 'mochi-appearance-settings'; weather.id='mochi-weather-settings'; connectors.id = 'mochi-connector-settings';
+    appearance.setAttribute('role', 'tabpanel'); weather.setAttribute('role','tabpanel');connectors.setAttribute('role', 'tabpanel');
+    // Move the original controls as nodes, not replacements. Canonical
+    // petal/sakura handlers and saved per-style settings remain attached.
+    weather.append(make('p','Decorative local weather effects only. This tab does not request live weather, location, or network access.'));
+    const weatherInputs='#sakuraToggle,[data-style],[data-petal]';
+    for (const child of [...panel.children]) if (child !== heading) {
+      if(child.matches(weatherInputs)||child.querySelector(weatherInputs))weather.appendChild(child);
+      else appearance.appendChild(child);
+    }
+    const appearanceTab = make('button', 'Appearance'), weatherTab=make('button','Weather'), connectorTab = make('button', 'Connectors'), personalityTab = make('button', 'Personality');
+    for (const [button, region] of [[appearanceTab, appearance], [weatherTab,weather], [connectorTab, connectors], [personalityTab, personality]]) {
       button.type = 'button'; button.id = region.id + '-tab';
       button.setAttribute('role', 'tab'); button.setAttribute('aria-controls', region.id);
       region.setAttribute('aria-labelledby', button.id);
       tabs.appendChild(button);
     }
-    panel.append(tabs, appearance, connectors, personality);
+    panel.append(tabs, appearance, weather, connectors, personality);
     const clockBox=make('div'), clockLabel=make('label','Local time zone');
     const clockZone=make('input'); clockZone.type='text'; clockZone.maxLength=64; clockZone.value='system'; clockZone.setAttribute('aria-label','Local time zone');
     clockLabel.appendChild(clockZone); const clockInfo=make('p','Reading the local computer clock…');
@@ -118,6 +188,38 @@
     const clockSave=make('button','Save time zone'); clockSave.type='button';
     clockBox.append(clockLabel,clockSave,clockInfo,make('p','Use system for your computer clock (recommended), an installed IANA zone, or UTC-05:00. Recall on yesterday / Recall on 2026-12-29: topic.'));
     appearance.appendChild(clockBox); clockBox.style.fontSize='12px';
+    // Preview only the canonical installed cel tracks and emotion profiles.
+    // These controls never send an emotion, instruction or memory to the host.
+    const portraitAPI=window.MochiPortrait;
+    if(portraitAPI&&Array.isArray(portraitAPI.poseNames)&&Array.isArray(portraitAPI.emotionNames)){
+      const motionBox=make('div'),motionTitle=make('h3','Animation preview');
+      const motionLabel=make('label','Existing motion or expression');
+      const selection=make('select');selection.setAttribute('aria-label','Existing motion or expression');
+      const readable=name=>name.replaceAll('_',' ').replace(/^./,s=>s.toUpperCase());
+      for(const [kind,names,heading] of [['pose',portraitAPI.poseNames,'Body poses'],['emotion',portraitAPI.emotionNames,'Emotional expressions']]){
+        const group=make('optgroup');group.label=heading;
+        for(const name of names){if(typeof name!=='string'||!(/^[a-z_]+$/).test(name))continue;
+          const option=make('option',readable(name));option.value=kind+':'+name;group.appendChild(option);
+        }
+        selection.appendChild(group);
+      }
+      motionLabel.appendChild(selection);
+      const preview=make('button','Preview motion'),rest=make('button','Return to resting');
+      preview.type=rest.type='button';
+      const motionStatus=make('p','Visual preview only; the existing animation returns to resting.');motionStatus.setAttribute('role','status');
+      preview.addEventListener('click',()=>{
+        if(busy||recorder||micPending){motionStatus.textContent='Finish the current chat or recording before previewing.';return;}
+        const [kind,name]=selection.value.split(':');
+        const ok=kind==='pose'&&portraitAPI.poseNames.includes(name)?portraitAPI.setPose(name):
+          kind==='emotion'&&portraitAPI.emotionNames.includes(name)?portraitAPI.transitionToEmotion(name):false;
+        motionStatus.textContent=ok?'Previewing '+readable(name)+'. Nothing sent or saved.':'This motion is unavailable.';
+      });
+      rest.addEventListener('click',()=>{portraitAPI.setPose('resting');motionStatus.textContent='Returning to resting.';});
+      motionBox.className='mochi-motion-preview';motionBox.append(motionTitle,motionLabel,preview,rest,motionStatus);
+      const outfitRow=appearance.querySelector('#mochiOutfit')?.closest('label');
+      if(outfitRow)outfitRow.after(motionBox);else appearance.prepend(motionBox);
+    }
+
     let clockRevision=0,clockDirty=false,clockSaving=false;
     clockZone.addEventListener('input',()=>{clockDirty=true;});
     function showClock(value,{preserveDraft=false}={}){
@@ -133,14 +235,14 @@
       }catch(error){if(revision===clockRevision)clockInfo.textContent=error.message;}
     }
     clockSave.addEventListener('click',async()=>{
-      if(clockSaving)return;
+      if(clockSaving||!startToolJob()){clockInfo.textContent="Finish the current chat or tool request first.";return;}
       const draft=clockZone.value.trim(),revision=++clockRevision;
       clockSaving=true;clockSave.disabled=clockZone.disabled=true;
       try{
         const value=await post('/clock',{zone:draft});
         if(revision===clockRevision){clockDirty=false;showClock(value);}
       }catch(error){if(revision===clockRevision)clockInfo.textContent=error.message;}
-      finally{clockSaving=false;clockSave.disabled=clockZone.disabled=false;}
+      finally{clockSaving=false;clockSave.disabled=clockZone.disabled=false;finishToolJob();}
     });
     const status = make('p', 'Connector settings not yet checked.');
     status.id = 'mochi-connector-status'; status.setAttribute('role', 'status');
@@ -186,13 +288,13 @@
       } catch (error) { report(error); }
     }
     async function change(payload) {
-      if (busySettings) return;
+      if (busySettings||!startToolJob()){status.textContent="Finish the current chat or tool request first.";return;}
       busySettings = true;
       if (config) render(config);
       try { render(await post('/connectors', payload)); }
       catch (error) { report(error); }
       finally {
-        busySettings = false;
+        busySettings = false;finishToolJob();
         if (config) {
           const current = status.textContent;
           render(config);
@@ -240,11 +342,11 @@
       } catch(error) { profileStatus.textContent = error.message; }
     }
     async function persistProfile(value) {
-      if (profileBusy) return;
+      if (profileBusy||!startToolJob()){profileStatus.textContent="Finish the current chat or tool request first.";return;}
       profileBusy = true; saveProfile.disabled = resetProfile.disabled = true;
       try { showProfile(await post('/temperament',value)); }
       catch(error) { profileStatus.textContent = error.message; }
-      finally { profileBusy = false; saveProfile.disabled = resetProfile.disabled = false; }
+      finally { profileBusy = false; saveProfile.disabled = resetProfile.disabled = false; finishToolJob(); }
     }
     saveProfile.addEventListener('click', () => {
       const value = {traits:{}, emotional:{}};
@@ -255,15 +357,15 @@
       persistProfile(value);
     });
     resetProfile.addEventListener('click', () => persistProfile(initial));
-    const settingsTabs = [appearanceTab, connectorTab, personalityTab], settingsRegions = [appearance, connectors, personality];
+    const settingsTabs = [appearanceTab, weatherTab, connectorTab, personalityTab], settingsRegions = [appearance, weather, connectors, personality];
     function selectTab(index) {
       settingsTabs.forEach((tab,i) => {
         settingsRegions[i].hidden = i !== index;
         tab.setAttribute('aria-selected', String(i === index)); tab.tabIndex = i === index ? 0 : -1;
       });
-      if (index === 1) refresh(); else key.value = '';
-      if (index === 2) readProfile();
-      if (index === 0) readClock();
+      if (settingsRegions[index]===connectors) refresh(); else key.value = '';
+      if (settingsRegions[index]===personality) readProfile();
+      if (settingsRegions[index]===appearance) readClock();
     }
     settingsTabs.forEach((tab,i) => tab.addEventListener('click', () => selectTab(i)));
     tabs.addEventListener('keydown', event => {
@@ -276,7 +378,8 @@
     selectTab(0);
     const css = document.createElement('style');
     css.textContent = '#settingsPanel{width:min(330px,calc(100% - 24px));max-height:calc(100vh - 90px);overflow:auto}' +
-      '.mochi-settings-tabs{display:flex;gap:6px;margin:0 0 8px}.mochi-settings-tabs button{flex:1;padding:6px;font-size:12px}' +
+      '.mochi-settings-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:0 0 8px}.mochi-settings-tabs button{padding:7px;font-size:12px}' +
+      '#mochi-weather-settings>p{font-size:12px;line-height:1.45;margin:0 0 10px;color:#71517f}' +
       '.mochi-settings-tabs [aria-selected="true"]{background:#7b5b91;color:white}' +
       '#mochi-connector-settings p{font-size:12px;line-height:1.4;margin:8px 0;overflow-wrap:anywhere}' +
       '#mochi-connector-settings input{border:1px solid #d7c5df;border-radius:7px;padding:7px;font:inherit;color:#30263a;background:white;box-sizing:border-box}' +
@@ -285,10 +388,26 @@
       '#mochi-personality-settings p,#mochi-personality-settings label{font-size:12px;line-height:1.4}' +
       '#mochi-personality-settings label{display:flex;justify-content:space-between;align-items:center;margin:5px 0;gap:8px}' +
       '#mochi-personality-settings input{width:65px;padding:4px;background:white;color:#30263a}' +
-      '#mochi-personality-settings h3{font-size:13px;margin-top:10px}';
+      '#mochi-personality-settings h3{font-size:13px;margin-top:10px}' +
+      '.mochi-motion-preview{margin-top:12px;border-top:1px solid #b59aba55;padding-top:8px;font-size:12px}.mochi-motion-preview h3{font-size:13px;margin:0 0 6px}.mochi-motion-preview select{display:block;width:100%;padding:5px;margin:4px 0 6px}.mochi-motion-preview button{padding:6px 8px;margin:2px 4px 0 0}.mochi-motion-preview p{line-height:1.4}';
     document.head.appendChild(css);
+    const home=document.createComment('connector settings home');
+    connectors.before(home);
+    let mounted=false;
+    document.getElementById('settingsButton')?.addEventListener('click',event=>{
+      if(mounted&&!window.MochiDesktop?.clear()){
+        event.preventDefault();event.stopImmediatePropagation();
+      }
+    },true);
+    return {
+      mount(target){
+        selectTab(0);panel.hidden=true;document.getElementById('settingsButton')?.setAttribute('aria-expanded','false');
+        target.appendChild(connectors);connectors.hidden=false;mounted=true;key.value='';refresh();
+      },
+      restore(){if(!mounted)return;mounted=false;key.value='';home.after(connectors);selectTab(0);}
+    };
   }
-  installConnectorSettings();
+  const connectorSettings=installConnectorSettings();
 
   // A refreshed page must not make a bare "yes" silently answer
   // a question whose buttons are no longer visible.
@@ -340,10 +459,10 @@
     if (typeof code === 'string' && /^[a-f0-9]{16}$/.test(code)) pendingConflict = code;
     const visible = reply.reference_only === true && typeof reply.display_text === 'string' ? reply.display_text : reply.text;
     return {text: (visible || '(empty reply)') + extra, command: false, conflictCode: pendingConflict, reasoning: reply.reasoning, decision: reply.decision,
-      presentation: reply.presentation, writing: reply.writing, referenceOnly: reply.reference_only === true};
+      presentation: reply.presentation, writing: reply.writing, referenceOnly: reply.reference_only === true,privateTurn:reply.private_turn===true};
   }
   // Approve and Reject buttons, so nobody has to type a review code
-  function addDecisions(bubble, text) {
+  function addDecisions(bubble, text, dispatch=say) {
     for (const [, code, title] of text.matchAll(/^- ([0-9a-f]{12}): (.*)$/gm)) {
       const row = document.createElement('div');
       row.className = 'quick';
@@ -354,16 +473,30 @@
         button.addEventListener('click', () => {
           if (busy) return;
           row.querySelectorAll('button').forEach((each) => { each.disabled = true; });
-          say(word + ' review ' + code);
+          dispatch(word + ' review ' + code);
         });
         row.appendChild(button);
       }
       bubble.appendChild(row);
     }
   }
+  function addObjectiveDecisions(container,text,dispatch){
+    const at=text.indexOf('Waiting for a decision:');
+    if(at<0||!text.startsWith('Current objective:'))return;
+    for(const [,number] of text.slice(at).matchAll(/^(\d+)\. /gm)){
+      const row=document.createElement('div');row.className='quick';
+      for(const word of ['accept','decline']){
+        const button=document.createElement('button');button.type='button';
+        button.textContent=(word==='accept'?'Accept ':'Decline ')+number;
+        button.addEventListener('click',()=>{if(!busy){row.querySelectorAll('button').forEach(b=>b.disabled=true);dispatch(word+' objective '+number);}});
+        row.appendChild(button);
+      }
+      container.appendChild(row);
+    }
+  }
   // Lab controls are returned as structured owner-panel data. Never derive a
   // command from model text, a source finding, or a candidate diff.
-  function addLabActions(bubble, actions) {
+  function addLabActions(bubble, actions, dispatch=say, prefill=null) {
     if (!Array.isArray(actions)) return;
     const row = document.createElement('div');
     row.className = 'quick lab-actions';
@@ -375,30 +508,30 @@
       if (/^lab approve\b/i.test(action.command) && action.mode !== 'prefill') continue;
       const button = document.createElement('button');
       button.type = 'button';
-      button.disabled = busy;
+      button.disabled = false;
       button.textContent = action.label;
       button.addEventListener('click', () => {
         if (busy) return;
         if (action.mode === 'prefill') {
-          box.value = action.command;
-          box.focus();
-          box.setSelectionRange(box.value.length, box.value.length);
+          if(prefill)prefill(action.command);
+          else{box.value = action.command;box.focus();box.setSelectionRange(box.value.length, box.value.length);}
         } else {
-          say(action.command);
+          dispatch(action.command);
         }
       });
       row.appendChild(button);
     }
     if (row.childElementCount) bubble.appendChild(row);
   }
-  function addConflictActions(bubble, code) {
+  function addConflictActions(bubble, code, dispatch=say, includeCancel=false) {
     if (typeof code !== 'string' || !/^[a-f0-9]{16}$/.test(code)) return;
     const row = document.createElement('div');
     row.className = 'quick memory-conflict-actions';
     row.setAttribute('aria-label', 'Choose which memory is current');
     for (const [label, choice, title] of [
       ['Yes', 'yes', 'Yes — keep the previous memory'],
-      ['No', 'no', 'No — update to the other wording']
+      ['No', 'no', 'No — update to the other wording'],
+      ...(includeCancel?[['Cancel','cancel','Cancel this memory decision']]:[])
     ]) {
       const button = document.createElement('button');
       button.type = 'button';
@@ -407,57 +540,13 @@
       button.addEventListener('click', () => {
         if (busy || pendingConflict !== code) return;
         row.querySelectorAll('button').forEach(b => { b.disabled = true; });
-        say('Memory conflict ' + code + ' ' + choice, label);
+        dispatch('Memory conflict ' + code + ' ' + choice, label);
       });
       row.appendChild(button);
     }
     bubble.appendChild(row);
   }
-  async function say(prompt, displayText, boardRequest) {
-    if (busy || recorder || micPending || !prompt) return false;
-    hush();
-    const thisTurn = ++turnNumber;
-    lastTranslationText = null;
-    busy = true;
-    form.setAttribute('aria-busy', 'true');
-    log.querySelectorAll('.lab-actions button, .memory-conflict-actions button').forEach(button => { button.disabled = true; });
-    show(displayText || prompt, 'user');
-    const waiting = show('Thinking…');
-    mood('thinking');
-    try {
-      const reply = await ask(prompt);
-      waiting.textContent = reply.text;
-      if(!reply.command && !reply.referenceOnly && typeof reply.text==='string' && reply.text.length<=200) lastTranslationText=reply.text;
-      // Explicit host metadata (or an owner-selected reader action) routes
-      // artifacts to the display surface; never parse model prose as proof.
-      let boardLabel = null, boardBody = reply.text;
-      if (boardRequest === 'reference') boardLabel='Local reference';
-      else if(reply.presentation?.kind === 'recipe') boardLabel='Local recipe';
-      else if(reply.presentation?.kind === 'book') boardLabel='Local book';
-      else if(reply.writing?.status === 'draft_only') boardLabel='Writing draft · not saved';
-      else if(reply.reasoning?.source === 'local_deterministic' && reply.reasoning.status === 'supported' &&
-              typeof reply.reasoning.explanation === 'string' && reply.reasoning.explanation.length > 30) {
-        boardLabel='Worked reasoning';boardBody=reply.text+'\n\n'+reply.reasoning.explanation;
-      }
-      if(boardLabel && window.MochiDesktop?.text(boardLabel, boardBody)){
-        // Existing chat text remains recoverable; the mini desktop is only
-        // a view and is never a second message, memory, or history stream.
-        if(boardLabel !== 'Worked reasoning'){
-          waiting.textContent='Displayed on the mini desktop.';
-          const original=document.createElement('details');
-          const summary=document.createElement('summary');summary.textContent='Show full reply here';
-          const text=document.createElement('div');text.textContent=reply.text;
-          const reopen=document.createElement('button');reopen.type='button';reopen.textContent='Reopen on mini desktop';
-          reopen.addEventListener('click',()=>window.MochiDesktop?.text(boardLabel,boardBody));
-          original.append(summary,text,reopen);waiting.appendChild(original);
-        }
-      }
-      // re-adding the bubble is what starts her talking animation
-      log.insertBefore(waiting, waiting.nextSibling);
-      // never from the model's own words, only from MOCHI's review list
-      if (reply.command && /^review( queue)?[.!?]*$/i.test(prompt)) addDecisions(waiting, reply.text);
-      if (reply.command && /^lab(?:\s|$)/i.test(prompt)) addLabActions(waiting, reply.labActions);
-      if (reply.conflictCode) addConflictActions(waiting, reply.conflictCode);
+  function addReplyDetails(waiting,reply){
       if(reply.reasoning && ['local_deterministic','local_document_deduction'].includes(reply.reasoning.source)) {
         const trace = document.createElement('details'); trace.className = 'reasoning-trace';
         const summary = document.createElement('summary');
@@ -480,7 +569,119 @@
         const reason = document.createElement('p'); reason.textContent = reply.decision.reason;
         note.append(summary, reason); waiting.appendChild(note);
       }
+  }
+  async function sayTool(prompt, displayText, boardRequest, id=currentTool?.id){
+    if(!id||!window.MochiDesktop?.active(id)||!prompt)return false;
+    // An existing visible memory choice is not implicitly cancelled by a tool.
+    // The existing read-only compiler views retain their special safe route.
+    const choice=/^memory conflict ([a-f0-9]{16}) (?:yes|no|cancel)$/i.exec(prompt);
+    const safeView=/^\s*memory (?:lifecycle[.!?]*\s*$|route:)/i.test(prompt);
+    if(pendingConflict&&!(choice&&choice[1]===pendingConflict)&&!safeView){
+      currentTool.status.textContent='Resolve or cancel the pending memory choice before running another tool.';
+      return false;
+    }
+    if(!startToolJob()){
+      currentTool.status.textContent='Finish the current chat, recording or tool request first.';
+      return false;
+    }
+    const tool=currentTool,oldConflict=pendingConflict;
+    tool.status.textContent='Working locally…';
+    if(!oldConflict||toolConflict?.id!==id||choice)window.MochiDesktop.toolResult(id,'Working locally…','Waiting for the local tool to finish.');
+    ++turnNumber;  // invalidate an earlier asynchronous mood read, not latest chat text
+    try{
+      const reply=await ask(prompt);
+      if(!reply.conflictCode&&toolConflict?.id===id)toolConflict=null;
+      if(!window.MochiDesktop.active(id))return false;
+      const caption=boardRequest==='reference'?'Local reference':reply.presentation?.kind==='book'?'Local book':reply.presentation?.kind==='recipe'?'Local recipe':'Tool result';
+      const result=window.MochiDesktop.toolResult(id,caption,reply.text);
+      if(!result){tool.status.textContent='Result exceeds the local display limit.';return false;}
+      tool.status.textContent='Ready. You can continue chatting.';
+      const dispatch=(command,label)=>sayTool(command,label,undefined,id);
+      if(reply.command&&/^review( queue)?[.!?]*$/i.test(prompt))addDecisions(result,reply.text,dispatch);
+      if(/^objectives[.!?]*$/i.test(prompt))addObjectiveDecisions(result,reply.text,dispatch);
+      if(reply.command&&Array.isArray(reply.labActions))addLabActions(result,reply.labActions,dispatch,tool.prefill);
+      if(reply.conflictCode&&reply.conflictCode!==oldConflict){
+        toolConflict={id,code:reply.conflictCode};
+        tool.status.textContent='A memory choice is pending. Choose Yes, No or Cancel below.';
+        addConflictActions(result,reply.conflictCode,dispatch,true);
+      }else if(reply.conflictCode&&toolConflict?.id===id){
+        // A read-only view cannot hide an unresolved choice: repeat the exact
+        // token-bound buttons without creating a new decision.
+        addConflictActions(result,reply.conflictCode,dispatch,true);
+        tool.status.textContent='The same memory choice is still pending.';
+      }
+      addReplyDetails(result,reply);return true;
+    }catch(error){
+      if(choice&&oldConflict&&toolConflict?.id===id&&!pendingConflict)pendingConflict=oldConflict;
+      if(window.MochiDesktop.active(id)){
+        tool.status.textContent='Tool request failed. Nothing was automatically retried.';
+        const detail=error.message+(error.requestId?' Reference: '+error.requestId:'');
+        const result=window.MochiDesktop.toolResult(id,'Tool request failed',detail);
+        if(result&&pendingConflict&&toolConflict?.id===id)addConflictActions(result,pendingConflict,(c,l)=>sayTool(c,l,undefined,id),true);
+      }
+      return false;
+    }finally{finishToolJob();}
+  }
+  async function say(prompt, displayText, boardRequest) {
+    if (busy || recorder || micPending || !prompt) return false;
+    hush();
+    const thisTurn = ++turnNumber;
+    lastTranslationText = null;
+    clearAutomaticTranslation();
+    busy = true;
+    form.setAttribute('aria-busy', 'true');
+    log.querySelectorAll('.lab-actions button, .memory-conflict-actions button').forEach(button => { button.disabled = true; });
+    show(displayText || prompt, 'user');
+    const waiting = show('Thinking…');
+    mood('thinking');
+    try {
+      const reply = await ask(prompt);
+      if(toolConflict&&!pendingConflict){
+        toolConflict=null;
+        if(currentTool){currentTool.status.textContent='Memory choice resolved or cancelled in chat.';}
+        document.querySelectorAll('#mochi-mini-desktop .memory-conflict-actions button').forEach(b=>b.disabled=true);
+      }
+      waiting.textContent = reply.text;
+      if(!reply.command && !reply.referenceOnly && typeof reply.text==='string' && reply.text.length<=200) lastTranslationText=reply.text;
+      // Explicit host metadata (or an owner-selected reader action) routes
+      // artifacts to the display surface; never parse model prose as proof.
+      let boardLabel = null, boardBody = reply.text;
+      if (boardRequest === 'reference') boardLabel='Local reference';
+      else if(reply.presentation?.kind === 'recipe') boardLabel='Local recipe';
+      else if(reply.presentation?.kind === 'book') boardLabel='Local book';
+      else if(reply.writing?.status === 'draft_only') boardLabel='Writing draft · not saved';
+      else if(reply.reasoning?.source === 'local_deterministic' && reply.reasoning.status === 'supported' &&
+              typeof reply.reasoning.explanation === 'string' && reply.reasoning.explanation.length > 30) {
+        boardLabel='Worked reasoning';boardBody=reply.text+'\n\n'+reply.reasoning.explanation;
+      }
+      if(boardLabel&&currentTool&&window.MochiDesktop?.active(currentTool.id)){
+        // While reading a tool, ordinary messages do not replace its result or
+        // controls. The owner can explicitly open a new chat artifact.
+        const open=document.createElement('button');open.type='button';open.textContent='Display on mini desktop';
+        open.addEventListener('click',()=>window.MochiDesktop?.text(boardLabel,boardBody));
+        waiting.appendChild(open);
+      }else if(boardLabel && window.MochiDesktop?.text(boardLabel, boardBody)){
+        // Existing chat text remains recoverable; the mini desktop is only
+        // a view and is never a second message, memory, or history stream.
+        if(boardLabel !== 'Worked reasoning'){
+          waiting.textContent='Displayed on the mini desktop.';
+          const original=document.createElement('details');
+          const summary=document.createElement('summary');summary.textContent='Show full reply here';
+          const text=document.createElement('div');text.textContent=reply.text;
+          const reopen=document.createElement('button');reopen.type='button';reopen.textContent='Reopen on mini desktop';
+          reopen.addEventListener('click',()=>window.MochiDesktop?.text(boardLabel,boardBody));
+          original.append(summary,text,reopen);waiting.appendChild(original);
+        }
+      }
+      // re-adding the bubble is what starts her talking animation
+      log.insertBefore(waiting, waiting.nextSibling);
+      // never from the model's own words, only from MOCHI's review list
+      if (reply.command && /^review( queue)?[.!?]*$/i.test(prompt)) addDecisions(waiting, reply.text);
+      if (reply.command && /^lab(?:\s|$)/i.test(prompt)) addLabActions(waiting, reply.labActions);
+      if (reply.conflictCode) addConflictActions(waiting, reply.conflictCode);
+      addReplyDetails(waiting,reply);
       speak(reply.text);
+      await translateOrdinaryReply(waiting,reply,thisTurn);
       // A slow or disconnected mood request may never block ordinary chat.
       void showMood(thisTurn);
     } catch (error) {
@@ -502,8 +703,10 @@
     const text = box.value.trim();
     if (busy || recorder || micPending || !text) return;
     box.value = '';
-    if (/^https?:\/\/\S+$/i.test(text) && window.MochiDesktop?.link(text)){
-      show('Shared link','user');show('Link displayed. I have not opened it.');return;
+    if (/^https?:\/\/\S+$/i.test(text)){
+      if(window.MochiDesktop?.link(text)){show('Shared link','user');show('Link displayed. I have not opened it.');}
+      else{box.value=text;}
+      return;
     }
     say(text);
   });
@@ -513,24 +716,45 @@
   quick.className = 'quick';
   // Left-side tools use the existing command paths; no generic executable
   // endpoint and no duplicate model/approval path.
-  const toolBox=document.createElement('section');toolBox.className='mochi-tool-box';toolBox.hidden=true;
-  toolBox.setAttribute('aria-label','Tool controls');
-  const toolHeading=document.createElement('h3'), toolBody=document.createElement('div');
-  const dismissTool=document.createElement('button');dismissTool.textContent='Close tool';dismissTool.type='button';
-  dismissTool.addEventListener('click',()=>{toolBox.hidden=true;toolBody.replaceChildren();});
-  toolBox.append(toolHeading,toolBody,dismissTool);
+  let toolBody;
   const element=(tag,text)=>{const el=document.createElement(tag);if(text!==undefined)el.textContent=text;return el;};
   function action(label,fn){const b=element('button',label);b.type='button';b.addEventListener('click',fn);toolBody.appendChild(b);return b;}
   function input(label,max=200){const l=element('label',label),i=element('input');i.type='text';i.maxLength=max;i.autocomplete='off';i.setAttribute('aria-label',label);l.appendChild(i);toolBody.appendChild(l);return i;}
-  function group(label,fn){const b=element('button',label);b.type='button';b.addEventListener('click',()=>{toolHeading.textContent=label;toolBody.replaceChildren();toolBox.hidden=false;fn();});quick.appendChild(b);return b;}
-  function direct(label,command){const b=element('button',label);b.type='button';b.addEventListener('click',()=>say(command));quick.appendChild(b);}
-  function simple(label,command,inputLabel){group(label,()=>{const i=input(inputLabel);action(label==='Dictionary'?'Look up':'Calculate',()=>{if(i.value.trim())say(command+i.value.trim());});action(label==='Dictionary'?'Dictionary help':'Conversion help',()=>say(label==='Dictionary'?'dictionary':'convert'));});}
-  group('Help',()=>{toolBody.appendChild(element('p','Choose a tool, or just talk to Mochi.'));action('Show command reference',()=>say('help'));});
-  group('Notes',()=>{const note=input('Note to remember',500);action('Remember',()=>{if(note.value.trim())say('Remember that '+note.value.trim());});action('Show remembered notes',()=>say('what do you remember'));});
-  direct('Review','review');direct('Skills','skills');direct('Handoff','handoff');
-  group('Rehabilitation Lab',()=>{action('Run self-check',()=>say('lab self-check'));action('Open lab guide',()=>say('lab help'));});
-  group('Workspace',()=>{action('List drafts',()=>say('workspace list'));action('List journal',()=>say('workspace journal list'));const name=input('Draft name',80);action('Read draft',()=>{if(name.value.trim())say('workspace read '+name.value.trim());});action('Workspace guide',()=>say('workspace help'));});
-  const brainButton=element('button','Brain');brainButton.type='button';brainButton.addEventListener('click',()=>{const s=document.getElementById('settingsButton'),p=document.getElementById('settingsPanel');if(p?.hidden)s?.click();document.getElementById('mochi-connector-settings-tab')?.click();});quick.appendChild(brainButton);
+  function group(label,fn){
+    const b=element('button',label);b.type='button';
+    b.addEventListener('click',()=>{
+      const panel=element('section');panel.className='mochi-tool-box';panel.setAttribute('aria-label','Tool controls');
+      const status=element('p','Ready.');status.setAttribute('role','status');
+      const content=element('div');panel.append(status,content);
+      let id;
+      const canLeave=()=>{
+        if(toolRunning||(pendingConflict&&toolConflict?.id===id)){
+          status.textContent=toolRunning?'Finish the current tool request first.':'Resolve or cancel the memory choice before leaving this tool.';
+          return false;
+        }
+        return true;
+      };
+      const record={label,status,prefill:null,cleanup:null};
+      id=window.MochiDesktop?.openTool(label,panel,{canLeave,cleanup:()=>{
+        record.cleanup?.();if(currentTool===record){currentTool=null;toolBody=null;}
+      }});
+      if(!id)return;
+      record.id=id;currentTool=record;toolBody=content;fn(record);
+    });quick.appendChild(b);return b;
+  }
+  function direct(label,command){group(label,()=>{action('Refresh '+label,()=>sayTool(command));void sayTool(command);});}
+  function simple(label,command,inputLabel){group(label,()=>{const i=input(inputLabel);action(label==='Dictionary'?'Look up':'Calculate',()=>{if(i.value.trim())sayTool(command+i.value.trim());});action(label==='Dictionary'?'Dictionary help':'Conversion help',()=>sayTool(label==='Dictionary'?'dictionary':'convert'));});}
+  group('Help',()=>{toolBody.appendChild(element('p','Choose a tool, or just talk to Mochi.'));action('Show command reference',()=>sayTool('help'));});
+  group('Notes',()=>{const note=input('Note to remember',500);action('Remember',()=>{if(note.value.trim())sayTool('Remember that '+note.value.trim());});action('Show remembered notes',()=>sayTool('what do you remember'));});
+  direct('Review','review');direct('Skills','skills');direct('Handoff','handoff');direct('Objectives','objectives');
+  group('Rehabilitation Lab',record=>{
+    action('Run self-check',()=>sayTool('lab self-check'));action('Open lab guide',()=>sayTool('lab help'));
+    const command=input('Lab command to review or submit',8000);
+    record.prefill=value=>{command.value=value;record.status.textContent='Review the command and add your own reason if requested. Submit explicitly when ready.';command.focus();command.setSelectionRange(value.length,value.length);};
+    action('Submit entered lab command',()=>{if(/^(?:lab(?:\s|$)|welcome\s+|open case\s+|start\s+\d+\s*$)/i.test(command.value.trim()))sayTool(command.value.trim());else record.status.textContent='Enter an explicit Lab command.';});
+  });
+  group('Workspace',()=>{action('List drafts',()=>sayTool('workspace list'));action('List journal',()=>sayTool('workspace journal list'));const name=input('Draft name',80);action('Read draft',()=>{if(name.value.trim())sayTool('workspace read '+name.value.trim());});action('Workspace guide',()=>sayTool('workspace help'));});
+  group('Brain',record=>{if(connectorSettings){connectorSettings.mount(toolBody);record.cleanup=()=>connectorSettings.restore();}action('Brain status',()=>sayTool('brain status'));action('Brain help',()=>sayTool('brain help'));});
   simple('Dictionary','Define ','Word or term');
   group('Academy',async()=>{
     const select=element('select');select.setAttribute('aria-label','Local library reference');const info=element('p','Loading verified local catalog…');
@@ -541,38 +765,48 @@
       if(item.kind==='academy') {const number=/^[1-9]\d{0,4}$/.test(page.value.trim())?page.value.trim():'1';command='Book: '+item.id+' '+number;}
       else if(item.kind==='original'){const section=/^(?:chapter|section) [1-9]\d{0,2}$/.test(page.value.trim())?page.value.trim():item.sections?'sections':'chapters';command='Book: '+item.id+' '+section;}
       else {if(item.state==='disabled'){info.textContent='This pack was disabled. Enable the selected pack first.';return;}command='Read me '+item.id;}
-      say(command,'Open '+item.title,'reference');});
+      sayTool(command,'Open '+item.title,'reference');});
     action('Find or study',()=>{const item=selected(),q=query.value.trim();if(!item||!q)return;
       if(item.kind==='pack'&&item.state==='disabled'){info.textContent='Enable the selected pack first.';return;}
       const command=item.kind==='pack'?'Study '+item.id+': '+q:'Find in book: '+item.id+' | '+q;
-      say(command,'Find '+q,'reference');});
-    action('Next part / page',()=>{const item=selected();if(!item)return;if(item.kind==='pack'){say('next part','Next part','reference');return;}
-      if(item.kind==='academy'){const n=/^[1-9]\d{0,4}$/.test(page.value.trim())?Number(page.value)+1:2;page.value=String(n);say('Book: '+item.id+' '+n,'Next page','reference');}
+      sayTool(command,'Find '+q,'reference');});
+    action('Next part / page',()=>{const item=selected();if(!item)return;if(item.kind==='pack'){sayTool('next part','Next part','reference');return;}
+      if(item.kind==='academy'){const n=/^[1-9]\d{0,4}$/.test(page.value.trim())?Number(page.value)+1:2;page.value=String(n);sayTool('Book: '+item.id+' '+n,'Next page','reference');}
       else {info.textContent='Choose a chapter or section to open; original editions keep their own numbering.';}});
-    action('Enable selected bundled pack',()=>{const item=selected();if(item?.kind==='pack'&&item.state==='disabled')say('Enable bundled pack '+item.id);else info.textContent='Choose a disabled bundled pack. Reopen Academy after enabling.';});
-    action('Show reference catalog',()=>say('academy'));
+    action('Enable selected bundled pack',()=>{const item=selected();if(item?.kind==='pack'&&item.state==='disabled')sayTool('Enable bundled pack '+item.id);else info.textContent='Choose a disabled bundled pack. Reopen Academy after enabling.';});
+    action('Show reference catalog',()=>sayTool('academy'));
     try{const r=await fetch('/library',{cache:'no-store'});if(!r.ok)throw Error('Local library unavailable');const data=await r.json();
       items=[...data.books,...data.packs].filter(x=>typeof x.title==='string'&&/^[a-z0-9-]{1,80}$/.test(x.id)&&['academy','original','pack'].includes(x.kind));
       items.forEach((item,index)=>{const option=element('option',item.title+(item.kind==='pack'?' · '+(item.state==='disabled'?'disabled':item.state==='local-copy'?'local copy':'bundled pack'):''));option.value=String(index);select.appendChild(option);});
       info.textContent=items.length+' local references · open in place. No extra pack copy needed.';}catch(error){info.textContent=error.message;}
   });
   simple('Convert','Convert: ','Conversion');
-  group('Memory Compiler',()=>{action('Memory lifecycle',()=>say('memory lifecycle'));action('Review candidates',()=>say('memory candidates'));action('Compiler overview',()=>say('memory compiler'));});
-  group('Translation',()=>{
+  group('Memory Compiler',()=>{action('Memory lifecycle',()=>sayTool('memory lifecycle'));action('Review candidates',()=>sayTool('memory candidates'));action('Compiler overview',()=>sayTool('memory compiler'));});
+  group('Translation',record=>{
     const select=element('select');select.setAttribute('aria-label','Translation language');
     for(const [value,name] of [['italian','Italian'],['latin','Latin'],['sumerian','Sumerian']]){const o=element('option',name);o.value=value;select.appendChild(o);}
-    toolBody.append(element('p','Optional offline preview of the most recent short chat reply. English stays unchanged. Only verified supported phrases are translated.'),select);
+    select.value=translationTarget;
+    const autoLabel=element('label','Auto-translate supported replies');
+    const auto=element('input');auto.type='checkbox';auto.checked=autoTranslate;auto.disabled=translationTarget==='sumerian';
+    auto.setAttribute('aria-label','Auto-translate supported replies');autoLabel.appendChild(auto);
+    const autoNote=element('p',translationStatusText);autoNote.setAttribute('role','status');translationStatus=autoNote;
+    record.cleanup=()=>{if(translationStatus===autoNote)translationStatus=null;};
+    select.addEventListener('change',()=>{saveTranslationPreference(select.value,auto.checked);auto.checked=autoTranslate;auto.disabled=translationTarget==='sumerian';});
+    auto.addEventListener('change',()=>saveTranslationPreference(select.value,auto.checked));
+    toolBody.append(element('p','Optional offline preview of the most recent short chat reply. English stays unchanged. Only verified supported phrases are translated.'),select,autoLabel,autoNote);
     const status=element('p','Choose a language.');toolBody.appendChild(status);
     action('Translate latest reply',async()=>{
       const source=lastTranslationText,turn=turnNumber,target=select.value;
-      if(!source||busy){status.textContent='No suitable short chat reply is available.';return;}
+      const id=currentTool?.id;
+      if(!source||!id){status.textContent='No suitable short chat reply is available.';return;}
+      if(!startToolJob()){status.textContent='Finish the current chat or tool request first.';return;}
       try{const r=await post('/translate-display',{text:source,target});
         if(turn!==turnNumber||!status.isConnected||source!==lastTranslationText||select.value!==target)return;
         if(r.status==='meaning_preserved'&&typeof r.translation==='string'){
-          window.MochiDesktop?.text('Offline translation · '+select.selectedOptions[0].textContent,r.translation+'\n\nOriginal English: '+source);
+          window.MochiDesktop?.toolResult(id,'Offline translation · '+select.selectedOptions[0].textContent,r.translation+'\n\nOriginal English: '+source);
           status.textContent='Verified within the supported local phrases.';
         }else status.textContent='This reply is outside the verified translation coverage. The English remains unchanged.';
-      }catch(e){if(status.isConnected)status.textContent='Translation unavailable: '+e.message;}
+      }catch(e){if(status.isConnected)status.textContent='Translation unavailable: '+e.message;}finally{finishToolJob();}
     });
   });
   group('Readiness',async()=>{const status=element('p','Checking local runtime…');toolBody.appendChild(status);
@@ -582,13 +816,12 @@
       if(a.background_shutdown_available){
         action('Quit Mochi',async()=>{if(busy||recorder||micPending){status.textContent='Finish the current chat or recording before quitting.';return;}
           if(!window.confirm('Quit the local Mochi background process? Saved memories and files are retained.'))return;
-          hush();
+          if(!startToolJob())return;hush();
           try{await post('/runtime/quit',{confirm:'quit_mochi',session_id:session});status.textContent='Mochi is stopping. You can close this page and launch her again.';}
-          catch(error){status.textContent='Could not quit: '+error.message;}
+          catch(error){status.textContent='Could not quit: '+error.message;}finally{finishToolJob();}
         });
       }else status.textContent+='\nForeground runtime: close its launcher or press Ctrl+C there.';}
     catch(error){status.textContent=error.message;}});
-  quick.appendChild(toolBox);
   function addButton(label, title, parent, onClick) {
     const button = document.createElement('button');
     button.type = 'button';
@@ -599,8 +832,9 @@
     parent.appendChild(button);
     return button;
   }
+  const voiceControls=element('div');
   const readLabel = () => 'Read aloud: ' + (aloud ? 'on' : 'off');
-  const aloudButton = addButton(readLabel(), 'Read her replies aloud', quick, (button) => {
+  const aloudButton = addButton(readLabel(), 'Read her replies aloud', voiceControls, (button) => {
     aloud = !aloud;
     try { localStorage.setItem('mochi_aloud', aloud ? 'on' : 'off'); } catch (e) {}
     if (!aloud) hush();
@@ -608,9 +842,10 @@
     button.setAttribute('aria-pressed', String(aloud));
   });
   aloudButton.setAttribute('aria-pressed', String(aloud));
-  MochiSpeech.controls(quick, speech, () => !busy && !recorder && !micPending);
-  addButton('Clear', 'Clear the screen and forget this conversation', quick, async () => {
-    if (busy) return;
+  MochiSpeech.controls(voiceControls, speech, () => !busy && !recorder && !micPending, {expanded:true});
+  group('Voice settings',()=>{toolBody.appendChild(voiceControls);});
+  async function clearConversation(){
+    if (busy||recorder||micPending){if(currentTool)currentTool.status.textContent='Finish the current chat or recording first.';return;}
     busy = true;
     hush();
     let failure = null;
@@ -618,11 +853,11 @@
       try { await post('/chat', {prompt: 'forget our conversation', session_id: session}); }
       catch (e) { failure = e; }
     }
-    pendingConflict = null;
+    pendingConflict = null;toolConflict=null;
     lastTranslationText = null;
     ++turnNumber;
     log.textContent = '';
-    window.MochiDesktop?.clear();
+    if(!failure)window.MochiDesktop?.clear(true);
     if (failure) {
       // Retain the exact ID locally so Clear can retry this deletion.
       // Discarding the ID here strands an unconfirmed saved conversation.
@@ -633,7 +868,8 @@
       try { localStorage.removeItem('mochi-session'); } catch (e) {}
     }
     busy = false;
-  });
+  }
+  group('Clear',()=>{toolBody.appendChild(element('p','Clear the chat and request deletion of this conversation. Saved personal notes are separate.'));addButton('Clear chat','Clear the screen and forget this conversation',toolBody,clearConversation);});
   form.before(quick);
 
   const picker = document.createElement('input');

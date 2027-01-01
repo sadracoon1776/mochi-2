@@ -71,7 +71,7 @@ class BundledPackTests(unittest.TestCase):
                 self.assertEqual(manifest["title"], title)
                 self.assertEqual(tuple(manifest.get("aliases", [])), aliases)
                 count += 1
-        self.assertEqual(count, 9)
+        self.assertEqual(count, 10)
 
     def test_unrelated_dispatch_never_opens_installed_reference_packs(self):
         for pack_id in packs.BUNDLED_PACKS:
@@ -83,14 +83,14 @@ class BundledPackTests(unittest.TestCase):
                 self.assertIsNone(packs.handle(self.app, "mochi-local", prompt))
             self.assertIn("Bundled local reference packs", packs.handle(self.app, "mochi-local", "bundled packs"))
         self.assertIn("rhythm", packs.handle(self.app, "mochi-local", "Study musical glossary: rhythm").lower())
-        self.assertEqual(len(packs.saved(self.app)), 9)
+        self.assertEqual(len(packs.saved(self.app)), 10)
 
     def test_fresh_boot_and_explicit_study_install(self):
         self.assertEqual(packs.saved(self.app), [])
         self.assertIn("bundled original; direct study", self.ask("packs"))
         catalog = self.ask("bundled packs")
         self.assertIn("collective-research-supplement", catalog)
-        self.assertEqual(catalog.count("direct read; no installed copy"), 9)
+        self.assertEqual(catalog.count("direct read; no installed copy"), 10)
         self.assertIn("MOCHI Collective Journey Doctrine",
                       self.ask("Study journey doctrine: reconstitution"))
         self.assertEqual(packs.saved(self.app), [])
@@ -113,13 +113,13 @@ class BundledPackTests(unittest.TestCase):
         self.assertEqual(target.read_bytes(), saved)
         self.calls.assert_not_called()
 
-    def test_all_nine_import_by_explicit_id_preserving_scope_and_holds(self):
+    def test_all_ten_import_by_explicit_id_preserving_scope_and_holds(self):
         for pack_id in packs.BUNDLED_PACKS:
             self.assertIn("I added the knowledge pack",
                           self.ask(f"Install bundled pack {pack_id}"), pack_id)
         rows = {p["id"]: p for _, p in packs.saved(self.app)}
         self.assertEqual(set(rows), set(packs.BUNDLED_PACKS))
-        self.assertEqual(sum(not e["review"] for p in rows.values() for e in p["knowledge"]), 1079)
+        self.assertEqual(sum(not e["review"] for p in rows.values() for e in p["knowledge"]), 1115)
         self.assertEqual(sum(e["review"] for p in rows.values() for e in p["knowledge"]), 23)
         self.assertEqual([p_id for p_id, p in rows.items() if p["retrieval_scope"] == "general"], ["paleozoic-diet"])
         self.calls.assert_not_called()

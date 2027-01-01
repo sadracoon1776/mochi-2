@@ -188,9 +188,9 @@ def wire_sakura(page: bytes) -> bytes:
             return page
         css = b"""<style>
 #mochiSakura{position:absolute;z-index:1;inset:-2%;width:104%;height:104%;object-fit:fill;pointer-events:none;
- transform-origin:5% 100%;opacity:.86;animation:sakura-breeze 9s ease-in-out infinite;will-change:transform}
+ transform-origin:5% 100%;opacity:.86;animation:sakura-breeze var(--tree-period,9s) ease-in-out infinite;will-change:transform}
 #mochiSakura[hidden]{display:none!important}
-@keyframes sakura-breeze{0%,100%{transform:skewX(-.45deg) rotate(-.18deg)}48%{transform:skewX(.65deg) rotate(.2deg)}72%{transform:skewX(.14deg) rotate(.03deg)}}
+@keyframes sakura-breeze{0%,100%{transform:skewX(var(--tree-lean,-.45deg)) rotate(var(--tree-rotate-back,-.18deg))}48%{transform:skewX(var(--tree-gust,.65deg)) rotate(var(--tree-rotate-forward,.2deg))}72%{transform:skewX(var(--tree-settle,.14deg)) rotate(.03deg)}}
 @media(prefers-reduced-motion:reduce){#mochiSakura{animation:none;transform:none}}
 </style>"""
         tree = b'<img id="mochiSakura" alt="" aria-hidden="true" src="data:image/webp;base64,'+art["data"].encode("ascii")+b'"/>'

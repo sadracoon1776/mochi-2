@@ -203,3 +203,203 @@ def live_weather_reply(prompt):
     return ("I don't have live weather observations or a forecast in my offline knowledge. "
             "I won't guess your location or the conditions. Share a current forecast or observation, "
             "and I can help interpret it. A live answer needs an explicitly enabled weather source.")
+
+
+# Explicit complete dates only: ISO or a named month with year. Slash dates,
+# incomplete years, clocks, business-day schedules and locations are not
+# silently interpreted as ordinary Gregorian date arithmetic.
+_DATE_TOKEN=r"(?:\d{4}-\d{2}-\d{2}|(?:"+"|".join(_MONTH_NAMES)+r") \d{1,2},? \d{4}|\d{1,2} (?:"+"|".join(_MONTH_NAMES)+r") \d{4}|today|yesterday|tomorrow)"
+_DATE_QUESTION=r"(?:what|which) (?:day(?: of the week)?|date) (?:is(?: it)?|was(?: it)?|will (?:it )?be|would (?:it )?be)"
+_DATE_UNIT=r"(days?|weeks?)"
+
+
+# Fixed grammar is compiled once, outside per-turn regex-cache probes.
+_CALENDAR_ISO=re.compile(r"\d{4}-\d{2}-\d{2}")
+_CALENDAR_MONTH_FIRST=re.compile(r"([a-z]+) (\d{1,2}),? (\d{4})")
+_CALENDAR_DAY_FIRST=re.compile(r"(\d{1,2}) ([a-z]+) (\d{4})")
+
+
+def _calendar_date(value,clock,today):
+    if value in {"today","yesterday","tomorrow"}:
+        if today is None:raise ValueError("Local clock unavailable.")
+        return today+timedelta(days={"today":0,"yesterday":-1,"tomorrow":1}[value])
+    if _CALENDAR_ISO.fullmatch(value):
+        return date.fromisoformat(value)
+    m=_CALENDAR_MONTH_FIRST.fullmatch(value)
+    if m:return date(int(m[3]),_MONTH_NAMES.index(m[1])+1,int(m[2]))
+    m=_CALENDAR_DAY_FIRST.fullmatch(value)
+    if m:return date(int(m[3]),_MONTH_NAMES.index(m[2])+1,int(m[1]))
+    raise ValueError("Invalid calendar date.")
+
+
+# Fixed grammar is compiled once, outside per-turn regex-cache probes.
+_DATE_TRIGGER=re.compile(r"\b(?:day|days|week|weeks|date|weekday)\b")
+_DATE_OFFSET=re.compile(_DATE_QUESTION+r" (.+?) "+_DATE_UNIT+r" (after|before|from) ("+_DATE_TOKEN+r")")
+_DATE_RELATIVE=re.compile(_DATE_QUESTION+r" (?:(in) (.+?) "+_DATE_UNIT+r"|(.+?) "+_DATE_UNIT+r" (ago|from now))")
+_DATE_OPERATION=re.compile(r"(?:please )?(add|subtract) (.+?) "+_DATE_UNIT+r" (to|from) ("+_DATE_TOKEN+r")")
+_DATE_INTERVAL=re.compile(r"how many days (?:are |is |were )?(?:between ("+_DATE_TOKEN+r") and ("+_DATE_TOKEN+r")|from ("+_DATE_TOKEN+r") to ("+_DATE_TOKEN+r"))")
+_DATE_UNTIL=re.compile(r"how many days (?:are there )?until ("+_DATE_TOKEN+r")")
+_DATE_WEEKDAY=re.compile(r"(?:what|which) (?:day of the week|weekday) (?:is|was|will be) ("+_DATE_TOKEN+r")")
+_DATE_RELATIVE_TOKEN=re.compile(r"\b(today|yesterday|tomorrow)\b")
+
+
+def date_arithmetic_reply(prompt,clock=None):
+    """Exact day/week offsets, elapsed intervals and weekday lookup.
+
+    Fully anchored grammar; no interpreting dates from a story, inferred
+    timezone, partial month arithmetic or business/calendar scheduling.
+    """
+    if not isinstance(prompt,str) or len(prompt)>220:
+        return None
+    text=" ".join(prompt.casefold().strip().rstrip("?.! ").split())
+    if not any(token in text for token in ("day","week","date")) or not _DATE_TRIGGER.search(text):return None
+    # Keep number grammar shared with ordinary arithmetic, but accept only
+    # positive integer counts (zero valid). Reject signs on "before/after"
+    # rather than silently treating a double negative as an instruction.
+    from .notes import _number_operand
+    m=_DATE_OFFSET.fullmatch(text)
+    relative=_DATE_RELATIVE.fullmatch(text)
+    operation=_DATE_OPERATION.fullmatch(text)
+    interval=_DATE_INTERVAL.fullmatch(text)
+    until=_DATE_UNTIL.fullmatch(text)
+    weekday=_DATE_WEEKDAY.fullmatch(text)
+    if not (m or relative or operation or interval or weekday or until):return None
+    today=clock.local().date() if clock and (relative or until or _DATE_RELATIVE_TOKEN.search(text)) else None
+    def count(raw,unit):
+        from fractions import Fraction
+        if raw.startswith(("-","minus ","negative ","+")):
+            raise ValueError("Use a nonnegative count with an explicit direction.")
+        normalized=_number_operand(raw)
+        if normalized is None:return None
+        n=Fraction(normalized)
+        if n.denominator!=1 or not 0<=n<=36600:
+            raise ValueError("Use a whole nonnegative count no greater than 36,600.")
+        days=int(n)*(7 if unit.startswith("week") else 1)
+        if days>36600:raise ValueError("The offset exceeds 36,600 days.")
+        return days
+    def render(d):
+        return d.strftime("%A, %B %d, %Y")+f" ({d.isoformat()})."
+    try:
+        if interval:
+            backward=interval[3] is not None
+            start=_calendar_date(interval[3] if backward else interval[1],clock,today)
+            end=_calendar_date(interval[4] if backward else interval[2],clock,today)
+            signed=(end-start).days
+            number=signed if backward else abs(signed)
+            return f"{number} day{'s' if abs(number)!=1 else ''}. This is elapsed calendar-day difference, not an inclusive count."
+        if until:
+            if today is None:raise ValueError("Local clock unavailable.")
+            target=_calendar_date(until[1],clock,today)
+            days=(target-today).days
+            if days<0:return f"That date was {-days} calendar days ago, using the computer's local date ({today.isoformat()})."
+            return f"{days} calendar day{'s' if days!=1 else ''} until {target.isoformat()}, using the computer's local date ({today.isoformat()})."
+        if weekday:
+            return render(_calendar_date(weekday[1],clock,today))
+        if relative:
+            raw,unit=(relative[2],relative[3]) if relative[1] else (relative[4],relative[5])
+            days=count(raw,unit)
+            if days is None:return None
+            if today is None:raise ValueError("Local clock unavailable.")
+            direction=1 if relative[1] or relative[6]=="from now" else -1
+            return f"{render(today+timedelta(days=direction*days))} Using the computer's local date ({today.isoformat()})."
+        if operation:
+            verb,raw,unit,connector,target=operation.groups()
+            if (verb=="add" and connector!="to") or (verb=="subtract" and connector!="from"):
+                return None
+            direction=1 if verb=="add" else -1
+        else:
+            raw,unit,connector,target=m.groups()
+            direction=-1 if connector=="before" else 1
+        days=count(raw,unit)
+        if days is None:return None
+        start=_calendar_date(target,clock,today)
+        return render(start+timedelta(days=direction*days))+(f" Using the computer's local date ({today.isoformat()})." if target in {"today","yesterday","tomorrow"} else "")
+    except (ValueError,OverflowError):
+        return "I can't calculate that date. Use a valid Gregorian date and a bounded whole number of days or weeks."
+
+
+# Optional manually supplied observation, not an OS weather API. It lives
+# only in the owner's active conversation, never a durable memory or cache.
+_WEATHER_FIELDS={"source","location","observed_at","temperature","unit","conditions"}
+_WEATHER_CONDITIONS={"clear","sunny","partly cloudy","cloudy","overcast","rain","light rain","heavy rain",
+                     "snow","light snow","heavy snow","fog","mist","thunderstorm","sleet","unknown"}
+
+
+# Fixed grammar is compiled once, outside per-turn regex-cache probes.
+_WEATHER_SNAPSHOT_PREFIX=re.compile(r"^weather snapshot\s*:",re.I)
+
+
+def weather_snapshot_command(prompt):
+    return isinstance(prompt,str) and (prompt.strip().casefold() in {"weather snapshot help","clear weather snapshot"}
+            or _WEATHER_SNAPSHOT_PREFIX.match(prompt.strip()) is not None)
+
+
+# Fixed grammar is compiled once, outside per-turn regex-cache probes.
+_WEATHER_SNAPSHOT_JSON=re.compile(r"weather snapshot\s*:\s*(.{1,1000})",re.I|re.S)
+_WEATHER_LABEL=re.compile(r"[\w][\w ,.'()-]{0,79}")
+_WEATHER_STAMP=re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})")
+_WEATHER_OFFSET=re.compile(r"([+-])(\d{2}):(\d{2})$")
+
+
+def parse_weather_snapshot(prompt,now=None):
+    """Validate bounded user-selected observation data, not source authority."""
+    import json,math
+    raw=_WEATHER_SNAPSHOT_JSON.fullmatch(prompt.strip())
+    if not raw:raise ValueError("Supply a bounded JSON observation.")
+    def distinct(pairs):
+        result={}
+        for k,v in pairs:
+            if k in result:raise ValueError("Duplicate snapshot field.")
+            result[k]=v
+        return result
+    data=json.loads(raw[1],object_pairs_hook=distinct)
+    if not isinstance(data,dict) or set(data)!=_WEATHER_FIELDS:raise ValueError("Invalid snapshot fields.")
+    for k in ("source","location"):
+        if not isinstance(data[k],str) or not _WEATHER_LABEL.fullmatch(data[k]) or not data[k].strip():
+            raise ValueError("Invalid source or location label.")
+    stamp=data["observed_at"]
+    if not isinstance(stamp,str) or not _WEATHER_STAMP.fullmatch(stamp):
+        raise ValueError("A timezone-aware ISO timestamp is required.")
+    offset=_WEATHER_OFFSET.search(stamp)
+    if offset and (int(offset[3])>=60 or int(offset[2])>14 or (offset[2]=="14" and offset[3]!="00")):
+        raise ValueError("Invalid timezone offset.")
+    observed=datetime.fromisoformat(stamp.replace("Z","+00:00"))
+    if observed.utcoffset() is None or abs(observed.utcoffset())>timedelta(hours=14):
+        raise ValueError("Invalid timezone offset.")
+    current=now or datetime.now(timezone.utc)
+    if current.tzinfo is None or observed>current:
+        raise ValueError("Observation cannot be in the future.")
+    v=data["temperature"];unit=data["unit"]
+    if type(v) not in {int,float} or not math.isfinite(v) or unit not in ("C","F") or not (-100<=v<=70 if unit=="C" else -148<=v<=158):
+        raise ValueError("Invalid temperature or units.")
+    conditions=data["conditions"]
+    if not isinstance(conditions,str) or conditions.casefold() not in _WEATHER_CONDITIONS:
+        raise ValueError("Unknown condition label.")
+    return {"source":data["source"],"location":data["location"],"observed_at":observed.isoformat(),
+            "temperature":v,"unit":unit,"conditions":conditions.casefold()}
+
+
+# Fixed grammar is compiled once, outside per-turn regex-cache probes.
+_WEATHER_FUTURE=re.compile(r"\b(?:tomorrow|tonight|forecast)\b")
+_WEATHER_PLACE=re.compile(r"\bin (.+?)(?: today| now| right now| currently)?$")
+
+
+def weather_snapshot_reply(snapshot,prompt,now=None):
+    """Return only a fresh observation for the named location; never forecast."""
+    if not snapshot:return None
+    if live_weather_reply(prompt) is None:return None
+    q=" ".join(prompt.casefold().strip().rstrip("?.! ").split())
+    # An observation cannot answer a future forecast even if recently saved.
+    if _WEATHER_FUTURE.search(q):return None
+    place=_WEATHER_PLACE.search(q)
+    if place and " ".join(place[1].split())!=" ".join(snapshot["location"].casefold().split()):
+        return None
+    current=now or datetime.now(timezone.utc)
+    observed=datetime.fromisoformat(snapshot["observed_at"])
+    age=current-observed
+    if age<timedelta(0) or age>timedelta(hours=1):
+        return ("The observation you shared for "+snapshot["location"]+" is stale or its timestamp is inconsistent. "
+                "I can't use it as current weather. Share a new observation; I haven't checked the web.")
+    return (f"Your shared observation for {snapshot['location']} reports {snapshot['temperature']} °{snapshot['unit']}, "
+            f"{snapshot['conditions']}, observed {snapshot['observed_at']} (source as supplied: {snapshot['source']}). "
+            "This is a recent user-supplied snapshot, not a live or independently verified measurement. I haven't checked the web.")

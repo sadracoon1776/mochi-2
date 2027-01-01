@@ -25,7 +25,8 @@ APP_FILES = {"MOCHI.bat", "UPDATE.bat", "bootstrap.py", "run.py", "update.py",
 VENDOR_MODULES = {"__init__.py", "models.py", "commons.py", "attentions.py", "modules.py", "transforms.py"}
 MODEL_EXCLUSIONS = {"tiny_llm.py", "train.py", "model/evaluate.py", "model/evaluate_app.py",
                     "model/latent_training.py", "build/mochi_tiny_v2.pt", "build/mochi_tiny_v2.json"}
-DENIED_COMPONENTS = {"data", ".data", ".venv", "venv", "__pycache__", "backups", ".git"}
+DENIED_COMPONENTS = {"data", ".data", ".venv", "venv", "__pycache__", "backups", ".git",
+                     "offline-kit", "tests"}
 MAX_FILE = 64 * 1024 * 1024
 FIXED_TIME = (2020, 1, 1, 0, 0, 0)
 sys.path.insert(0, str(ROOT / "MOCHI 2.0"))
@@ -39,7 +40,7 @@ def git(*args: str) -> bytes:
 
 def included(path: str) -> bool:
     p = PurePosixPath(path)
-    if p.is_absolute() or ".." in p.parts or any(c in DENIED_COMPONENTS for c in p.parts):
+    if p.is_absolute() or ".." in p.parts or any(c.casefold() in DENIED_COMPONENTS or c.casefold().startswith(".mochi-") for c in p.parts):
         return False
     if path in ROOT_FILES:
         return True
@@ -59,6 +60,30 @@ def included(path: str) -> bool:
     if rest.startswith("packs/"):
         return rest.count("/") == 1 and rest.endswith(".zip")
     return False
+
+
+# Explicit launch-time and user-facing dependencies. Generic source inclusion
+# still carries other runtime modules, but a selected commit missing these
+# must not produce an apparently complete source or personal offline kit.
+REQUIRED_RUNTIME = frozenset({
+    "Mochi-2 Interface.html",
+    *(APP + name for name in APP_FILES),
+    *(APP + "mochi_model/" + name for name in (
+        "bootstrap.py", "launch.py", "server.py", "interface.py", "background.py",
+        "background_launcher.py", "offline_bundle.py", "offline_install_manifest.json",
+        "desktop.js", "bridge.js", "pats.js", "extras.js", "sakura.js", "layout.js",
+        "speech.js", "portrait_poke.js", "translation_display.py",
+        "translation_provenance.py", "bilingual.py", "latin_reference.py",
+        "italian.py", "sumerian_reference.py", "reference_preflight.py",
+        "build/mochi_tiny_v1.pt", "build/corpus.txt",
+    )),
+})
+
+
+def required_paths():
+    return REQUIRED_RUNTIME | {APP + name for name in
+        references.PATHS | {references.MANIFEST, references.TAXONOMY_PATH,
+                            references.DATA_PACK_PATH, references.COOKBOOK_PACK_PATH} | references.FOUNDATIONS_FILES}
 
 
 def add(archive: zipfile.ZipFile, path: str, content: bytes) -> None:
@@ -114,17 +139,16 @@ def export(ref: str, output: Path, source_sha: str | None) -> dict:
             raise ValueError("Export asset exceeds bound: " + path)
         files.append((path, sha, size))
     files.sort()
-    required = {APP+"MOCHI.bat", APP+"UPDATE.bat", "Mochi-2 Interface.html",
-                APP+"mochi_model/build/mochi_tiny_v1.pt", APP+"mochi_model/build/corpus.txt",
-                APP+"mochi_model/speech.js", APP+"mochi_model/portrait_poke.js"}
-    required.update(APP + name for name in references.PATHS | {references.MANIFEST, references.TAXONOMY_PATH} | references.FOUNDATIONS_FILES)
     by_path = {path: (sha, size) for path, sha, size in files}
-    if not required <= set(by_path):
-        raise ValueError("Selected commit lacks required runtime assets.")
+    missing = required_paths() - set(by_path)
+    if missing:
+        raise ValueError("Selected commit lacks required runtime assets: " + ", ".join(sorted(missing)))
     rows = references.parse(git("cat-file", "blob", by_path[APP + references.MANIFEST][0]))
     for name, row in rows.items():
         references.verify_bytes(name, git("cat-file", "blob", by_path[APP + name][0]), row)
     references.verify_bytes(references.TAXONOMY_PATH, git("cat-file", "blob", by_path[APP + references.TAXONOMY_PATH][0]), references.TAXONOMY_ROW)
+    references.verify_bytes(references.DATA_PACK_PATH, git("cat-file", "blob", by_path[APP + references.DATA_PACK_PATH][0]), references.DATA_PACK_ROW)
+    references.verify_bytes(references.COOKBOOK_PACK_PATH, git("cat-file", "blob", by_path[APP + references.COOKBOOK_PACK_PATH][0]), references.COOKBOOK_PACK_ROW)
     foundation_row=references.parse_foundations_manifest(git("cat-file", "blob", by_path[APP + references.FOUNDATIONS_MANIFEST][0]))
     if foundation_row != references.FOUNDATIONS_ROW or foundation_row != references.foundation_code_pin(git("cat-file", "blob", by_path[APP + references.PREFLIGHT_PATH][0])):
         raise ValueError("Export foundational Academy code and manifest differ.")
@@ -152,24 +176,40 @@ def export(ref: str, output: Path, source_sha: str | None) -> dict:
 Source commit: {source_sha or commit}
 Verified content-tree identifier: {tree}
 
-Extract this ZIP. On Windows, open MOCHI 2.0/MOCHI.bat (the canonical HTML
-interface is served by the launcher). The opening reference package is verified
-before dependency setup. UPDATE.bat performs signed updates; use
-UPDATE.bat --verify-references to recheck the bundled assets offline.
-This is a fresh runtime source package, not a signed update archive, and is
-not a standalone compiled EXE. It contains native v1 and the local language
-and artwork assets; personal data, keys, dev tests, v2 experimental weights
-and extension/dev entrypoints are excluded.
+Extract this entire ZIP to a normal local folder. There are only two Windows
+entry points: MOCHI 2.0/MOCHI.bat launches the native chat and UPDATE.bat
+applies signed updates. The launcher opens the canonical HTML interface;
+do not launch the HTML, bootstrap.py or run.py separately.
+UPDATE.bat --verify-references rechecks the bundled reference assets offline.
 
-On a prepared machine, run MOCHI.bat --offline. Python and compatible
-installed dependencies/wheels are required. For the approved Piper voice,
-an explicit one-time MOCHI.bat --setup-piper downloads only its pinned
-dependencies and model assets; the model and optional Vosk recognition
-assets are not redistributed in this ZIP. Preserve those verified local
-assets under data/voice and follow RELEASING.md for offline preparation.
-No saved memory, API key or private runtime files are included. Keep a
-backup of an existing installation before migrating. The original
-synthesizer remains an explicit alternative; it is not a silent fallback.
+If this is the complete personal Windows x64 offline kit (offline-kit/ is
+present), read OFFLINE-KIT-README.txt. If necessary, manually install the
+supplied publisher-signed Python 3.13 x64 and VC runtime prerequisites.
+Double-click MOCHI.bat with no arguments. It verifies and installs the pinned
+offline payload into an isolated environment, starts the local background
+server, and opens the chat. Setup stays visible until the server is ready;
+then the command window closes. No Ollama, API key or internet is required.
+Use the interface Quit control or MOCHI.bat --stop-background before updating.
+Keep the verified kit available and preserve your private data.
+
+If this is only the source ZIP (no offline-kit/), Python and compatible local
+dependencies are required. Ordinary MOCHI.bat startup is native-only and
+offline, without downloads. For fully prepared source installs use
+MOCHI.bat --offline (foreground diagnostic mode), or prepare missing local
+dependencies using the verified personal kit or the offline wheelhouse
+instructions in RELEASING.md. To prepare native speech online, explicitly
+close MOCHI and run MOCHI.bat --setup-speech once. This installs pinned Piper
+Amy Medium and Vosk English and starts native offline chat without Ollama.
+Ordinary startup never downloads them. Source-only archives do not ship
+speech weights, prerequisites or wheelhouses; retain verified local assets
+under data/voice and follow RELEASING.md.
+
+This is a runtime source archive, not a signed update, not a compiled EXE.
+It contains native v1, local language and artwork assets, and the exact
+original learning-book archives. No saved memory, credentials, private runtime
+files, dev tests, v2 experimental weights or extension/dev entrypoints are
+included. Back up an existing installation before migrating. The original
+synthesizer is an explicit alternative, not a silent fallback.
 
 No signed release or clean Windows installation is implied by this ZIP.
 """

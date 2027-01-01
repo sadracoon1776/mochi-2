@@ -16,9 +16,9 @@ import update
 class FoundationArtifactsTests(unittest.TestCase):
     def test_all_exact_questions_and_aliases_have_single_source(self):
         info, by_key, by_id = academy._foundations()
-        self.assertEqual(len(by_id), 140)
-        self.assertEqual(len(by_key),311)
-        self.assertEqual(references.verify_foundations(),56389)
+        self.assertEqual(len(by_id), 170)
+        self.assertEqual(len(by_key),396)
+        self.assertEqual(references.verify_foundations(),75242)
         self.assertEqual(references.verify()[0],45)
         keys={academy._foundation_key(q) for r in academy.lessons()
               for q in (r["question"],*r.get("aliases",()))}
@@ -32,6 +32,26 @@ class FoundationArtifactsTests(unittest.TestCase):
                 self.assertEqual(answer.display_text,row["answer"])
                 self.assertIn(row["id"],answer.source_text)
                 self.assertIn(info["sources"][row["source"]],answer.source_text)
+
+    def test_extended_geography_and_source_boundaries(self):
+        for q, answer in (
+            ("What is Angola's capital city?", "Luanda"),
+            ("Name the formal capital of Benin", "Porto-Novo"),
+            ("Explain the difference between the ancient wonders and the 2007 voted wonders", "not ranked"),
+            ("Explain the different transport roles of xylem and phloem", "source and sink"),
+        ):
+            reply = academy.foundation_direct(q)
+            self.assertIsInstance(reply, packs.PrivateReference)
+            self.assertIn(answer, reply.display_text)
+            self.assertNotIn("http", reply.display_text)
+        for q in (
+            "Angola", "What is not Angola's capital city",
+            "What is Angola's capital city and my residence",
+            "Quote what is Angola's capital city",
+            "What is Benin's government seat today", "What is the highest ranked 2007 wonder",
+            "Explain xylem in chess", "Which continent am I currently in",
+        ):
+            self.assertIsNone(academy.foundation_direct(q), q)
 
     def test_unqualified_and_mixed_prompts_never_use_exact_card(self):
         for prompt in (
@@ -60,7 +80,7 @@ class FoundationArtifactsTests(unittest.TestCase):
             with patch.object(academy,'ROOT',data.parent):
                 self.assertIn("integer",academy.foundation_direct(q))
                 pinned=manifest.read_bytes()
-                manifest.write_bytes(pinned.replace(b'"bytes": 56389',b'"bytes": 56388'))
+                manifest.write_bytes(pinned.replace(b'"bytes": 75242',b'"bytes": 75241'))
                 self.assertIsNone(academy.foundation_direct(q))
                 self.assertRaises(ValueError,references.verify_foundations,root)
                 manifest.write_bytes(pinned)

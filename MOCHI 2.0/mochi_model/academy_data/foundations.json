@@ -1,7 +1,7 @@
 {
   "format": "mochi-academy-foundations/1",
   "title": "Foundational Knowledge Cards",
-  "edition": "1.0",
+  "edition": "1.1",
   "author": "MOCHI Collective original educational explanations",
   "checked": "2026-12-31",
   "authority": "Editorially cross-checked educational references; not independent verification by the runtime. No automatic memory writes or training.",
@@ -23,7 +23,20 @@
     "oceans": "NOAA National Ocean Service, Ocean Literacy: The Essential Principles and Fundamental Concepts of Ocean Sciences, version 3.1 (2021); How Many Oceans Are There?",
     "continents": "USGS World Today educational map; National Geographic Education, Continent (conventional geographic model)",
     "grammar": "Purdue University Online Writing Lab, Parts of Speech Overview, Sentence Clarity, Active and Passive Voice; original examples",
-    "digital": "NIST FIPS 180-4, definitions; NIST CSRC glossary, byte and checksum; original everyday digital examples"
+    "digital": "NIST FIPS 180-4, definitions; NIST CSRC glossary, byte and checksum; original everyday digital examples",
+    "capital_roles": "United Nations Group of Experts on Geographical Names, World Geographical Names Database; GeoNames Country Codes (secondary cross-check); capital roles and place names, not political endorsement",
+    "geographic_conventions": "UN Statistics Division M49 Standard Country or Area Codes; National Geographic Education Continent and National Geographic Map Policy (classification conventions)",
+    "historic_designations": "UNESCO World Heritage Centre, Memphis and its Necropolis, Babylon; New7Wonders, Declaration in Lisbon, 7 July 2007; National Geographic Education, Seven Wonders of the Ancient World",
+    "historic_wall": "UNESCO World Heritage Centre, The Great Wall, property 438",
+    "historic_petra": "UNESCO World Heritage Centre, Petra, property 326",
+    "historic_chichen": "UNESCO World Heritage Centre, Pre-Hispanic City of Chichen-Itza, property 483",
+    "historic_machu": "UNESCO World Heritage Centre, Historic Sanctuary of Machu Picchu, property 274; advisory body evaluation",
+    "geom_extension": "OpenStax Prealgebra 2e, Chapter 9; original mathematical derivations and examples",
+    "density_units": "NIST SI units and volume; original dimensional explanation",
+    "water_flux": "USGS Water Science School, Water Cycle and Condensation and the Water Cycle; original explanatory examples",
+    "solar_fusion": "NASA Science, Sun Facts and Stars; original explanatory wording",
+    "plant_transport": "OpenStax Biology 2e, Section 30.1 The Plant Body; original explanatory wording",
+    "cell_compare": "OpenStax Biology 2e, Chapters 4, 6 and 8; original explanatory wording"
   },
   "cards": [
     {
@@ -1595,6 +1608,361 @@
       "source": "digital",
       "aliases": [
         "What is the difference between lossless and lossy compression?"
+      ]
+    },
+    {
+      "id": "F141",
+      "topic": "Geography and capitals",
+      "term": "capital role",
+      "question": "How do capital functions differ from population size?",
+      "answer": "A capital has a formal or governmental role. A city with the most inhabitants need not be the capital, and different functions can be assigned to different cities.",
+      "source": "capital_roles",
+      "aliases": [
+        "Explain the difference between a capital role and a largest city",
+        "What distinguishes a national capital from its largest city"
+      ]
+    },
+    {
+      "id": "F142",
+      "topic": "Geography and capitals",
+      "term": "place jurisdiction",
+      "question": "How should a city and a country with related names be distinguished?",
+      "answer": "Identify the jurisdiction and the relation being asked about. A city and a sovereign country are different geographic entities even when their names sound alike.",
+      "source": "capital_roles",
+      "aliases": [
+        "Explain the distinction between city and country names"
+      ]
+    },
+    {
+      "id": "F143",
+      "topic": "Geography and capitals",
+      "term": "statistical region convention",
+      "question": "How does a statistical geographic region differ from a continental convention?",
+      "answer": "Statistical groupings assign areas according to an agreed classification for reporting. A continental model classifies land geographically and can use different conventions. Specify which system applies rather than treating one as universal.",
+      "source": "geographic_conventions",
+      "aliases": [
+        "Explain statistical regions versus continent conventions"
+      ]
+    },
+    {
+      "id": "F144",
+      "topic": "Geography and capitals",
+      "term": "transcontinental territory",
+      "question": "What does transcontinental territory imply about a country?",
+      "answer": "A country can span more than one continent. Its capital location, the location of a specified territory and its assigned statistical region are different questions; state which convention or territory is meant.",
+      "source": "geographic_conventions",
+      "aliases": [
+        "Explain why a capital location does not determine all national territory"
+      ]
+    },
+    {
+      "id": "F145",
+      "topic": "Geography and capitals",
+      "term": "capital of Angola",
+      "question": "Which city serves as Angola’s national capital?",
+      "answer": "Luanda is the capital of Angola.",
+      "source": "capital_roles",
+      "aliases": [
+        "What is Angola’s capital city",
+        "Name Angola’s capital",
+        "Which city serves as Angola's national capital?",
+        "What is Angola's capital city",
+        "Name Angola's capital"
+      ]
+    },
+    {
+      "id": "F146",
+      "topic": "Geography and capitals",
+      "term": "capital of Mozambique",
+      "question": "Which city serves as Mozambique’s national capital?",
+      "answer": "Maputo is the capital of Mozambique.",
+      "source": "capital_roles",
+      "aliases": [
+        "What is Mozambique’s capital city",
+        "Name Mozambique’s capital",
+        "Which city serves as Mozambique's national capital?",
+        "What is Mozambique's capital city",
+        "Name Mozambique's capital"
+      ]
+    },
+    {
+      "id": "F147",
+      "topic": "Geography and capitals",
+      "term": "capital of Madagascar",
+      "question": "Which city serves as Madagascar’s national capital?",
+      "answer": "Antananarivo is the capital of Madagascar.",
+      "source": "capital_roles",
+      "aliases": [
+        "What is Madagascar’s capital city",
+        "Name Madagascar’s capital",
+        "Which city serves as Madagascar's national capital?",
+        "What is Madagascar's capital city",
+        "Name Madagascar's capital"
+      ]
+    },
+    {
+      "id": "F148",
+      "topic": "Geography and capitals",
+      "term": "capital of Mauritius",
+      "question": "Which city serves as Mauritius’s national capital?",
+      "answer": "Port Louis is the capital of Mauritius.",
+      "source": "capital_roles",
+      "aliases": [
+        "What is Mauritius’s capital city",
+        "Name Mauritius’s capital",
+        "Which city serves as Mauritius's national capital?",
+        "What is Mauritius's capital city",
+        "Name Mauritius's capital"
+      ]
+    },
+    {
+      "id": "F149",
+      "topic": "Geography and capitals",
+      "term": "formal capital of Benin",
+      "question": "Which city is the formal capital of Benin?",
+      "answer": "Porto-Novo is Benin’s formal capital. The constitutional capital designation alone does not determine every seat-of-government function.",
+      "source": "capital_roles",
+      "aliases": [
+        "Name the formal capital of Benin"
+      ]
+    },
+    {
+      "id": "F150",
+      "topic": "Geography and capitals",
+      "term": "capital of The Gambia",
+      "question": "Which city serves as the national capital of The Gambia?",
+      "answer": "Banjul is the capital of The Gambia.",
+      "source": "capital_roles",
+      "aliases": [
+        "What is The Gambia’s capital city",
+        "Name The Gambia’s capital",
+        "What is The Gambia's capital city",
+        "Name The Gambia's capital"
+      ]
+    },
+    {
+      "id": "F151",
+      "topic": "Historical heritage",
+      "term": "traditional attribution and archaeological proof",
+      "question": "How does traditional attribution differ from archaeological proof of a monument?",
+      "answer": "A historical account can associate a place with a monument without establishing that the monument existed exactly as described. The Hanging Gardens are traditionally associated with Babylon; that attribution is not conclusive archaeological proof.",
+      "source": "historic_designations",
+      "aliases": [
+        "Explain traditional attribution versus archaeological proof in heritage"
+      ]
+    },
+    {
+      "id": "F152",
+      "topic": "Historical heritage",
+      "term": "wonders designation distinction",
+      "question": "How do the ancient wonders and the 2007 New7Wonders selection differ?",
+      "answer": "The classical ancient list reflects an older Mediterranean-world tradition. The New7Wonders roster was announced after a public vote in Lisbon in 2007; its elected sites were not ranked. UNESCO World Heritage status is a separate designation.",
+      "source": "historic_designations",
+      "aliases": [
+        "Explain the difference between the ancient wonders and the 2007 voted wonders"
+      ]
+    },
+    {
+      "id": "F153",
+      "topic": "Historical heritage",
+      "term": "construction periods of the Great Wall",
+      "question": "Why should the Great Wall be understood as a multi-period architectural ensemble?",
+      "answer": "Different Chinese states and dynasties built or rebuilt defenses over many centuries. The collective name refers to a series of fortifications rather than one structure made at one time.",
+      "source": "historic_wall",
+      "aliases": [
+        "Explain the multiple construction periods of the Great Wall of China"
+      ]
+    },
+    {
+      "id": "F154",
+      "topic": "Historical heritage",
+      "term": "rock-cut architecture at Petra",
+      "question": "What does Petra’s architecture show about cultural exchange?",
+      "answer": "Petra includes buildings and tombs carved into rock, with architecture showing multiple regional influences. It was a Nabataean center in present-day Jordan; original builders and modern jurisdiction are distinct.",
+      "source": "historic_petra",
+      "aliases": [
+        "Explain cultural exchange in the rock-cut city of Petra",
+        "What does Petra's architecture show about cultural exchange?"
+      ]
+    },
+    {
+      "id": "F155",
+      "topic": "Historical heritage",
+      "term": "Maya and Toltec heritage of Chichen Itza",
+      "question": "What architectural traditions are associated with the site of Chichen Itza?",
+      "answer": "Chichen Itza in the Yucatan preserves a combination of Maya and Central Mexican influences often described in relation to Maya-Toltec architecture. These influences do not make every structure identical in origin.",
+      "source": "historic_chichen",
+      "aliases": [
+        "Explain the combined architectural traditions at Chichen Itza",
+        "What architectural traditions are associated with the site of Chichén Itzá"
+      ]
+    },
+    {
+      "id": "F156",
+      "topic": "Historical heritage",
+      "term": "Machu Picchu purpose uncertainty",
+      "question": "Why should the historical purpose of Machu Picchu be stated cautiously?",
+      "answer": "The archaeological site is associated with the Inca civilization, but surviving structures and available historical evidence do not establish one universally accepted purpose for every part of the settlement. Distinguish evidence from interpretive hypotheses.",
+      "source": "historic_machu",
+      "aliases": [
+        "Explain uncertainty about the historical function of Machu Picchu"
+      ]
+    },
+    {
+      "id": "F157",
+      "topic": "Geometry applications",
+      "term": "physical dimension consistency",
+      "question": "Why are squared and cubed measurement units not interchangeable?",
+      "answer": "Area and volume refer to different dimensions. For instance, a surface measured in square centimetres cannot be compared directly to a container measured in cubic centimetres without another length dimension.",
+      "source": "geom_extension",
+      "aliases": [
+        "Explain the dimensional difference between square and cubic units"
+      ]
+    },
+    {
+      "id": "F158",
+      "topic": "Geometry applications",
+      "term": "inclusive shape categories",
+      "question": "Why can a square also be classified as a rectangle?",
+      "answer": "A rectangle requires four right angles. A square satisfies those conditions and adds equal side lengths. The more specific class is contained in the more general class; the reverse does not follow.",
+      "source": "geom_extension",
+      "aliases": [
+        "Explain inclusive square and rectangle classifications"
+      ]
+    },
+    {
+      "id": "F159",
+      "topic": "Geometry applications",
+      "term": "similarity scaling",
+      "question": "How does a change in linear scale affect the area and volume of similar shapes?",
+      "answer": "For a positive linear scale factor k, the area of similar plane figures scales by k squared, and the volume of similar solids by k cubed. Doubling the length scale multiplies area by four and volume by eight.",
+      "source": "geom_extension",
+      "aliases": [
+        "Explain area and volume scaling for similar figures"
+      ]
+    },
+    {
+      "id": "F160",
+      "topic": "Geometry applications",
+      "term": "composite regions",
+      "question": "How can the area of a composite plane region be calculated?",
+      "answer": "Partition the region into nonoverlapping simple figures and add their areas. If a piece is removed, subtract its area. Use consistent square units and avoid counting overlap twice.",
+      "source": "geom_extension",
+      "aliases": [
+        "Explain the decomposition method for composite area"
+      ]
+    },
+    {
+      "id": "F161",
+      "topic": "Geometry applications",
+      "term": "insufficient rectangle dimensions",
+      "question": "Why is one side length insufficient to calculate an unspecified rectangle’s area?",
+      "answer": "The area requires both perpendicular side lengths, or equivalent information. Unless the shape is explicitly a square or another constraint supplies the missing length, one side does not determine the area.",
+      "source": "geom_extension",
+      "aliases": [
+        "Explain missing dimensions in calculating rectangular area",
+        "Why is one side length insufficient to calculate an unspecified rectangle's area?"
+      ]
+    },
+    {
+      "id": "F162",
+      "topic": "Geometry applications",
+      "term": "symbolic pi",
+      "question": "Why can circle calculations retain pi instead of rounding it?",
+      "answer": "An expression containing pi may be exact. Replacing pi with a finite decimal gives an approximation. Keep the symbolic result when an exact expression is requested, and round only when the requested precision is known.",
+      "source": "geom_extension",
+      "aliases": [
+        "Explain exact symbolic pi versus a rounded calculation"
+      ]
+    },
+    {
+      "id": "F163",
+      "topic": "Everyday applied science",
+      "term": "mass volume density distinction",
+      "question": "Why does converting volume to mass require information about the material?",
+      "answer": "Mass and volume are different quantities. For a uniform substance, mass equals density times volume. Without density or a measured material-specific conversion, volume alone cannot determine mass; packing and moisture may matter for ingredients.",
+      "source": "density_units",
+      "aliases": [
+        "Explain why ingredient volume cannot automatically determine mass"
+      ]
+    },
+    {
+      "id": "F164",
+      "topic": "Everyday applied science",
+      "term": "prefix powers in units",
+      "question": "How do metric scale factors change for squared and cubed units?",
+      "answer": "A linear scale factor must be squared for area units and cubed for volume units. For example, one square metre is ten thousand square centimetres, not one hundred. One cubic metre is one million cubic centimetres.",
+      "source": "density_units",
+      "aliases": [
+        "Explain metric prefix scaling for area and volume units"
+      ]
+    },
+    {
+      "id": "F165",
+      "topic": "Everyday applied science",
+      "term": "reservoir versus water flux",
+      "question": "How does a water reservoir differ from a water flux in the hydrological cycle?",
+      "answer": "A reservoir is a place where water is stored, such as a lake or underground aquifer. A flux describes movement between stores, such as streamflow. A storage amount and a transfer rate are different measurements.",
+      "source": "water_flux",
+      "aliases": [
+        "Explain water storage versus water transfer in hydrology"
+      ]
+    },
+    {
+      "id": "F166",
+      "topic": "Everyday applied science",
+      "term": "cold-surface moisture evidence",
+      "question": "Why might liquid droplets appear outside a cold sealed glass in humid surroundings?",
+      "answer": "Moist air near the cold surface can cool below its dew point, causing water vapour to condense into droplets. This does not establish an exact humidity or temperature without measurement, and the sealed glass need not be leaking.",
+      "source": "water_flux",
+      "aliases": [
+        "Explain droplets on the exterior of a cold sealed container"
+      ]
+    },
+    {
+      "id": "F167",
+      "topic": "Everyday applied science",
+      "term": "stellar energy source",
+      "question": "What provides most of the Sun’s persistent energy output?",
+      "answer": "Nuclear fusion in the Sun’s core combines lighter nuclei into heavier ones, releasing energy that ultimately reaches the surface and space. It is not ordinary chemical burning.",
+      "source": "solar_fusion",
+      "aliases": [
+        "Explain the source of the Sun’s persistent energy",
+        "What provides most of the Sun's persistent energy output?",
+        "Explain the source of the Sun's persistent energy"
+      ]
+    },
+    {
+      "id": "F168",
+      "topic": "Everyday applied science",
+      "term": "ribosome function",
+      "question": "What role do ribosomes have in living cells?",
+      "answer": "Ribosomes assemble proteins using information carried by messenger RNA. They are molecular structures found in both prokaryotic and eukaryotic cells, not membrane-bound nuclei.",
+      "source": "cell_compare",
+      "aliases": [
+        "Explain the role of ribosomes in protein assembly"
+      ]
+    },
+    {
+      "id": "F169",
+      "topic": "Everyday applied science",
+      "term": "photosynthesis respiration comparison",
+      "question": "How do photosynthesis and cellular respiration differ in their energy roles?",
+      "answer": "Photosynthesis uses light energy to build energy-rich organic molecules. Cellular respiration transfers usable energy from organic molecules into forms cells can use, including ATP. Plants carry out both; the processes should not be treated as mutually exclusive.",
+      "source": "cell_compare",
+      "aliases": [
+        "Explain how photosynthesis and cellular respiration complement each other"
+      ]
+    },
+    {
+      "id": "F170",
+      "topic": "Everyday applied science",
+      "term": "plant vascular transport distinction",
+      "question": "How do xylem and phloem differ in vascular plants?",
+      "answer": "Xylem transports water and dissolved minerals, chiefly from roots toward other tissues. Phloem transports sugars and other organic compounds between source and sink tissues. Their functions are related but distinct.",
+      "source": "plant_transport",
+      "aliases": [
+        "Explain the different transport roles of xylem and phloem"
       ]
     }
   ]

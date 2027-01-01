@@ -19,6 +19,7 @@ where which who whom why how did does done can could would should will shall may
 about into over than then them they she him all any some more most just also been being there here tell me my we
 is it of to in on at an as be do so if or by am us""".split())
 LIMIT, BUDGET, PREVIEW = 5, 2000, 500
+_WORD_TOKEN = re.compile(r"[a-z0-9]+")
 
 
 def stem(word: str) -> str:
@@ -34,7 +35,7 @@ def stem(word: str) -> str:
 
 
 def words(text: str) -> set[str]:
-    return {stem(w) for w in re.findall(r"[a-z0-9]+", text.casefold()) if len(w) > 1 and w not in STOP}
+    return {stem(w) for w in _WORD_TOKEN.findall(text.casefold()) if len(w) > 1 and w not in STOP}
 
 
 # Small context-oriented vocabulary, not a thesaurus or equivalence table.
@@ -71,6 +72,8 @@ def owned(store: Any, owner: str) -> list[dict[str, Any]]:
 def rank(records: list[dict[str, Any]], message: str) -> list[dict[str, Any]]:
     """Matching records, best first: relevance, then trust, then recency."""
     query = words(message)
+    if not query:
+        return []  # no lexical or associative anchor can match
     visible = [r for r in records if r.get("category") not in HIDDEN]
     tokens = [words(f"{r.get('content', '')} {' '.join(r.get('tags', []))}") for r in visible]
     seen = Counter(w for t in tokens for w in t & query)
