@@ -576,6 +576,62 @@ def _sequence(text):
     return _supported("sequence",items[index-1],items) if index and 1<=index<=len(items) else _unknown("sequence",items)
 
 
+def _relative_list_position(text):
+    """Prove a named neighbor or explicit position in one supplied ordered list.
+
+    The list and target must be literal, fully parsed and turn-local. No
+    synonym search, guessed referent, external access or route confidence.
+    Translate only the verified position into the existing sequence solver.
+    """
+    if not text.casefold().startswith(("the ordered list is:", "a list has ",
+                                      "the list has ", "a list contains ",
+                                      "the list contains ")):
+        return None
+    framed = re.fullmatch(
+        r"(?:the ordered list is:\s*|(?:a|the) list (?:has|contains) )"
+        r"([^.;?!]{1,400})\.\s*([^?]{1,100})\?", text, re.I)
+    if not framed:
+        return None
+    item_pattern = r"[\w][\w-]*(?: [\w][\w-]*){0,2}"
+    items = [item.strip() for item in framed[1].split(",")]
+    if items and items[-1].casefold().startswith("and "):
+        items[-1] = items[-1][4:]
+    if not 2 <= len(items) <= 20 or any(
+        not re.fullmatch(item_pattern, item) or len(item) > 40
+        or re.search(r"\b(?:and|or|not|except|maybe|perhaps|either|then|before|after)\b", item, re.I)
+        for item in items
+    ):
+        return None
+    query = framed[2]
+    position = re.fullmatch(r"which (?:item|entry) is at position ([0-9]{1,3})", query, re.I)
+    if position:
+        index = int(position[1])
+    else:
+        relation = re.fullmatch(
+            r"which (?:item|entry) (?:immediately|directly) (precedes|follows) ("+item_pattern+r")",
+            query, re.I)
+        if relation:
+            direction = -1 if relation[1].casefold() == "precedes" else 1
+        else:
+            relation = re.fullmatch(
+                r"which (?:item|entry) comes (?:immediately|directly) (before|after) ("+item_pattern+r")",
+                query, re.I)
+            if not relation:
+                return None
+            direction = -1 if relation[1].casefold() == "before" else 1
+        matches = [i for i, item in enumerate(items, 1)
+                   if item.casefold() == relation[2].casefold()]
+        if len(matches) != 1:
+            return _unknown("sequence", (text,))
+        index = matches[0] + direction
+    if not 1 <= index <= len(items):
+        return _unknown("sequence", (text,))
+    verified = _sequence("A list has "+", ".join(items)+f". What is the {index}th item?")
+    if verified is None or verified.status != "supported" or verified.answer != items[index-1]:
+        return None
+    return Deduction("sequence", verified.status, verified.answer, (text,), "relative_list_position")
+
+
 def _state(text):
     q=re.fullmatch(r"(?:a|the) switch is (on|off)\.\s*(.+?)\.\s*what is (?:its|the switch's) final state\s*\??",text,re.I)
     if not q:return None
@@ -1574,7 +1630,7 @@ def solve(question, preferred_routes=(), *, _allow_embedded=True):
         result=_solve_existing(frame.canonical, preferred_routes)
         if result is not None:
             candidates.append(Deduction(result.operation,result.status,result.answer,frame.original))
-    for verifier in (_temporal_order, _categorical_logic, _named_property):
+    for verifier in (_temporal_order, _categorical_logic, _named_property, _relative_list_position):
         if (result := verifier(text)) is not None:
             candidates.append(result)
     contextual = _contextual_paths(text, preferred_routes)
