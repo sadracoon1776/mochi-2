@@ -79,7 +79,7 @@ def main():
                 proceed.click()
                 expect(page.locator("#mochi-connector-status")).to_contain_text("Installing Ollama in a separate process")
                 expect(lamps).to_contain_text("Local Ollama: installing / checking")
-                assert server.local_stop_event.is_set();assert brain._locked()
+                assert server.local_stop_event.wait(timeout=2);assert brain._locked()
                 launch.assert_called_once()
                 env=launch.call_args.kwargs["env"]
                 run=env["MOCHI_OLLAMA_SETUP_RUN"]

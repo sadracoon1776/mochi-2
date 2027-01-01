@@ -42,10 +42,11 @@ def main():
                     args=["--no-sandbox","--enable-unsafe-swiftshader","--disable-background-networking","--proxy-server=http://127.0.0.1:9",
                           "--proxy-bypass-list=127.0.0.1;localhost","--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1"])
                 page=browser.new_page(viewport={"width":1366,"height":850});url=f"http://127.0.0.1:{server.server_port}"
-                external=[];errors=[];speech=[]
+                external=[];errors=[];speech=[];spoken_responses=[]
                 page.add_init_script("localStorage.setItem('mochi_aloud','on');localStorage.setItem('mochi_voice_engine','formant');")
                 page.on("pageerror",lambda error:errors.append(str(error)))
                 page.on("request",lambda r:speech.append(r.post_data_json) if r.method=="POST" and r.url.endswith("/speak") else None)
+                page.on("response",lambda r:spoken_responses.append(r.status) if r.request.method=="POST" and r.url.endswith("/speak") else None)
                 def route(r):
                     if r.request.url.startswith((url+"/","data:","blob:")):r.continue_()
                     else:external.append(r.request.url);r.abort()
@@ -59,9 +60,11 @@ def main():
                     expect(form).to_have_attribute("aria-busy","false",timeout=15000)
                 def wait_for_speech(total):
                     for _ in range(50):
-                        if len(speech)>=total:break
+                        # A request event can precede the server synthesis call.
+                        if len(spoken_responses)>=total:break
                         page.wait_for_timeout(100)
                     assert len(speech)==total,speech
+                    assert spoken_responses==[200]*total,spoken_responses
                 language("it")
                 say("Thank you")
                 translated=page.locator("#messages > .msg[lang=it]").last

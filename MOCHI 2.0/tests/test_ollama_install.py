@@ -60,7 +60,7 @@ class InstallRouteTests(unittest.TestCase):
         code,result=self.request(self.payload)
         self.assertEqual(code,200);self.assertEqual(result["status"],"setup_started")
         self.assertRegex(result["run"],r"^[0-9a-f]{24}$")
-        self.assertTrue(self.server.local_stop_event.is_set())
+        self.assertTrue(self.server.local_stop_event.wait(timeout=2))
         command=self.spawn.call_args.args[0];env=self.spawn.call_args.kwargs["env"]
         self.assertEqual(command[-4:],["--setup-ollama","--skip-update","--skip-dependencies","--setup-console"])
         self.assertNotIn("MOCHI_OFFLINE_LOCK",env);self.assertNotIn("OLLAMA_API_KEY",env);self.assertNotIn("OTHER_API_KEY",env)

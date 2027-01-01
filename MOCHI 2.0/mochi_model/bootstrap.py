@@ -184,7 +184,7 @@ def _enter_venv(args) -> int | None:
                 f"The existing virtual environment is incomplete: {VENV_DIR}. "
                 "Repair or remove that folder, then launch MOCHI again."
             )
-        if args.background:
+        if args.background or getattr(args,"first_run_selected",None):
             from mochi_model.runtime_guard import installation_lease
             with installation_lease(ROOT,purpose="venv"):
                 if not python.is_file():
@@ -194,6 +194,8 @@ def _enter_venv(args) -> int | None:
             print("Creating MOCHI's isolated Python environment...")
             subprocess.run([sys.executable, "-m", "venv", str(VENV_DIR)], cwd=ROOT, check=True)
     command = [str(python), str(Path(__file__).resolve()), "--skip-update"]
+    if getattr(args,"first_run_selected",None):
+        return subprocess.run([str(python),str(Path(__file__).resolve()),"--first-run-selected",args.first_run_selected],cwd=ROOT,check=False).returncode
     if args.background:
         command.append("--background")
     if args.skip_dependencies:
@@ -314,8 +316,34 @@ def _background_prepared(args,port):
                 print("Text chat remains available. For ready offline speech, extract the complete verified offline kit, or quit and explicitly run MOCHI.bat --setup-speech while online. No downloads are attempted during ordinary launch.")
         code=background_launcher.launch_background(ROOT,port,no_browser=bool(os.environ.get("MOCHI_NO_BROWSER")))
         if code==0:
+            if getattr(args,"first_run_selected",None):
+                try:_record_first_run(args.first_run_selected)
+                except (OSError,ValueError):
+                    print("MOCHI is ready, but setup completion could not be saved. No shortcut was created; review the background control folder.")
+                    return 2
             background_launcher.create_desktop_shortcut(ROOT)
         return code
+
+
+def _prepare_english_speech_assets(data):
+    from mochi_model import offline_bundle,neural_voice,voice
+    # Do not silently overwrite an owner's different or damaged voice
+    # files. The pinned kit can supply missing files without changing
+    # existing ones; full model replacement is an explicit decision.
+    missing=offline_bundle.installed_speech_missing(data)
+    for names in missing.values():
+        for relative in names:
+            target=data/relative
+            if target.exists() or target.is_symlink():
+                raise RuntimeError("An existing speech asset differs from the pinned version; no overwrite. Restore it or use a fresh installation folder.")
+    if missing["vosk"] and (data/"voice"/voice.NAME).exists():
+        raise RuntimeError("Existing Vosk model is incomplete. Restore missing verified kit files or use a fresh installation folder.")
+    print("Explicit online speech setup: preparing pinned Piper Amy Medium and Vosk English; no Ollama or cloud chat setup.")
+    _ensure_dependencies(offline=False)
+    neural_voice.setup(neural_voice.directory_for(data),piper_only=True)
+    voice.setup(data/"voice")
+    if any(offline_bundle.installed_speech_missing(data).values()):
+        raise RuntimeError("Speech setup did not produce every pinned asset. No background instance was started.")
 
 
 def _prepare_speech(args,port):
@@ -328,23 +356,7 @@ def _prepare_speech(args,port):
             marker=ROOT/INCOMPLETE_UPDATE_NAME
             if marker.exists() or marker.is_symlink():
                 raise RuntimeError("A previous update is incomplete. Review its backup before setup.")
-            # Do not silently overwrite an owner's different or damaged voice
-            # files. The pinned kit can supply missing files without changing
-            # existing ones; full model replacement is an explicit decision.
-            missing=offline_bundle.installed_speech_missing(data)
-            for names in missing.values():
-                for relative in names:
-                    target=data/relative
-                    if target.exists() or target.is_symlink():
-                        raise RuntimeError("An existing speech asset differs from the pinned version; no overwrite. Restore it or use a fresh installation folder.")
-            if missing["vosk"] and (data/"voice"/voice.NAME).exists():
-                raise RuntimeError("Existing Vosk model is incomplete. Restore missing verified kit files or use a fresh installation folder.")
-            print("Explicit online speech setup: preparing pinned Piper Amy Medium and Vosk English; no Ollama or cloud chat setup.")
-            _ensure_dependencies(offline=False)
-            neural_voice.setup(neural_voice.directory_for(data),piper_only=True)
-            voice.setup(data/"voice")
-            if any(offline_bundle.installed_speech_missing(data).values()):
-                raise RuntimeError("Speech setup did not produce every pinned asset. No background instance was started.")
+            _prepare_english_speech_assets(data)
     # From this point, the normal readiness handshake is strictly native-only.
     os.environ.update(MOCHI_OFFLINE_LOCK="1",MOCHI_BRAIN="off",MOCHI_MODEL_PROVIDER="local")
     os.environ.pop("MOCHI_ALLOW_LOCAL_OLLAMA",None)
@@ -434,12 +446,36 @@ def _launch_prepared_ollama(args,port):
         _stop_owned_process(process)
 
 
+def _setup_and_smoke_piper(directory,locale):
+    from mochi_model import neural_voice
+    kwargs={"locale":"it"} if locale=="it" else {}
+    result=neural_voice.setup(directory,piper_only=True,**kwargs)
+    if not result.get("piper_italian_ready" if locale=="it" else "piper_ready"):
+        raise RuntimeError("Piper setup did not verify its pinned assets.")
+    _smoke_piper(directory,locale)
+
+
+def _smoke_piper(directory,locale):
+    import io,wave
+    from mochi_model import neural_voice
+    kwargs={"locale":"it"} if locale=="it" else {}
+    # An in-memory, synthetic voice smoke check; no owner text or audio.
+    audio=neural_voice.synthesize(directory,"Ciao, sono Mochi." if locale=="it" else "Hello, I'm Mochi.",engine="piper",**kwargs)
+    try:
+        with wave.open(io.BytesIO(audio),"rb") as wav:
+            if (wav.getnchannels()!=1 or wav.getsampwidth()!=2 or wav.getframerate()!=neural_voice.SAMPLE_RATE
+                    or wav.getnframes()<1024):
+                raise RuntimeError("Piper did not produce the expected local WAV.")
+    except (wave.Error,EOFError,TypeError):
+        raise RuntimeError("Piper did not produce the expected local WAV.") from None
+    print("Pinned Piper assets and local speech smoke check passed.",flush=True)
+
+
 def _prepare_piper_only(args):
     """Install existing pinned Piper package/model, then verify actual speech."""
     from mochi import core
     from mochi_model import neural_voice
     from mochi_model.runtime_guard import INCOMPLETE_UPDATE_NAME
-    import io,wave
     deadline=time.monotonic()+30
     with _wait_setup_lease("startup",deadline),_wait_setup_lease("runtime",deadline):
         marker=ROOT/INCOMPLETE_UPDATE_NAME
@@ -447,20 +483,7 @@ def _prepare_piper_only(args):
             raise RuntimeError("A previous update is incomplete.")
         directory=neural_voice.directory_for(core.DATA_DIR)
         locale=getattr(args,"piper_locale","en")
-        kwargs={"locale":"it"} if locale=="it" else {}
-        result=neural_voice.setup(directory,piper_only=True,**kwargs)
-        if not result.get("piper_italian_ready" if locale=="it" else "piper_ready"):
-            raise RuntimeError("Piper setup did not verify its pinned assets.")
-        # An in-memory, synthetic voice smoke check; no owner text or audio.
-        audio=neural_voice.synthesize(directory,"Ciao, sono Mochi." if locale=="it" else "Hello, I'm Mochi.",engine="piper",**kwargs)
-        try:
-            with wave.open(io.BytesIO(audio),"rb") as wav:
-                if (wav.getnchannels()!=1 or wav.getsampwidth()!=2 or wav.getframerate()!=neural_voice.SAMPLE_RATE
-                        or wav.getnframes()<1024):
-                    raise RuntimeError("Piper did not produce the expected local WAV.")
-        except (wave.Error,EOFError,TypeError):
-            raise RuntimeError("Piper did not produce the expected local WAV.") from None
-        print("Pinned Piper assets and local speech smoke check passed.",flush=True)
+        _setup_and_smoke_piper(directory,locale)
 
 
 def _launch_prepared_piper(args,port):
@@ -502,8 +525,144 @@ def _launch_prepared_piper(args,port):
         _stop_owned_process(process)
 
 
+FIRST_RUN_PROFILES = ("recommended","italian","ollama","complete")
+FIRST_RUN_MARKER = "first-run.json"
+FIRST_RUN_MARKER_PROFILES=(*FIRST_RUN_PROFILES,"offline")
+
+
+def _first_run_record():
+    # Existing controlled directory, bounded regular-file reader. This is a
+    # setup preference only; never trusted as proof of present asset integrity.
+    from mochi_model import background_launcher
+    state=background_launcher._read(ROOT,FIRST_RUN_MARKER)
+    if (state and set(state)=={"version","profile"} and type(state["version"]) is int
+            and state["version"]==1 and state["profile"] in FIRST_RUN_MARKER_PROFILES):
+        return state
+    return None
+
+
+def _record_first_run(profile):
+    from mochi_model import background_launcher
+    if profile not in FIRST_RUN_MARKER_PROFILES:
+        raise ValueError("Invalid first-run profile.")
+    if profile=="offline" and _first_run_record():
+        return  # do not discard another successful installation profile
+    background_launcher._write(ROOT,FIRST_RUN_MARKER,json.dumps({"version":1,"profile":profile}).encode("ascii"))
+
+
+def _first_run():
+    # No-argument source launcher only. Never prompt or install on the
+    # desktop shortcut, on a verified kit, or under an explicit offline lock.
+    kit=ROOT/"offline-kit"
+    if (kit/"requirements.lock").is_file():
+        return main(["--offline-kit",str(kit),"--background"])
+    if os.environ.get("MOCHI_OFFLINE_LOCK","").strip()=="1" or _first_run_record():
+        return main(["--offline","--background"])
+    if sys.stdin is None or not sys.stdin.isatty():
+        print("Interactive first launch needs your approval. Run MOCHI.bat from a terminal, or use --offline for a prepared installation.")
+        return 2
+    # One profile choice authorizes only the listed one-time setup.
+    print("Welcome to MOCHI. Choose one installation profile (press Enter for recommended):")
+    print("  1. Recommended: native brain, English Piper Amy (~63 MB) and Vosk English (up to 80 MB download).")
+    print("  2. Recommended + Italian Piper Paola (~63 MB extra; Italian speech output).")
+    print("  3. Recommended + local Ollama and Qwen starter (~398 MB model plus Ollama installer).")
+    print("  4. Everything above, including both local voices and Ollama.")
+    print("  5. No downloads: open an already prepared installation offline.")
+    print("  0. Cancel without installing.")
+    print("Profiles 1-4 also install missing Python packages / PyTorch (size varies; allow several GB).")
+    print("Bundled books are verified, not downloaded. No cloud account or key is required.")
+    try:
+        choice=input("Select 0-5 [1]: ").strip() or "1"
+    except (EOFError,KeyboardInterrupt):
+        print("Setup cancelled.")
+        return 0
+    if choice=="0":
+        print("Setup cancelled.")
+        return 0
+    if choice=="5":
+        code=main(["--offline","--background"])
+        if code==0:
+            from mochi_model.runtime_guard import installation_lease
+            with installation_lease(ROOT,purpose="startup"):
+                _record_first_run("offline")
+        return code
+    if choice not in {"1","2","3","4"}:
+        print("Unknown selection; no installation performed.")
+        return 2
+    return main(["--first-run-selected",FIRST_RUN_PROFILES[int(choice)-1]])
+
+
+def _smoke_vosk(data):
+    """Load the recognizer and process only a synthetic second of silence."""
+    import io,wave
+    from mochi_model import voice
+    audio=io.BytesIO()
+    with wave.open(audio,"wb") as clip:
+        clip.setnchannels(1);clip.setsampwidth(2);clip.setframerate(16000)
+        clip.writeframes(b"\x00"*32000)
+    if not isinstance(voice.transcribe(data,audio.getvalue()),str):
+        raise RuntimeError("Vosk did not return a local recognition result.")
+    print("Pinned Vosk model loaded and synthetic recognition check passed.")
+
+
+def _prepare_first_run(args,port):
+    # Same pinned assets and runtime lease used by existing explicit setup.
+    from mochi_model import neural_voice,offline_bundle,voice
+    from mochi_model.runtime_guard import installation_lease,INCOMPLETE_UPDATE_NAME
+    if os.environ.get("MOCHI_OFFLINE_LOCK","").strip()=="1":
+        raise RuntimeError("Offline lock is active; first-run online setup is disabled.")
+    data=ROOT/"data"
+    directory=neural_voice.directory_for(data)
+    profile=args.first_run_selected
+    process=None
+    with installation_lease(ROOT,purpose="startup"),installation_lease(ROOT):
+        marker=ROOT/INCOMPLETE_UPDATE_NAME
+        if marker.exists() or marker.is_symlink():
+            raise RuntimeError("A previous update is incomplete. Review its signed backup first.")
+        try:
+            # Preflight all selected existing voice assets before installing
+            # anything. Never silently replace a custom or damaged voice.
+            if data.is_symlink() or getattr(data,"is_junction",lambda:False)():
+                raise ValueError("Refusing redirected personal data directory.")
+            locales=("en","it") if profile in {"italian","complete"} else ("en",)
+            for locale in locales:
+                for asset in neural_voice.piper_assets(locale):
+                    target=offline_bundle._contained(data,(directory/asset.file).relative_to(data).as_posix())
+                    if (target.exists() or target.is_symlink()) and not neural_voice._verified(target,asset):
+                        raise RuntimeError("Existing voice asset differs from the pinned version; no overwrite.")
+            _prepare_english_speech_assets(data)
+            _smoke_piper(directory,"en")
+            if "it" in locales:
+                _setup_and_smoke_piper(directory,"it")
+            if not voice.ready(data/"voice"):
+                raise RuntimeError("Vosk package and recognizer are not ready.")
+            _smoke_vosk(data/"voice")
+            if profile in {"ollama","complete"}:
+                os.environ.update(MOCHI_BRAIN="ollama",MOCHI_OLLAMA_MODEL=STARTER_MODEL,MOCHI_MODEL_PROVIDER="local")
+                os.environ.pop("OLLAMA_API_KEY",None)
+                process=_setup_ollama()
+                _check_ollama_inference()
+                print("Optional Ollama is installed and verified. Use the MOCHI Run desktop shortcut for local-model chat, or MOCHI.bat --local-ollama.")
+        finally:
+            _stop_owned_process(process)
+    # No implicit wider network/provider permission is carried into chat.
+    os.environ.update(MOCHI_OFFLINE_LOCK="1",MOCHI_BRAIN="off",MOCHI_MODEL_PROVIDER="local")
+    for key in ("MOCHI_ALLOW_LOCAL_OLLAMA","MOCHI_OLLAMA_MODEL","OLLAMA_API_KEY"):
+        os.environ.pop(key,None)
+    args.offline=True
+    args.skip_dependencies=True
+    args.background=True
+    args.setup_speech=True  # require the complete verified English assets
+    return _background_prepared(args,port)
+
+
 def main(argv: list[str] | None = None) -> int:
+    raw=list(sys.argv[1:] if argv is None else argv)
+    if raw==["--first-run"]:
+        return _first_run()
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--first-run",action="store_true",help="Interactive one-time first-launch setup.")
+    parser.add_argument("--first-run-selected",choices=FIRST_RUN_PROFILES,help=argparse.SUPPRESS)
     parser.add_argument("--background",action="store_true",help="Native offline background worker; no console after ready.")
     parser.add_argument("--stop-background",action="store_true",help="Ask the owned local background worker to stop after its current request.")
     parser.add_argument("--skip-update", action="store_true")
@@ -527,6 +686,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--retrain", action="store_true")
     parser.add_argument("--steps", type=int, default=3000)
     args = parser.parse_args(argv)
+    if args.first_run:
+        print("--first-run must be used alone.")
+        return 2
+    if args.first_run_selected:
+        if raw!=["--first-run-selected",args.first_run_selected] or os.environ.get("MOCHI_OFFLINE_LOCK","").strip()=="1":
+            print("First-run setup requires a separate explicit online launch.")
+            return 2
+        args.skip_update=True
 
     if args.piper_locale!="en" and not (args.setup_piper_session or args.setup_piper):
         print("Italian voice selection requires an explicit Piper-only setup.")
@@ -642,7 +809,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         if not (args.setup_ollama or args.setup_piper_session) and _existing_mochi(port):
-            if args.setup_openvoice or args.setup_piper or args.setup_all or args.setup_speech:
+            if args.setup_openvoice or args.setup_piper or args.setup_all or args.setup_speech or args.first_run_selected:
                 print("Quit the existing MOCHI instance or use MOCHI.bat --stop-background before setup.")
                 return 2
             return 0
@@ -696,6 +863,8 @@ def main(argv: list[str] | None = None) -> int:
         venv_result = _enter_venv(args)
         if venv_result is not None:
             return venv_result
+        if args.first_run_selected:
+            return _prepare_first_run(args,port)
         if args.setup_ollama:
             return _launch_prepared_ollama(args,port)
         if args.setup_piper_session:
@@ -722,7 +891,7 @@ def main(argv: list[str] | None = None) -> int:
             ollama_process = _setup_ollama()
             # Only downloads in the explicit preparation stage. The actual chat is locked.
             os.environ.update(MOCHI_OFFLINE_LOCK="1", MOCHI_ALLOW_LOCAL_OLLAMA="1")
-    except (OSError, ValueError, RuntimeError, KeyError, TypeError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+    except (OSError, ValueError, RuntimeError, KeyError, TypeError, ImportError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
         print(f"Dependency setup failed: {error}")
         _stop_owned_process(ollama_process)
         return 2

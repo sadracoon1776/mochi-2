@@ -81,7 +81,7 @@ class PiperRouteTests(unittest.TestCase):
                 spawn.assert_not_called()
                 code,result=request(body)
                 self.assertEqual(code,200);self.assertEqual(result["status"],"piper_setup_started")
-                self.assertTrue(server.local_stop_event.is_set());self.assertTrue(brain._locked())
+                self.assertTrue(server.local_stop_event.wait(timeout=2));self.assertTrue(brain._locked())
                 self.assertEqual(spawn.call_args.args[0][-4:],["--setup-piper-session","--skip-update","--skip-dependencies","--setup-console"])
                 env=spawn.call_args.kwargs["env"]
                 self.assertNotIn("OLLAMA_API_KEY",env);self.assertNotIn("MOCHI_OFFLINE_LOCK",env)

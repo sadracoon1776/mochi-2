@@ -398,7 +398,7 @@ def main():
                 page.once("dialog",lambda dialog:dialog.accept())
                 quit_button.click()
                 expect(board).to_contain_text("Mochi is stopping")
-                assert server.local_stop_event.is_set()
+                assert server.local_stop_event.wait(timeout=2)
                 assert not errors,errors
                 assert not external,external
                 assert adapter.calls==0

@@ -52,15 +52,21 @@ class ItalianVoiceTests(unittest.TestCase):
 
     def test_config_uses_italian_espeak_and_cpu(self):
         ort=types.SimpleNamespace(SessionOptions=MagicMock(),InferenceSession=MagicMock())
+        # Constructor only retains NumPy; synthesis is tested separately.
+        numpy=types.ModuleType("numpy")
         piper=types.SimpleNamespace(PiperConfig=MagicMock(),PiperVoice=MagicMock(),SynthesisConfig=MagicMock())
         config={"phoneme_type":"espeak","audio":{"sample_rate":22050},"espeak":{"voice":"it"},"language":{"code":"it_IT"}}
-        with tempfile.TemporaryDirectory() as td,patch.object(nv,"_verified",return_value=True),             patch.object(nv,"load_local_onnx_runtime",return_value=ort),patch.dict("sys.modules",{"piper_tts":piper}):
+        with tempfile.TemporaryDirectory() as td,patch.object(nv,"_verified",return_value=True),             patch.object(nv,"load_local_onnx_runtime",return_value=ort),patch.dict("sys.modules",{"numpy":numpy,"piper_tts":piper}):
             directory=Path(td);path=directory/"it_IT-paola-medium.onnx.json";path.write_text(json.dumps(config))
-            nv.LocalPiper(directory,locale="it")
+            voice=nv.LocalPiper(directory,locale="it")
+            self.assertIs(voice.np,numpy)
+            piper.PiperConfig.from_dict.assert_called_once_with(config)
             self.assertEqual(ort.InferenceSession.call_args.args[0],str(directory/"it_IT-paola-medium.onnx"))
             self.assertEqual(ort.InferenceSession.call_args.kwargs["providers"],["CPUExecutionProvider"])
             config["espeak"]["voice"]="en-us";path.write_text(json.dumps(config))
             with self.assertRaisesRegex(ValueError,"Unsupported local Piper"):nv.LocalPiper(directory,locale="it")
+            self.assertEqual(ort.InferenceSession.call_count,1)
+            self.assertEqual(piper.PiperConfig.from_dict.call_count,1)
 
     def test_italian_setup_verifies_actual_voice_wav_fixture(self):
         with tempfile.TemporaryDirectory() as td,patch.object(bootstrap,"ROOT",Path(td)),patch.object(core,"DATA_DIR",Path(td)/"data"),             patch.object(nv,"setup",return_value={"piper_italian_ready":True}) as setup,             patch.object(nv,"synthesize",return_value=synthetic_wav()) as speak:
@@ -98,7 +104,7 @@ class ItalianVoiceRouteTests(unittest.TestCase):
                 status,payload=post("/connectors",body)
                 self.assertEqual(status,200);self.assertEqual(json.loads(payload)["locale"],"it")
                 self.assertEqual(launch.call_args.args[0][-2:],["--piper-locale","it"])
-                self.assertTrue(server.local_stop_event.is_set());self.assertTrue(brain._locked())
+                self.assertTrue(server.local_stop_event.wait(timeout=2));self.assertTrue(brain._locked())
             finally:server.shutdown();server.server_close()
 
 

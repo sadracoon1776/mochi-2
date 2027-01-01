@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 APP = "MOCHI 2.0/"
 ROOT_FILES = {"Mochi-2 Interface.html", "README.md", "RELEASING.md",
               "MOCHI Voice Sample 1.mp4", "MOCHI Voice Sample 2.mp4", "OpenVoice-main/LICENSE"}
+SHORTCUT_ICONS = frozenset({"icons/mochi.ico", "icons/run.ico", "icons/updater.ico"})
 APP_FILES = {"MOCHI.bat", "UPDATE.bat", "bootstrap.py", "run.py", "update.py",
              "requirements.txt", "sources.txt"}
 VENDOR_MODULES = {"__init__.py", "models.py", "commons.py", "attentions.py", "modules.py", "transforms.py"}
@@ -49,6 +50,8 @@ def included(path: str) -> bool:
     if not path.startswith(APP):
         return False
     rest = path.removeprefix(APP)
+    if PurePosixPath(rest).suffix.casefold() == ".ico":
+        return rest in SHORTCUT_ICONS
     if rest in APP_FILES:
         return True
     if rest.startswith("mochi/"):
@@ -67,7 +70,7 @@ def included(path: str) -> bool:
 # must not produce an apparently complete source or personal offline kit.
 REQUIRED_RUNTIME = frozenset({
     "Mochi-2 Interface.html",
-    *(APP + name for name in APP_FILES),
+    *(APP + name for name in APP_FILES | SHORTCUT_ICONS),
     *(APP + "mochi_model/" + name for name in (
         "bootstrap.py", "launch.py", "server.py", "interface.py", "background.py", "ollama_install.py",
         "background_launcher.py", "offline_bundle.py", "offline_install_manifest.json",
@@ -196,7 +199,12 @@ supplied publisher-signed Python 3.13 x64 and VC runtime prerequisites.
 Double-click MOCHI.bat with no arguments. It verifies and installs the pinned
 offline payload into an isolated environment, starts the local background
 server, and opens the chat. Setup stays visible until the server is ready;
-then the command window closes. No Ollama, API key or internet is required.
+then the command window closes. No Ollama, API key or internet is required
+for the native profile. Windows creates three color-coordinated desktop
+shortcuts after successful setup: MOCHI (quiet native chat), MOCHI Run
+(visible offline diagnostics, or local Ollama if that profile was prepared)
+and MOCHI Updater (the existing signed-update tool). Existing links are
+never replaced. They refer to this installation, so keep its folder in place.
 Use the interface Quit control or MOCHI.bat --stop-background before updating.
 Keep the verified kit available and preserve your private data.
 

@@ -27,6 +27,7 @@ INTERFACE = "Mochi-2 Interface.html"
 # Everything in data/ and arbitrary owner-created packs remain protected.
 LANGUAGE_ASSETS = frozenset(name for name in references.PATHS
                             if name.startswith(("mochi_model/lexicon/", "mochi_model/pronunciation/")))
+SHORTCUT_ICONS = frozenset({"icons/mochi.ico", "icons/run.ico", "icons/updater.ico"})
 VOICE_REFERENCES = frozenset({"MOCHI Voice Sample 1.mp4", "MOCHI Voice Sample 2.mp4"})
 OPENVOICE_RUNTIME = frozenset({"OpenVoice-main/LICENSE", *(
     f"OpenVoice-main/openvoice/{name}" for name in
@@ -113,7 +114,8 @@ def wanted(name: str) -> bool:
         return False
     # Only the six reviewed vendor modules and their license. Never install
     # arbitrary vendor demos, executable dependencies, checkpoints or media.
-    if name in OPENVOICE_RUNTIME or name in VOICE_REFERENCES or name in references.PATHS or name == references.MANIFEST:
+    if (name in OPENVOICE_RUNTIME or name in VOICE_REFERENCES or name in SHORTCUT_ICONS
+            or name in references.PATHS or name == references.MANIFEST):
         return True
     if path.parts[0] == "packs":
         return len(path.parts) == 2 and path.suffix == ".zip"

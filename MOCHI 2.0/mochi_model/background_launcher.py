@@ -231,30 +231,94 @@ def worker(root,run,port):
         finally:_set_state(root,run,port,"stopped" if code==0 else "failed",owned=True)
     return code
 
-# A Windows desktop shortcut is a convenience entry point, not a second
-# runtime, update channel, application, or automatic login/startup task.
+# Desktop convenience links stay on the existing native/offline paths.
+# The updater link deliberately has no --yes or signature override.
 _SHORTCUT_PS = r"""
 $ErrorActionPreference = 'Stop'
 $shell = New-Object -ComObject WScript.Shell
 $desktop = $shell.SpecialFolders.Item('Desktop')
 if ([String]::IsNullOrEmpty($desktop) -or -not [IO.Directory]::Exists($desktop)) { exit 2 }
-$target = [IO.Path]::Combine($desktop, 'MOCHI.lnk')
-if ([IO.File]::Exists($target) -or [IO.Directory]::Exists($target)) { exit 0 }
-$tmp = [IO.Path]::Combine($desktop, 'MOCHI-' + [Guid]::NewGuid().ToString('N') + '.lnk')
-try {
-    $link = $shell.CreateShortcut($tmp)
-    $link.TargetPath = $env:MOCHI_SHORTCUT_PYTHON
-    $link.Arguments = '-m mochi_model.background_launcher --desktop'
-    $link.WorkingDirectory = $env:MOCHI_SHORTCUT_ROOT
-    $link.Description = 'Launch MOCHI offline'
-    $link.Save()
-    # .NET Move does not overwrite an existing destination, including a
-    # shortcut created by the owner or another concurrent installation.
-    [IO.File]::Move($tmp, $target)
-} finally {
-    if ([IO.File]::Exists($tmp)) { [IO.File]::Delete($tmp) }
+$plan = ConvertFrom-Json -InputObject $env:MOCHI_SHORTCUT_PLAN
+foreach ($item in $plan) {
+    $target = [IO.Path]::Combine($desktop, $item.name)
+    if ([IO.File]::Exists($target) -or [IO.Directory]::Exists($target)) { continue }
+    $tmp = [IO.Path]::Combine($desktop, 'MOCHI-' + [Guid]::NewGuid().ToString('N') + '.lnk')
+    try {
+        $link = $shell.CreateShortcut($tmp)
+        $link.TargetPath = $item.target
+        $link.Arguments = $item.arguments
+        $link.WorkingDirectory = $item.cwd
+        $link.Description = $item.description
+        if ($item.icon) { $link.IconLocation = $item.icon + ',0' }
+        $link.Save()
+        # .NET Move does not overwrite a user-owned or concurrent shortcut.
+        try { [IO.File]::Move($tmp, $target) }
+        catch {
+            if (-not [IO.File]::Exists($target) -and -not [IO.Directory]::Exists($target)) { throw }
+        }
+    } finally {
+        if ([IO.File]::Exists($tmp)) { [IO.File]::Delete($tmp) }
+    }
 }
 """
+
+
+def _shortcut_file(root, relative, *, icon=False):
+    """Use only a regular installation asset, never a linked external path."""
+    path=root.joinpath(*relative.split("/"))
+    try:
+        # Windows junctions and other reparse points are also excluded.
+        for item in (path, *path.parents):
+            if item==root:
+                break
+            info=item.lstat()
+            if stat.S_ISLNK(info.st_mode) or getattr(info,"st_file_attributes",0)&0x400:
+                return None
+        if not path.is_file() or root not in path.resolve().parents:
+            return None
+        if icon:
+            if not 22 <= path.stat().st_size <= 1024*1024:
+                return None
+            with path.open("rb") as handle:
+                if handle.read(4)!=b"\0\0\1\0":
+                    return None
+        return str(path)
+    except OSError:
+        return None
+
+
+def _shortcut_plan(root):
+    """Fixed local target/argument pairs; no commands from owner data or UI."""
+    root=Path(root).resolve()
+    interpreter=_shortcut_file(root,".venv/Scripts/pythonw.exe")
+    if not interpreter:
+        return []
+    # Setup records the owner's chosen profile only after its readiness
+    # checks. Unknown/corrupt/missing records keep the explicit Run shortcut
+    # native-only. Launch still rechecks the provider on every use.
+    receipt=_read(root,"first-run.json")
+    local=bool(receipt and set(receipt)=={"version","profile"}
+               and type(receipt.get("version")) is int and receipt["version"]==1
+               and receipt.get("profile") in ("ollama","complete"))
+    run_args="--local-ollama" if local else "--offline"
+    run_description=("Run MOCHI with the prepared local Ollama model (native fallback)" if local
+                     else "Run MOCHI offline in a visible diagnostic console")
+    plan=[]
+    for name,target,arguments,icon_name,description in (
+        ("MOCHI.lnk",interpreter,"-m mochi_model.background_launcher --desktop","mochi.ico",
+         "Launch MOCHI offline (quiet background chat)"),
+        ("MOCHI Run.lnk",_shortcut_file(root,"MOCHI.bat"),run_args,"run.ico",run_description),
+        ("MOCHI Updater.lnk",_shortcut_file(root,"UPDATE.bat"),"","updater.ico",
+         "Check signed MOCHI updates (confirmation required to install)"),
+    ):
+        icon=_shortcut_file(root,"icons/"+icon_name,icon=True)
+        # Older source trees can still create the original convenience link.
+        # New auxiliary links require their own actual target and curated icon.
+        if target and (icon or name=="MOCHI.lnk"):
+            plan.append({"name":name,"target":target,"arguments":arguments,
+                         "cwd":str(root),"icon":icon,"description":description})
+    return plan
+
 
 def create_desktop_shortcut(root):
     """Best effort on prepared Windows only; no elevation or overwrite."""
@@ -262,10 +326,10 @@ def create_desktop_shortcut(root):
         return False
     try:
         root=Path(root).resolve()
-        interpreter=root/".venv"/"Scripts"/"pythonw.exe"
-        if not interpreter.is_file():
+        plan=_shortcut_plan(root)
+        if not plan:
             return False
-        env=dict(os.environ, MOCHI_SHORTCUT_PYTHON=str(interpreter), MOCHI_SHORTCUT_ROOT=str(root))
+        env=dict(os.environ, MOCHI_SHORTCUT_PLAN=json.dumps(plan))
         system=Path(os.environ.get("SystemRoot",r"C:\Windows"))
         powershell=system/"System32"/"WindowsPowerShell"/"v1.0"/"powershell.exe"
         if not powershell.is_file():

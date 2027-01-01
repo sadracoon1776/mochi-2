@@ -55,13 +55,25 @@ installation and its personal data backed up; a fresh kit is not a signed update
 ### If you downloaded the GitHub source ZIP instead
 
 1. Extract the repository (Code > Download ZIP).
-2. Install Python 3.10 or newer.
-3. Double-click `MOCHI 2.0\MOCHI.bat`. Ordinary launches are native-only
-   and offline; they check the isolated environment without downloading.
-   For a fresh source checkout with missing dependencies or speech files,
-   obtain the complete verified personal offline kit, or choose the explicit
-   online setup below. Normal startup does not train or replace the model.
-4. The main `Mochi-2 Interface.html` chat page opens at http://127.0.0.1:8000
+2. Double-click `MOCHI 2.0\MOCHI.bat`. If a suitable Python interpreter
+   is missing, it offers a separate Windows-only prerequisite installation
+   through WinGet (official Python 3.13, user scope), or directs you to the
+   official installer. The prepared offline kit still requires its supplied
+   signed prerequisites to be installed manually.
+3. Select the one-time setup profile: recommended native with English speech,
+   add Italian Piper (~63 MB), add Ollama/Qwen (~398 MB plus installer),
+   everything, offline-only, or cancel. Missing Python/PyTorch packages vary
+   in size; allow several GB. Bundled books are checked against the existing
+   pinned integrity records, not downloaded.
+4. After selected installation/verification and native readiness, chat opens
+   at http://127.0.0.1:8000 and the Windows desktop shortcut is created where
+   supported. Ordinary later launches remain offline and do not download or
+   retrain. A failed setup does not record completion; retry after reviewing
+   the reported issue. If installed and selected, Ollama is available via
+   the MOCHI Run local-model shortcut or `MOCHI.bat --local-ollama`. Existing
+   desktop shortcuts are never replaced. If an old MOCHI Run shortcut still
+   opens native diagnostics, delete only that shortcut to allow recreation
+   after a successful normal launch. The main MOCHI shortcut stays native.
 
 **For a source-only installation that needs speech**, close MOCHI and explicitly run
 `MOCHI.bat --setup-speech` while online. It prepares Piper Amy Medium and

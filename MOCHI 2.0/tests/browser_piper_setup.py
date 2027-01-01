@@ -54,7 +54,7 @@ def main():
                 launch.assert_not_called();assert not server.local_stop_event.is_set()
                 page.once("dialog",lambda dialog:dialog.accept());button.click()
                 expect(status).to_contain_text("Piper setup launched")
-                assert server.local_stop_event.is_set() and brain._locked()
+                assert server.local_stop_event.wait(timeout=2) and brain._locked()
                 launch.assert_called_once()
                 run=launch.call_args.kwargs["env"]["MOCHI_PIPER_SETUP_RUN"]
                 page.route("**/health",lambda r:r.fulfill(content_type="application/json",body=json.dumps(
