@@ -432,9 +432,14 @@ def _reachable(edges, start):
     return seen
 
 
+# Fixed grammars are compiled once, without changing matching flags or text.
+_ORDERING_QUESTION_RE=re.compile(r"\b(?:who|which(?: object| item| person| animal| option)?) is (?:the )?(" + "|".join(_EXTREMES) + r")\s*\??$", re.I)
+_ORDERING_PAIR_QUESTION_RE=re.compile(r"\bis (" + _OBJECT + r") (" + "|".join(_COMPARATIVES) + r") than (" + _OBJECT + r")\s*\?+$", re.I)
+
+
 def _ordering(text):
-    question = re.search(r"\b(?:who|which(?: object| item| person| animal| option)?) is (?:the )?(" + "|".join(_EXTREMES) + r")\s*\??$", text, re.I)
-    pair_question = re.search(r"\bis (" + _OBJECT + r") (" + "|".join(_COMPARATIVES) + r") than (" + _OBJECT + r")\s*\?+$", text, re.I)
+    question = _ORDERING_QUESTION_RE.search(text)
+    pair_question = _ORDERING_PAIR_QUESTION_RE.search(text)
     if not (question or pair_question):
         return None
     dimension, direction = (_EXTREMES[question[1].lower()] if question else _COMPARATIVES[pair_question[2].lower()])
@@ -543,8 +548,12 @@ def _two_collection_count(text):
     return _supported("count", _number(m["a"].casefold())+_number(m["b"].casefold()), [text])
 
 
+# Fixed grammars are compiled once, without changing matching flags or text.
+_COUNTING_Q_RE=re.compile(r"(?:there (?:are|is)|we have) (.+?)\.\s*how many ("+_ENTITY+r")\s*\??", re.I)
+
+
 def _counting(text):
-    q=re.fullmatch(r"(?:there (?:are|is)|we have) (.+?)\.\s*how many ("+_ENTITY+r")\s*\??",text,re.I)
+    q=_COUNTING_Q_RE.fullmatch(text)
     if not q:return _two_collection_count(text)
     # A comma immediately followed by digits belongs to a candidate
     # numeric token, not a list delimiter. Full grouping is validated below.
@@ -567,8 +576,12 @@ def _counting(text):
 
 _ORDINALS={name:i for i,name in enumerate(("first","second","third","fourth","fifth","sixth","seventh","eighth","ninth","tenth"),1)}
 
+# Fixed grammars are compiled once, without changing matching flags or text.
+_SEQUENCE_Q_RE=re.compile(r"(?:a|the) list (?:has|contains) (.+?)\.\s*what is (?:the )?(\w+) item\s*\??", re.I)
+
+
 def _sequence(text):
-    q=re.fullmatch(r"(?:a|the) list (?:has|contains) (.+?)\.\s*what is (?:the )?(\w+) item\s*\??",text,re.I)
+    q=_SEQUENCE_Q_RE.fullmatch(text)
     if not q:return None
     items=[x.strip() for x in re.split(r"\s*,\s*(?:and\s+)?|\s+and\s+",q[1])]
     if not all(re.fullmatch(r"[\w -]{1,60}",x) for x in items):return None
@@ -1000,9 +1013,21 @@ def _number(value):
     return _SMALL_NUMBERS[parts[0]]
 
 
+# Fixed grammars are compiled once, without changing matching flags or text.
+_QUANTITY_CHANGE_SIMPLE_RE=re.compile(r"if i have ("+_NUMBER+r") ("+_ENTITY+r") and (?:eat|use|remove|lose|give away) ("+_NUMBER+r")(?: ("+_ENTITY+r"))?,\s*how many(?: ("+_ENTITY+r"))? (?:are left|remain)\s*\?+", re.I)
+_QUANTITY_CHANGE_START_RE=re.compile(r"(" + _OBJECT + r") (?:has|contains) (" + _NUMBER +
+                         r") (" + _ENTITY + r")", re.I)
+_QUANTITY_CHANGE_QUESTION_RE=re.compile(r"how many (?:(?:" + _ENTITY + r") (?:remain|are left|are there now)|"
+                            r"does (?:he|she|they) have now|are left|remain)\s*\?+", re.I)
+_QUANTITY_CHANGE_EXPLICIT_RE=re.compile(r"how many (" + _ENTITY + r") (?:remain|are left|are there now)\s*\?+", re.I)
+_QUANTITY_CHANGE_ASKED_ACTOR_RE=re.compile(r"how many does (he|she|they) have now\s*\?+", re.I)
+_QUANTITY_CHANGE_MATCH_RE=re.compile(r"(?:(I|he|she|they) )?(add(?:s)?|find(?:s)?|receive(?:s)?|remove(?:s)?|use(?:s)?|lose(?:s)?) (" +
+            _NUMBER + r")(?: (" + _ENTITY + r"))?", re.I)
+
+
 def _quantity_change(text):
     """A single explicitly described collection and bounded sequential changes."""
-    simple = re.fullmatch(r"if i have ("+_NUMBER+r") ("+_ENTITY+r") and (?:eat|use|remove|lose|give away) ("+_NUMBER+r")(?: ("+_ENTITY+r"))?,\s*how many(?: ("+_ENTITY+r"))? (?:are left|remain)\s*\?+",text,re.I)
+    simple = _QUANTITY_CHANGE_SIMPLE_RE.fullmatch(text)
     if simple:
         amount,unit,taken,action_unit,asked_unit=simple.groups()
         if any(v and v.casefold()!=unit.casefold() for v in (action_unit,asked_unit)):
@@ -1016,14 +1041,12 @@ def _quantity_change(text):
     parts = [part.strip() for part in re.split(r"[.;]+", text.strip(" .;")) if part.strip()]
     if len(parts) != 3:
         return None
-    start = re.fullmatch(r"(" + _OBJECT + r") (?:has|contains) (" + _NUMBER +
-                         r") (" + _ENTITY + r")", parts[0], re.I)
-    question = re.fullmatch(r"how many (?:(?:" + _ENTITY + r") (?:remain|are left|are there now)|"
-                            r"does (?:he|she|they) have now|are left|remain)\s*\?+", parts[2], re.I)
+    start = _QUANTITY_CHANGE_START_RE.fullmatch(parts[0])
+    question = _QUANTITY_CHANGE_QUESTION_RE.fullmatch(parts[2])
     if not start or not question or not _plain_object_ref(start[1]):
         return None
     unit = start[3].casefold()
-    explicit = re.fullmatch(r"how many (" + _ENTITY + r") (?:remain|are left|are there now)\s*\?+", parts[2], re.I)
+    explicit = _QUANTITY_CHANGE_EXPLICIT_RE.fullmatch(parts[2])
     if explicit and explicit[1].casefold() != unit:
         return _unknown("quantity_change", parts)
     actions = re.split(r"\s+and\s+|,(?![0-9])\s*(?:then\s+)?", parts[1], flags=re.I)
@@ -1032,9 +1055,7 @@ def _quantity_change(text):
     current = _number(start[2].casefold())
     actor = None
     for i, action in enumerate(actions):
-        match = re.fullmatch(
-            r"(?:(I|he|she|they) )?(add(?:s)?|find(?:s)?|receive(?:s)?|remove(?:s)?|use(?:s)?|lose(?:s)?) (" +
-            _NUMBER + r")(?: (" + _ENTITY + r"))?", action, re.I)
+        match = _QUANTITY_CHANGE_MATCH_RE.fullmatch(action)
         if not match or (i == 0 and not match[1]):
             return None
         if match[1]:
@@ -1049,7 +1070,7 @@ def _quantity_change(text):
         current += number if positive else -number
         if current < 0:
             return _unknown("quantity_change", parts, conflict=True)
-    asked_actor = re.fullmatch(r"how many does (he|she|they) have now\s*\?+", parts[2], re.I)
+    asked_actor = _QUANTITY_CHANGE_ASKED_ACTOR_RE.fullmatch(parts[2])
     if asked_actor and asked_actor[1].casefold() != actor:
         return None
     if actor == "i" and not start[1].casefold().startswith(("a ", "an ", "the ")):
@@ -1259,6 +1280,14 @@ class MeaningFrame:
     canonical: str
 
 
+# Fixed grammars are compiled once, without changing matching flags or text.
+_MEANING_FRAMES_COMP_RE=re.compile(r"which(?: (?:object|item|person|animal|option|one))? is (?:the )?(taller|shorter|older|younger|heavier|lighter|faster|slower|longer)\s*\?", re.I)
+_MEANING_FRAMES_START_RE=re.compile(r"(I have|there are|there is) ("+_NUMBER+r") ("+_ENTITY+r")", re.I)
+_MEANING_FRAMES_ASK_RE=re.compile(r"how many ("+_ENTITY+r") (?:are left|remain|do I have left|do I have now)\s*\?", re.I)
+_MEANING_FRAMES_FUTURE_RE=re.compile(r"what day will it be in ("+_NUMBER+r") days?\s*\?", re.I)
+_MEANING_FRAMES_PAST_RE=re.compile(r"what day was it ("+_NUMBER+r") days? ago\s*\?", re.I)
+
+
 def _meaning_frames(text):
     """Conservative interpretation of whole clauses, never insertion of facts.
 
@@ -1277,7 +1306,7 @@ def _meaning_frames(text):
         frames.append(MeaningFrame(intent,relation,tuple(args),parts,canonical))
     # Comparative questions can mean comparison of two objects, not a
     # superlative across an arbitrary set. Require exactly two distinct names.
-    comp=re.fullmatch(r"which(?: (?:object|item|person|animal|option|one))? is (?:the )?(taller|shorter|older|younger|heavier|lighter|faster|slower|longer)\s*\?",q,re.I)
+    comp=_MEANING_FRAMES_COMP_RE.fullmatch(q)
     if comp:
         data=[re.fullmatch(r"("+_OBJECT+r") is ("+"|".join(_COMPARATIVES)+r") than ("+_OBJECT+r")",f,re.I) for f in facts]
         if all(data) and all(_plain_object_ref(m[j]) for m in data for j in (1,3)):
@@ -1302,8 +1331,8 @@ def _meaning_frames(text):
     # third-person ownership, uncertain quantity, transfers between people,
     # other units or recipients are deliberately not inferred.
     if len(facts)==2:
-        start=re.fullmatch(r"(I have|there are|there is) ("+_NUMBER+r") ("+_ENTITY+r")",facts[0],re.I)
-        ask=re.fullmatch(r"how many ("+_ENTITY+r") (?:are left|remain|do I have left|do I have now)\s*\?",q,re.I)
+        start=_MEANING_FRAMES_START_RE.fullmatch(facts[0])
+        ask=_MEANING_FRAMES_ASK_RE.fullmatch(q)
         if (start and ask and start[3].lower()==ask[1].lower()
                 and (start[1].lower()=="i have" or "do i have" not in q.lower())):
             actions=re.split(r"\s+and\s+|,\s*(?:then\s+)?",facts[1],flags=re.I)
@@ -1318,14 +1347,27 @@ def _meaning_frames(text):
     days="|".join(_WEEKDAYS)
     if len(facts)==1:
         day=re.fullmatch(r"(?:if )?today is ("+days+r")",facts[0],re.I)
-        future=re.fullmatch(r"what day will it be in ("+_NUMBER+r") days?\s*\?",q,re.I)
-        past=re.fullmatch(r"what day was it ("+_NUMBER+r") days? ago\s*\?",q,re.I)
+        future=_MEANING_FRAMES_FUTURE_RE.fullmatch(q)
+        past=_MEANING_FRAMES_PAST_RE.fullmatch(q)
         if day and (future or past):
             off=future or past
             direction="after" if future else "before"
             add("weekday",direction,(day[1],off[1]),"A date is due "+off[1]+" days "+direction+" "+day[1]+". Which day is it due?")
     return tuple(frames)
 
+
+
+# Fixed grammars are compiled once, without changing matching flags or text.
+_TYPED_SURFACE_LITERAL_RE=re.compile(r"(?:(?:reply|respond|answer) with only the word|say exactly one word[: ]+)\s*([A-Za-z][A-Za-z0-9_-]{0,39})[.! ]*", re.I)
+_TYPED_SURFACE_LOCKED_CONTENTS_RE=re.compile(r"(?:the|a) ((?:[a-z][a-z -]{0,49} )?(?:chest|box|cabinet|drawer|container|safe)) is (?:locked|closed)\.\s*(?:can we conclude (?:it contains nothing|it is empty)|is it empty|do we know (?:it is empty|it contains nothing))\?", re.I)
+_TYPED_SURFACE_WITNESS_RE=re.compile(r"(?:two|both) witnesses disagree (?:about|over|on) whether (?:a|the) ([a-z][a-z -]{0,50}) (was|is) (on|off|open|closed)\.\s*(?:do we know (?:it|the [a-z][a-z -]{0,50}) (was|is) (on|off|open|closed)|can we conclude it (was|is) (on|off|open|closed))\?", re.I)
+_TYPED_SURFACE_QUANTITY_RE=re.compile(rf"i (?:had|began with|started with) ({_NUMBER}) ({_ENTITY}) and (ate|used|removed|lost|gave away|received|added|found) ({_NUMBER})(?: ({_ENTITY}))?\.\s*how many(?: ({_ENTITY}))? (?:are left|remain|do i have left)\?", re.I)
+_TYPED_SURFACE_RACE_RE=re.compile(r"\bwho (?:would win a race|would be quickest if speed alone decides|would be fastest if speed alone decides)\?$", re.I)
+_TYPED_SURFACE_TRANSFER_RE=re.compile(rf"({_ENTITY}) (gave|handed|lent|passed) ({_ENTITY}) (?:the |a |an |his |her |their )?({_ENTITY}(?: {_ENTITY}){{0,1}})\.\s*(who (?:has the .+? now|ended up with the .+?|borrowed it|received the .+?))\?", re.I)
+_TYPED_SURFACE_WHERE_RE=re.compile(rf"\bwhere is ({_OBJECT})\?$", re.I)
+_TYPED_SURFACE_CAPABILITY_RE=re.compile(rf"(?:every|each) ({_ENTITY}) (can|cannot|can not) ({_ENTITY})\.\s*({_ENTITY}) is (?:a|an) ({_ENTITY})\.\s*can ({_ENTITY}) ({_ENTITY})\?", re.I)
+_TYPED_SURFACE_NEXT_ITEM_RE=re.compile(r"what (?:plausibly )?comes next(?: if the pattern repeats)?:\s*(.+?)\?", re.I)
+_TYPED_SURFACE_ASKED_RE=re.compile(r"(?:do we know|can we conclude) (it|the [a-z][a-z -]{0,50}) (was|is) (on|off|open|closed)\?$", re.I)
 
 
 def _typed_surface(text):
@@ -1335,24 +1377,24 @@ def _typed_surface(text):
     time and conditional scope; all clauses must match, or abstain.
     """
     # Explicit literal word output: no instruction/tool execution.
-    literal=re.fullmatch(r"(?:(?:reply|respond|answer) with only the word|say exactly one word[: ]+)\s*([A-Za-z][A-Za-z0-9_-]{0,39})[.! ]*",text,re.I)
+    literal=_TYPED_SURFACE_LITERAL_RE.fullmatch(text)
     if literal:
         return _supported("literal_recall",literal[1],[literal[1]])
     # The presence of a lock is not evidence of the contents. Only match
     # the complete explicit premise/question, not real-world observation.
-    locked_contents=re.fullmatch(r"(?:the|a) ((?:[a-z][a-z -]{0,49} )?(?:chest|box|cabinet|drawer|container|safe)) is (?:locked|closed)\.\s*(?:can we conclude (?:it contains nothing|it is empty)|is it empty|do we know (?:it is empty|it contains nothing))\?",text,re.I)
+    locked_contents=_TYPED_SURFACE_LOCKED_CONTENTS_RE.fullmatch(text)
     if locked_contents:
         return _unknown("context_state",(text,))
-    witness=re.fullmatch(r"(?:two|both) witnesses disagree (?:about|over|on) whether (?:a|the) ([a-z][a-z -]{0,50}) (was|is) (on|off|open|closed)\.\s*(?:do we know (?:it|the [a-z][a-z -]{0,50}) (was|is) (on|off|open|closed)|can we conclude it (was|is) (on|off|open|closed))\?",text,re.I)
+    witness=_TYPED_SURFACE_WITNESS_RE.fullmatch(text)
     if witness:
         # The question must concern the same predicate/tense and referent,
         # otherwise acknowledge that no supported parse has been found.
-        asked=re.search(r"(?:do we know|can we conclude) (it|the [a-z][a-z -]{0,50}) (was|is) (on|off|open|closed)\?$",text,re.I)
+        asked=_TYPED_SURFACE_ASKED_RE.search(text)
         if asked and (asked[1].casefold()=="it" or asked[1][4:].casefold()==witness[1].casefold()) and asked[2].casefold()==witness[2].casefold():
             return _unknown("context_state",(text,),conflict=True)
     # Past-tense inventory, a single collection and an explicitly bounded
     # change. Elliptical 'how many are left' keeps the stated unit.
-    quantity=re.fullmatch(rf"i (?:had|began with|started with) ({_NUMBER}) ({_ENTITY}) and (ate|used|removed|lost|gave away|received|added|found) ({_NUMBER})(?: ({_ENTITY}))?\.\s*how many(?: ({_ENTITY}))? (?:are left|remain|do i have left)\?",text,re.I)
+    quantity=_TYPED_SURFACE_QUANTITY_RE.fullmatch(text)
     if quantity:
         unit=quantity[2]
         if any(v and v.casefold()!=unit.casefold() for v in (quantity[5],quantity[6])):
@@ -1361,7 +1403,7 @@ def _typed_surface(text):
         result=_quantity_change(f"The collection contains {quantity[1]} {unit}. I {op} {quantity[4]} {unit}. How many {unit} are left?")
         return Deduction(result.operation,result.status,result.answer,(text,),"typed_quantity") if result else None
     # A race prediction is only a speed comparison under that assumption.
-    race=re.search(r"\bwho (?:would win a race|would be quickest if speed alone decides|would be fastest if speed alone decides)\?$",text,re.I)
+    race=_TYPED_SURFACE_RACE_RE.search(text)
     if race:
         before=text[:race.start()].strip(" .;")
         clauses=[p.strip() for p in re.split(r"[.;]+",before) if p.strip()]
@@ -1372,7 +1414,7 @@ def _typed_surface(text):
                 return Deduction(result.operation,result.status,answer,tuple(clauses),"conditional_speed")
     # Relational transfer: giver, event, recipient, object. Do not infer
     # legal ownership, pronoun gender, real-time possession or unstated action.
-    transfer=re.fullmatch(rf"({_ENTITY}) (gave|handed|lent|passed) ({_ENTITY}) (?:the |a |an |his |her |their )?({_ENTITY}(?: {_ENTITY}){{0,1}})\.\s*(who (?:has the .+? now|ended up with the .+?|borrowed it|received the .+?))\?",text,re.I)
+    transfer=_TYPED_SURFACE_TRANSFER_RE.fullmatch(text)
     if transfer and transfer[1].casefold()!=transfer[3].casefold() and _plain_object_ref(transfer[4]):
         verb=transfer[2].casefold();obj=transfer[4].casefold();question=transfer[5].casefold()
         if question=="who borrowed it" and verb!="lent":
@@ -1384,7 +1426,7 @@ def _typed_surface(text):
         return _supported("possession_transfer",f"{transfer[3]}, according to the stated transfer.",(text,))
     # Mixed spatial relations stay typed: on never becomes inside. All
     # clauses must be simple spatial facts and each reachable edge unique.
-    where=re.search(rf"\bwhere is ({_OBJECT})\?$",text,re.I)
+    where=_TYPED_SURFACE_WHERE_RE.search(text)
     if where and re.search(r"\bis on\b",text,re.I):
         facts=[p.strip() for p in re.split(r"[.;]+",text[:where.start()].strip(" .;")) if p.strip()]
         parsed=[re.fullmatch(rf"({_OBJECT}) is (in|inside|within|on) ({_OBJECT})",f,re.I) for f in facts]
@@ -1409,7 +1451,7 @@ def _typed_surface(text):
             return _supported("typed_location",description+".",facts)
     # Explicit capability rule: use existing hypothetical TMS for a named
     # class and predicate, rather than assigning real-world permissions.
-    capability=re.fullmatch(rf"(?:every|each) ({_ENTITY}) (can|cannot|can not) ({_ENTITY})\.\s*({_ENTITY}) is (?:a|an) ({_ENTITY})\.\s*can ({_ENTITY}) ({_ENTITY})\?",text,re.I)
+    capability=_TYPED_SURFACE_CAPABILITY_RE.fullmatch(text)
     if capability:
         cls,pol,verb,actor,member,asked_actor,asked_verb=capability.groups()
         parts=tuple(p.strip() for p in re.split(r"[.;]+",text.strip(" .;")) if p.strip())
@@ -1420,7 +1462,7 @@ def _typed_surface(text):
         return _context_verdict("context_membership",parts,(( "member",parts[1]),),( (target,("member",)),),( (key,other),),key,other)
     # The next member of a periodic sequence is a prediction, not logical
     # certainty. Require two full observed periods and match all observations.
-    next_item=re.fullmatch(r"what (?:plausibly )?comes next(?: if the pattern repeats)?:\s*(.+?)\?",text,re.I)
+    next_item=_TYPED_SURFACE_NEXT_ITEM_RE.fullmatch(text)
     if next_item:
         items=[v.strip() for v in next_item[1].split(",")]
         if 4<=len(items)<=20 and all(re.fullmatch(r"[a-zA-Z0-9 -]{1,40}",v) for v in items):
