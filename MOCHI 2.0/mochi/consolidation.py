@@ -465,7 +465,13 @@ def meaning_match(question, record, *, query_signature=None):
         taught, sep, _ = target.partition(" = ")
         return bool(sep and (query_signature if query_signature is not None else question_signature(question)) == question_signature(taught))
     if record.get("category") == "note":
-        query, statement = (query_signature if query_signature is not None else question_signature(question)), note_signature(target)
+        query = query_signature if query_signature is not None else question_signature(question)
+        # Only these three question frames can ever semantically match a note.
+        # Other questions still get the complete lexical/associative ranking.
+        # Do not parse a note a second time for a relation it cannot satisfy.
+        if query[0] not in {"capital-of", "stored-at", "stored-at-scope"}:
+            return False
+        statement = note_signature(target)
         return ((query[0] in {"capital-of", "stored-at"} and statement[:2] == query)
                 or (query[0]=="stored-at-scope" and statement[:3]==query))
     return False

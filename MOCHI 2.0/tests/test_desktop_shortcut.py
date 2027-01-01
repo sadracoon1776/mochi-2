@@ -12,7 +12,8 @@ from mochi_model import background_launcher as bg
 class DesktopShortcutTests(unittest.TestCase):
     def test_exact_command_and_optional_kit(self):
         with tempfile.TemporaryDirectory(prefix="MOCHI space ") as td:
-            root=Path(td)
+            # _desktop_command resolves the path, including Windows 8.3 aliases.
+            root=Path(td).resolve()
             command=bg._desktop_command(root)
             self.assertEqual(command,[str(root/".venv"/"Scripts"/"python.exe"),str(root/"mochi_model"/"bootstrap.py"),"--background","--offline"])
             (root/"offline-kit").mkdir()

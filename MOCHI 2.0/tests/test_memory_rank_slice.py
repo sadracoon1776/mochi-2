@@ -69,6 +69,24 @@ class MemoryRankSliceTests(unittest.TestCase):
                 self.assertEqual(parse.call_count,2)  # not a cross-turn cache
             self.assertEqual(store.path.read_bytes(),before)
 
+    def test_skip_note_parse_only_when_semantic_match_impossible(self):
+        from unittest.mock import patch
+        row={"memory_id":"cap","agent_id":"owner","category":"note","trust":"local",
+             "content":"The capital of testland is cedar.","source":"fixture","tags":[]}
+        with patch.object(consolidation,"note_signature",wraps=consolidation.note_signature) as parse:
+            for question in ("What do I like?", "Define cedar", "What color is cedar?"):
+                self.assertFalse(consolidation.meaning_match(question,row))
+            parse.assert_not_called()
+            self.assertTrue(consolidation.meaning_match("What is the capital of testland?",row))
+            parse.assert_called_once_with(row["content"])
+
+        storage=dict(row,content="I keep my keys in the bowl.")
+        self.assertTrue(consolidation.meaning_match("Where do I keep my keys?",storage))
+        self.assertFalse(consolidation.meaning_match("Where do I keep my coins?",storage))
+        lesson=dict(row,category="lesson",content="Define cedar = a tree")
+        self.assertTrue(consolidation.meaning_match("What does cedar mean?",lesson))
+        self.assertFalse(consolidation.meaning_match("Define pine",lesson))
+
     def test_frequency_counts_concepts_not_repeated_wordings(self):
         rows=[{"memory_id":f"mem-{i}","agent_id":"owner","category":"note","trust":"local",
                "content":content,"source":"fixture","tags":[],"created_at":f"2026-12-31T00:00:0{stamp}Z"}
