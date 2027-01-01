@@ -947,6 +947,15 @@ def _respond_turn(application, agent_id, prompt, session_id=None):
                 "history_retained":False,"communication":speech,
                 "decision":{"code":"communication_context","action":speech["kind"],
                             "reason":"The response follows the apparent speech target and context; it does not infer motive or change evidence, permissions, or memory."}}
+    from . import library_search
+    if (library_reply:=library_search.handle(application,agent_id,prompt)) is not None:
+        STATE["private"]=True
+        STATE["modelled"]=False
+        STATE["asked"]=STATE["missed"]=None
+        for key in ("held","memory_conflict","recipe_source","recall_progress","draft"):
+            STATE.pop(key,None)
+        application.clear_claim_latch(agent_id,session_id)
+        return {**packs.reference_payload(application,agent_id,session_id,library_reply),"session_id":session_id}
     if (navigation:=packs.selected_book_navigation(application,agent_id,session_id,prompt)) is not None:
         STATE["private"]=True
         STATE["modelled"]=False

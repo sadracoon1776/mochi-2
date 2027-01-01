@@ -67,6 +67,7 @@ jobs:
       - run: python tools/browser_button_audit.py --script browser_italian_voice.py --output browser-audit
       - run: python tools/browser_button_audit.py --script browser_ui_resources.py --output browser-audit
       - run: python tools/browser_button_audit.py --script browser_document_drop.py --output browser-audit
+      - run: python tools/browser_button_audit.py --script browser_passage_translation.py --output browser-audit
       - if: always()
         run: python tools/browser_button_audit.py --output browser-audit
       - uses: actions/upload-artifact@v4

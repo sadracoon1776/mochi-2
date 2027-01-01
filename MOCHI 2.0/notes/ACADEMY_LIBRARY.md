@@ -8,9 +8,9 @@ corpus remain unchanged while we build a larger, attributed learning collection.
 ## Books and reference material
 
 The [catalog](../mochi_model/academy_data/catalog.json) records every book's
-author, type, rights, source, exact byte counts and SHA-256 checksums. Five
-complete public-domain eBooks are bundled, including their original Project
-Gutenberg credits and license:
+author, type, rights, source, exact byte counts and SHA-256 checksums. The core shelf includes five
+complete public-domain eBooks with their original Project Gutenberg credits
+and license; see the separate classics companion below for additions:
 
 - [Ancient rhetoric and poetic](https://www.gutenberg.org/ebooks/76707), Charles
   Sears Baldwin (1924): rhetoric, Aristotle, composition and poetics.
@@ -44,7 +44,7 @@ serve the stated educational purposes without appropriating modern works.
 
 Commands in main chat:
 
-- `Academy` — list the thirteen titles.
+- `Academy` — list the current locally verified titles (18 with the classics companion).
 - `Book: senses 1` — open reader pages; the response shows how to advance.
 - `Find in book: fairy-tales | frog` — locate up to five pages and excerpts.
 - `Study: rhetoric` or `Study: autonomy` — curated lesson results.
@@ -89,7 +89,7 @@ python -m mochi_model.academy --export-lessons --output academy-lessons.txt
 python -m mochi_model.academy --export-reading fables --output academy-fables.txt
 ```
 
-A ready-to-use [training source](../mochi_model/academy_data/training_qa.txt) is included and verified against the exporter. The lesson export writes 261 original, attributed Q/A examples: 199 prepared
+A ready-to-use [training source](../mochi_model/academy_data/training_qa.txt) is included and verified against the exporter. The lesson export writes 270 original, attributed Q/A examples: 208 prepared
 lessons and 62 calculated practice exercises. The reading export is a separate
 prose source and includes the original compressed source/license sidecar for
 public-domain Gutenberg texts. The bundled reader verifies checksums and strips
@@ -109,7 +109,7 @@ contrastive examples, excitation/inhibition analogies, conditional route rewards
 validation, drift, and reviewed deployment. Try `Book: learning-pipelines 1`,
 `Study: similarity equivalence`, or `What is the difference between retrieval and fine-tuning?`.
 References are attributed in the catalog and the book itself. The explicit
-training export now contains 261 attributed Q/A records including unit
+training export now contains 270 attributed Q/A records including unit
 exercises; it is not automatically ingested into the shipped native corpus.
 
 
@@ -161,3 +161,45 @@ local document instead. If web reads are enabled, an affirmative response
 followed by a specific HTTPS URL uses the existing read-only source scanner
 and retains an unverified observation for review, not an automatically
 accepted fact. An unrelated chat turn cancels the pending request.
+
+### Historical Gilgamesh and Latin study companion
+
+The separately pinned `packs/academy-classics.zip` contains three complete
+Project Gutenberg **plain-text editions** with credits and redistribution license
+retained byte-for-byte:
+
+- [An Old Babylonian Version of the Gilgamesh Epic](https://www.gutenberg.org/ebooks/11000)
+  (1920), Morris Jastrow Jr. and Albert T. Clay, Yale University Press. It
+  contains their introduction, commentary, transliteration and English
+  translation of two fragmentary Old Babylonian (Akkadian) tablets. It is not
+  a complete translation of the later twelve-tablet epic, and not a
+  Sumerian-language text. Missing lines and conjectures are not reconstructed.
+- [Latin for Beginners](https://www.gutenberg.org/ebooks/18251)
+  (1909/1911), Benjamin L. D'Ooge, with 79 lessons, vocabulary and exercises.
+- [New Latin Grammar](https://www.gutenberg.org/ebooks/15665)
+  (1918 revised edition), Charles E. Bennett, reference grammar and examples.
+
+These historic editions are public-domain works; the digital editions retain
+Project Gutenberg's own credits and license. No modern translation or
+illustrated/scanned plates have been copied. The archive records exact raw and
+gzip sizes and hashes: 1,730,761 original bytes, 567,502 stored archive bytes,
+SHA-256 `8cb57526e3efe0ffe98121ede0ad597c282c6ddb8a579945600cbe2402eea167`.
+The preflight checks the fixed archive bytes without extraction, and reading
+validates the selected gzip member and original text against its catalog.
+The legacy opening manifest stays at 45 entries; there is only one copy of
+each new book. Signed updates refuse replacing a modified companion.
+Existing Latin dictionaries and the Sumerian literary source guide remain
+distinct and unchanged.
+
+Use `Book: gilgamesh 1`, `Book: gilgamesh sections`,
+`Book: gilgamesh pennsylvania translation`, `Book: gilgamesh yale translation`,
+`Book: latin-beginners lesson 1` (through 79),
+`Book: latin-grammar 1`, or `Find in book: latin-grammar | declension`.
+Named sections show a verified opening passage rather than inventing a chapter
+or claiming a complete section summary. Full local reader pages remain accessible.
+The source books and the independently bounded translator are separate:
+historical text is not executable guidance, and importing a textbook does not
+make the model fluent. Sumerian directions remain limited to lexical
+references; Latin and Italian use existing verified limited constructions.
+English/Italian optional explicit local-model drafts remain unverified. Arbitrary
+whole-document translation across the four languages is not implemented.

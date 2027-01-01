@@ -266,3 +266,24 @@ def geography_code_pin(raw):
     size,digest=_foundation_pin(*(n.value for n in value.elts))
     if size>GEOGRAPHY_MAX:raise ValueError("Candidate geography is oversized.")
     return size,digest
+
+
+# Immutable companion archive added without altering the legacy 45-row manifest.
+CLASSICS_PATH = "packs/academy-classics.zip"
+CLASSICS_ROW = (567502, "8cb57526e3efe0ffe98121ede0ad597c282c6ddb8a579945600cbe2402eea167")
+CLASSICS_MEMBERS = frozenset({"catalog.json","gilgamesh.txt.gz","latin-beginners.txt.gz","latin-grammar.txt.gz"})
+
+
+def verify_classics(root=ROOT):
+    verify_bytes(CLASSICS_PATH, local_bytes(root, CLASSICS_PATH), CLASSICS_ROW)
+    return CLASSICS_ROW[0]
+
+
+def classics_code_pin(raw):
+    """Read the literal signed/exported classics pin, never execute that file."""
+    size, digest = _literal_code_pin(raw, "CLASSICS_ROW")
+    if (type(size) is not int or not 0 < size <= MAX_FILE
+            or not isinstance(digest, str) or len(digest) != 64
+            or any(c not in "0123456789abcdef" for c in digest)):
+        raise ValueError("Invalid Academy classics companion digest.")
+    return size, digest

@@ -20,9 +20,13 @@ SCRIPT=r"""
   const seen=new Set();
   function describe(el){
     const role=el.getAttribute('role')||'button';
-    const label=(el.getAttribute('aria-label')||el.innerText||el.value||el.title||'').trim().replace(/\s+/g,' ').slice(0,160);
-    const region=el.closest('[id]')?.id||'document';
-    const key=el.id?'#'+el.id:role+'|'+region+'|'+label;
+    const clean=value=>(value||'').trim().replace(/\s+/g,' ').slice(0,160);
+    const label=clean(el.getAttribute('aria-label')||el.innerText||el.textContent||el.value||el.title);
+    // Existing HUD source labels survive language changes and moving the
+    // same navigation into the rail. Do not count those as different controls.
+    const canonical=clean(el.getAttribute('data-mochi-hud-aria-label')||el.dataset.mochiHudText||label);
+    const region=el.closest('.mochi-control-rail .quick')?'primary-nav':el.closest('[id]')?.id||'document';
+    const key=el.id?'#'+el.id:role+'|'+region+'|'+canonical;
     return {key,role,label,enabled:!el.disabled&&el.getAttribute('aria-disabled')!=='true'};
   }
   function emit(type,value){console.debug(prefix+JSON.stringify({type,...value}));}
@@ -77,13 +81,18 @@ def run_script(script:Path,output:Path):
         return page
     Browser.new_page=wrapped
     old_argv=sys.argv
+    old_path=sys.path[:]
     sys.argv=[str(script)]
+    # A direct `python tests/browser_*.py` invocation puts that script's
+    # directory on sys.path. Preserve sibling imports in instrumented runs.
+    sys.path.insert(0,str(script.parent))
     passed=False
     try:
         runpy.run_path(str(script),run_name="__main__")
         passed=True
     finally:
         sys.argv=old_argv
+        sys.path[:]=old_path
         Browser.new_page=original
         rows=[{"key":k,**v,"labels":sorted(v["labels"])} for k,v in sorted(records.items())]
         output.parent.mkdir(parents=True,exist_ok=True)

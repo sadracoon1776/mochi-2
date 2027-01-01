@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 from urllib.request import Request, build_opener, ProxyHandler
 
-from mochi_model import brain, interface, packs, server
+from mochi_model import brain, interface, packs, server, reference_preflight as refs
 from run import build_runtime
 
 
@@ -60,7 +60,12 @@ class BundledPackTests(unittest.TestCase):
     def test_all_bundles_are_exact_catalog_assets(self):
         count = 0
         present = {p.stem for p in packs.BUNDLED_DIR.glob("*.zip")}
-        self.assertEqual(present, set(packs.BUNDLED_PACKS))
+        classics=Path(refs.CLASSICS_PATH).stem
+        self.assertEqual(present, set(packs.BUNDLED_PACKS)|{classics})
+        self.assertNotIn(classics,packs.BUNDLED_PACKS)
+        self.assertEqual(refs.verify_classics(packs.BUNDLED_DIR.parent),refs.CLASSICS_ROW[0])
+        with zipfile.ZipFile(packs.BUNDLED_DIR/Path(refs.CLASSICS_PATH).name) as archive:
+            self.assertEqual(set(archive.namelist()),refs.CLASSICS_MEMBERS)
         for pack_id, (title, aliases, digest) in packs.BUNDLED_PACKS.items():
             with self.subTest(pack_id=pack_id):
                 source = packs.BUNDLED_DIR / (pack_id + ".zip")

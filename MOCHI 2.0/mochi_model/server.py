@@ -420,15 +420,23 @@ class MochiHandler(BaseHTTPRequestHandler):
             stop.set()
             return
         if path in {"/listen", "/document"}: return self._receive_file(path)
-        if path not in {"/chat", "/memory", "/plans", "/objectives", "/actions", "/speak", "/translate-display"}: return self._reject_unread(404, {"error": "not_found"})
+        if path not in {"/chat", "/memory", "/plans", "/objectives", "/actions", "/speak", "/translate-display", "/translate-passage"}: return self._reject_unread(404, {"error": "not_found"})
         if not self._has_content_type("application/json"):
             return self._reject_unread(415, {"error": "content_type_must_be_application_json"})
-        if path == "/translate-display" and (len(self.headers.get_all("Origin", [])) != 1
+        if path in {"/translate-display","/translate-passage"} and (len(self.headers.get_all("Origin", [])) != 1
                         or self.headers.get("Origin") != f"http://{self.headers.get('Host', '')}"):
             return self._reject_unread(403,{"error":"same_origin_translation_required"})
         try: body = self._read_json(8192 if path == "/translate-display" else MAX_BODY_BYTES)
         except RequestBodyError as exc: return self._body_error(exc)
         try:
+            if path == "/translate-passage":
+                if set(body)!={"text","source","target"} or not all(isinstance(body[k],str) for k in body):
+                    return self._send_json(400,{"error":"expected_passage_text_source_target"})
+                from .passage_translation import preview
+                try:
+                    return self._send_json(200,preview(body["text"],body["source"],body["target"]))
+                except ValueError as error:
+                    return self._send_json(400,{"error":str(error)})
             if path == "/translate-display":
                 if (not {"text","target"}<=set(body) or not set(body)<={"text","target","local_model","source"}
                         or not isinstance(body["text"],str) or not isinstance(body["target"],str)

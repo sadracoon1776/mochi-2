@@ -121,6 +121,7 @@
     '#messages .msg{white-space:pre-wrap;overflow-wrap:anywhere}' +
     '.quick{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}' +
     '.quick button:disabled{opacity:.4;cursor:default}' +
+    '.mochi-passage-controls{grid-column:1/-1}.mochi-passage-controls summary{cursor:pointer;font-size:13px}.mochi-passage-controls textarea{width:100%;box-sizing:border-box;resize:vertical;margin:7px 0;background:#392e47;color:#fff;border:1px solid #a99abe;border-radius:6px;padding:7px}.mochi-passage-unit{margin:0 0 10px;padding:10px;border:1px solid #bcabce55;border-radius:8px;overflow-wrap:anywhere}.mochi-passage-unit h3{font-size:13px;margin:0 0 7px}.mochi-passage-unit strong{font-size:12px}.mochi-passage-unit div{white-space:pre-wrap;margin:3px 0 8px}.mochi-passage-unit[data-passage-status=unavailable] h3,.mochi-passage-unit[data-passage-status=lexical_reference] h3{color:#ffda83}' +
     '.mochi-capability-map p{margin:0 0 9px;font-size:12px;line-height:1.4;font-weight:400}.mochi-capability-map summary{cursor:pointer;font-size:13px;margin:0 0 8px}.mochi-capability-map strong{font-weight:600}' +
     '.mochi-tool-light{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px;vertical-align:middle;background:#ffd36a;box-shadow:0 0 0 1px #0004}.mochi-tool-light[data-signal=green]{background:#85e5a5}.mochi-tool-light[data-signal=red]{background:#ff8f95}.mochi-tool-signal{display:block;font-weight:600}.mochi-tool-summary{color:#e5d2ef}.mochi-tool-signal[data-signal=green]{color:#b2f3c6}.mochi-tool-signal[data-signal=red]{color:#ffb5b9}.mochi-tool-signal[data-signal=amber]{color:#ffda83}' +
     '#chatForm .tool{flex:none;width:auto;padding:0 9px}' +
@@ -908,6 +909,13 @@
           original.append(summary,text,reopen);waiting.appendChild(original);
         }
       }
+      // Private document-search excerpts without a desktop presentation
+      // remain in chat. An owner-selected excerpt can be drafted explicitly;
+      // no ordinary or protected reply is automatically passed to translation.
+      if(!boardLabel&&reply.referenceOnly&&!reply.decision&&typeof reply.text==='string'){
+        const source=document.createElement('span');source.textContent=reply.text;
+        waiting.replaceChildren(source);window.MochiDesktop?.passageButton(source,waiting);
+      }
       // re-adding the bubble is what starts her talking animation
       log.insertBefore(waiting, waiting.nextSibling);
       // never from the model's own words, only from MOCHI's review list
@@ -1075,6 +1083,14 @@
       if(item.kind==='pack'&&item.state==='disabled'){info.textContent='Enable the selected pack first.';return;}
       const command=item.kind==='pack'?'Study '+item.id+': '+q:'Find in book: '+item.id+' | '+q;
       sayTool(command,'Find '+q,'reference');});
+    const searchShelf=(scope)=>{
+      const q=query.value.trim();
+      if(!q){hud.text(record.status,'Enter a literal search phrase first.');return;}
+      sayTool('Search '+scope+': '+q,'Search '+scope,'reference');
+    };
+    action('Search all references',()=>searchShelf('library'));
+    action('Search all books',()=>searchShelf('books'));
+    action('Search training sources',()=>searchShelf('training'));
     action('Next part / page',()=>{const item=selected();if(!item)return;if(item.kind==='pack'){sayTool('next part','Next part','reference');return;}
       if(item.kind==='academy'){const n=/^[1-9]\d{0,4}$/.test(page.value.trim())?Number(page.value)+1:2;page.value=String(n);sayTool('Book: '+item.id+' '+n,'Next page','reference');}
       else {info.textContent='Choose a chapter or section to open; original editions keep their own numbering.';}});
@@ -1089,7 +1105,7 @@
   });
   simple('Convert','Convert: ','Conversion');
   group('Memory Compiler',()=>{action('Memory lifecycle',()=>sayTool('memory lifecycle'));action('Review candidates',()=>sayTool('memory candidates'));action('Compiler overview',()=>sayTool('memory compiler'));});
-  group('Translation',record=>{
+  const translationTool=group('Translation',record=>{
     const signalForLanguage=()=>{
       if(translationTarget==='sumerian')setToolSignal(record,'amber','Sumerian glossary only · sentence translation unavailable');
       else if(translationTarget==='english')setToolSignal(record,'amber','English original available; typed translator has separate input/output choices');
@@ -1213,6 +1229,89 @@
       }catch(e){if(status.isConnected&&sourceRevision===typedRevision){status.textContent='Translation unavailable. Original remains unchanged.';setToolSignal(record,'red','Local translation request failed');}}
       finally{clearTimeout(timeout);finishToolJob();}
     });
+    // Passage mode requires explicit independent source and target choices.
+    // It has no model checkbox and never auto-translates reference text.
+    const passageBox=element('details'),passageSummary=element('summary','Passage translation');passageBox.className='mochi-passage-controls';
+    const passage=element('textarea');passage.maxLength=2400;passage.rows=5;passage.autocomplete='off';
+    hud.attr(passage,'aria-label','Passage excerpt');
+    const passageNote=element('p','Choose the actual source and target, then paste a passage or select text from a reference. Up to 2400 characters and 24 units; offline rules only.');
+    const passageSource=element('select'),passageTarget=element('select');
+    hud.attr(passageSource,'aria-label','Passage source language');hud.attr(passageTarget,'aria-label','Passage target language');
+    const passageSourceLabel=element('label','Passage source language'),passageTargetLabel=element('label','Passage target language');
+    for(const [selector,label] of [[passageSource,'Choose source language'],[passageTarget,'Choose target language']]){
+      const placeholder=element('option',label);placeholder.value='';selector.appendChild(placeholder);
+    }
+    for(const [value,name] of Object.entries(sourceNames)){const o=element('option',name);o.value=value;passageSource.appendChild(o);}
+    for(const value of ['english','italian','latin','sumerian']){const o=element('option',translationName(value));o.value=value;passageTarget.appendChild(o);}
+    passageSourceLabel.appendChild(passageSource);passageTargetLabel.appendChild(passageTarget);
+    const passageStatus=element('p');passageStatus.setAttribute('role','status');hud.attr(passageStatus,'aria-label','Passage translation status');
+    const runPassage=element('button','Translate passage');runPassage.type='button';
+    passageBox.append(passageSummary,passageNote,passageSourceLabel,passageTargetLabel,passage,runPassage,passageStatus);toolBody.appendChild(passageBox);
+    let passageRevision=0,passageShown=false;
+    function invalidatePassage(){
+      passageRevision++;
+      if(passageShown){window.MochiDesktop?.toolResult(record.id,'Passage draft','Source or direction changed; translate the new draft explicitly.');passageShown=false;}
+      hud.text(passageStatus,'Choose the source and target, then translate the passage.');
+    }
+    passageSource.addEventListener('change',invalidatePassage);passageTarget.addEventListener('change',invalidatePassage);passage.addEventListener('input',invalidatePassage);
+    record.prefillPassage=text=>{
+      passageBox.open=true;passage.value=text;passage.focus();
+      hud.text(passageStatus,'Selected passage copied into this draft. Choose its actual source and target, then translate.');
+      setToolSignal(record,'amber','Passage draft only · not sent');
+    };
+    runPassage.addEventListener('click',async()=>{
+      const source=passage.value,from=passageSource.value,target=passageTarget.value,id=record.id,revision=passageRevision;
+      if(!from||!target){hud.text(passageStatus,'Choose both passage languages first.');return;}
+      if(!source.trim()||source.length>2400){hud.text(passageStatus,'Select a nonempty passage of at most 2400 characters.');return;}
+      if(!startToolJob()){hud.text(passageStatus,'Finish the current chat or tool request first.');return;}
+      setToolSignal(record,'amber','Checking requested translation…');hud.text(passageStatus,'Checking passage units locally…');
+      const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),5000);
+      try{
+        const r=await post('/translate-passage',{text:source,source:from,target},controller.signal);
+        if(!passageStatus.isConnected||revision!==passageRevision||source!==passage.value||from!==passageSource.value||target!==passageTarget.value)return;
+        if(r.schema!=='mochi.passage-translation/1'||!Array.isArray(r.segments))throw Error('Passage result unavailable.');
+        if(r.status==='withheld'){
+          // Never echo sensitive material from the backend or into another
+          // display node. The original remains only in the supplied draft.
+          hud.text(passageStatus,'Protected passage withheld. Original remains unchanged.');
+          setToolSignal(record,'amber','Passage withheld · no translation');
+          window.MochiDesktop?.toolResult(id,'Passage withheld','Protected text was not translated or saved.');passageShown=true;
+          return;
+        }
+        const rows=element('div');rows.className='mochi-passage-results';
+        const note=element('p','Each unit is shown in source order. A verified unit does not establish the meaning of the whole passage.');rows.appendChild(note);
+        for(const item of r.segments){
+          const section=element('section');section.className='mochi-passage-unit';section.dataset.passageStatus=item.status;
+          const heading=element('h3'),unitLabel=element('span','Unit');heading.append(unitLabel,document.createTextNode(' '+item.index+' · '),element('span',({meaning_preserved:'Verified local unit',original:'Original only',lexical_reference:'Lexical reference only',unavailable:'Unsupported unit'})[item.status]));section.appendChild(heading);
+          const original=element('div');original.textContent=item.source;original.className='desktop-text';const originalLabel=element('strong','Original');section.append(originalLabel,original);
+          if(item.status==='meaning_preserved'||item.status==='original'){
+            if(item.status==='meaning_preserved'){const translated=element('div');translated.textContent=item.translation;section.append(element('strong','Local preview'),translated);}
+          }else if(item.status==='lexical_reference'){
+            const glossary=element('div');glossary.textContent=item.lexical_reference;section.append(element('strong','Glossary only · not a translation'),glossary);
+          }else section.append(element('p',item.reason||'No supported local translation for this unit.'));
+          rows.appendChild(section);
+        }
+        const c=r.counts||{};
+        passageStatus.replaceChildren();
+        for(const [label,count] of [['Verified units',c.meaning_preserved],['Lexical only',c.lexical_reference],['Unsupported',c.unavailable],['Original only',c.original]]){
+          if(passageStatus.childNodes.length)passageStatus.appendChild(document.createTextNode(' · '));
+          passageStatus.append(element('span',label),document.createTextNode(': '+(count||0)));
+        }
+        window.MochiDesktop?.toolView(id,'Passage preview · source retained',rows);passageShown=true;
+        setToolSignal(record,r.status==='original'?'green':'amber',r.status==='original'?'Original text displayed · no translation needed':'Passage preview · review each unit');
+      }catch(error){
+        if(passageStatus.isConnected&&revision===passageRevision&&source===passage.value){
+          hud.text(passageStatus,error.message||'Passage result unavailable. Original remains unchanged.');
+          setToolSignal(record,'red','Local translation request failed');
+        }
+      }finally{clearTimeout(timer);finishToolJob();}
+    });
+  });
+  window.MochiDesktop?.setPassageHandler(text=>{
+    if(busy||recorder||micPending||typeof text!=='string'||!text.trim()||text.length>2400)return false;
+    translationTool.click();
+    if(currentTool?.label!=='Translation'||!currentTool.prefillPassage)return false;
+    currentTool.prefillPassage(text);return true;
   });
   group('Readiness',record=>{
     const status=element('p','Checking local runtime…'),controlsParent=toolBody;controlsParent.appendChild(status);

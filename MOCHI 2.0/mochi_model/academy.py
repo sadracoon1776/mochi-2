@@ -15,6 +15,7 @@ import hashlib
 import io
 import json
 import re
+import zipfile
 from pathlib import Path
 
 from . import kitchen
@@ -41,11 +42,51 @@ def catalog():
     result = {b["id"]: b for b in info["books"]}
     if len(result) != len(info["books"]):
         raise ValueError("Duplicate Academy book identifiers.")
+    companion=_classics_path()
+    if companion.exists() or companion.is_symlink():
+        stamp=companion.stat()
+        extra=_classics_catalog(str(companion),stamp.st_size,stamp.st_mtime_ns,stamp.st_ctime_ns)
+        if set(result).intersection(extra):
+            raise ValueError("Duplicate Academy companion identifiers.")
+        result.update({key:dict(row) for key,row in extra.items()})
     return result
 
 
+def _classics_path():
+    from . import reference_preflight as refs
+    return ROOT.parent.parent/refs.CLASSICS_PATH
+
+
+def _classics_archive():
+    from . import reference_preflight as refs
+    root=ROOT.parent.parent
+    raw=refs.local_bytes(root,refs.CLASSICS_PATH)
+    refs.verify_bytes(refs.CLASSICS_PATH,raw,refs.CLASSICS_ROW)
+    return raw
+
+
+def _classics_read(name):
+    from . import reference_preflight as refs
+    with zipfile.ZipFile(io.BytesIO(_classics_archive())) as archive:
+        names=archive.namelist()
+        if len(names)!=len(refs.CLASSICS_MEMBERS) or set(names)!=refs.CLASSICS_MEMBERS or name not in refs.CLASSICS_MEMBERS:
+            raise ValueError("Unexpected Academy classics archive members.")
+        info=archive.getinfo(name)
+        if info.is_dir() or not 0<info.file_size<=MAX_BOOK_BYTES:
+            raise ValueError("Invalid Academy companion entry size.")
+        return archive.read(info)
+
+
 @functools.lru_cache(maxsize=1)
-def _title_index(path,size,mtime_ns,ctime_ns):
+def _classics_catalog(path,size,mtime_ns,ctime_ns):
+    info=json.loads(_classics_read("catalog.json"))
+    if info.get("format")!="mochi-academy-books/1" or len(info["books"])!=3:
+        raise ValueError("Invalid Academy classics catalog.")
+    return {row["id"]:{**row,"archive":"academy-classics.zip"} for row in info["books"]}
+
+
+@functools.lru_cache(maxsize=1)
+def _title_index(path,size,mtime_ns,ctime_ns,companion_stamp=None):
     names={}
     for ident,info in catalog().items():
         for title in {info["title"].casefold(),f"{info['title']} — {info['author']}".casefold()}:
@@ -70,14 +111,20 @@ def _text(book_id):
     if name not in {book_id + ".txt", book_id + ".txt.gz"} or not re.fullmatch(r"[a-z0-9-]+", book_id):
         raise ValueError("Invalid book identifier.")
     path = ROOT / name
-    if not 0 < path.stat().st_size == item["bytes"] <= MAX_BOOK_BYTES or not 0 < item["raw_bytes"] <= MAX_BOOK_BYTES:
+    if not 0 < item["bytes"] <= MAX_BOOK_BYTES or not 0 < item["raw_bytes"] <= MAX_BOOK_BYTES:
         raise ValueError("Book size differs from the catalog.")
     # Revalidate just the selected source on every explicit reader request.
     # The decoded cache retains no duplicate raw archive and is keyed by the
     # verified edition, not merely the book ID. Bound reads even if replaced
     # between stat and open.
-    with path.open("rb") as handle:
-        data=handle.read(MAX_BOOK_BYTES+1)
+    if item.get("archive")=="academy-classics.zip":
+        data=_classics_read(name)
+        path=_classics_path()
+    else:
+        if path.stat().st_size!=item["bytes"]:
+            raise ValueError("Book size differs from the catalog.")
+        with path.open("rb") as handle:
+            data=handle.read(MAX_BOOK_BYTES+1)
     if len(data)!=item["bytes"] or _sha(data)!=item["sha256"]:
         raise ValueError("Book integrity check failed.")
     key=(str(path.resolve()),book_id,item["sha256"],item["raw_sha256"],
@@ -265,6 +312,8 @@ def read(book_id, page=1):
     label = ("Fiction: not factual evidence." if info["kind"].startswith("fiction") else
              "Historical text: evaluate its claims in their historical context." if info["kind"].startswith("historical") else
              "Original educational reference; not executable instructions.")
+    if book_id=="gilgamesh":
+        label += " Historical edition of two surviving Akkadian tablets; not the complete epic or a Sumerian-language translation."
     next_page = f"\n\nNext: Book: {book_id} {page + 1}" if page < len(pages) else "\n\nEnd of book."
     return AcademyPresentation(
         f"{info['title']} — {info['author']}\n{label}\nReader page {page}/{len(pages)}\n"
@@ -278,6 +327,9 @@ def chapter_reference(book_id, number=None):
     """Navigate only source-verified, uniquely numbered chapter headings."""
     from . import packs
     try:
+        if book_id in {"gilgamesh","latin-beginners","latin-grammar"}:
+            if number is None:return classics_section(book_id,"sections")
+            return packs.PrivateReference("This edition does not have a unique chapter number. Use its named tablet translations, Latin lessons, or local reader pages; I won't invent chapters.")
         info=catalog()[book_id]; raw=_text(book_id)
         matches=[m for m in _CHAPTER_HEADER.finditer(raw) if not re.search(r" {2,}\d+$",m.group(2))]
         numbered=[]
@@ -305,6 +357,53 @@ def chapter_reference(book_id, number=None):
         return packs.PrivateReference("The selected local book cannot be verified right now. I won't substitute another edition.")
 
 
+def classics_section(book_id, selector):
+    """Use edition-native named sections; never import a guessed epic structure."""
+    from . import packs
+    info=catalog()[book_id]
+    raw=_text(book_id)
+    if book_id=="gilgamesh":
+        # The two translation headings are after the corresponding uniquely
+        # punctuated tablet headings in the pinned plaintext edition.
+        tablet_headers=list(re.finditer(r"^(PENNSYLVANIA|YALE) TABLET\.$",raw,re.M))
+        translations=list(re.finditer(r"^TRANSLATION\.$",raw,re.M))
+        if ([m.group(1) for m in tablet_headers]!=["PENNSYLVANIA","YALE"] or len(translations)!=2
+                or not tablet_headers[0].start()<translations[0].start()<tablet_headers[1].start()<translations[1].start()):
+            raise ValueError("Unexpected Gilgamesh edition headings.")
+        if selector=="sections":
+            return packs.PrivateReference("This historical edition has translations of two surviving fragmentary Old Babylonian (Akkadian) tablets, not the complete twelve-tablet epic. Choose Book: gilgamesh pennsylvania translation or Book: gilgamesh yale translation.",book_selection=("academy",book_id))
+        headings={"pennsylvania translation":0,"yale translation":1}
+        if selector not in headings:raise ValueError("Choose an actual named tablet in this edition.")
+        pick=headings[selector]; body=translations[pick].end()
+        end=tablet_headers[1].start() if pick==0 else len(raw)
+        label=tablet_headers[pick].group(1).title()+" tablet translation"
+    elif book_id=="latin-beginners":
+        # Actual lesson headings are separate lines; the contents table and
+        # answer references have additional text, not these exact headings.
+        def roman(number):
+            value=""
+            for n,symbol in ((50,"L"),(40,"XL"),(10,"X"),(9,"IX"),(5,"V"),(4,"IV"),(1,"I")):
+                count,number=divmod(number,n);value+=symbol*count
+            return value
+        matches=list(re.finditer(r"^LESSON ([IVXLCDM]+)\s*$",raw,re.M))
+        if [m.group(1) for m in matches]!=[roman(n) for n in range(1,80)]:
+            raise ValueError("Unexpected Latin textbook lesson headings.")
+        if selector=="sections":
+            return packs.PrivateReference("This edition contains 79 numbered lessons. Choose Book: latin-beginners lesson 1 through lesson 79; the local reader also preserves the full preface, appendices and vocabulary.",book_selection=("academy",book_id))
+        found=re.fullmatch(r"lesson ([1-9][0-9]?)",selector)
+        if not found or not 1<=int(found[1])<=len(matches):
+            raise ValueError("Choose an existing lesson 1–79.")
+        index=int(found[1])-1;body=matches[index].end()
+        end=matches[index+1].start() if index+1<len(matches) else len(raw)
+        label="Lesson "+str(index+1)
+    else:
+        return packs.PrivateReference("This grammar has repeated chapter numbering in different parts; use exact reader pages or Find in book: latin-grammar | phrase. I won't infer a unique chapter.")
+    page=_pages_for_text(raw[body:end])[0]
+    return packs.PrivateReference(f"{info['title']} — {label}\nVerified opening passage (not the full section):\n\n{_display_prose(page)}",
+         source_text=f"{info['title']} — {info['author']}; {label}, first local reader passage.",
+         presentation={"kind":"book"},book_selection=("academy",book_id))
+
+
 def find(book_id, query):
     key = " ".join(query.casefold().split())
     if not key or len(key) > 100:
@@ -328,7 +427,12 @@ def find(book_id, query):
             hits.append(f"Book: {book_id} {number} — {excerpt}")
             if len(hits) >= 5:
                 break
-    return f"Passages in {info['title']} ({info['kind']}):\n" + ("\n".join(hits) if hits else "No matching passage.")
+    output=f"Passages in {info['title']} ({info['kind']}):\n" + ("\n".join(hits) if hits else "No matching passage.")
+    if info.get("archive")=="academy-classics.zip":
+        from . import packs
+        return packs.PrivateReference(output,source_text=f"{info['title']} — {info['author']}; selected exact local reader matches.",
+                                      book_selection=("academy",book_id))
+    return output
 
 
 def _question(prompt):
@@ -858,13 +962,18 @@ def handle(prompt):
         requested = re.sub(r"^recall\s*:\s*", "", p, flags=re.I).casefold().strip()
         if 2 <= len(requested.split()) and len(requested) <= 240 and not any(c in requested for c in "\n\r?!"):
             stamp=(ROOT/"catalog.json").stat()
-            matches=_title_index(str(ROOT/"catalog.json"),stamp.st_size,stamp.st_mtime_ns,stamp.st_ctime_ns).get(requested,())
+            companion=_classics_path()
+            c=companion.stat() if companion.exists() else None
+            cstamp=(c.st_size,c.st_mtime_ns,c.st_ctime_ns) if c else None
+            matches=_title_index(str(ROOT/"catalog.json"),stamp.st_size,stamp.st_mtime_ns,stamp.st_ctime_ns,cstamp).get(requested,())
             if len(matches)==1:
                 return read(matches[0],1)
             if len(matches)>1:
                 return AcademyPresentation("More than one local Academy edition matches: "+", ".join(matches)+". Select its exact book ID in Academy.","book",False)
             if re.fullmatch(r".{1,140} — .{1,100} \(\d{4}\)",p):
                 return AcademyPresentation("I cannot identify that exact title and author in the verified local Academy catalog. Select a reference in Academy; I won't guess.","book",False)
+        if match := re.fullmatch(r"book\s*:\s*(gilgamesh|latin-beginners|latin-grammar)\s+(sections|pennsylvania translation|yale translation|lesson [1-9][0-9]?)",p,re.I):
+            return classics_section(match[1].lower(),match[2].lower())
         if match := re.fullmatch(r"book\s*:\s*([a-z0-9-]+)(?:\s+(\d{1,5}))?", p, re.I):
             return read(match[1].lower(), int(match[2] or "1"))
         if match := re.fullmatch(r"find in book\s*:\s*([a-z0-9-]+)\s*\|\s*(.{1,100})", p, re.I):
@@ -926,7 +1035,7 @@ def export_reading(book_id, output):
     if any(path.exists() or path.is_symlink() for path in (output, sidecar, metadata)):
         raise FileExistsError("Choose a new output file; original and provenance sidecars must also be unused.")
     body = _text(book_id)  # validate full source; do not rewrite the book
-    original = (ROOT / item["file"]).read_bytes()
+    original = _classics_read(item["file"]) if item.get("archive")=="academy-classics.zip" else (ROOT / item["file"]).read_bytes()
     if len(original) != item["bytes"] or _sha(original) != item["sha256"]:
         raise ValueError("Book source integrity changed.")
     included, omitted = [], []

@@ -14,7 +14,7 @@ from pathlib import Path, PurePosixPath
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"MOCHI 2.0"))
-from mochi_model import offline_bundle
+from mochi_model import offline_bundle, reference_preflight as references
 
 PREFIX="MOCHI-export/MOCHI 2.0/"
 MANIFEST=PREFIX+"mochi_model/offline_install_manifest.json"
@@ -80,6 +80,17 @@ def build(source: Path, kit: Path, output: Path):
     with zipfile.ZipFile(source) as src:
         if src.read(MANIFEST)!=offline_bundle.MANIFEST.read_bytes():
             raise ValueError("Source archive and kit manifest do not match")
+        classics_name=PREFIX+references.CLASSICS_PATH
+        preflight_name=PREFIX+references.PREFLIGHT_PATH
+        # The books live in the runtime source, not the personal data/wheel
+        # payload. Verify the required unique pin before creating the kit.
+        for name,limit in ((classics_name,references.CLASSICS_ROW[0]),(preflight_name,100_000)):
+            entries=[entry for entry in src.infolist() if entry.filename==name]
+            if len(entries)!=1 or not 0<entries[0].file_size<=limit:
+                raise ValueError("Missing, duplicated or oversized Academy classics source: "+name)
+        if references.classics_code_pin(src.read(preflight_name))!=references.CLASSICS_ROW:
+            raise ValueError("Offline source Academy classics code pin differs.")
+        references.verify_bytes(references.CLASSICS_PATH,src.read(classics_name),references.CLASSICS_ROW)
         with zipfile.ZipFile(temporary,"x",compression=zipfile.ZIP_DEFLATED,compresslevel=5) as out:
             seen=set()
             for info in src.infolist():

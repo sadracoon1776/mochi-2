@@ -99,6 +99,16 @@ class PackTests(unittest.TestCase):
         for zipped in folder.glob("*.zip"):
             with self.subTest(zipped.name):
                 with zipfile.ZipFile(zipped) as bundle:
+                    if zipped.stem=="academy-classics":
+                        # The companion is read directly by the Academy, not
+                        # imported as a knowledge-card pack or unpacked twice.
+                        from mochi_model import reference_preflight as refs
+                        self.assertFalse((folder/zipped.stem).exists())
+                        self.assertNotIn(zipped.stem,packs.BUNDLED_PACKS)
+                        self.assertEqual(refs.verify_classics(),zipped.stat().st_size)
+                        self.assertEqual(set(bundle.namelist()),refs.CLASSICS_MEMBERS)
+                        self.assertIsNone(bundle.testzip())
+                        continue
                     if zipped.stem in {"star-trek-data","world-home-cooking","practical-home-trail"}:
                         # New owner-directed companion has one canonical ZIP; do not
                         # manufacture an unpacked mirror merely to satisfy this test.

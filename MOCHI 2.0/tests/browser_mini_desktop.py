@@ -63,9 +63,29 @@ def main():
                 expect(skills.locator(".mochi-tool-light")).to_have_attribute("data-signal","amber")
                 page.get_by_role("button",name="Academy",exact=True).click()
                 library=page.get_by_label("Local library reference");expect(library).to_be_visible()
-                expect(library.locator("option")).to_have_count(32)
+                expect(library.locator("option")).to_have_count(35)
                 expect(library.locator("option").filter(has_text="MOCHI World Home Cooking")).to_have_count(1)
                 expect(library.locator("option").filter(has_text="MOCHI Practical Home and Trail")).to_have_count(1)
+                for title,attribution in (
+                    ("An Old Babylonian Version of the Gilgamesh Epic","not the complete epic"),
+                    ("Latin for Beginners","Benjamin L. D'Ooge"),
+                    ("New Latin Grammar","Charles E. Bennett"),
+                ):
+                    library.select_option(label=title)
+                    page.get_by_role("button",name="Open selected",exact=True).click()
+                    expect(board.get_by_label("Displayed material",exact=True)).to_contain_text(attribution,timeout=12000)
+                    expect(page.locator("#messages > .msg")).to_have_count(0)
+                search=board.get_by_label("Find a topic or passage")
+                for label,query,expected in (
+                    ("Search all references","Japanese miso tofu soup","MOCHI World Home Cooking"),
+                    ("Search all books","Gilgamesh Epic","An Old Babylonian Version of the Gilgamesh Epic"),
+                    ("Search training sources","What is reclamation?","Prepared corpus"),
+                ):
+                    search.fill(query)
+                    board.get_by_role("button",name=label,exact=True).click()
+                    expect(board.get_by_label("Displayed material",exact=True)).to_contain_text(expected,timeout=20000,ignore_case=True)
+                    expect(page.locator("#chatForm")).not_to_have_attribute("aria-busy","true")
+                expect(page.locator("#messages > .msg")).to_have_count(0)
                 library.select_option(label="From Flour to Oven: Breads, Flatbreads and Pizza")
                 page.get_by_role("button",name="Open selected",exact=True).click()
                 expect(board).to_contain_text("From Flour to Oven",timeout=12000)

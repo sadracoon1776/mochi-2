@@ -218,6 +218,18 @@ Save their package as a `.json` file in `MOCHI 2.0\data\inbox`. In chat type `im
 
 ## Knowledge packs
 
+**Search the local shelf without knowing the book ID:** use `Search library: phrase`
+for exact, case-insensitive literal locations across Academy books, original
+chapters/sections, bundled and installed reference packs, added documents, and
+training-source text. Use `Search books: phrase` or `Search training: phrase`
+for narrower searches. Add `| page 2` for more matches. Results identify the
+edition/source and the existing navigation command, never guess a chapter or
+send a book to a model. Disabled or held-for-review pack entries are not used;
+oversized or unverifiable sources are reported as skipped. The prepared corpus
+is checked against its manifest, while default source files and optional Academy
+QA are separately labeled: reference access or even corpus membership does not
+establish that a particular passage trained the current weights.
+
 A knowledge pack is a `.zip` holding `manifest.json`, `knowledge.jsonl` and `speech_chunks.jsonl`. Add it with
 **Add document**. Every entry keeps its source and a status such as the author's own account or unchecked
 science, and entries marked `review` are never used. Say `packs`, `tell me about <title>`, `next part`,

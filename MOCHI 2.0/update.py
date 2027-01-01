@@ -179,6 +179,7 @@ def newer_files(data: bytes) -> dict[str, bytes]:
     cookbook_legacy = False
     incoming_practical = None
     incoming_geography = None
+    incoming_classics = None
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         entries = archive.infolist()
         if len(entries) > MAX_ARCHIVE_ENTRIES:
@@ -213,8 +214,8 @@ def newer_files(data: bytes) -> dict[str, bytes]:
                 continue
             parts = entry.filename.split("/", 2)
             if (len(parts) == 3 and parts[1] == FOLDER
-                    and parts[2].casefold() in {p.casefold() for p in (references.COOKBOOK_PACK_PATH, references.PRACTICAL_PACK_PATH)}
-                    and parts[2] not in {references.COOKBOOK_PACK_PATH, references.PRACTICAL_PACK_PATH}):
+                    and parts[2].casefold() in {p.casefold() for p in (references.COOKBOOK_PACK_PATH, references.PRACTICAL_PACK_PATH, references.CLASSICS_PATH)}
+                    and parts[2] not in {references.COOKBOOK_PACK_PATH, references.PRACTICAL_PACK_PATH, references.CLASSICS_PATH}):
                 raise ValueError("Refusing a noncanonical case variant of a pinned companion path.")
             if len(parts) == 2 and parts[1] == INTERFACE:
                 name = INTERFACE
@@ -225,7 +226,7 @@ def newer_files(data: bytes) -> dict[str, bytes]:
             elif len(parts) == 3 and parts[1] == FOLDER and wanted(parts[2]):
                 name = parts[2]
                 # Knowledge packs may be user-installed or customized; only add missing packs.
-                if name.startswith("packs/") and name.removeprefix("packs/") not in full_books.ORIGINAL_ARCHIVES and name not in {references.DATA_PACK_PATH, references.COOKBOOK_PACK_PATH, references.PRACTICAL_PACK_PATH} and (HERE / name).exists() and (
+                if name.startswith("packs/") and name.removeprefix("packs/") not in full_books.ORIGINAL_ARCHIVES and name not in {references.DATA_PACK_PATH, references.COOKBOOK_PACK_PATH, references.PRACTICAL_PACK_PATH, references.CLASSICS_PATH} and (HERE / name).exists() and (
                         not opening_manifest or name not in references.PATHS | {references.DATA_PACK_PATH}):
                     continue
             else:
@@ -237,7 +238,7 @@ def newer_files(data: bytes) -> dict[str, bytes]:
                 if (HERE / name).exists() or (HERE / name).is_symlink() or root_sample.exists() or root_sample.is_symlink():
                     continue
             key = name.casefold()
-            companion_paths = references.FOUNDATIONS_FILES | {references.PREFLIGHT_PATH, references.TAXONOMY_PATH, references.DATA_PACK_PATH, references.COOKBOOK_PACK_PATH, references.GEOGRAPHY_PATH, references.PRACTICAL_PACK_PATH}
+            companion_paths = references.FOUNDATIONS_FILES | {references.PREFLIGHT_PATH, references.TAXONOMY_PATH, references.DATA_PACK_PATH, references.COOKBOOK_PACK_PATH, references.GEOGRAPHY_PATH, references.PRACTICAL_PACK_PATH, references.CLASSICS_PATH}
             if key in {p.casefold() for p in companion_paths} and name not in companion_paths:
                 raise ValueError("Refusing a noncanonical case variant of a pinned companion path.")
             if key in seen:
@@ -287,6 +288,11 @@ def newer_files(data: bytes) -> dict[str, bytes]:
                 if old is not None and old != new:
                     if (len(old), hashlib.sha256(old).hexdigest()) != references.PRACTICAL_PACK_ROW:
                         raise ValueError("Existing practical archive differs from the shipped version; back it up before restoring.")
+            if name == references.CLASSICS_PATH:
+                incoming_classics=new
+                references.verify_bytes(name,new,references.CLASSICS_ROW)
+                if old is not None and old!=new:
+                    raise ValueError("Existing Academy classics archive differs from the shipped version; back up before restoration.")
             if name == references.MANIFEST:
                 incoming_manifest = references.parse(new)
             if opening_manifest and name in references.PATHS:
@@ -317,6 +323,8 @@ def newer_files(data: bytes) -> dict[str, bytes]:
             raise ValueError("Signed release is missing the pinned Star Trek Data companion.")
         if incoming_originals != set(full_books.ORIGINAL_ARCHIVES):
             raise ValueError("Signed release is missing a complete original reference archive.")
+    if opening_manifest and incoming_classics is None:
+        raise ValueError("Signed release is missing the pinned Academy classics companion.")
     pin = (references.foundation_code_pin(incoming_preflight) if incoming_preflight is not None
            else references.FOUNDATIONS_ROW)
     if opening_manifest or incoming_foundations or pin != references.FOUNDATIONS_ROW:
@@ -426,6 +434,7 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("--verify-references cannot be combined with update options")
         try:
             references.report(HERE)
+            print(f"Opening Academy classics verified: {references.verify_classics(HERE):,} bytes.")
             size = references.verify_foundations(HERE)
             print(f"Opening foundational Academy cards verified: {size:,} bytes.")
             size=references.verify_geography(HERE)
