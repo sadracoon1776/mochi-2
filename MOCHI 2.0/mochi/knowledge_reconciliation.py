@@ -17,6 +17,8 @@ from .core import atomic_json_write, read_json
 
 DEFAULT_PATH = Path(__file__).resolve().parents[1] / "data" / "curated_knowledge.json"
 NEGATIONS = {"no", "not", "never", "none", "without", "cannot", "can't", "isn't", "aren't", "doesn't", "don't"}
+MAX_RECONCILE_FEATURE_CLAIMS = 256
+MAX_RECONCILE_FEATURE_CHARS = 64 * 1024
 
 
 def _canonical(value: Any) -> str:
@@ -316,9 +318,21 @@ class KnowledgeReconciliation:
         """Return possible pairwise conflicts; never modify claim status."""
         claims = self.list_claims()
         conflicts = []
+        # Wording features are pure, but the ledger has no direct claim cap.
+        # Bound the per-call working set; oversized reports keep the exact
+        # legacy comparison path, without skipping any claim or pair.
+        features = None
+        if (1 < len(claims) <= MAX_RECONCILE_FEATURE_CLAIMS
+                and all(isinstance(claim.get("statement"), str) for claim in claims)
+                and sum(len(claim["statement"]) for claim in claims) <= MAX_RECONCILE_FEATURE_CHARS):
+            features = [_conflict_features(claim["statement"]) for claim in claims]
         for index, left in enumerate(claims):
-            for right in claims[index + 1:]:
-                if _possible_conflict(left["statement"], right["statement"]):
+            for right_index in range(index + 1, len(claims)):
+                right = claims[right_index]
+                match = (_conflict_from_features(features[index], features[right_index])
+                         if features is not None
+                         else _possible_conflict(left["statement"], right["statement"]))
+                if match:
                     conflicts.append({
                         "left_claim_id": left["claim_id"],
                         "right_claim_id": right["claim_id"],

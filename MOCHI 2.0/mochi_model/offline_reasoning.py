@@ -2165,9 +2165,37 @@ def reviewed_answer(application, owner, question):
                 pairs.append((key(a), key(b)))
         if len(pairs) > 32:
             return withheld("evidence_budget", "Too many competing reference paths to check safely. Please review the records.")
-        snapshot = reason_snapshot(scope, view.premises, view.current_revisions, rules, tuple(pairs), focus=tuple(key(v) for v in sorted(by_value)))
-        if not snapshot.complete:
-            return withheld("evidence_budget", "The bounded support check exhausted its budget. I won't use a partial conclusion.")
+        # This caller constructs only a shallow OR from authenticated current
+        # reference roots to typed relation values, with exclusions exclusively
+        # between those relation values. There are no chained prerequisites or
+        # exclusions on roots. Thus an exact OR reduction can avoid the general
+        # kernel's 16-alternative cap without sampling or promoting evidence.
+        # Keep ordinary cases on the existing kernel (including its metrics).
+        per_value = {}
+        for value, _digest in unique:
+            per_value[value] = per_value.get(value, 0) + 1
+        aggregated = any(count > 16 for count in per_value.values())
+        if aggregated:
+            revisions = view.current_revisions
+            roots = {(p.claim, p.origin, p.revision) for p in view.premises
+                     if p.scope == scope and p.reviewed is True and revisions.get(p.origin) == p.revision}
+            expected_roots = {(row.claim_key, "content:"+row.content_hash, row.content_hash)
+                              for row in view.lineage}
+            if roots != expected_roots or any(not root.startswith("reference:") for root,_,_ in roots):
+                raise ValueError("Direct reviewed roots differ from verified lineage")
+            active = {key(value) for value in by_value}
+            if any(a not in active or b not in active for a,b in pairs):
+                raise ValueError("Direct reviewed exclusion escapes typed scope")
+            blocked = {claim for pair in pairs for claim in pair}
+            def status(claim):
+                return "conflict" if claim in blocked else "supported" if claim in active else "unknown"
+            graph_steps = 0  # No general graph traversal; exact direct-root reduction.
+        else:
+            snapshot = reason_snapshot(scope, view.premises, view.current_revisions, rules, tuple(pairs), focus=tuple(key(v) for v in sorted(by_value)))
+            if not snapshot.complete:
+                return withheld("evidence_budget", "The bounded support check exhausted its budget. I won't use a partial conclusion.")
+            status = snapshot.status
+            graph_steps = snapshot.evaluations
         # Only currently projected rows may be displayed; copied source content
         # never increases the reported independent evidence count.
         def describe(rows):
@@ -2176,10 +2204,29 @@ def reviewed_answer(application, owner, question):
             return [{"claim_id": r.claim_id, "review_id": r.review_id, "observation_id": r.observation_id,
                      "proposal_id": r.proposal_id, "source_revision": r.source_revision,
                      "content_hash": r.content_hash, "source_url": r.source_url} for r in rows]
-        disputed = [r for v, rows in by_value.items() if snapshot.status(key(v)) == "conflict" for r in rows]
+        # The extended path must carry every current root receipt. Bound
+        # actual serialized output, never return a truncated source list.
+        def checked_receipt(reply):
+            if not aggregated:
+                return reply
+            import json
+            if len(json.dumps(reply, ensure_ascii=False, allow_nan=False).encode("utf-8")) > 24_000:
+                return withheld("evidence_budget", "The complete reviewed source receipt exceeds its bounded size. Please narrow or review the records; I won't omit competing evidence.")
+            return reply
+        direct_metrics = ({"verification_method": "exact_direct_reviewed_or",
+                           "direct_root_checks": len(view.lineage)} if aggregated else {})
+        if aggregated and sum(len(r.source_url)+len(r.statement)+len(r.claim_id)+len(r.review_id)+len(r.observation_id)+len(r.proposal_id)
+                              for r in view.lineage) > 24_000:
+            return withheld("evidence_budget", "The complete reviewed source receipt exceeds its bounded size. Please narrow or review the records; I won't omit competing evidence.")
+        disputed = [r for v, rows in by_value.items() if status(key(v)) == "conflict" for r in rows]
         if disputed:
-            return withheld("conflicting_evidence", "Current reviewed references disagree. I won't choose a winner based on repetition or recency.\n" + describe(disputed), evidence=lineage(disputed))
-        supported = [r for v, rows in by_value.items() if snapshot.status(key(v)) == "supported" for r in rows]
+            result=withheld("conflicting_evidence", "Current reviewed references disagree. I won't choose a winner based on repetition or recency.\n" + describe(disputed), evidence=lineage(view.lineage if aggregated else disputed))
+            if aggregated:
+                result["reasoning"].update(direct_metrics, disputed_values=sorted(v for v in by_value if status(key(v))=="conflict"),
+                    reference_values=sorted(by_value), source_record_count=len(view.lineage),
+                    distinct_content_digests=len({r.content_hash for r in view.lineage}), support_paths=len(unique), graph_steps=graph_steps)
+            return checked_receipt(result)
+        supported = [r for v, rows in by_value.items() if status(key(v)) == "supported" for r in rows]
         if not supported:
             return withheld("information_gap", "No reviewed reference path supports a conclusion for that question.")
         # The original exact reviewed wording, rather than synthesized facts,
@@ -2189,11 +2236,11 @@ def reviewed_answer(application, owner, question):
                        + "\nThis is reference support, not independent proof or a live observation.")
         if len(supported) > 3:
             explanation += f" ({len(supported)} matching source records; showing three.)"
-        return {"text": explanation, "reasoning": {"source": "reviewed_reference", "operation": relation,
+        return checked_receipt({"text": explanation, "reasoning": {"source": "reviewed_reference", "operation": relation,
                 "status": "supported", "evidence": lineage(supported), "explanation": explanation,
                 "distinct_content_digests": len({r.content_hash for r in supported}),
-                "graph_steps": snapshot.evaluations, "support_paths": len(unique),
-                "relation_values": sorted(v for v in by_value if snapshot.status(key(v)) == "supported")}}
+                "graph_steps": graph_steps, "support_paths": len(unique), **direct_metrics,
+                "relation_values": sorted(v for v in by_value if status(key(v)) == "supported")}})
     except (ValueError, KeyError, TypeError, OSError, PermissionError):
         return withheld("reference_check_failed", "I couldn't safely complete the current reviewed reference check. I won't guess or reuse a stale answer.")
 

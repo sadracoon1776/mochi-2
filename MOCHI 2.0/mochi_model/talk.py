@@ -1847,7 +1847,8 @@ def chat(application, agent_id, prompt, session_id=None):
             STATE["asked"] = STATE["missed"] = None
             STATE["private"] = True
             return {**packs.reference_payload(application, agent_id, session_id, food), "session_id": session_id}
-    if (project_source:=packs.project_reference(application,agent_id,text,session_id=session_id)) is not None:
+    if (project_source:=(packs.project_reference(application,agent_id,text,session_id=session_id)
+                         or packs.musical_glossary_reference(application,agent_id,text,session_id=session_id))) is not None:
         STATE["asked"] = STATE["missed"] = None
         STATE["private"] = True
         return {**packs.reference_payload(application,agent_id,session_id,project_source), "session_id":session_id}

@@ -245,6 +245,38 @@ class BundledPackTests(unittest.TestCase):
         self.assertIn("Universal Musical Language", self.ask("What passage is this?"))
         self.calls.assert_not_called()
 
+    def test_music_scoped_glossary_recall_is_exact_and_read_only(self):
+        before=self.app.runtime.memory.export_archive(agent_id=server.AGENT_ID)
+        for question, answer in (("What does pitch mean in music?", "perceived highness or lowness"),
+                                 ("In musical notation, what does rest mean?", "notated silence"),
+                                 ("What is a tie in music?", "consecutive notes"),
+                                 ("Define a tempo in music.", "preceding established tempo")):
+            with self.subTest(question=question):
+                result=self.ask_payload(question)
+                self.assertIn(answer, result["display_text"])
+                self.assertNotIn("MOCHI Musical Glossary", result["display_text"])
+                self.assertIn("MOCHI Musical Glossary", result["text"])
+                self.assertFalse(result["history_retained"])
+                self.assertIn("Passage SHA-256",self.ask("What passage is this?"))
+        self.assertEqual(packs.saved(self.app),[])
+        with patch.object(packs,"_mounted_pack",side_effect=AssertionError("unscoped glossary read")):
+            for question in ("What does pitch mean in baseball?", "What is a rest?",
+                             "What is my pitch?", "What is your scale?", "What is a chord in geometry?",
+                             "I asked what rest means in music.", "Write a song in music."):
+                self.assertIsNone(packs.musical_glossary_reference(self.app,server.AGENT_ID,question))
+        self.assertIsNone(packs.musical_glossary_reference(self.app,server.AGENT_ID,"What is my pitch in music?"))
+        self.assertIsNone(packs.musical_glossary_reference(self.app,server.AGENT_ID,"What is pitch in music and baseball?"))
+        self.assertIsNone(packs.musical_glossary_reference(self.app,"visitor","What is pitch in music?"))
+        self.assertEqual(before,self.app.runtime.memory.export_archive(agent_id=server.AGENT_ID))
+        self.calls.assert_not_called()
+        self.ask("Remove pack musical-glossary")
+        self.assertIsNone(packs.musical_glossary_reference(self.app,server.AGENT_ID,"What is pitch in music?"))
+        self.ask("Enable bundled pack musical-glossary")
+        self.assertIn("perceived highness",self.ask_payload("What is pitch in music?")["display_text"])
+        self.ask("Install bundled pack musical-glossary")
+        self.assertIsNone(packs.musical_glossary_reference(self.app,server.AGENT_ID,"What is pitch in music?"))
+        self.assertIn("perceived highness",self.ask_payload("Study musical glossary: pitch")["display_text"])
+
     def test_all_local_reference_viewer_paths_keep_source_on_request(self):
         from mochi_model import documents
         cases = [

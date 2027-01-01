@@ -408,7 +408,9 @@ def select_review_context(application, question, history, budget):
             if proof is not None:
                 turn["chain_preflight"] = (application, adapter, question, proof)
                 return "", ()
-    query = retrieval.words(evidence_question(question, history))
+    demand = evidence_question(question, history)
+    explicit_review = knowledge.explicit_review_demand(demand)
+    query = retrieval.words(demand)
     if not query:
         return "", ()
     ranked = []
@@ -422,40 +424,93 @@ def select_review_context(application, question, history, budget):
         ranked.append((len(overlap), len(overlap) / max(1, len(terms)), f["number"], f))
     ranked.sort(key=lambda item: item[:3], reverse=True)
     by_id = {f["claim_id"]: f for _, _, _, f in ranked}
-    # Select related conflicting claims together before spending the cap
-    # on weaker matches. A relevance score is not a truth score.
-    candidates, seen = [], set()
-    for _, _, _, f in ranked:
-        for claim in (f, *(by_id[k] for k in f.get("conflicts_with", ()) if k in by_id)):
-            if claim["claim_id"] not in seen:
-                seen.add(claim["claim_id"])
-                candidates.append(claim)
+    # A conflict is not a set of independently optional facts. Keep the
+    # existing relevance/privacy filter and rank, but select a complete
+    # connected conflict group atomically. Never forward one side when
+    # the counterpart is absent, unsafe or cannot fit within the same cap.
     lines = [header]
     rows = []
     used = len(header)
-    for f in candidates:
+    seen = set()
+    withheld = False
+
+    def rendered(f):
         statement = " ".join(f["statement"].split())
-        safe_statement = _data(statement, len(statement))
-        # Do not supply a partially sanitized statement as the basis of a check.
-        if not safe_statement or safe_statement != statement:
-            continue
+        if _data(statement, len(statement)) != statement or not statement:
+            return None
         sources = tuple(f["sources"])
         visible = [url for url in sources if len(url) <= 240 and _data(url,len(url)) == url]
         source_text = ", ".join(visible[:3])
         if len(visible) != len(sources) or len(visible) > 3:
             source_text += ("; " if source_text else "") + "additional source URLs retained locally; do not invent them"
         line = f"- {statement} [{f['support']}; {source_text or 'source recorded locally'}]"
-        if used + len(line) + 1 > cap:
-            # Preserve the statement if the source list alone consumes the
-            # budget; the actual source identifiers remain in the snapshot.
-            line = f"- {statement} [{f['support']}; source URLs retained locally; do not invent them]"
-        if used + len(line) + 1 > cap:
+        compact = f"- {statement} [{f['support']}; source URLs retained locally; do not invent them]"
+        return (line, compact, knowledge.ReviewClaim(statement, f["support"], sources))
+
+    ordered = [f for _, _, _, f in ranked]
+    if not explicit_review:
+        # The existing generic-language context path is unchanged. This
+        # fix addresses specifically answers justified by reviewed records.
+        ordinary, included = [], set()
+        for f in ordered:
+            for item in (f, *(by_id[k] for k in f.get("conflicts_with", ()) if k in by_id)):
+                if item["claim_id"] not in included:
+                    included.add(item["claim_id"])
+                    ordinary.append(item)
+        ordered = ordinary
+
+    for f in ordered:
+        ident = f["claim_id"]
+        if ident in seen:
             continue
-        lines.append(line)
-        rows.append(knowledge.ReviewClaim(statement, f["support"], sources))
-        used += len(line) + 1
+        seen.add(ident)
+        group = [f]
+        group_ids = {ident}
+        complete = True
+        # The pre-existing cap limits both rows and traversal work. A
+        # missing overlap or an overlarge group is withheld, not expanded.
+        for member in group if explicit_review else ():
+            conflicts = member.get("conflicts_with", ())
+            if member["confidence_status"] == "conflicting_sources" and not conflicts:
+                complete = False
+                break
+            for other in conflicts:
+                if other in group_ids:
+                    continue
+                if other not in by_id or other in seen or len(group) >= 10 - len(rows):
+                    complete = False
+                    break
+                group.append(by_id[other])
+                group_ids.add(other)
+            if not complete:
+                break
+        seen.update(group_ids)
+        if not complete:
+            withheld = True
+            continue
+        entries = [rendered(member) for member in group]
+        if any(entry is None for entry in entries):
+            withheld |= len(group) > 1
+            continue
+        group_lines = [entry[0] for entry in entries]
+        cost = sum(len(line) + 1 for line in group_lines)
+        if used + cost > cap:
+            group_lines = [min(entry[:2], key=len) if explicit_review else entry[1] for entry in entries]
+            cost = sum(len(line) + 1 for line in group_lines)
+        if used + cost > cap:
+            withheld |= len(group) > 1
+            continue
+        lines.extend(group_lines)
+        rows.extend(entry[2] for entry in entries)
+        used += cost
         if len(rows) == 10:
+            withheld |= explicit_review and any(other["claim_id"] not in seen and other["confidence_status"] == "conflicting_sources"
+                                                for other in ordered)
             break
+    # Omitted conflict metadata stays host-only: not a fake source row,
+    # a copied private claim, or extra provider prompt tokens.
+    if withheld and explicit_review:
+        return "", (knowledge.WITHHELD_CONFLICT,)
     return ("\n".join(lines), tuple(rows)) if rows else ("", ())
 
 
@@ -944,6 +999,9 @@ class BrainAdapter:
         # Neither reviewer can fetch new data, execute tasks or write lessons.
         context, marker, said = message.partition("\n\nCURRENT USER MESSAGE:\n")
         question = said if marker else message
+        claims = self._review_claims.get()
+        if claims and knowledge.WITHHELD_CONFLICT in claims:
+            return knowledge.WITHHELD_CONFLICT_REPLY
         if self.reference_expression is not None:
             checked=self.reference_expression(question,self)
             if checked is not None:
@@ -952,7 +1010,6 @@ class BrainAdapter:
         snapshot = context if marker else ""
         frozen_history = tuple(dict(item) for item in history)
         native_prompt = system_prompt
-        claims = self._review_claims.get()
         if name and knowledge.fictional_quantity_needs_reference(question,snapshot,claims):
             return "I don't have a verified source for that fictional detail. Which story or reference is it from?"
         if name:

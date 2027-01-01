@@ -214,6 +214,111 @@ class ReviewedChatTests(unittest.TestCase):
         self.assertNotEqual(result["reasoning"]["evidence"][0]["claim_id"], first["claim_id"])
         self.assertIn("already have that fact", self.ask("fact from 2 = " + statement)["text"])
 
+    def test_exact_direct_roots_over_alternative_limit_and_hard_record_cap(self):
+        statement="The synthetic laboratory valve is open."
+        q="According to my reviewed sources, is the synthetic laboratory valve open?"
+        ids=[]
+        for i in range(33):
+            claim=self.admit(statement,f"https://match{i}.example/report",f"Independent fixture text {i}; no independent origin inferred.")
+            ids.append(claim["claim_id"])
+            if i not in (15,16,31,32):
+                continue
+            before=self.app.knowledge_confidence.archive_fingerprint()
+            memory=self.app.runtime.memory.records_for_agent("mochi-local")
+            result=self.ask(q,session=f"direct-roots-bound-{i+1}")
+            proof=result["reasoning"]
+            if i==32:
+                self.assertEqual(result["decision"]["code"],"evidence_budget")
+                self.assertEqual(proof["evidence"],[])
+            else:
+                self.assertEqual(proof["status"],"supported")
+                self.assertEqual({r["claim_id"] for r in proof["evidence"]},set(ids))
+                self.assertEqual(proof["support_paths"],i+1)
+                self.assertEqual(proof["distinct_content_digests"],i+1)
+                self.assertIn("not independent proof",result["text"])
+                if i==15:
+                    self.assertNotIn("verification_method",proof)
+                    self.assertGreater(proof["graph_steps"],0)
+                else:
+                    self.assertEqual(proof["verification_method"],"exact_direct_reviewed_or")
+                    self.assertEqual(proof["direct_root_checks"],i+1)
+                    self.assertEqual(proof["graph_steps"],0)
+            self.assertEqual(self.app.knowledge_confidence.archive_fingerprint(),before)
+            self.assertEqual(self.app.runtime.memory.records_for_agent("mochi-local"),memory)
+        self.assertEqual(self.adapter.calls,0)
+
+    def test_overflow_root_aggregation_retains_competing_values_and_excludes_invalid(self):
+        from datetime import datetime,timedelta,timezone
+        statement="The synthetic laboratory valve is open."
+        opposite="The synthetic laboratory valve is closed."
+        q="According to my reviewed sources, is the synthetic laboratory valve open?"
+        active=[self.admit(statement,f"https://active{i}.example/report",f"Distinct source material {i}") for i in range(17)]
+        old=self.app.knowledge_ledger.ingest(source_url="https://stale.example/report",content="Old fixture opposition",fetched_at=(datetime.now(timezone.utc)-timedelta(days=500)).isoformat())["observation"]
+        review=self.app.review_evidence(old["observation_id"],"accept_for_reference",reason="Old fixture",operator_authorized=True)
+        proposal=self.app.create_learning_proposal(old["observation_id"],opposite,rationale="Old claim",operator_authorized=True)
+        self.app.decide_learning_proposal(proposal["proposal_id"],"approve_for_manual_use",reason="Old fixture",operator_authorized=True)
+        self.app.admit_learning_proposal(proposal["proposal_id"],operator_authorized=True)
+        retired=self.admit(opposite,"https://retired.example/report","Retired fixture")
+        self.app.knowledge_confidence.reconciliation.decide_lifecycle(retired["claim_id"],"retire",reason="Synthetic withdrawal",operator_authorized=True,ledger=self.app.knowledge_ledger)
+        self.admit(opposite,"https://superseded.example/report","Old competing fixture")
+        self.app.knowledge_ledger.ingest(source_url="https://superseded.example/report",content="Unreviewed later revision")
+        corrupt=self.admit(opposite,"https://corrupt.example/report","Fixture before mutation")
+        ledger=self.app.knowledge_ledger.path
+        contents=json.loads(ledger.read_text())
+        for row in contents["observations"]:
+            if row["observation_id"]==corrupt["observation_id"]:
+                row["content"]="Fixture modified without updating hash"
+        ledger.write_text(json.dumps(contents))
+        before=self.app.knowledge_confidence.archive_fingerprint()
+        result=self.ask(q,session="projection-invalid-controls")
+        self.assertEqual(result["reasoning"]["status"],"supported")
+        self.assertEqual({r["claim_id"] for r in result["reasoning"]["evidence"]},{r["claim_id"] for r in active})
+        self.assertEqual(self.app.knowledge_confidence.archive_fingerprint(),before)
+        competing=self.admit(opposite,"https://competing.example/report","Current different value")
+        compatible=self.admit("The synthetic laboratory valve is not locked.","https://other-axis.example/report","Other property")
+        before=self.app.knowledge_confidence.archive_fingerprint()
+        result=self.ask(q,session="projection-late-conflict")
+        proof=result["reasoning"]
+        self.assertEqual(result["decision"]["code"],"conflicting_evidence")
+        self.assertEqual(proof["verification_method"],"exact_direct_reviewed_or")
+        self.assertEqual({r["claim_id"] for r in proof["evidence"]},{r["claim_id"] for r in active+[competing]})
+        self.assertEqual(set(proof["disputed_values"]),{"open","closed"})
+        self.assertNotIn(compatible["claim_id"],{r["claim_id"] for r in proof["evidence"]})
+        self.assertEqual(self.app.knowledge_confidence.archive_fingerprint(),before)
+        self.assertEqual(self.adapter.calls,0)
+
+    def test_exact_32_root_conflict_keeps_compatible_value_in_receipt(self):
+        ids=[]
+        for i in range(32):
+            value="open" if i<17 else "not open" if i<31 else "not closed"
+            claim=self.admit(f"The synthetic laboratory valve is {value}.",f"https://case{i}.example/report",f"Fixture source text {i}")
+            ids.append(claim["claim_id"])
+        before=self.app.knowledge_confidence.archive_fingerprint()
+        memory=self.app.runtime.memory.records_for_agent("mochi-local")
+        reply=self.ask("According to my reviewed sources, is the synthetic laboratory valve open?",session="projection-full-conflict")
+        proof=reply["reasoning"]
+        self.assertEqual(reply["decision"]["code"],"conflicting_evidence")
+        self.assertEqual(set(proof["disputed_values"]),{"open","not open"})
+        self.assertEqual(set(proof["reference_values"]),{"open","not open","not closed"})
+        self.assertEqual({r["claim_id"] for r in proof["evidence"]},set(ids))
+        self.assertEqual(proof["source_record_count"],32)
+        self.assertNotIn("relation_values",proof)
+        self.assertEqual(self.app.knowledge_confidence.archive_fingerprint(),before)
+        self.assertEqual(self.app.runtime.memory.records_for_agent("mochi-local"),memory)
+        self.assertEqual(self.adapter.calls,0)
+
+    def test_overflow_receipt_bound_refuses_without_partial_source_list(self):
+        q="According to my reviewed sources, is the synthetic laboratory valve open?"
+        for i in range(17):
+            self.admit("The synthetic laboratory valve is open.",f"https://source{i}.example/"+("x"*1500),f"Fixture large URL {i}")
+        before=self.app.knowledge_confidence.archive_fingerprint()
+        r=self.ask(q,session="projection-large-receipt")
+        self.assertEqual(r["decision"]["code"],"evidence_budget")
+        self.assertIn("receipt exceeds",r["text"])
+        self.assertEqual(r["reasoning"]["evidence"],[])
+        self.assertEqual(self.app.knowledge_confidence.archive_fingerprint(),before)
+        self.assertEqual(self.adapter.calls,0)
+
     def test_conflict_and_unrelated_survivor(self):
         self.admit("The side gate is open.", "https://fixture.example/a")
         self.admit("The side gate is closed.", "https://fixture.example/b")

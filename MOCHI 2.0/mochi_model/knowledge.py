@@ -178,6 +178,17 @@ class ReviewClaim(NamedTuple):
     sources: tuple[str, ...]
 
 
+# A host-selected sentinel carries no statement or source and never enters
+# provider context; a source-bound turn cannot justify a partial conflict.
+WITHHELD_CONFLICT = ReviewClaim("", "conflict context incomplete", ())
+WITHHELD_CONFLICT_REPLY = ("I can't verify a reliable answer from my reviewed records because relevant conflicting "
+                           "evidence could not be included together. Please narrow the question.")
+
+
+def explicit_review_demand(question):
+    return bool(_REVIEWED_DEMAND.search(question))
+
+
 def scrutinize_response(question, proposed, context="", *, claims=None):
     """Challenge a draft using the immutable evidence selected for this turn.
 
@@ -185,6 +196,8 @@ def scrutinize_response(question, proposed, context="", *, claims=None):
     supply complete rendered rows; no new retrieval occurs during review.
     Passing a check is not proof of truth.
     """
+    if claims and WITHHELD_CONFLICT in claims:
+        return () if proposed == WITHHELD_CONFLICT_REPLY else ("Relevant reviewed conflict was withheld. State that evidence could not be included together.",)
     query = retrieval.words(question)
     if not query:
         return ()

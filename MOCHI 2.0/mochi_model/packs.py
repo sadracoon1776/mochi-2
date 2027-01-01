@@ -1263,6 +1263,54 @@ def project_reference(application,agent_id,prompt,*,session_id=None):
     return study_presentation(pack["title"],entry)
 
 
+
+_MUSICAL_SCOPE = re.compile(r"(?:in (?:music|musical notation),? (.+)|(.+) in (?:music|musical notation))")
+_MUSICAL_DEFINITION = re.compile(
+    r"(?:what does ([a-z][a-z -]{0,59}) mean|(?:what is|what are|what's|define:?) ([a-z][a-z -]{0,59}))"
+)
+
+
+def musical_glossary_reference(application, agent_id, prompt, *, session_id=None):
+    """Resolve a complete music-scoped definition against one exact glossary topic.
+
+    Unscoped terms, ambiguous or unavailable matches, and unrelated questions
+    remain on their existing routes. Never automatically consult a local
+    replacement or use approximate keyword overlap.
+    """
+    if not isinstance(prompt, str) or len(prompt)>120 or any(c in prompt for c in '\n\r"“”'):
+        return None
+    raw=prompt.casefold()
+    if "music" not in raw:
+        return None
+    query=" ".join(raw.replace("’","'").split()).rstrip("?! .")
+    scope=_MUSICAL_SCOPE.fullmatch(query)
+    if not scope or not (definition:=_MUSICAL_DEFINITION.fullmatch(scope[1] or scope[2])):
+        return None
+    from . import collective
+    if not collective.local_owner(application,agent_id):
+        return None
+    term=definition[1] or definition[2]
+    if term.startswith(("my ", "your ", "our ", "his ", "her ", "their ", "this ", "that ")):
+        return None
+    pack=_mounted_pack(application,"musical-glossary")
+    if pack is None:
+        return None
+    key=lambda value:" ".join(value.casefold().split())
+    eligible=[e for e in pack["knowledge"] if not e["review"] and e["status"]=="cited_reference"]
+    matches=[e for e in eligible if key(e["topic"])==term]
+    if not matches and term.startswith(("a ","an ","the ")):
+        term=term.split(" ",1)[1]
+        matches=[e for e in eligible if key(e["topic"])==term]
+    if len(matches)!=1:
+        return None
+    entry=matches[0]
+    context=application.session_references(agent_id,session_id)
+    if context is not None:
+        context.pop("viewer_reference_source",None)
+        context["packs"]=[(pack["title"],_source_snapshot(pack,entry))]
+    return study_presentation(pack["title"],entry)
+
+
 def cookbook_identity(application, agent_id, prompt, *, session_id=None):
     """Read a uniquely named culinary identity only on an explicit definition."""
     if not isinstance(prompt, str) or len(prompt)>120 or "\n" in prompt:
