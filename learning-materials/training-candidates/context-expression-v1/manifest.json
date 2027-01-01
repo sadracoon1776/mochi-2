@@ -1,0 +1,309 @@
+{
+  "format": "mochi-optional-training-curriculum/1",
+  "status": "candidate_material_only",
+  "source_commit": "b35aabb7f93965bf9590ad1a4012df3fe618933d",
+  "training_examples": {
+    "preference_recall": 50000,
+    "conversational_definition": 50000,
+    "original_expression": 72
+  },
+  "heldout_examples": {
+    "preference_recall": 1000,
+    "conversational_definition": 2000,
+    "original_expression_review_prompts": 24
+  },
+  "training_performed": false,
+  "runtime_bundled": false,
+  "archive_name": "MOCHI-context-expression-curriculum.zip",
+  "archive_bytes": 15280326,
+  "archive_sha256": "fbe8ca3de8f9de403e1ee20cbd6ea79a12551d3e55062e9bb9e46c66c634ca44",
+  "parts": [
+    {
+      "path": "curriculum-000.zip.part",
+      "bytes": 524288,
+      "sha256": "2901f0bfef4fbe0e1c799812472a87932a8dcaf12a899c6bd7fedab0e115365f"
+    },
+    {
+      "path": "curriculum-001.zip.part",
+      "bytes": 524288,
+      "sha256": "d292c6cd6504b40319e9e849abefb3a80e229b51d9d047090dd481e7241784c3"
+    },
+    {
+      "path": "curriculum-002.zip.part",
+      "bytes": 524288,
+      "sha256": "335d6ddb645f1f81f28947f082d45bc3004cf95b3baff6e9efac0db1ff9ea936"
+    },
+    {
+      "path": "curriculum-003.zip.part",
+      "bytes": 524288,
+      "sha256": "f0f055e16db19cd836d9a2c4845a7df20d30000643624aa12f3eaaf65ca77ae6"
+    },
+    {
+      "path": "curriculum-004.zip.part",
+      "bytes": 524288,
+      "sha256": "9721694be4f7e6b491d933f086fa242f367951ae9558d80a955299c55593fc23"
+    },
+    {
+      "path": "curriculum-005.zip.part",
+      "bytes": 524288,
+      "sha256": "71edd7c05065776477188087832893517ec33a338e3bb42f08e7fe556b5e8528"
+    },
+    {
+      "path": "curriculum-006.zip.part",
+      "bytes": 524288,
+      "sha256": "7ef8307a37ad402502258a3cebca280944839e564b9444129e16e0dcead74c99"
+    },
+    {
+      "path": "curriculum-007.zip.part",
+      "bytes": 524288,
+      "sha256": "88ec28d3bec382df17573e9e26fa855328f48a05eaf633815d5d828541dd83c7"
+    },
+    {
+      "path": "curriculum-008.zip.part",
+      "bytes": 524288,
+      "sha256": "537249f8fdfd02d3f1478e0b6e1b6e30a88018d25ace8726e9de77a9ecc72d7b"
+    },
+    {
+      "path": "curriculum-009.zip.part",
+      "bytes": 524288,
+      "sha256": "d250aa6cbce422dbf630fc64ddeda9d1ef9429b50f844b8a3e87a1fc97c6bcc8"
+    },
+    {
+      "path": "curriculum-010.zip.part",
+      "bytes": 524288,
+      "sha256": "07d5ef919ff4d80269e238122147dea5bd1174d6226520990b023b09c3e67533"
+    },
+    {
+      "path": "curriculum-011.zip.part",
+      "bytes": 524288,
+      "sha256": "ba9128e936a05d159d38102e470c7c54ee1c639caf36dd3730b05f2f1b602273"
+    },
+    {
+      "path": "curriculum-012.zip.part",
+      "bytes": 524288,
+      "sha256": "6d078f2f3ab4bc24b3961270b18d96e76ff3029143ac430bcc6a9b2bbb6897d2"
+    },
+    {
+      "path": "curriculum-013.zip.part",
+      "bytes": 524288,
+      "sha256": "220fe65508e478f16ea1d7320da4e90d18c6afc033c540f0b8d8b1161af1c94d"
+    },
+    {
+      "path": "curriculum-014.zip.part",
+      "bytes": 524288,
+      "sha256": "0521a2510ad84e93e40275ab95810ace52d369bf4086ea97dd8b86c45de793a8"
+    },
+    {
+      "path": "curriculum-015.zip.part",
+      "bytes": 524288,
+      "sha256": "7538211ecae8b3510f8ccfc34605426477b2fc1f4592f3b574bbbb31444f981b"
+    },
+    {
+      "path": "curriculum-016.zip.part",
+      "bytes": 524288,
+      "sha256": "8c652cb8236197a0afa1ce400dbd9cd19b40d7d05ea44282f09004729fac931c"
+    },
+    {
+      "path": "curriculum-017.zip.part",
+      "bytes": 524288,
+      "sha256": "dffde66299d0c3d26790f6cd353877944b1ee1e31ffd158dca4ec84e37291ff7"
+    },
+    {
+      "path": "curriculum-018.zip.part",
+      "bytes": 524288,
+      "sha256": "2242a88eb46e587f35f27048794650fb273df9e3a4dc906cb086745045bbd908"
+    },
+    {
+      "path": "curriculum-019.zip.part",
+      "bytes": 524288,
+      "sha256": "8b3976de17402f9cbe2910a69fc7381925c0e942dd12437ab2eeadf5aea798ab"
+    },
+    {
+      "path": "curriculum-020.zip.part",
+      "bytes": 524288,
+      "sha256": "00a026e363b95043c9ae46ea6d6072a95ecc41b6a6806084db7398a0861af04c"
+    },
+    {
+      "path": "curriculum-021.zip.part",
+      "bytes": 524288,
+      "sha256": "7e3f63e23260e5b766377b25bf3091f146fd25c273555462607b7129b8476035"
+    },
+    {
+      "path": "curriculum-022.zip.part",
+      "bytes": 524288,
+      "sha256": "7e2452dcae14a63580b2121f1fd8ba9658fee7b027e885609e414d460f282748"
+    },
+    {
+      "path": "curriculum-023.zip.part",
+      "bytes": 524288,
+      "sha256": "a2ecd5c483c8d763a6cf2af90655b289a4b3715d9cca96fa5591f9055cbad4a5"
+    },
+    {
+      "path": "curriculum-024.zip.part",
+      "bytes": 524288,
+      "sha256": "ce95655b82154a5c9a0b4e8d677ebb9996db97288ab5e69ae722f1913af089c3"
+    },
+    {
+      "path": "curriculum-025.zip.part",
+      "bytes": 524288,
+      "sha256": "3549f00cd0d9c3e41a0a7c12361c6a79228125c3f82ea64e505e2596adc59205"
+    },
+    {
+      "path": "curriculum-026.zip.part",
+      "bytes": 524288,
+      "sha256": "276253e9db58de2f83b379c83e4f2de2561cbb719238f315fca17abb2e13e7d9"
+    },
+    {
+      "path": "curriculum-027.zip.part",
+      "bytes": 524288,
+      "sha256": "e3a5ffa68dc4ace2440ff64b0499e123365330298bdf25eea3c32bcc4b533365"
+    },
+    {
+      "path": "curriculum-028.zip.part",
+      "bytes": 524288,
+      "sha256": "93edbbf7e440842661bb35fce3ac39a19fb8d0dc1d52924561dd094b4a43efb0"
+    },
+    {
+      "path": "curriculum-029.zip.part",
+      "bytes": 75974,
+      "sha256": "0ddef02d1368da9c7d94a26a2144ea6eb3dc1fb04892b7b96dc1abb529b036a6"
+    }
+  ],
+  "entries": [
+    {
+      "path": "definition/README.md",
+      "bytes": 4763,
+      "sha256": "3044b897102ea8f33d8af457b5e8d1ebd62fd8920d143302c59acaece31b7f42"
+    },
+    {
+      "path": "definition/SHA256SUMS",
+      "bytes": 641,
+      "sha256": "e667cf4af709aaa93c5ed43b05668053c150d2c5be335af3d459ac4b79ac1831"
+    },
+    {
+      "path": "definition/WORDNET-LICENSE.txt",
+      "bytes": 1625,
+      "sha256": "7731175a77952e259390b496fab905e57118b8d19ad3a8383c67eee724ff443f"
+    },
+    {
+      "path": "definition/eval.jsonl.gz",
+      "bytes": 412661,
+      "sha256": "1229824aa764080967526a955f8cc5a737d066f2c19f155d4c4543ff8a13c9d2"
+    },
+    {
+      "path": "definition/generate.py",
+      "bytes": 26842,
+      "sha256": "c956b43ecb9ea0a605a7c7db2ad049c9c81a518a8d9f70f3c69d6b5a57e09dcd"
+    },
+    {
+      "path": "definition/manifest.json",
+      "bytes": 6164,
+      "sha256": "7dc89e288eb39629967e2314dbd70be225450f947f465dc8cfb1673d9b5af3cb"
+    },
+    {
+      "path": "definition/train.jsonl.gz",
+      "bytes": 10299371,
+      "sha256": "745399105a6bb0f461f5ef170ff1cf44401518ca4865744f47c2665c33333ef9"
+    },
+    {
+      "path": "definition/verification.json",
+      "bytes": 1131,
+      "sha256": "622a3433715b33e0f85f60ca7d489b6c7160dc4ffee5c31c2b62b90e7fe01ccd"
+    },
+    {
+      "path": "definition/verify.py",
+      "bytes": 9511,
+      "sha256": "df84e4bff008982a84469b0b6e034da25d512297101c211614737618a07f5365"
+    },
+    {
+      "path": "expression/README.md",
+      "bytes": 3767,
+      "sha256": "5d00790f06bc985c220b7f2441a3429564832ff4e0e13693f1686abdccc9a629"
+    },
+    {
+      "path": "expression/build_corpus.py",
+      "bytes": 4376,
+      "sha256": "32afc88510bdb0ce8812cc25199c673fbeb46ee1e83e53b578c0b5d56ad6d608"
+    },
+    {
+      "path": "expression/evaluation_seeds.py",
+      "bytes": 4171,
+      "sha256": "ccca7ee8b3193ad19bd405a49512d59a12b420b36a4eb2613169a18e078476c9"
+    },
+    {
+      "path": "expression/expression-evaluation.jsonl",
+      "bytes": 5778,
+      "sha256": "3ec5a90b4780eea11569231ff5665a0fa44ef86df1e80deeb950730d42327cb4"
+    },
+    {
+      "path": "expression/expression-practice.jsonl.gz",
+      "bytes": 10812,
+      "sha256": "adad19347ee32eff9cf40447bd71a1f6b3149aae5390fb5ab9b197e946051a3f"
+    },
+    {
+      "path": "expression/expression_seeds.py",
+      "bytes": 24493,
+      "sha256": "d2765b5c9916814aed820e7aa41ff7fc0356dc372d21f3f9d3b09af2d7abcd8e"
+    },
+    {
+      "path": "expression/manifest.json",
+      "bytes": 1472,
+      "sha256": "53ae8e15014b9835886eea8b96285eb8cef75cbf86f4f5ea1f4abe1e43f94bf1"
+    },
+    {
+      "path": "preference/README.md",
+      "bytes": 4934,
+      "sha256": "dabcc5b98370744c3ce8ca639b09485b9bd946e5e5587e9c7160b412839bf761"
+    },
+    {
+      "path": "preference/SHA256SUMS",
+      "bytes": 778,
+      "sha256": "cfaca09a5423c0a7d388c2d11e226087f7666f645b91b04b3401ba7fc57ad5da"
+    },
+    {
+      "path": "preference/generate_preference.py",
+      "bytes": 33023,
+      "sha256": "66452ab5e0e9c9af3936b923fe308201bda88360e7c84cb1cf74c1fc756ffaba"
+    },
+    {
+      "path": "preference/inspection_samples.json",
+      "bytes": 116905,
+      "sha256": "6302047bd1b434b80bcfd395adc6cff6443e83ab02519e6719b8a013fa74f7f8"
+    },
+    {
+      "path": "preference/manifest.json",
+      "bytes": 3475,
+      "sha256": "9c5002090309bbfb486feac797ff3bd582e01d058e37f9ca3341d5d7bd2acce9"
+    },
+    {
+      "path": "preference/preference-holdout.jsonl.gz",
+      "bytes": 84116,
+      "sha256": "82dc854dafdd63d5cc39498693bef46424db212d1f64f73f22243935665c0b31"
+    },
+    {
+      "path": "preference/preference-train.jsonl.gz",
+      "bytes": 4402987,
+      "sha256": "194d9d3e1d565ac666ba9db97d69dd13421b48fae54992be58cf4f21e17fbebf"
+    },
+    {
+      "path": "preference/reproducibility.txt",
+      "bytes": 63,
+      "sha256": "de9cd983a678ee4d5117e7442218fec747099b103a07335753c288864e172dd0"
+    },
+    {
+      "path": "preference/verification.json",
+      "bytes": 2361,
+      "sha256": "3e4e486db62ecfdc2bcca0e93db798e1e13008575c12e52eda374fe6fd745e07"
+    },
+    {
+      "path": "preference/verify_preference.py",
+      "bytes": 11080,
+      "sha256": "a73825ddcc89cf10e5860527e9880daf3b183a24aa052e01e4eca8a924830ac9"
+    }
+  ],
+  "sources": {
+    "preference": "Original deterministic synthetic speaker-role/context/state scenarios; no owner history.",
+    "definition": "Princeton WordNet 3.0 licensed source, pinned Academy cards; license and exact sense/card receipts included.",
+    "expression": "72 individually authored original responses and 24 separate human-review prompts."
+  }
+}
