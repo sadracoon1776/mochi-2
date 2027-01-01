@@ -100,7 +100,10 @@ def preview(text, source, target):
                 result.update(status="lexical_reference",lexical_reference=item["lexical_reference"],
                               lexical_interpretation=item.get("lexical_interpretation"))
             else:
-                result["reason"]="No supported local translation for this unit."
+                if item.get("reason")=="ambiguous_context":
+                    result["reason"]="Multiple possible readings; contextual translation unavailable."
+                    result["alternatives"]=item.get("alternatives",[])
+                else:result["reason"]="No supported local translation for this unit."
         counts[result["status"]]+=1
         segments.append(result)
     if source==target_code:status="original"

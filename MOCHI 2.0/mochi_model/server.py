@@ -362,6 +362,13 @@ class MochiHandler(BaseHTTPRequestHandler):
                 return self._send_json(403, {"error": "origin_not_allowed"})
             from . import capabilities
             return self._send_json(200, capabilities.snapshot(self.application,self.server,AGENT_ID))
+        if path == "/translation-specialist/status":
+            if self._origin():
+                return self._send_json(403,{"error":"origin_not_allowed"})
+            from . import italian_mt
+            if brain._adapter(self.application,AGENT_ID) is None:
+                return self._send_json(200,{"directions":{"en-it":False,"it-en":False}})
+            return self._send_json(200,{"directions":italian_mt.available(self.application.runtime.memory.path.parent)})
         if path == "/voice/status":
             if self._origin():
                 return self._send_json(403, {"error": "origin_not_allowed"})
@@ -438,14 +445,16 @@ class MochiHandler(BaseHTTPRequestHandler):
                 except ValueError as error:
                     return self._send_json(400,{"error":str(error)})
             if path == "/translate-display":
-                if (not {"text","target"}<=set(body) or not set(body)<={"text","target","local_model","source"}
+                if (not {"text","target"}<=set(body) or not set(body)<={"text","target","local_model","source","specialist"}
                         or not isinstance(body["text"],str) or not isinstance(body["target"],str)
                         or type(body.get("local_model",False)) is not bool
+                        or type(body.get("specialist",False)) is not bool
+                        or (body.get("local_model",False) and body.get("specialist",False))
                         or body.get("source","en") not in ("en","it","la","sux")):
                     return self._send_json(400,{"error":"expected_text_target_optional_local_model"})
                 from .translation_display import preview_with_local_model
                 return self._send_json(200,preview_with_local_model(body["text"],body["target"],
-                    self.application,AGENT_ID,enabled=body.get("local_model",False),source=body.get("source","en")))
+                    self.application,AGENT_ID,enabled=body.get("local_model",False),source=body.get("source","en"),specialist=body.get("specialist",False)))
             if path == "/speak":
                 # No external extension (even an authorized chat extension) may
                 # use the local utility. It never invokes the conversation model.

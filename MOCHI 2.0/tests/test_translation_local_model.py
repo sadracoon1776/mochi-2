@@ -84,7 +84,10 @@ class LocalTranslationTests(unittest.TestCase):
 
     def test_reverse_translation_explicit_direction(self):
         reply=self.ask(text="Ci siamo ? Buon anno !",target="english",source="it",enabled=True)
-        self.assertEqual(reply["translation"],"Are we all set? Happy New Year!")
+        self.assertIsNone(reply["translation"])
+        self.assertEqual(reply["reason"],"ambiguous_context")
+        self.assertIn("Are we all set? Happy New Year!",reply["alternatives"])
+        self.assertIn("Are we there yet? Happy New Year!",reply["alternatives"])
         self.assertEqual(self.calls,[])
         self.output={"done_reason":"stop","message":{"content":json.dumps({"translation":"Yesterday I missed the train."})}}
         reply=self.ask(text="Ieri ho perso il treno.",target="english",source="it",enabled=True)
@@ -96,6 +99,46 @@ class LocalTranslationTests(unittest.TestCase):
         self.assertEqual(self.calls,[])
         self.assertEqual(self.ask(text="ciao",target="sumerian",source="it")["status"],"unavailable")
         self.assertEqual(self.calls,[])
+
+    def test_direct_everyday_native_first_and_unsafe_draft_withheld(self):
+        before=self.app.runtime.memory.records_for_agent(self.owner)
+        reply=self.ask(text="I didn't buy three pears.",enabled=True)
+        self.assertEqual(reply["translation"],"Non ho comprato tre pere.")
+        self.assertEqual(reply["method"],"bounded_everyday_grammar")
+        self.assertEqual(self.calls,[])
+        reply=self.ask(text="Abbiamo lasciato il nostro libro verde sulla scrivania.",target="english",source="it",enabled=True)
+        self.assertEqual(reply["translation"],"We left our green book on the desk.")
+        self.assertEqual(self.calls,[])
+        self.output={"done_reason":"stop","message":{"content":json.dumps({"translation":"I bought a pound of flour yesterday."})}}
+        reply=self.ask(text="Ieri ho comprato un chilo di farina.",target="english",source="it",enabled=True)
+        self.assertIsNone(reply["translation"])
+        self.assertEqual(reply["reason"],"draft_mismatch")
+        self.assertEqual([row[0] for row in self.calls],["/api/tags","/api/chat"])
+        self.assertEqual(self.app.runtime.memory.records_for_agent(self.owner),before)
+        self.assertEqual(self.adapter.history,[])
+
+    def test_specialist_explicit_native_first_no_fallback_or_persistence(self):
+        before=self.app.runtime.memory.records_for_agent(self.owner)
+        with patch("mochi_model.italian_mt.translate",return_value="I missed the train yesterday.") as specialist:
+            result=self.ask(text="Ieri ho perso il treno.",target="english",source="it")
+            self.assertIsNone(result["translation"]);specialist.assert_not_called()
+            result=self.ask(text="Ieri ho perso il treno.",target="english",source="it",specialist=True)
+            self.assertEqual(result["translation"],"I missed the train yesterday.")
+            self.assertEqual(result["status"],"unverified_local_model")
+            self.assertEqual(result["method"],"experimental_argos_cpu")
+            specialist.assert_called_once()
+            result=self.ask(text="We bought three apples.",specialist=True)
+            self.assertEqual(result["status"],"meaning_preserved")
+            specialist.assert_called_once()
+            result=self.ask(text="My password is sample.",specialist=True)
+            self.assertEqual(result["status"],"unavailable");specialist.assert_called_once()
+        with patch("mochi_model.italian_mt.translate",return_value=None) as specialist:
+            result=self.ask(text="Ieri ho perso il treno.",target="english",source="it",specialist=True)
+            self.assertEqual(result["reason"],"specialist_unavailable");specialist.assert_called_once()
+        with self.assertRaises(HTTPError):self.ask(enabled=True,specialist=True)
+        self.assertEqual(self.calls,[])
+        self.assertEqual(self.app.runtime.memory.records_for_agent(self.owner),before)
+        self.assertEqual(self.adapter.history,[])
 
     def test_latin_sumerian_reverse_and_english_original_no_provider(self):
         before=self.app.runtime.memory.records_for_agent(self.owner)

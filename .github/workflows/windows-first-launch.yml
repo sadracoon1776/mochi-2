@@ -7,6 +7,8 @@ on:
       - 'Mochi-2 Interface.html'
       - 'OpenVoice-main/openvoice/**'
       - 'learning-materials/**'
+      - 'evaluation/doctrines/**'
+      - '.gitattributes'
       - 'README.md'
       - 'RELEASING.md'
       - 'tools/export_runtime.py'

@@ -8,6 +8,7 @@ or to test a machine missing Python/VC++ or the optional Ollama profile.
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import hashlib
 import io
 import json
@@ -199,6 +200,60 @@ class Smoke:
         return {p.relative_to(directory).as_posix(): digest(p) for p in files if p.is_file()}
 
 
+
+def cleanup_installation(temp, *, wait_seconds=45):
+    """A state/port stop can precede final native DLL unload on Windows.
+
+    Retry deletion only of the exact disposable test directory on transient
+    Windows access/sharing/lock violations. Never kill processes, ignore a
+    persistent lock, or turn a failed cleanup into a passing gate.
+    """
+    deadline = time.monotonic() + wait_seconds
+    attempts = 0
+    while True:
+        attempts += 1
+        try:
+            temp.cleanup()
+            require(not Path(temp.name).exists(), "Disposable installation still exists after cleanup")
+            return attempts
+        except PermissionError as error:
+            if getattr(error, "winerror", None) not in (5, 32, 33) or time.monotonic() >= deadline:
+                raise
+            time.sleep(min(.5, max(0, deadline - time.monotonic())))
+
+
+@contextmanager
+def disposable_installation(results):
+    temp = tempfile.TemporaryDirectory(prefix="mochi-ci-", dir=os.environ["RUNNER_TEMP"])
+    original = None
+    try:
+        yield temp.name
+    except BaseException as error:
+        original = error
+        raise
+    finally:
+        try:
+            attempts = cleanup_installation(temp)
+            (results / "cleanup.json").write_text(json.dumps({
+                "removed": True, "attempts": attempts,
+            }, indent=2), encoding="utf-8")
+        except Exception as error:
+            # Preserve a primary functional failure (including interruption)
+            # while still reporting cleanup as a separate failure.
+            if original is not None:
+                original.add_note("Disposable installation cleanup also failed: " + repr(error))
+            try:
+                (results / "cleanup.json").write_text(json.dumps({
+                    "removed": not Path(temp.name).exists(),
+                    "error": type(error).__name__, "winerror": getattr(error, "winerror", None),
+                }, indent=2), encoding="utf-8")
+            except OSError as receipt_error:
+                if original is not None:
+                    original.add_note("Could not write cleanup failure receipt: " + repr(receipt_error))
+            if original is None:
+                raise
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
@@ -221,7 +276,7 @@ def main():
     with socket.socket() as probe:
         probe.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         probe.bind(("127.0.0.1", 8000))
-    with tempfile.TemporaryDirectory(prefix="mochi-ci-", dir=os.environ["RUNNER_TEMP"]) as temp:
+    with disposable_installation(args.results) as temp:
         with zipfile.ZipFile(args.archive) as archive:
             # The independent verifier above checked exact names, every
             # member's type, digest and size against this committed tree.
@@ -317,7 +372,7 @@ def main():
                     and before_speech == smoke.speech_hashes(), "Shortcut launch changed prepared files")
             smoke.record("actual-shell-link-launch")
             smoke.stop("stop-shortcut-run")
-            smoke.record("all-checkpoints-passed")
+            smoke.record("all-functional-checkpoints-passed")
         finally:
             try:
                 if smoke.state().get("phase") in ("ready", "starting"):
@@ -330,6 +385,9 @@ def main():
                 # before the test. Do not search for/delete other files.
                 for link in links:
                     link.unlink(missing_ok=True)
+    require(not any(p.exists() or p.is_symlink() for p in links), "Disposable desktop links still present")
+    smoke.record("cleanup-confirmed", installation_removed=True, shortcuts_removed=True)
+    smoke.record("all-checkpoints-passed")
 
 
 if __name__ == "__main__":

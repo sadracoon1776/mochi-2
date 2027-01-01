@@ -7,7 +7,7 @@ An explicit local-model draft may use an already-selected local provider;
 it is separate, unverified, read-only and never an implicit routing choice.
 """
 import re
-from . import bilingual,italian,translation_provenance,consent
+from . import bilingual,italian,italian_everyday,translation_provenance,consent
 
 TARGETS={"latin":"la","italian":"it","sumerian":"sux","english":"en"}
 _LIMITS={
@@ -262,14 +262,48 @@ def _original_preview(text,code):
     return {**result,"status":"original","translation":text}
 
 
-def preview_with_local_model(text, target, application, owner, *, enabled=False, source="en"):
+def _complete_italian_readings(text, alternatives):
+    """Preserve verified neighbouring sentences around one ambiguous clause.
+
+    Never present a fragment as a translation of the whole message. If more
+    than one clause is unresolved, the original ambiguous readings remain
+    available without inventing a combined sentence.
+    """
+    lines=text.strip().splitlines()
+    if not 1<=len(lines)<=4:return alternatives
+    rendered=[];ambiguous=0;total=0
+    for line in lines:
+        parts=_segments(line.strip())
+        if not parts:return alternatives
+        row=[]
+        for part in parts:
+            total+=1
+            if total>4:return alternatives
+            choices=italian_everyday.ambiguity(part,"it","en")
+            if choices:
+                ambiguous+=1
+                if ambiguous!=1:return alternatives
+                row.append(None)
+                continue
+            result=preview_italian_to_english(part)
+            answer=(result["translation"] if result["status"]=="meaning_preserved"
+                    else italian_everyday.translate(part,"it","en"))
+            if not answer:return alternatives
+            row.append(answer)
+        rendered.append(row)
+    if ambiguous!=1:return alternatives
+    return tuple("\n".join(" ".join(choice if part is None else part for part in line)
+                               for line in rendered) for choice in alternatives)
+
+
+def preview_with_local_model(text, target, application, owner, *, enabled=False, source="en", specialist=False):
     """Keep verified translations first; optionally request an unverified draft.
 
     This is a separate explicitly enabled display operation, not a fallback in
     ordinary chat or a new kind of source verification.
     """
     target_name=target.casefold() if isinstance(target,str) else None
-    if target_name not in TARGETS or source not in tuple(TARGETS.values()):
+    if target_name not in TARGETS or source not in tuple(TARGETS.values()) or (enabled and specialist):
         raise ValueError("Choose English, Italian, Latin or Sumerian as source and target.")
     target_code=TARGETS[target_name]
     if source==target_code:
@@ -284,7 +318,42 @@ def preview_with_local_model(text, target, application, owner, *, enabled=False,
         result=preview_latin_to_english(text)
     else:
         result=preview(text,target)
-    if (not enabled or (result["source_language"],result["target_language"]) not in {("en","it"),("it","en")} or result["status"]!="unavailable"
+    # Additional native grammar is restricted to direct modern-language
+    # requests. The existing Latin pivot and Sumerian glossary are unchanged.
+    if ((source,target_code) in {("en","it"),("it","en")} and isinstance(text,str)
+            and 0<len(text.strip())<=800 and not consent.sensitive(text)
+            and not consent.protected_memory_text(text)):
+        alternatives=italian_everyday.ambiguity(text,source,target_code)
+        if alternatives:
+            # A greeting or another verified neighbouring clause must not
+            # disappear just because one expression has multiple readings.
+            if source=="it":alternatives=_complete_italian_readings(text,alternatives)
+            return {**result,"status":"unavailable","translation":None,
+                    "reason":"ambiguous_context",
+                    "alternatives":list(alternatives),
+                    "limitations":["Several conventional readings are possible; choose or provide context. No single translation was selected."]}
+        if result["status"]=="unavailable" and len(text.strip())<=200:
+            # Verify every complete sentence, never return just the known
+            # subset. Existing native phrases still have priority.
+            lines=text.strip().splitlines();rendered=[];total=0
+            for line in lines:
+                parts=_segments(line.strip())
+                if not parts or not line.strip():break
+                output=[]
+                for part in parts:
+                    total+=1
+                    if total>4:break
+                    old=preview(part,"italian") if source=="en" else preview_italian_to_english(part)
+                    answer=old["translation"] if old["status"]=="meaning_preserved" else italian_everyday.translate(part,source,target_code)
+                    if not answer:break
+                    output.append(answer)
+                if len(output)!=len(parts):break
+                rendered.append(" ".join(output))
+            if len(rendered)==len(lines) and rendered:
+                return {**result,"status":"meaning_preserved","translation":"\n".join(rendered),
+                        "method":"bounded_everyday_grammar",
+                        "limitations":["Exact complete local phrase/grammar matches; not general fluency or independent scholarly verification."]}
+    if (not (enabled or specialist) or (result["source_language"],result["target_language"]) not in {("en","it"),("it","en")} or result["status"]!="unavailable"
             or not isinstance(text,str) or not 0<len(text.strip())<=800
             or consent.sensitive(text) or consent.protected_memory_text(text)):
         return result
@@ -293,13 +362,36 @@ def preview_with_local_model(text, target, application, owner, *, enabled=False,
         return result
     if ("<" in text or ">" in text or any(ord(c)<32 and c not in "\t\n\r" for c in text)):
         return result
-    from . import brain
-    answer=brain.translate_display(application,owner,text,source=result["source_language"],target=result["target_language"])
+    if specialist:
+        # Explicit opt-in for the separate offline CPU engine; never
+        # substitute Ollama or cloud when it is absent or refuses input.
+        from . import italian_mt,brain
+        if application is None or owner!="mochi-local" or brain._adapter(application,owner) is None:return result
+        answer=italian_mt.translate(text,source,target_code,application.runtime.memory.path.parent)
+        if not answer:
+            return {**result,"reason":"specialist_unavailable","limitations":[
+                "Experimental specialist draft needs the exact locally imported Argos model and tested optional packages, or a shorter complete sentence. No Ollama or cloud fallback."]}
+    else:
+        from . import brain
+        answer=brain.translate_display(application,owner,text,source=result["source_language"],target=result["target_language"])
     if not answer:
         return {**result,"limitations":[*result["limitations"],
             "An installed, explicitly selected local Ollama model is needed for a broader Italian draft."]}
+    if (not isinstance(answer,str) or not answer.strip() or len(answer)>800
+            or "<" in answer or ">" in answer or consent.sensitive(answer)
+            or consent.protected_memory_text(answer) or consent.credential_disclosure(answer)
+            or any(ord(c)<32 and c not in "\t\n\r" for c in answer)):
+        return {**result,"reason":"draft_mismatch","limitations":[*result["limitations"],"Invalid or protected local draft withheld."]}
+    mismatch=italian_everyday.draft_mismatch(text,answer,source,target_code)
+    if mismatch:
+        return {**result,"reason":"draft_mismatch","limitations":[*result["limitations"],mismatch,
+              "Draft withheld; the original remains unchanged. Passing these checks could not prove general equivalence."]}
+    source_notes=italian_everyday.source_notes(text,source,target_code)
     return {**result,"status":"unverified_local_model","translation":answer,
-            "limitations":["Machine translation from the selected local model, not independently verified.",
+            **({"source_notes":source_notes} if source_notes else {}),
+            **({"method":"experimental_argos_cpu"} if specialist else {}),
+            "limitations":[("Experimental specialist Argos CPU draft, not independently verified." if specialist else
+                            "Machine translation from the selected local model, not independently verified."),
                            "Review meaning and grammar before relying on or sharing it; the supplied text remains the source."]}
 
 

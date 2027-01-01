@@ -136,7 +136,7 @@ def main():
                 fluent=board.get_by_label("Use selected local model for broader Italian")
                 expect(fluent).not_to_be_checked()
                 local_calls=[]
-                italian="Mi dispiace che oggi tu ti senta frustrato."
+                italian="Capisco che ti senti frustrato. Possiamo concentrarci prima su un solo aspetto gestibile. Qual è il principale ostacolo?"
                 def local_provider(path,body=None,timeout=2):
                     local_calls.append((path,body))
                     if path=="/api/tags":return {"models":[{"name":"local-fixture:4b","size":1000}]}
@@ -200,6 +200,7 @@ def main():
                     board.get_by_label("Text to translate").fill("Ci siamo ? Buon anno !")
                     board.get_by_role("button",name="Translate text").click()
                     expect(board.get_by_label("Displayed material",exact=True)).to_contain_text("Are we all set? Happy New Year!")
+                    expect(board.get_by_label("Displayed material",exact=True)).to_contain_text("Are we there yet? Happy New Year!")
                     assert calls()[-1]=={"text":"Ci siamo ? Buon anno !","target":"english","source":"it"}
                     assert len(local_calls)==4
                     source_language=board.get_by_label("Text source language")
@@ -209,9 +210,34 @@ def main():
                     assert source_language.locator("option").all_text_contents()==["Italian","Latin","Sumerian","English"]
                     assert target_language.locator("option").all_text_contents()==["English","Italian","Latin","Sumerian"]
                     typed_model=board.get_by_label("Use selected local model for typed English/Italian")
+                    specialist=board.get_by_label("Use installed offline Italian specialist (experimental draft)")
+                    expect(specialist).to_be_hidden()
+                    # The default source package exposes no unusable
+                    # specialist checkbox. Simulate locally verified asset
+                    # availability, not a real installer or network call.
+                    with patch("mochi_model.italian_mt.available",return_value={"en-it":True,"it-en":True}):
+                        page.get_by_role("button",name="Close tool").click()
+                        auto=open_translation()
+                        expect(specialist).to_be_visible()
+                    specialist.check()
+                    expect(typed_model).not_to_be_checked()
+                    board.get_by_label("Text to translate").fill("Non ho comprato tre pere.")
+                    board.get_by_role("button",name="Translate text").click()
+                    expect(board.get_by_label("Displayed material",exact=True)).to_contain_text("I didn't buy three pears.")
+                    assert calls()[-1]=={"text":"Non ho comprato tre pere.","target":"english","source":"it","specialist":True}
+                    board.get_by_label("Text to translate").fill("Ieri ho perso il treno.")
+                    board.get_by_role("button",name="Translate text").click()
+                    expect(board.get_by_label("Displayed material",exact=True)).to_contain_text("Import the exact optional Argos")
+                    with patch("mochi_model.italian_mt.translate",return_value="I missed the train yesterday.") as mt:
+                        board.get_by_role("button",name="Translate text").click()
+                        expect(board.get_by_label("Displayed material",exact=True)).to_contain_text("I missed the train yesterday.")
+                        expect(board).to_contain_text("experimental specialist draft")
+                        mt.assert_called_once()
+                    assert len(local_calls)==4
                     typed_model.check()
+                    expect(specialist).not_to_be_checked()
                     source_language.select_option("la")
-                    expect(typed_model).to_be_disabled()
+                    expect(typed_model).to_be_disabled();expect(specialist).to_be_hidden()
                     board.get_by_label("Text to translate").fill("Puella librum legit. Quid agis?")
                     board.get_by_role("button",name="Translate text").click()
                     expect(board.get_by_label("Displayed material",exact=True)).to_contain_text("The girl reads the book. How are you?")

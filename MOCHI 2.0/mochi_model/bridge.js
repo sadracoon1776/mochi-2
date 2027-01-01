@@ -1273,43 +1273,69 @@
     const typedLabel=element('label');const typedDirection=element('span');typedLabel.append(typedDirection,typed);
     const typedModelLabel=element('label','Use selected local model for typed English/Italian only');
     const typedModel=element('input');typedModel.type='checkbox';typedModel.setAttribute('aria-label','Use selected local model for typed English/Italian');typedModelLabel.appendChild(typedModel);
+    const specialistLabel=element('label','Use installed offline Italian specialist (experimental draft)');
+    const specialist=element('input');specialist.type='checkbox';hud.attr(specialist,'aria-label','Use installed offline Italian specialist (experimental draft)');specialistLabel.appendChild(specialist);
+    const specialistNote=element('p','Specialist draft requires explicitly imported local Argos 1.0 models and optional CPU packages. No automatic download, Ollama or cloud fallback.');
+    let specialistDirections={};specialistLabel.hidden=specialistNote.hidden=true;specialistLabel.style.display=specialistNote.style.display='none';
     function updateTextDirection(){
       const from=typedSource.value,to=typedTarget.value;
       typedDirection.textContent=sourceNames[from]+' → '+translationName(to);
       typed.placeholder=from==='it'?(to==='sumerian'?'acqua (single guide word)':'Ci siamo? Buon anno!'):from==='la'?(to==='sumerian'?'aqua (single guide word)':'Puella librum legit.'):from==='sux'?'lugal (single transliterated word)':to==='sumerian'?'bread (single English guide word)':'Enter English text…';
       const broader=from==='en'&&to==='italian'||from==='it'&&to==='english';
       typedModel.disabled=!broader;if(!broader)typedModel.checked=false;
+      const specialistAvailable=broader&&specialistDirections[from+'-'+targetCodes[to]]===true;
+      specialist.disabled=!specialistAvailable;
+      specialistLabel.hidden=specialistNote.hidden=!specialistAvailable;
+      specialistLabel.style.display=specialistNote.style.display=specialistAvailable?'':'none';
+      if(!specialistAvailable)specialist.checked=false;
     }
     updateTextDirection();
+    // Ordinary first launch does not expose an unusable experimental option.
+    // This is a bounded local readiness check only, not an installer.
+    fetch('/translation-specialist/status',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(value=>{
+      if(value&&specialist.isConnected){specialistDirections=value.directions||{};updateTextDirection();}
+    }).catch(()=>{});
     function changeTypedDirection(){
       typedRevision++;updateTextDirection();setToolSignal(record,'amber','Typed direction selected · choose text to check');
       const id=currentTool?.id;if(id)window.MochiDesktop?.toolResult(id,sourceNames[typedSource.value]+' → '+translationName(typedTarget.value),'Enter supplied text below. Sumerian supports exact glossary words only.');
     }
     typedSource.addEventListener('change',changeTypedDirection);
     typedTarget.addEventListener('change',changeTypedDirection);
-    typedModel.addEventListener('change',()=>{typedRevision++;});
-    toolBody.append(element('p','Typed translator: choose any input and output language independently. Latin/Italian cross-translation uses only fully supported grammar; Sumerian is glossary-only.'),sourceLabel,targetLabel,typedLabel,typedModelLabel);
+    typedModel.addEventListener('change',()=>{if(typedModel.checked)specialist.checked=false;typedRevision++;});
+    specialist.addEventListener('change',()=>{if(specialist.checked)typedModel.checked=false;typedRevision++;});
+    toolBody.append(element('p','Typed translator: choose any input and output language independently. Latin/Italian cross-translation uses only fully supported grammar; Sumerian is glossary-only.'),sourceLabel,targetLabel,typedLabel,typedModelLabel,specialistLabel,specialistNote);
     action('Translate text',async()=>{
       const target=typedTarget.value,from=typedSource.value,sourceRevision=typedRevision;
       const identity=from===targetCodes[target],source=identity?typed.value:typed.value.trim();
-      const useModel=typedModel.checked&&(from==='en'&&target==='italian'||from==='it'&&target==='english');
+      const modern=from==='en'&&target==='italian'||from==='it'&&target==='english';
+      const useModel=typedModel.checked&&modern,useSpecialist=specialist.checked&&modern;
       const id=currentTool?.id;
       if(!source.trim()||!id||source.length>(useModel||identity?800:200)){hud.text(status,'Enter suitable text to translate.');return;}
       if(!startToolJob()){hud.text(status,'Finish the current chat or tool request first.');return;}
       status.textContent='Translating supplied text…';setToolSignal(record,'amber','Checking requested translation…');
-      const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),useModel?65000:2000);
+      const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),useModel||useSpecialist?65000:2000);
       try{
-        const body=translationBody(source,target,useModel);if(from!=='en')body.source=from;
+        const body=translationBody(source,target,useModel);if(from!=='en')body.source=from;if(useSpecialist)body.specialist=true;
         const r=await post('/translate-display',body,controller.signal);
         if(sourceRevision!==typedRevision||!status.isConnected||source!==(identity?typed.value:typed.value.trim())||typedTarget.value!==target||typedSource.value!==from)return;
         if(['meaning_preserved','unverified_local_model'].includes(r.status)&&typeof r.translation==='string'){
-          const label=translationName(target)+(r.status==='meaning_preserved'?' · verified local preview':' · unverified local model draft');
-          window.MochiDesktop?.toolResult(id,label,r.translation+'\n\nOriginal: '+source);
+          const label=translationName(target)+(r.status==='meaning_preserved'?' · verified local preview':r.method==='experimental_argos_cpu'?' · experimental specialist draft':' · unverified local model draft');
+          const note=Array.isArray(r.source_notes)&&r.source_notes.every(x=>typeof x==='string')?'\n\n'+r.source_notes.join('\n'):'';
+          window.MochiDesktop?.toolResult(id,label,r.translation+note+'\n\nOriginal: '+source);
           status.textContent=r.status==='meaning_preserved'?'Verified within supported local phrases; context may affect idioms.':'Machine translation; review before relying on it.';
           setToolSignal(record,r.status==='meaning_preserved'?'green':'amber',r.status==='meaning_preserved'?'Verified local phrase returned':'Unverified local model draft · review it');
         }else if(r.status==='lexical_reference'&&typeof r.lexical_reference==='string'){
           window.MochiDesktop?.toolResult(id,sourceNames[from]+' → '+translationName(target)+' · lexical reference only',r.lexical_reference+'\n\nOriginal: '+source);
           status.textContent='Glossary matches only, not a sentence translation; context may change the reading.';setToolSignal(record,'amber','Attributed glossary result · no sentence translation');
+        }else if(r.reason==='ambiguous_context'&&Array.isArray(r.alternatives)&&r.alternatives.every(x=>typeof x==='string')){
+          window.MochiDesktop?.toolResult(id,'Possible readings · context required',r.alternatives.join('\n')+'\n\nOriginal: '+source);
+          hud.text(status,'Multiple readings are possible. Supply context; no single translation was selected.');setToolSignal(record,'amber','Context required');
+        }else if(r.reason==='specialist_unavailable'){
+          window.MochiDesktop?.toolResult(id,'Italian specialist unavailable','Import the exact optional Argos 1.0 model and tested CPU packages first.\n\nOriginal: '+source);
+          hud.text(status,'Specialist model unavailable; no other provider was called.');setToolSignal(record,'amber','Specialist unavailable');
+        }else if(r.reason==='draft_mismatch'){
+          window.MochiDesktop?.toolResult(id,'Local draft withheld','The draft changed explicit meaning markers.\n\nOriginal: '+source);
+          hud.text(status,'Draft withheld because an explicit meaning check failed.');setToolSignal(record,'amber','Draft withheld · meaning mismatch');
         }else if(r.status==='original'&&typeof r.translation==='string'){
           window.MochiDesktop?.toolResult(id,'Original '+sourceNames[from],r.translation);
           status.textContent='Showing the original supplied text. No translation requested.';setToolSignal(record,'green','Original text displayed · no translation needed');
@@ -1376,7 +1402,14 @@
             if(item.status==='meaning_preserved'){const translated=element('div');translated.textContent=item.translation;section.append(element('strong','Local preview'),translated);}
           }else if(item.status==='lexical_reference'){
             const glossary=element('div');glossary.textContent=item.lexical_reference;section.append(element('strong','Glossary only · not a translation'),glossary);
-          }else section.append(element('p',item.reason||'No supported local translation for this unit.'));
+          }else{
+            section.append(element('p',item.reason||'No supported local translation for this unit.'));
+            if(Array.isArray(item.alternatives)&&item.alternatives.length&&item.alternatives.every(x=>typeof x==='string')){
+              const heading=element('strong','Possible readings · context required'),list=element('ul');
+              for(const reading of item.alternatives.slice(0,12)){const li=element('li');li.textContent=reading;list.appendChild(li);}
+              section.append(heading,list);
+            }
+          }
           rows.appendChild(section);
         }
         const c=r.counts||{};
