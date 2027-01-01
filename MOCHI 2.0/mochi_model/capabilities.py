@@ -49,6 +49,8 @@ def connector_rows(application, owner, config, setup=None):
             result["local_ollama"]=row("disabled","Native-only offline lock.")
         elif local=="not_selected":
             result["local_ollama"]=row("disabled","No local model selected.","Use local Ollama")
+        elif local=="invalid_selection":
+            result["local_ollama"]=row("disabled","Cloud or invalid model cannot be selected for ordinary chat.","Use local Ollama")
         elif local=="reachable":
             result["local_ollama"]=row("ready","Installed model reachable at last check.","Check local connection")
         elif local=="setup_verified":
@@ -136,4 +138,5 @@ def snapshot(application, server, owner):
             entries[key]=row("unknown","Local command runner not confirmed.")
     return {"schema":SCHEMA,"offline_locked":brain._locked(),
             "background_shutdown_available":getattr(server,"local_stop_event",None) is not None,
-            "capabilities":entries}
+            "capabilities":entries,
+            "provider_turn_limits":config.get("provider_turn_limits") if isinstance(config,dict) else None}

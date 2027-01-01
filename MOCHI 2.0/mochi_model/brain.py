@@ -137,11 +137,15 @@ def _reserve_provider(body):
 @contextmanager
 def provider_turn(*, native_only=False):
     token = _turn_roster.set({})
-    lane = _native_foreground.set(bool(native_only))
-    budget = _provider_budget.set(_new_budget())
+    lane = _native_foreground.set(_native_foreground.get() or bool(native_only))
+    # Nested helpers belong to the current turn. They cannot replenish its
+    # allowance or relax the foreground isolation rule.
+    current_budget = _provider_budget.get()
+    budget = _provider_budget.set(_new_budget() if current_budget is None else current_budget)
     try:
         yield
     finally:
+        _provider_budget.reset(budget)
         _native_foreground.reset(lane)
         _turn_roster.reset(token)
 
@@ -168,15 +172,23 @@ def _available_local_names():
     return names
 
 
+def _route_block(choice):
+    """The same local-only selection policy for routing and the HUD; no I/O."""
+    mode, wanted = choice
+    if _native_only() or mode == "tiny":
+        return ("it is turned off by MOCHI_BRAIN=off" if os.environ.get("MOCHI_BRAIN", "").lower() == "off"
+                else "offline mode is selected")
+    if mode != "local" or (wanted and (not isinstance(wanted, str) or not MODEL_NAME.fullmatch(wanted) or cloud_name(wanted))):
+        return "cloud/invalid model cannot be selected for ordinary chat"
+    return None
+
+
 def _choose(choice=None):
     """Determine a selected installed local model. Never select cloud implicitly."""
-    mode, wanted = choice if choice is not None else _environment_choice()
-    if _native_only() or mode == "tiny":
-        why = ("it is turned off by MOCHI_BRAIN=off" if os.environ.get("MOCHI_BRAIN", "").lower() == "off"
-               else "offline mode is selected")
+    choice = choice if choice is not None else _environment_choice()
+    _, wanted = choice
+    if why := _route_block(choice):
         return None, why
-    if wanted and (not MODEL_NAME.fullmatch(wanted) or cloud_name(wanted)):
-        return None, "cloud/invalid model cannot be selected for ordinary chat"
     try:
         names = _available_local_names()
     except (OSError, ValueError, KeyError, TypeError):
@@ -189,26 +201,54 @@ def _choose(choice=None):
     return (PREFERRED if PREFERRED in names else names[0]), None
 
 
+def _effective_choice(adapter):
+    return adapter.choice if adapter is not None and adapter.choice is not None else _environment_choice()
+
+
+def _resolve_local(adapter):
+    """Observe the selected local roster, sharing its receipt with readiness.
+
+    Receipt is advisory only: every ordinary turn still validates the current
+    local roster; no cross-turn cache, permission grant or inference claim.
+    """
+    choice = _effective_choice(adapter)
+    allowed_before = _route_block(choice) is None
+    name, why = _choose(choice)
+    if adapter is not None:
+        if _effective_choice(adapter) != choice:
+            return None, "local model selection changed during the check"
+        if allowed_before:
+            if blocked := _route_block(choice):
+                return None, blocked
+            adapter._local_connection = (choice[1], bool(name))
+    return name, why
+
+
 def model(application=None, agent_id="mochi-local"):
     """The optional local Ollama model, or None for the native brain."""
     if _native_foreground.get():
         return None
     adapter = _adapter(application, agent_id) if application is not None else None
-    return _choose(adapter.choice if adapter else None)[0]
+    return _resolve_local(adapter)[0]
 
 
-def status(application=None, agent_id="mochi-local"):
-    """Which model answers; cloud is never an automatic normal-chat route."""
+def _status_text(adapter, name, why):
     if _native_foreground.get():
         return "Brain: native foreground while a local background draft is running."
-    adapter = _adapter(application, agent_id) if application is not None else None
-    name, why = _choose(adapter.choice if adapter else None)
     if not name:
         variant = getattr(adapter.fallback, "variant", None) if adapter else None
         return f"Brain: my own tiny model{f' ({variant})' if variant else ''}, because {why}"
     if LAST_ERROR:
         return f"Brain: {name}, but its last reply failed ({LAST_ERROR}), so the tiny model answered."
     return f"Brain: {name} through Ollama on this computer."
+
+
+def status(application=None, agent_id="mochi-local"):
+    """Which model answers; cloud is never an automatic normal-chat route."""
+    if _native_foreground.get():
+        return _status_text(None, None, None)
+    adapter = _adapter(application, agent_id) if application is not None else None
+    return _status_text(adapter, *_resolve_local(adapter))
 
 
 def select(application, agent_id, name=None):
@@ -237,6 +277,12 @@ def select(application, agent_id, name=None):
     jobs = getattr(application, "_background_drafts", None)
     if jobs:
         jobs.cancel_owner(agent_id)
+    # The explicit selection just checked the roster. Format that same
+    # observation rather than immediately issuing a second network request.
+    if name and _effective_choice(adapter) == ("local", name):
+        if blocked := _route_block(("local", name)):
+            return _status_text(adapter, None, blocked)
+        return _status_text(adapter, chosen, None)
     return status(application, agent_id)
 
 
@@ -271,11 +317,13 @@ def connector_status(application, owner="mochi-local"):
     adapter = _adapter(application, owner)
     if adapter is None:
         raise ValueError("This agent has no local provider adapter.")
-    mode, model_name = adapter.choice if adapter.choice is not None else _environment_choice()
+    mode, model_name = _effective_choice(adapter)
     locked = _locked()
     receipt=adapter._local_connection
     if _native_only() or mode!="local":
         local_state="not_selected"
+    elif _route_block((mode, model_name)) is not None:
+        local_state="invalid_selection"
     elif receipt and receipt[0]==model_name:
         local_state="reachable" if receipt[1] else "unreachable"
     elif (os.environ.get("MOCHI_OLLAMA_SETUP_VERIFIED")=="1" and adapter.choice is None
@@ -291,7 +339,10 @@ def connector_status(application, owner="mochi-local"):
             "cloud_auth_issue": None if locked else adapter._cloud_auth_issue,
             "local_connection": local_state,
             "environment_key_available": bool(_valid_api_key(os.environ.get("OLLAMA_API_KEY"))),
-            "api_host": "ollama.com", "api_credentials_persisted": False}
+            "api_host": "ollama.com", "api_credentials_persisted": False,
+            # Configured ceilings, not measured usage, current-turn balance
+            # or a permission grant. Use exactly the runtime budget parser.
+            "provider_turn_limits": _new_budget()}
 
 
 def check_local_connection(application,owner):
@@ -299,11 +350,10 @@ def check_local_connection(application,owner):
     adapter=_adapter(application,owner)
     if owner!="mochi-local" or adapter is None or _native_only():
         raise PermissionError("No local model connection is available.")
-    choice=adapter.choice if adapter.choice is not None else _environment_choice()
+    choice=_effective_choice(adapter)
     if choice[0]!="local":
         raise ValueError("Select an installed local model first.")
-    name,_=_choose(choice)
-    adapter._local_connection=(choice[1],bool(name))
+    _resolve_local(adapter)
     return connector_status(application,owner)
 
 
@@ -749,7 +799,7 @@ def ask(name, system_prompt, message, history=(), *, review=False, max_tokens=No
     if _provider_budget.get() is None:
         with provider_turn():
             return ask(name, system_prompt, message, history, review=review, max_tokens=max_tokens)
-    if _native_only() or cloud_name(name) or not MODEL_NAME.fullmatch(name):
+    if _native_foreground.get() or _native_only() or cloud_name(name) or not MODEL_NAME.fullmatch(name):
         LAST_ERROR = "Normal chat accepts selected local models only."
         return None
     original_limit = REVIEW_GENERATION_TOKENS if review else CHAT_GENERATION_TOKENS
@@ -1051,7 +1101,7 @@ def _reference_expression(application, owner, question, adapter):
     fact=f"the {noun} is {display}"
     fallback="My reviewed references indicate "+fact+"."
     # Explicit local model permission and native foreground preference still apply.
-    name=None if _native_foreground.get() else _choose(adapter.choice)[0]
+    name=None if _native_foreground.get() else _resolve_local(adapter)[0]
     if not name:
         draft=None
     else:
@@ -1090,7 +1140,7 @@ class BrainAdapter:
         self._api_key = None  # process memory only; never returned or serialized
         self._api_key_verified = False  # last explicitly approved direct response
         self._cloud_auth_issue = None  # last explicit 401 only; no account probe
-        self._local_connection = None  # last explicit installed-model roster check
+        self._local_connection = None  # last observed selected-model roster; not inference proof
         self._review_claims = ContextVar("mochi_turn_review_claims", default=None)
         self.reference_expression = None
 
@@ -1118,7 +1168,7 @@ class BrainAdapter:
             checked=self.reference_expression(question,self)
             if checked is not None:
                 return checked
-        name = None if _native_foreground.get() else _choose(self.choice)[0]
+        name = None if _native_foreground.get() else _resolve_local(self)[0]
         snapshot = context if marker else ""
         frozen_history = tuple(dict(item) for item in history)
         native_prompt = system_prompt
