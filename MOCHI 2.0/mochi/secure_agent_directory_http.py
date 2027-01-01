@@ -12,6 +12,7 @@ import hashlib
 import ipaddress
 import json
 import ssl
+import time
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable
@@ -30,6 +31,7 @@ from .secure_agent_discovery import AuthenticatedAgentDirectory, MAX_DIRECTORY_B
 DIRECTORY_PATH = "/v1/agent-directory"
 PREKEY_CLAIM_PATH = "/v1/prekeys/claim"
 MAX_PREKEY_CLAIM_BYTES = 16_384
+REJECT_DRAIN_SECONDS = 0.25
 
 
 def _canonical(value: dict[str, Any]) -> bytes:
@@ -58,7 +60,7 @@ class _DirectoryHandler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args: Any) -> None:
         return
 
-    def _reply(self, status: int, body: dict[str, Any]) -> None:
+    def _reply(self, status: int, body: dict[str, Any], *, close: bool = False) -> None:
         encoded = json.dumps(
             body, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
         ).encode("utf-8")
@@ -67,8 +69,45 @@ class _DirectoryHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(encoded)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.end_headers()
-        self.wfile.write(encoded)
+        if close:
+            self.close_connection = True
+            self.send_header("Connection", "close")
+        try:
+            self.end_headers()
+            self.wfile.write(encoded)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass  # Rejected/cancelled peer request must not crash the listener.
+
+    def _reject_unread(self, status: int, reason: str) -> None:
+        """Discard only a normally framed, bounded body; never parse or dispatch it.
+
+        A Windows socket can abort the response if it closes while a normal
+        rejected POST's bytes are still arriving. Do not wait indefinitely
+        for an incomplete or ambiguously framed body.
+        """
+        self.close_connection = True
+        lengths = self.headers.get_all("Content-Length", [])
+        if (len(lengths) == 1 and not self.headers.get_all("Transfer-Encoding")
+                and 0 < len(lengths[0]) <= 8 and lengths[0].isascii() and lengths[0].isdigit()):
+            remaining = int(lengths[0])
+            if 0 < remaining <= MAX_PREKEY_CLAIM_BYTES:
+                previous_timeout = self.connection.gettimeout()
+                deadline = time.monotonic() + REJECT_DRAIN_SECONDS
+                try:
+                    while remaining:
+                        available = deadline - time.monotonic()
+                        if available <= 0:
+                            break
+                        self.connection.settimeout(available)
+                        chunk = self.rfile.read1(min(4096, remaining))
+                        if not chunk:
+                            break
+                        remaining -= len(chunk)
+                except OSError:
+                    pass
+                finally:
+                    self.connection.settimeout(previous_timeout)
+        self._reply(status, {"error": reason}, close=True)
 
     def do_GET(self) -> None:
         path = urlsplit(self.path).path
@@ -90,21 +129,19 @@ class _DirectoryHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         if urlsplit(self.path).path != PREKEY_CLAIM_PATH:
-            self._reply(404, {"error": "not_found"})
+            self._reject_unread(404, "not_found")
             return
-        if self.headers.get("Transfer-Encoding") is not None:
-            self._reply(400, {"error": "transfer_encoding_not_supported"})
+        if self.headers.get_all("Transfer-Encoding"):
+            self._reject_unread(400, "transfer_encoding_not_supported")
             return
-        if self.headers.get_content_type() != "application/json":
-            self._reply(415, {"error": "application_json_required"})
+        if len(self.headers.get_all("Content-Type", [])) != 1 or self.headers.get_content_type() != "application/json":
+            self._reject_unread(415, "application_json_required")
             return
-        raw_length = self.headers.get("Content-Length")
-        try:
-            length = int(raw_length) if raw_length is not None else -1
-        except ValueError:
-            length = -1
+        lengths = self.headers.get_all("Content-Length", [])
+        length = (int(lengths[0]) if len(lengths) == 1 and 0 < len(lengths[0]) <= 8
+                  and lengths[0].isascii() and lengths[0].isdigit() else -1)
         if not 1 <= length <= MAX_PREKEY_CLAIM_BYTES:
-            self._reply(413 if length > MAX_PREKEY_CLAIM_BYTES else 400, {"error": "invalid_content_length"})
+            self._reject_unread(413 if length > MAX_PREKEY_CLAIM_BYTES else 400, "invalid_content_length")
             return
         try:
             request = json.loads(self.rfile.read(length).decode("utf-8"))

@@ -114,6 +114,25 @@ class AgentDirectoryHttpTests(unittest.TestCase):
             urlopen(request, timeout=2)
         self.assertEqual(error.exception.code, 404)
 
+    def test_rejected_directory_post_drains_delayed_small_body_without_claim(self):
+        import socket, time
+        before = self.vault.available_count("local-research")
+        with socket.create_connection(("127.0.0.1", self.server.server_port), timeout=3) as conn:
+            conn.sendall((f"POST {DIRECTORY_PATH} HTTP/1.0\r\n"
+                          f"Host: 127.0.0.1:{self.server.server_port}\r\n"
+                          "Content-Type: application/json\r\nContent-Length: 2\r\n\r\n").encode("ascii"))
+            time.sleep(0.03)
+            conn.sendall(b"{}")
+            with conn.makefile("rb") as reply:
+                self.assertIn(b"404", reply.readline())
+                response = reply.read()
+                self.assertIn(b'{"error":"not_found"}', response)
+        self.assertEqual(self.vault.available_count("local-research"),before)
+        self.assertEqual(self.audit_events,[])
+        from urllib.request import urlopen
+        with urlopen(self.url.replace(DIRECTORY_PATH,"/health"),timeout=3) as reply:
+            self.assertEqual(reply.status,200)
+
     def test_signed_prekey_claim_returns_unique_pinned_bundles(self):
         url = f"http://127.0.0.1:{self.server.server_port}{PREKEY_CLAIM_PATH}"
         first = claim_authenticated_prekeys(
