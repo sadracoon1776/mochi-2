@@ -616,6 +616,7 @@ def respond(application, agent_id, prompt, session_id=None):
                 f"Deterministic: {r['lanes']['deterministic']}; provider: {r['lanes']['provider']}; other local: {r['lanes']['local_other']}.\n"
                 f"Provider attempts: {r['provider_attempts']}; transport failures: {r['provider_transport_failures']}; "
                 f"review attempts: {r['review_attempts']}.\n"
+                f"Provider calls withheld by budget: {r['provider_budget_denials']}; generation-limit refusals: {r['provider_length_refusals']}.\n"
                 f"Actual provider-reported tokens: {r['provider_input_tokens']} input, {r['provider_output_tokens']} output; "
                 f"usage reported {r['provider_usage_reported']} times, missing {r['provider_usage_missing']}.\n"
                 f"Checked reference routes (since boot): supported {r['reference_chain_supported']}; "
@@ -824,6 +825,18 @@ def _respond_turn(application, agent_id, prompt, session_id=None):
                 "code":"credential_protected","action":"withhold_and_do_not_save"}}
         return {"text":consent.purpose_reply(surface),"session_id":session_id,"decision":{
             "code":"internal_details_withheld","action":"purpose_only"}}
+    # Recollection questions are not save authority, even with a friendly
+    # prefix or a false assertion of what the assistant did earlier.
+    if memory.recollection_question(prompt):
+        application.clear_claim_latch(agent_id, session_id)
+        for pending in ("held", "memory_conflict", "recipe_source", "recall_progress", "draft", "last_public_turn"):
+            STATE.pop(pending, None)
+        STATE["game"] = STATE["asked"] = STATE["missed"] = None
+        STATE["private"] = True
+        STATE["modelled"] = False
+        return {"text": "Are you asking me to recall a past event, or save a new fact? Nothing was saved.",
+                "session_id": session_id, "history_retained": False,
+                "decision": {"code": "recollection_question", "action": "clarify_no_write"}}
     # Speech-act distinctions run before learning, provider selection, or
     # command execution. This is local communication guidance, not evidence,
     # a sentiment diagnosis, new model weights, or a memory proposal.

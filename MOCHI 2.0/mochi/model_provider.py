@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import urllib.error
 import urllib.request
 from typing import Any
@@ -61,6 +62,11 @@ class OpenAICompatibleAdapter:
         self.model = model.strip()
         self._api_key = api_key.strip()
         self.timeout_seconds = timeout_seconds
+        from .runtime_telemetry import ApiUsageObservation
+        self._usage = ApiUsageObservation()
+
+    def usage_summary(self):
+        return self._usage.snapshot()
 
     @classmethod
     def from_environment(cls) -> "OpenAICompatibleAdapter":
@@ -95,6 +101,7 @@ class OpenAICompatibleAdapter:
             if not input_limit.isascii() or not input_limit.isdecimal() or not 1 <= len(input_limit) <= 6 or not 1 <= int(input_limit) <= 100000:
                 raise ValueError("Invalid optional API input-byte budget.")
             if sum(len(v.encode("utf-8")) for v in (system_prompt,message)) > int(input_limit):
+                self._usage.blocked()
                 raise ModelProviderError("Optional API input-byte budget exhausted.")
         request = urllib.request.Request(
             self.endpoint,
@@ -106,28 +113,42 @@ class OpenAICompatibleAdapter:
             },
             method="POST",
         )
+        started = time.perf_counter_ns()
+        decoded = None
+        outcome = "response_rejected"
+        length_rejected = False
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout_seconds) as response:
-                raw = response.read(MAX_RESPONSE_BYTES + 1)
-        except urllib.error.HTTPError as exc:
-            # Never include provider response bodies or request headers in errors:
-            # they may contain sensitive material.
-            raise ModelProviderError(f"Model endpoint returned HTTP {exc.code}.") from None
-        except (urllib.error.URLError, TimeoutError, OSError):
-            raise ModelProviderError("Model endpoint could not be reached.") from None
+            try:
+                with urllib.request.urlopen(request, timeout=self.timeout_seconds) as response:
+                    raw = response.read(MAX_RESPONSE_BYTES + 1)
+            except urllib.error.HTTPError as exc:
+                # Never include provider response bodies or request headers in errors:
+                # they may contain sensitive material.
+                outcome = "transport_failure"
+                raise ModelProviderError(f"Model endpoint returned HTTP {exc.code}.") from None
+            except (urllib.error.URLError, TimeoutError, OSError):
+                outcome = "transport_failure"
+                raise ModelProviderError("Model endpoint could not be reached.") from None
 
-        if len(raw) > MAX_RESPONSE_BYTES:
-            raise ModelProviderError("Model response exceeded the 1 MB limit.")
-        try:
-            decoded: Any = json.loads(raw.decode("utf-8"))
-            choice = decoded["choices"][0]
-            if choice.get("finish_reason") == "length":
-                raise ModelProviderError("Provider response reached its configured generation limit.")
-            content = choice["message"]["content"]
-        except (UnicodeDecodeError, json.JSONDecodeError, KeyError, IndexError, TypeError):
-            raise ModelProviderError("Model endpoint returned an invalid chat-completions response.") from None
-        if not isinstance(content, str) or not content.strip():
-            raise ModelProviderError("Model endpoint returned an empty text response.")
-        if len(content) > MAX_PROMPT_CHARS:
-            raise ModelProviderError("Model response exceeded MOCHI's 20,000-character limit.")
-        return content.strip()
+            if len(raw) > MAX_RESPONSE_BYTES:
+                raise ModelProviderError("Model response exceeded the 1 MB limit.")
+            try:
+                decoded = json.loads(raw.decode("utf-8"))
+                choice = decoded["choices"][0]
+                if not isinstance(choice,dict):
+                    raise TypeError("Invalid choice.")
+                if choice.get("finish_reason") == "length":
+                    length_rejected = True
+                    raise ModelProviderError("Provider response reached its configured generation limit.")
+                content = choice["message"]["content"]
+            except (UnicodeDecodeError, json.JSONDecodeError, KeyError, IndexError, TypeError):
+                raise ModelProviderError("Model endpoint returned an invalid chat-completions response.") from None
+            if not isinstance(content, str) or not content.strip():
+                raise ModelProviderError("Model endpoint returned an empty text response.")
+            if len(content) > MAX_PROMPT_CHARS:
+                raise ModelProviderError("Model response exceeded MOCHI's 20,000-character limit.")
+            outcome = "completed"
+            return content.strip()
+        finally:
+            self._usage.record(decoded,duration_us=max(0,(time.perf_counter_ns()-started)//1000),
+                               outcome=outcome,length_rejected=length_rejected)

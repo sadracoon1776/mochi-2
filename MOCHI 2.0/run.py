@@ -525,6 +525,7 @@ def command_wake(args: argparse.Namespace) -> int:
                 ),
                 restored_untrusted_records=report,
                 pending_learning_proposals=pending_proposals,
+                provider_usage=(adapter.usage_summary() if isinstance(adapter, OpenAICompatibleAdapter) else None),
             )
             report_path = os.environ.get("MOCHI_WAKE_REPORT_PATH", "").strip()
             if report_path:
@@ -533,6 +534,8 @@ def command_wake(args: argparse.Namespace) -> int:
             print(json.dumps(wake_report, indent=2))
         return 0
     except Exception as exc:
+        if isinstance(locals().get("adapter"),OpenAICompatibleAdapter):
+            print(json.dumps({"provider_usage":adapter.usage_summary()},indent=2))
         # Provider errors and model output must not leak credentials or private
         # response content into GitHub Actions logs.
         print(

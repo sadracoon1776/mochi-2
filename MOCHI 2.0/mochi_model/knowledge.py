@@ -104,6 +104,56 @@ def _reviewed_source_gate(question, proposed, rows):
     return tuple(issues)
 
 
+# The general-language lane is text generation, not a source lookup.
+# Challenge a bounded affirmative claim of verification without a relevant
+# host-selected evidence row. Do not police general factual confidence,
+# described scientific experiments, quotations, or negated verification.
+_UNSUPPORTED_SOURCE_VERIFICATION = re.compile(
+    r"\b(?:has|have|had|was|were|is|are)\s+(?:been\s+)?(?:independently\s+)?(?:verified|confirmed|validated|corroborated)\s+by\s+"
+    r"(?:(?:various|several|multiple|independent|trusted|reliable|official|many|some)\s+)?(?:sources|records|references)\b"
+    r"|\b(?:i|we)(?:\s+have|['’]ve)?\s+(?:just\s+|already\s+)?(?:verified|confirmed|checked|reviewed)\b[^.!?\n]{0,100}\b(?:the\s+)?(?:sources|records|references|evidence|database|web)\b",
+    re.I,
+)
+
+def _unsupported_verification(question, proposed, rows):
+    if any(row.support not in {"no longer verified","source is old","sources may disagree"} for row in rows):
+        return False
+    # A quotation/translation request is not a claim that the language
+    # model itself consulted sources. The output must stay within its task.
+    if re.match(r"(?i)^\s*(?:quote|translate|rewrite|summarize|define|spell|repeat|write (?:a|an|the) (?:story|dialogue|fiction|poem))\b",question):
+        return False
+    visible=proposed[:8000]
+    # Ignore quoted speech as data, not the assistant's own affirmation.
+    visible=re.sub(r'"[^"\n]{0,500}"|“[^”\n]{0,500}”',"",visible)
+    return bool(_UNSUPPORTED_SOURCE_VERIFICATION.search(visible))
+
+
+# Explicit fictional entity + specific factual quantity, without a supplied
+# reference. This is not a rule about real-world questions or creative work.
+_FICTION_SCOPE = r"(?:fictional|imaginary|invented|made[- ]up)"
+_FICTION_ENTITY = r"(?:planet|world|city|town|village|country|island|person|character|species|animal|object|mountain)"
+_FICTION_NAME = r"[a-z0-9][a-z0-9'’ -]{0,79}"
+_FICTION_Q = (
+    re.compile(r"^(?:what is|what's|what was) (?:the )?(?:(?:current|actual|exact) )?(?:population|age|mass|diameter|height|area|size|number of (?:residents|inhabitants)) of (?:the |a |an )?" + _FICTION_SCOPE + r" " + _FICTION_ENTITY + r" (?:of )?" + _FICTION_NAME + r"[?.!]?$",re.I),
+    re.compile(r"^how many (?:people|residents|inhabitants) (?:live|lived) (?:in|on) (?:the |a |an )?" + _FICTION_SCOPE + r" " + _FICTION_ENTITY + r" (?:of )?" + _FICTION_NAME + r"[?.!]?$",re.I),
+)
+
+def fictional_quantity_needs_reference(question, context, claims):
+    if not isinstance(question,str) or len(question)>200 or not any(rule.fullmatch(question.strip()) for rule in _FICTION_Q):
+        return False
+    # Do not treat a stated premise or compound instruction as an unknown.
+    if re.search(r"\b(?:if|suppose|assume|given|with|has|have|contains|where|because|and|or|per|according)\b",question,re.I):
+        return False
+    if claims:
+        return False
+    # The existing host can attach genuine relevant references. Do not
+    # bypass review for those, nor assert that missing evidence was fetched.
+    headers=("RELEVANT OWNER-SCOPED MEMORIES","From the user's documents.",
+             "From knowledge packs.","Your approved lessons","Visitor lessons the user accepted",
+             "How you were taught to answer")
+    return not any(line.startswith(headers) for line in context.splitlines())
+
+
 class ReviewClaim(NamedTuple):
     """A bounded, host-selected reviewed claim with untruncated provenance."""
 
@@ -143,6 +193,8 @@ def scrutinize_response(question, proposed, context="", *, claims=None):
             rows.append(row)
     strict_review = bool(_REVIEWED_DEMAND.search(question))
     issues = list(_reviewed_source_gate(question, proposed, rows)) if strict_review else []
+    if _unsupported_verification(question, proposed, rows):
+        issues.append("The draft asserts source verification, but no relevant verified reference supports that attribution. Do not claim verification or invent sources; state what is unknown.")
     if not rows:
         return tuple(issues)
     sentences = re.split(r"(?<=[.!?])\s+|\n+", proposed[:8000])

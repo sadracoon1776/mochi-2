@@ -79,6 +79,13 @@ add("mi", "length", "1609344", ("mile", "miles"))
 add("c", "temperature", 1, ("celsius", "°c", "degrees c", "degree c", "degrees celsius"))
 add("f", "temperature", 1, ("fahrenheit", "°f", "degrees f", "degree f", "degrees fahrenheit"))
 
+# Fixed elapsed durations only, not calendar arithmetic or time zones.
+add("s", "duration", 1, ("sec", "secs", "second", "seconds"))
+add("min", "duration", 60, ("mins", "minute", "minutes"))
+add("h", "duration", 3600, ("hr", "hrs", "hour", "hours"))
+add("day", "duration", 86400, ("days", "24-hour day", "24-hour days"))
+add("week", "duration", 604800, ("weeks", "wk", "wks"))
+
 # (ingredient, grams, millilitres, source spec). All are average portions,
 # not exact material densities. "Flour" means the named all-purpose form;
 # "rice" alone is deliberately ambiguous since dry and cooked differ.
@@ -190,7 +197,14 @@ def convert(text):
                 b, dim2, f2 = dst
                 note = NIST
                 approximate = False
-                if "temperature" in (dim1, dim2):
+                if "duration" in (dim1, dim2):
+                    if dim1 != dim2 or ingredient:
+                        raise ValueError("Elapsed duration cannot be converted to another dimension or combined with an ingredient.")
+                    if amount < 0:
+                        raise ValueError("Elapsed duration must be nonnegative.")
+                    result = amount * f1 / f2
+                    note = "Fixed elapsed duration; a day here is 24 hours, not a calendar-date calculation"
+                elif "temperature" in (dim1, dim2):
                     if dim1 != dim2 or ingredient:
                         raise ValueError("Temperature cannot be converted to mass, volume or length.")
                     result = amount if a == b else ((amount - 32) * 5 / 9 if a == "f" else amount * 9 / 5 + 32)

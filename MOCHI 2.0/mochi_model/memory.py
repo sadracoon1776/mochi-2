@@ -563,6 +563,20 @@ def preference_match(topic, target, *, lexical=True):
     return None
 
 
+
+def recollection_question(text):
+    """A question about a past event is not permission to write a new fact.
+
+    Distinguish "remember when..." from explicit "remember that when...".
+    Match the outer speech act only, never a quotation or nested clause.
+    """
+    if not isinstance(text, str) or len(text) > 8000:
+        return False
+    return bool(re.match(
+        r"^\s*(?:(?:hey|hi|hello)(?:\s+mochi)?[,!]\s*)?"
+        r"(?:(?:do|can|could|would|will) you\s+)?(?:please\s+)?remember\s+when\b",
+        text, re.I))
+
 def natural_note(text):
     """Recognize a narrow set of durable chat facts without writing anything.
 

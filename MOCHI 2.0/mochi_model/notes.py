@@ -1216,6 +1216,8 @@ def handle(application, agent_id, prompt):
     def notes():
         return list(reversed(memory.notes(application, agent_id)[-10:]))  # newest first
 
+    if memory.recollection_question(text):
+        return "Are you asking me to recall a past event, or save a new fact? Nothing was saved."
     save = re.match(r"remember(?: that)?[:,]?\s+(.+)", text, re.I | re.S)
     if save:
         if _clean(save.group(1)) in ("", "that"):

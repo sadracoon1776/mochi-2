@@ -71,6 +71,12 @@ def _header_match(header):
 # interpretation or history reference is inferred. Only paired quote styles.
 _QUOTED_TEXT = re.compile(_PREFIX + _FORMAT_VERB + ' (?:"(?P<double>[^"\\n]+)"|“(?P<curly>[^”\\n]+)”|\'(?P<single>[^\'\\n]+)\'|‘(?P<smart>[^’\\n]+)’) (?:' + _GOAL + r" )?(?P<case>" + _UPPER + "|" + _LOWER + r")(?: please)?[?.!]?" ,re.I)
 
+# Explicit one-word spelling operations. Keep list reversal, arbitrary text,
+# grapheme clusters, and ambiguous referents on their existing routes.
+_WORD = r"""(?:"(?P<double>[A-Za-z]{1,160})"|“(?P<curly>[A-Za-z]{1,160})”|'(?P<single>[A-Za-z]{1,160})'|‘(?P<smart>[A-Za-z]{1,160})’|(?P<bare>[A-Za-z]{1,160}))"""
+_REVERSED_SPELLING = re.compile(_PREFIX + r"(?:(?:spell|write the letters of) (?:the word )?)" + _WORD + r" (?:backwards?|in reverse)(?: please)?[?.!]?", re.I)
+_REVERSE_LETTERS = re.compile(_PREFIX + r"reverse the letters (?:of|in) (?:the word )?" + _WORD + r"(?: please)?[?.!]?", re.I)
+
 
 def demand(prompt):
     """Single bounded operation, explicit current-turn data only.
@@ -82,6 +88,13 @@ def demand(prompt):
     if not isinstance(prompt, str):
         return None
     text = prompt.strip()
+    if len(text) <= MAX_ITEM+180:
+        spelling = _REVERSED_SPELLING.fullmatch(text) or _REVERSE_LETTERS.fullmatch(text)
+        if spelling:
+            payload = next(value for value in spelling.groupdict().values() if value is not None)
+            # Pronouns are referents unless the caller explicitly quoted a word.
+            if spelling["bare"] is None or payload.casefold() not in {"it","this","that","them","these","those","word"}:
+                return "reverse_letters", payload
     boundary = re.search(r"[:\n]", text)
     if boundary and boundary.start() <= 180:
         if operation:=_header_match(text[:boundary.start()]):
@@ -112,6 +125,8 @@ def transform(prompt):
         return operation, f"Provide text after the colon (1–{MAX_PAYLOAD} characters). Nothing changed.", "clarify"
     if elliptical and not any(d in payload for d in (",",";","\n")):
         return operation, "Do you mean reverse list order or reverse text characters? Provide a separated list for the former. Nothing changed.", "clarify"
+    if operation == "reverse_letters":
+        return operation, payload[::-1], "completed"
     if operation in {"upper", "lower"}:
         value = payload.upper() if operation == "upper" else payload.lower()
         return operation, value, "completed"

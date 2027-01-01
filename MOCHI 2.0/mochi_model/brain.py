@@ -10,7 +10,7 @@ import json
 import os
 import re
 import time
-from mochi.runtime_telemetry import provider_observation
+from mochi.runtime_telemetry import provider_observation, provider_budget_denial
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -125,6 +125,7 @@ def _reserve_provider(body):
     size = sum(len(item["content"].encode("utf-8")) for item in body["messages"])
     amount = body["options"]["num_predict"]
     if budget["calls"] < 1 or size > budget["input_bytes"] or amount > budget["output_tokens"]:
+        provider_budget_denial()
         raise ProviderBudgetExceeded("Optional provider turn budget exhausted; native fallback remains available.")
     budget["calls"] -= 1
     budget["input_bytes"] -= size
@@ -312,6 +313,7 @@ def ask_cloud_once(name, question, *, route="relay", api_key=None):
         raise ValueError("Do not include credential values in a question.")
     limit = _limit("MOCHI_PROVIDER_CHAT_MAX_TOKENS", CHAT_GENERATION_TOKENS, CHAT_GENERATION_TOKENS)
     if not limit:
+        provider_budget_denial()
         raise ProviderBudgetExceeded("Optional provider generation is disabled by the configured limit.")
     body = {"model": name, "stream": False, "messages": [{"role": "user", "content": question}],
             "options": {"num_predict": limit}}
@@ -649,6 +651,7 @@ def ask(name, system_prompt, message, history=(), *, review=False, max_tokens=No
     if max_tokens is not None:
         token_limit = min(token_limit, max_tokens)
     if not token_limit:
+        provider_budget_denial()
         LAST_ERROR = "Optional provider generation is disabled by the configured limit."
         return None
     body = {"model": name, "stream": False, "think": False, "keep_alive": "30m",
@@ -950,6 +953,8 @@ class BrainAdapter:
         frozen_history = tuple(dict(item) for item in history)
         native_prompt = system_prompt
         claims = self._review_claims.get()
+        if name and knowledge.fictional_quantity_needs_reference(question,snapshot,claims):
+            return "I don't have a verified source for that fictional detail. Which story or reference is it from?"
         if name:
             # The user's words stand alone, so "that" means the last turn, not the notes
             if marker:

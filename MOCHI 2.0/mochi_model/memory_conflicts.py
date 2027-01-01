@@ -33,6 +33,8 @@ def _normalize_prompt(prompt):
 
 def incoming(prompt):
     """Return a candidate note from recognized ordinary chat or Remember."""
+    if memory.recollection_question(prompt):
+        return None
     text = _normalize_prompt(prompt)
     if found := re.fullmatch(r"remember(?: that)?[:,]?\s+(.+)", text, re.I | re.S):
         return found[1].strip()

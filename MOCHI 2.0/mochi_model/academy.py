@@ -301,14 +301,46 @@ def _foundation_reply(info, row, *, ordinary_question=True):
     return answer
 
 
+# A bounded relational projection over a verified, ordered local source.
+# This is not guessed from similar words, or a duplicate astronomy fact table.
+_ORDER_WORDS = {"first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5, "sixth": 6, "seventh": 7, "eighth": 8,
+                "1st": 1, "2nd": 2, "3rd": 3, "4th": 4, "5th": 5, "6th": 6, "7th": 7, "8th": 8}
+
+def _ordered_planet_reference(info, by_id, prompt):
+    from . import packs
+    q = _foundation_key(prompt.strip())
+    # Explicitly bound to planets ranked by the Sun, not planets' distance
+    # to one another, size, apparent brightness, temperature or calendar.
+    edge = re.fullmatch(r"(?:which|what) planet (?:is|lies) (?:the )?(closest|nearest|farthest|furthest) (?:to|from) (?:the )?sun", q)
+    ordinal = re.fullmatch(r"(?:which|what) planet (?:is|lies) (?:the )?(" + "|".join(_ORDER_WORDS) + r") (?:planet )?from (?:the )?sun", q)
+    ordinal_alt = re.fullmatch(r"what is (?:the )?(" + "|".join(_ORDER_WORDS) + r") planet from (?:the )?sun", q)
+    if not (edge or ordinal or ordinal_alt):
+        return None
+    row = by_id.get("F104")
+    if row is None or row.get("term") != "solar system planets":
+        return None
+    # Parse the whole pinned ordinal statement with exact required form.
+    statement = re.fullmatch(r"In order away from the Sun: ([A-Z][a-z]+(?:, [A-Z][a-z]+)*) and ([A-Z][a-z]+)\. There are eight under the current planet classification\.", row["answer"])
+    if not statement:
+        return None
+    ranked = statement[1].split(", ") + [statement[2]]
+    if len(ranked) != 8 or len(set(ranked)) != 8:
+        return None
+    index = ((1 if edge[1] in {"closest","nearest"} else len(ranked)) if edge else _ORDER_WORDS[(ordinal or ordinal_alt)[1]])
+    answer = ranked[index-1]
+    evidence = _foundation_reply(info, row, ordinary_question=False)
+    return packs.PrivateReference(answer, display_text=answer,
+        source_text=evidence.source_text + " Derived from the source's explicit order away from the Sun, position " + str(index) + ".")
+
+
 def foundation_direct(prompt):
     if (not isinstance(prompt, str) or len(prompt) > 200
             or not re.match(r"^(?:what|which|how|why|define|name|explain)\b", prompt.strip(), re.I)):
         return None
     try:
-        info, by_key, _ = _foundations()
+        info, by_key, by_id = _foundations()
         row = by_key.get(_foundation_key(prompt.strip()))
-        return _foundation_reply(info, row) if row else None
+        return _foundation_reply(info, row) if row else _ordered_planet_reference(info, by_id, prompt)
     except (OSError, ValueError, TypeError, KeyError, RuntimeError):
         # Boot and updater checks separately diagnose corrupt source assets.
         # Never provide unauthenticated content from this route.

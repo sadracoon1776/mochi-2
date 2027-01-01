@@ -46,6 +46,7 @@ def _zero_turn():
             "provider_usage_reported": 0, "provider_usage_missing": 0,
             "provider_input_tokens": 0, "provider_output_tokens": 0,
             "provider_wall_us": 0, "review_attempts": 0,
+            "provider_budget_denials": 0, "provider_length_refusals": 0,
             **{route:0 for route in _REFERENCE_ROUTES}}
 
 
@@ -59,6 +60,12 @@ def reference_route_observation(route):
     record=_CURRENT_TURN.get()
     if record is not None and isinstance(route,str) and route in _REFERENCE_ROUTES:
         _add(record,route)
+
+
+def provider_budget_denial():
+    record = _CURRENT_TURN.get()
+    if record is not None:
+        _add(record,"provider_budget_denials")
 
 
 def provider_observation(result, *, duration_us, failed=False, review=False):
@@ -77,6 +84,8 @@ def provider_observation(result, *, duration_us, failed=False, review=False):
     if failed:
         _add(record, "provider_transport_failures")
         return
+    if isinstance(result,dict) and result.get("done_reason")=="length":
+        _add(record,"provider_length_refusals")
     a = result.get("prompt_eval_count") if isinstance(result, dict) else None
     b = result.get("eval_count") if isinstance(result, dict) else None
     if type(a) is int and 0 <= a <= 100_000_000 and type(b) is int and 0 <= b <= 100_000_000:
@@ -85,6 +94,87 @@ def provider_observation(result, *, duration_us, failed=False, review=False):
         _add(record, "provider_output_tokens", b)
     else:
         _add(record, "provider_usage_missing")
+
+
+# Standalone optional API wake runs have their own process, not the local
+# foreground chat owner counter. They use the same observation module,
+# bounded numeric receipts, and no additional persistent store.
+_API_COUNTERS = (
+    "attempts","completed","transport_failures","response_rejected",
+    "usage_reported","usage_missing","cached_reported","cached_missing",
+    "input_tokens","cached_input_tokens","output_tokens","wall_us",
+    "budget_blocked","length_rejected",
+)
+_API_RECEIPT_FIELDS = {"input_tokens","cached_input_tokens","output_tokens","wall_us","outcome","length_rejected"}
+_API_OUTCOMES = {"completed","transport_failure","response_rejected"}
+_API_RECENT_LIMIT = 32
+
+def _reported_count(value):
+    return value if type(value) is int and 0 <= value <= 100_000_000 else None
+
+class ApiUsageObservation:
+    """Bounded, thread-safe numeric accounting. Never retain endpoint or content."""
+    def __init__(self):
+        self._lock = RLock()
+        self._totals = {name:0 for name in _API_COUNTERS}
+        self._recent = []
+
+    def blocked(self):
+        with self._lock:
+            _add(self._totals,"budget_blocked")
+
+    def record(self, result, *, duration_us, outcome, length_rejected=False):
+        if outcome not in _API_OUTCOMES or type(duration_us) is not int or duration_us < 0:
+            return
+        duration_us = min(duration_us,_MAX_TOTAL)
+        usage = result.get("usage") if isinstance(result,dict) else None
+        usage = usage if isinstance(usage,dict) else {}
+        a = _reported_count(usage.get("prompt_tokens"))
+        b = _reported_count(usage.get("completion_tokens"))
+        details = usage.get("prompt_tokens_details")
+        cached = _reported_count(details.get("cached_tokens")) if isinstance(details,dict) else None
+        if a is None or cached is None or cached > a:
+            cached = None
+        receipt={"input_tokens":a,"cached_input_tokens":cached,"output_tokens":b,"wall_us":duration_us,
+                 "outcome":outcome,"length_rejected":bool(length_rejected)}
+        with self._lock:
+            t=self._totals
+            _add(t,"attempts")
+            _add(t,{"completed":"completed","transport_failure":"transport_failures","response_rejected":"response_rejected"}[outcome])
+            _add(t,"usage_reported" if a is not None and b is not None else "usage_missing")
+            _add(t,"cached_reported" if cached is not None else "cached_missing")
+            if a is not None: _add(t,"input_tokens",a)
+            if b is not None: _add(t,"output_tokens",b)
+            if cached is not None: _add(t,"cached_input_tokens",cached)
+            if length_rejected: _add(t,"length_rejected")
+            _add(t,"wall_us",duration_us)
+            self._recent.append(receipt)
+            if len(self._recent)>_API_RECENT_LIMIT: self._recent.pop(0)
+
+    def snapshot(self):
+        with self._lock:
+            return {"totals":dict(self._totals),"recent_calls":[dict(row) for row in self._recent]}
+
+def validate_api_usage_snapshot(snapshot):
+    """Only the fixed bounded numeric receipt schema can enter a wake report."""
+    if not isinstance(snapshot,dict) or set(snapshot)!={"totals","recent_calls"}:
+        raise ValueError("Invalid API usage summary.")
+    totals=snapshot["totals"];recent=snapshot["recent_calls"]
+    if not isinstance(totals,dict) or set(totals)!=set(_API_COUNTERS) or any(type(v) is not int or not 0<=v<=_MAX_TOTAL for v in totals.values()):
+        raise ValueError("Invalid API usage counters.")
+    if not isinstance(recent,list) or len(recent)>_API_RECENT_LIMIT:
+        raise ValueError("Invalid API usage receipts.")
+    for row in recent:
+        if not isinstance(row,dict) or set(row)!=_API_RECEIPT_FIELDS or row["outcome"] not in _API_OUTCOMES or type(row["length_rejected"]) is not bool:
+            raise ValueError("Invalid API usage receipt.")
+        if type(row["wall_us"]) is not int or not 0<=row["wall_us"]<=_MAX_TOTAL:
+            raise ValueError("Invalid API usage latency.")
+        for name in ("input_tokens","cached_input_tokens","output_tokens"):
+            if row[name] is not None and _reported_count(row[name]) is None:
+                raise ValueError("Invalid API token count.")
+        if row["cached_input_tokens"] is not None and (row["input_tokens"] is None or row["cached_input_tokens"]>row["input_tokens"]):
+            raise ValueError("Invalid cached-input count.")
+    return {"totals":dict(totals),"recent_calls":[dict(row) for row in recent]}
 
 
 def _empty_performance():

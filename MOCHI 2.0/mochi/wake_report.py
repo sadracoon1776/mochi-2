@@ -38,6 +38,7 @@ def build_wake_report(
     runtime_state: str,
     restored_untrusted_records: dict[str, int],
     pending_learning_proposals: int,
+    provider_usage: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build a bounded report without task text, memories, or model responses."""
     if status not in {"completed", "failed"}:
@@ -74,7 +75,7 @@ def build_wake_report(
             raise ValueError("Invalid restored-record count.")
         counts[key] = value
 
-    return {
+    report = {
         "schema_version": 1,
         "status": status,
         "started_at": started_at,
@@ -94,12 +95,19 @@ def build_wake_report(
             or counts["proposals_quarantined"]
         ),
     }
+    if provider_usage is not None:
+        from .runtime_telemetry import validate_api_usage_snapshot
+        report["provider_usage"] = validate_api_usage_snapshot(provider_usage)
+    return report
 
 
 def write_wake_report(path: str | Path, report: dict[str, Any]) -> None:
     """Atomically write a validated, privacy-minimized JSON report."""
-    if set(report) != _REPORT_FIELDS or report.get("schema_version") != 1:
+    if set(report) not in (_REPORT_FIELDS, _REPORT_FIELDS | {"provider_usage"}) or report.get("schema_version") != 1:
         raise ValueError("Invalid wake report schema.")
+    if "provider_usage" in report:
+        from .runtime_telemetry import validate_api_usage_snapshot
+        validate_api_usage_snapshot(report["provider_usage"])
     destination = Path(path)
     destination.parent.mkdir(parents=True, exist_ok=True)
     payload = (json.dumps(report, sort_keys=True, indent=2) + "\n").encode("utf-8")

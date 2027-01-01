@@ -589,6 +589,57 @@ def _deduce(text):
     return _supported("deduction",q[2],evidence) if q[1].casefold()==q[3].casefold() else _unknown("deduction",evidence)
 
 
+# Named membership with an explicitly stated universal property. The class
+# grammar and property categories are literal; no world knowledge, synonym
+# inference, or inverse rule is allowed.
+_NAMED_PROPERTY_VALUES = {
+    "color": frozenset("red orange yellow green blue purple violet black white gray grey brown pink teal cyan magenta gold silver".split()),
+    "shape": frozenset("round circular square rectangular triangular oval spherical cubic hexagonal pentagonal octagonal cylindrical conical".split()),
+}
+
+def _regular_plural(singular):
+    if singular.endswith(("s","x","z","ch","sh")):
+        return singular + "es"
+    if len(singular)>1 and singular.endswith("y") and singular[-2] not in "aeiou":
+        return singular[:-1] + "ies"
+    return singular + "s"
+
+def _named_property(text):
+    if len(text)>600:
+        return None
+    parts=[p.strip() for p in text.split(".") if p.strip()]
+    if not 3<=len(parts)<=10:
+        return None
+    question=re.fullmatch(r"what (color|colour|shape) is ([a-z][a-z'-]{0,29})\??",parts[-1],re.I)
+    if not question:
+        return None
+    category=question[1].casefold().replace("colour","color")
+    target=question[2].casefold()
+    members=[];rules=[]
+    for part in parts[:-1]:
+        member=re.fullmatch(r"([a-z][a-z'-]{0,29}) is (?:a|an) ([a-z]{1,30})",part,re.I)
+        rule=re.fullmatch(r"(all|every|each) ([a-z]{1,30}) (are|is) ([a-z]{1,30})",part,re.I)
+        if member:
+            if not all(_plain_object_ref(member[i]) for i in (1,2)): return None
+            members.append((member[1].casefold(),member[2].casefold()))
+        elif rule:
+            kind,cls,verb,value=(v.casefold() for v in rule.groups())
+            if (kind=="all")!=(verb=="are") or not _plain_object_ref(cls):return None
+            if value not in _NAMED_PROPERTY_VALUES[category]:return None
+            rules.append((kind,cls,value))
+        else:
+            return None
+    if not members or not rules:
+        return None
+    classes={cls for name,cls in members if name==target}
+    if not classes:
+        return _unknown("deduction",parts)
+    values={value for kind,cls,value in rules for member in classes
+            if cls==(_regular_plural(member) if kind=="all" else member)}
+    if len(values)>1:return _unknown("deduction",parts,conflict=True)
+    return _supported("deduction",next(iter(values)),parts) if len(values)==1 else _unknown("deduction",parts)
+
+
 def _universal_subsets(text):
     """Bounded explicit affirmative class inclusions; no existential claims."""
     q = re.search(r"\bare all (" + _ENTITY + r") (" + _ENTITY + r")\s*\?+$", text, re.I)
@@ -1437,7 +1488,7 @@ def solve(question, preferred_routes=(), *, _allow_embedded=True):
         result=_solve_existing(frame.canonical, preferred_routes)
         if result is not None:
             candidates.append(Deduction(result.operation,result.status,result.answer,frame.original))
-    for verifier in (_temporal_order, _categorical_logic):
+    for verifier in (_temporal_order, _categorical_logic, _named_property):
         if (result := verifier(text)) is not None:
             candidates.append(result)
     contextual = _contextual_paths(text, preferred_routes)
