@@ -60,6 +60,9 @@ jobs:
       - run: python tests/browser_weather_settings.py
       - run: python tests/browser_auto_translation.py
       - run: python tests/browser_cloud_key.py
+      - run: python tests/browser_ollama_install.py
+      - run: python tests/browser_piper_setup.py
+      - run: python tests/browser_button_edges.py
       - run: python tests/browser_ui_resources.py
       - run: python tests/browser_document_drop.py
 
@@ -75,3 +78,25 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - run: docker pull python:3.12.8-slim
       - run: python tests/rehab_pipeline_docker_smoke.py
+
+  lab-release-gate:
+    name: Ubuntu lab backend proof and chat regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install -r requirements.txt
+      - run: python -m pip install --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple "torch>=2.6,<3.0"
+      - run: python tools/lab_release_gate.py --output lab-results
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lab-backend-regression-results
+          path: MOCHI 2.0/lab-results/
+          if-no-files-found: warn

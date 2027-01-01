@@ -223,10 +223,12 @@ def select(application, agent_id, name=None):
         if not chosen:
             raise ValueError(why)
         adapter.choice = ("local", name)
+        adapter._local_connection=(name,True)
         adapter.pending_cloud = None
         adapter.pending_reference = None
     else:
         adapter.choice = ("tiny", None)
+        adapter._local_connection=None
         adapter.pending_cloud = None
         adapter.pending_reference = None
     adapter.history = []
@@ -247,12 +249,37 @@ def connector_status(application, owner="mochi-local"):
         raise ValueError("This agent has no local provider adapter.")
     mode, model_name = adapter.choice if adapter.choice is not None else _environment_choice()
     locked = _locked()
+    receipt=adapter._local_connection
+    if _native_only() or mode!="local":
+        local_state="not_selected"
+    elif receipt and receipt[0]==model_name:
+        local_state="reachable" if receipt[1] else "unreachable"
+    elif (os.environ.get("MOCHI_OLLAMA_SETUP_VERIFIED")=="1" and adapter.choice is None
+          and model_name=="qwen2.5:0.5b"):
+        local_state="setup_verified"
+    else:
+        local_state="unchecked"
     return {"offline_locked": locked, "local_ollama_allowed": _local_ollama_allowed(),
             "ordinary_mode": "tiny" if _native_only() else mode,
             "local_model": model_name if not _native_only() and mode == "local" else None,
             "api_enabled": bool(not locked and adapter._api_key),
+            "api_verified": bool(not locked and adapter._api_key and adapter._api_key_verified),
+            "local_connection": local_state,
             "environment_key_available": bool(_valid_api_key(os.environ.get("OLLAMA_API_KEY"))),
             "api_host": "ollama.com", "api_credentials_persisted": False}
+
+
+def check_local_connection(application,owner):
+    """Explicit local roster check; no inference, cloud request or key."""
+    adapter=_adapter(application,owner)
+    if owner!="mochi-local" or adapter is None or _native_only():
+        raise PermissionError("No local model connection is available.")
+    choice=adapter.choice if adapter.choice is not None else _environment_choice()
+    if choice[0]!="local":
+        raise ValueError("Select an installed local model first.")
+    name,_=_choose(choice)
+    adapter._local_connection=(choice[1],bool(name))
+    return connector_status(application,owner)
 
 
 def configure_api_key(application, owner, enabled, key=None):
@@ -276,6 +303,7 @@ def configure_api_key(application, owner, enabled, key=None):
         adapter._api_key = candidate
     else:
         adapter._api_key = None
+    adapter._api_key_verified = False
     adapter.pending_cloud = None  # a preview cannot survive a changed connector
     adapter.pending_reference = None
     return connector_status(application, owner)
@@ -1034,6 +1062,8 @@ class BrainAdapter:
         self.pending_cloud = None
         self.pending_reference = None
         self._api_key = None  # process memory only; never returned or serialized
+        self._api_key_verified = False  # last explicitly approved direct response
+        self._local_connection = None  # last explicit installed-model roster check
         self._review_claims = ContextVar("mochi_turn_review_claims", default=None)
         self.reference_expression = None
 

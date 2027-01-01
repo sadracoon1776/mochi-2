@@ -44,6 +44,15 @@ def catalog():
     return result
 
 
+@functools.lru_cache(maxsize=1)
+def _title_index(path,size,mtime_ns,ctime_ns):
+    names={}
+    for ident,info in catalog().items():
+        for title in {info["title"].casefold(),f"{info['title']} — {info['author']}".casefold()}:
+            names.setdefault(title,[]).append(ident)
+    return {key:tuple(value) for key,value in names.items()}
+
+
 _TEXT_CACHE=OrderedDict()
 _TEXT_CACHE_LOCK=RLock()
 
@@ -199,9 +208,10 @@ def study(topic):
 
 class AcademyPresentation(str):
     """Host-selected artifact kind; this field never comes from model text."""
-    def __new__(cls, text, kind):
+    def __new__(cls, text, kind, book_selection=None):
         instance=super().__new__(cls,text)
         instance.presentation={"kind":kind}
+        instance.book_selection=book_selection
         return instance
 
 
@@ -258,7 +268,41 @@ def read(book_id, page=1):
     next_page = f"\n\nNext: Book: {book_id} {page + 1}" if page < len(pages) else "\n\nEnd of book."
     return AcademyPresentation(
         f"{info['title']} — {info['author']}\n{label}\nReader page {page}/{len(pages)}\n"
-        f"Source: {_display_source(info)}\n\n{_display_prose(pages[page - 1])}{next_page}","book")
+        f"Source: {_display_source(info)}\n\n{_display_prose(pages[page - 1])}{next_page}","book",("academy",book_id))
+
+
+_ROMAN=("I","II","III","IV","V","VI","VII","VIII","IX","X","XI","XII","XIII","XIV","XV","XVI","XVII","XVIII","XIX","XX")
+_CHAPTER_HEADER=re.compile(r"^CHAPTER ([IVXLCDM]+|[1-9]\d{0,2})\.?\n\n([^\n]{1,140})\n\n", re.M)
+
+def chapter_reference(book_id, number=None):
+    """Navigate only source-verified, uniquely numbered chapter headings."""
+    from . import packs
+    try:
+        info=catalog()[book_id]; raw=_text(book_id)
+        matches=[m for m in _CHAPTER_HEADER.finditer(raw) if not re.search(r" {2,}\d+$",m.group(2))]
+        numbered=[]
+        for i,match in enumerate(matches,1):
+            token,title=match.group(1),match.group(2)
+            expected=_ROMAN[i-1] if i<=len(_ROMAN) else None
+            if (token!=str(i) and token!=expected) or title.strip()!=title or title.upper()!=title:
+                matches=[];break
+            numbered.append((i,title,match.start(),match.end()))
+        if not matches or not numbered:
+            return packs.PrivateReference(f"I have {info['title']} selected, but this edition does not expose a verified sequential chapter index. Use Book: {book_id} 1 for its reader pages; I won't invent chapters.")
+        if number is None:
+            return packs.PrivateReference(info["title"]+" — verified chapter headings\n"+"\n".join(f"Chapter {i}: {_display_prose(title)}" for i,title,_,_ in numbered),
+                  source_text=f"{info['title']} — {info['author']}; headings from the verified local edition.",book_selection=("academy",book_id))
+        if not 1<=number<=len(numbered):
+            return packs.PrivateReference(f"That chapter does not appear in this edition. Choose chapter 1–{len(numbered)}.")
+        i,title,start,body=numbered[number-1]
+        end=numbered[number][2] if number<len(numbered) else len(raw)
+        pages=_pages_for_text(raw[body:end])
+        if not pages:return packs.PrivateReference("The chapter has no readable passage.")
+        return packs.PrivateReference(f"{info['title']} — Chapter {i}: {_display_prose(title)}\nVerified opening passage (not a full chapter summary):\n\n{_display_prose(pages[0])}",
+                 source_text=f"{info['title']} — {info['author']}; chapter {i}, first local reader passage.",
+                 presentation={"kind":"book"},book_selection=("academy",book_id))
+    except (OSError,ValueError,KeyError,TypeError,EOFError):
+        return packs.PrivateReference("The selected local book cannot be verified right now. I won't substitute another edition.")
 
 
 def find(book_id, query):
@@ -809,6 +853,18 @@ def handle(prompt):
                     + "\n\nComplete original books and doctrine texts:\n" + packs.full_book_index()
                     + "\nTry Book: senses 1, Study: rhetoric, or Find in book: fairy-tales | frog. "
                     "Books are references; fictional and historical claims are not permissions.")
+        # Exact title copies or explicit recall identify a local edition.
+        # An index caches only title metadata, never source body or knowledge.
+        requested = re.sub(r"^recall\s*:\s*", "", p, flags=re.I).casefold().strip()
+        if 2 <= len(requested.split()) and len(requested) <= 240 and not any(c in requested for c in "\n\r?!"):
+            stamp=(ROOT/"catalog.json").stat()
+            matches=_title_index(str(ROOT/"catalog.json"),stamp.st_size,stamp.st_mtime_ns,stamp.st_ctime_ns).get(requested,())
+            if len(matches)==1:
+                return read(matches[0],1)
+            if len(matches)>1:
+                return AcademyPresentation("More than one local Academy edition matches: "+", ".join(matches)+". Select its exact book ID in Academy.","book",False)
+            if re.fullmatch(r".{1,140} — .{1,100} \(\d{4}\)",p):
+                return AcademyPresentation("I cannot identify that exact title and author in the verified local Academy catalog. Select a reference in Academy; I won't guess.","book",False)
         if match := re.fullmatch(r"book\s*:\s*([a-z0-9-]+)(?:\s+(\d{1,5}))?", p, re.I):
             return read(match[1].lower(), int(match[2] or "1"))
         if match := re.fullmatch(r"find in book\s*:\s*([a-z0-9-]+)\s*\|\s*(.{1,100})", p, re.I):
@@ -822,7 +878,10 @@ def handle(prompt):
         except (OSError, ValueError, TypeError, KeyError):
             return None
     except (OSError, ValueError, TypeError, KeyError, EOFError) as exc:
-        return f"Academy could not open that resource: {exc}. No network request was made."
+        message=f"Academy could not open that resource: {exc}. No network request was made."
+        if re.match(r"^(?:book|recall)\s*:",p,re.I) or re.fullmatch(r".{1,140} — .{1,100} \(\d{4}\)",p):
+            return AcademyPresentation(message,"book",False)
+        return message
 
 
 def export_lessons(output):

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import json
 import os
 import shutil
@@ -199,6 +200,14 @@ def _enter_venv(args) -> int | None:
         command.append("--skip-dependencies")
     if args.setup_all:
         command.append("--setup-all")
+    if args.setup_ollama:
+        command.append("--setup-ollama")
+    if args.setup_piper_session:
+        command.append("--setup-piper-session")
+    if args.allow_cloud_key:
+        command.append("--allow-cloud-key")
+    if args.setup_console:
+        command.append("--setup-console")
     if args.local_ollama:
         command.append("--local-ollama")
     if args.no_ollama:
@@ -342,6 +351,152 @@ def _prepare_speech(args,port):
     return _background_prepared(args,port)
 
 
+def _check_ollama_inference():
+    """Small, synthetic setup smoke check, independent of user conversation."""
+    from mochi_model import brain
+    if STARTER_MODEL not in brain._available_local_names():
+        raise RuntimeError("Expected local starter model unavailable.")
+    body={"model":STARTER_MODEL,"stream":False,
+          "messages":[{"role":"user","content":"Reply with OK."}],
+          "options":{"num_ctx":1024,"num_predict":12,"temperature":0}}
+    result=brain._call("/api/chat",body,timeout=90)
+    message=result.get("message",{}) if isinstance(result,dict) else {}
+    if (not isinstance(result,dict) or not isinstance(message,dict) or
+            result.get("model")!=STARTER_MODEL or result.get("done") is not True
+            or not isinstance(message.get("content"),str) or not message["content"].strip()
+            or message.get("tool_calls")):
+        raise RuntimeError("The installed starter did not return a local inference response.")
+    print("Local starter model responded to the setup smoke check.",flush=True)
+
+
+@contextmanager
+def _wait_setup_lease(purpose,deadline):
+    """Bounded wait for the prior launch/worker to release its own lock."""
+    from mochi_model.runtime_guard import installation_lease,RuntimeBusyError
+    while True:
+        lease=installation_lease(ROOT,purpose=purpose)
+        try:lease.__enter__()
+        except RuntimeBusyError:
+            if time.monotonic()>=deadline:
+                raise RuntimeError("Close the existing MOCHI session, then retry setup.") from None
+            time.sleep(.2)
+        else:break
+    try:yield
+    finally:lease.__exit__(None,None,None)
+
+
+def _prepare_ollama_only(args,port):
+    """Wait for the old local runtime to close, then prepare only Ollama."""
+    from mochi_model.runtime_guard import INCOMPLETE_UPDATE_NAME
+    deadline=time.monotonic()+30
+    with _wait_setup_lease("startup",deadline),_wait_setup_lease("runtime",deadline):
+        process=None
+        try:
+            marker=ROOT/INCOMPLETE_UPDATE_NAME
+            if marker.exists() or marker.is_symlink():
+                raise RuntimeError("A previous update is incomplete. Review the signed updater backup first.")
+            if not args.skip_dependencies:
+                _ensure_dependencies(offline=True)
+            os.environ.update(MOCHI_BRAIN="ollama",MOCHI_OLLAMA_MODEL=STARTER_MODEL,MOCHI_MODEL_PROVIDER="local")
+            os.environ.pop("OLLAMA_API_KEY",None)
+            os.environ.pop("MOCHI_ALLOW_LOCAL_OLLAMA",None)
+            process=_setup_ollama()
+            _check_ollama_inference()
+            return process
+        except BaseException:
+            _stop_owned_process(process)
+            raise
+
+
+def _launch_prepared_ollama(args,port):
+    process=None
+    try:
+        process=_prepare_ollama_only(args,port)
+        os.environ["MOCHI_OLLAMA_SETUP_VERIFIED"]="1"
+        if args.allow_cloud_key:
+            # Explicit operator-selected NEW foreground mode. The key still
+            # starts unconfigured and consultations need confirmation.
+            os.environ.pop("MOCHI_OFFLINE_LOCK",None)
+            print("Local Ollama ready. Cloud-key configuration is available but disabled.")
+        else:
+            os.environ.update(MOCHI_OFFLINE_LOCK="1",MOCHI_ALLOW_LOCAL_OLLAMA="1")
+            print("Local Ollama ready. The new session is locked offline.")
+        command=[sys.executable,"-m","mochi_model.launch","--steps",str(args.steps)]
+        return subprocess.run(command,cwd=ROOT,check=False).returncode
+    except (OSError,ValueError,RuntimeError,KeyError,TypeError,subprocess.SubprocessError) as error:
+        # Avoid printing arbitrary provider/installer response data.
+        print("Ollama setup failed ("+type(error).__name__+"). Reopen the normal MOCHI shortcut for native chat, or retry setup.",flush=True)
+        print("Check disk space and connectivity, close other MOCHI instances, and install Ollama manually from https://ollama.com/download if WinGet or the local executable is unavailable.",flush=True)
+        return 2
+    finally:
+        _stop_owned_process(process)
+
+
+def _prepare_piper_only(args):
+    """Install existing pinned Piper package/model, then verify actual speech."""
+    from mochi import core
+    from mochi_model import neural_voice
+    from mochi_model.runtime_guard import INCOMPLETE_UPDATE_NAME
+    import io,wave
+    deadline=time.monotonic()+30
+    with _wait_setup_lease("startup",deadline),_wait_setup_lease("runtime",deadline):
+        marker=ROOT/INCOMPLETE_UPDATE_NAME
+        if marker.exists() or marker.is_symlink():
+            raise RuntimeError("A previous update is incomplete.")
+        directory=neural_voice.directory_for(core.DATA_DIR)
+        result=neural_voice.setup(directory,piper_only=True)
+        if not result.get("piper_ready"):
+            raise RuntimeError("Piper setup did not verify its pinned assets.")
+        # An in-memory, synthetic voice smoke check; no owner text or audio.
+        audio=neural_voice.synthesize(directory,"Hello, I'm Mochi.",engine="piper")
+        try:
+            with wave.open(io.BytesIO(audio),"rb") as wav:
+                if (wav.getnchannels()!=1 or wav.getsampwidth()!=2 or wav.getframerate()!=neural_voice.SAMPLE_RATE
+                        or wav.getnframes()<1024):
+                    raise RuntimeError("Piper did not produce the expected local WAV.")
+        except (wave.Error,EOFError,TypeError):
+            raise RuntimeError("Piper did not produce the expected local WAV.") from None
+        print("Pinned Piper assets and local speech smoke check passed.",flush=True)
+
+
+def _launch_prepared_piper(args,port):
+    from mochi_model import brain
+    process=None
+    try:
+        _prepare_piper_only(args)
+        os.environ["MOCHI_PIPER_SETUP_VERIFIED"]="1"
+        locked=os.environ.pop("MOCHI_PIPER_RESTORE_LOCKED","1")!="0"
+        background=os.environ.pop("MOCHI_PIPER_RESTORE_BACKGROUND","0")=="1"
+        model=os.environ.pop("MOCHI_PIPER_RESTORE_MODEL","")
+        os.environ.pop("OLLAMA_API_KEY",None)
+        os.environ.pop("MOCHI_ALLOW_LOCAL_OLLAMA",None)
+        os.environ.update(MOCHI_BRAIN="off",MOCHI_MODEL_PROVIDER="local")
+        os.environ.pop("MOCHI_OLLAMA_MODEL",None)
+        if locked:os.environ["MOCHI_OFFLINE_LOCK"]="1"
+        else:os.environ.pop("MOCHI_OFFLINE_LOCK",None)
+        if isinstance(model,str) and brain.MODEL_NAME.fullmatch(model) and not brain.cloud_name(model):
+            if locked:os.environ["MOCHI_ALLOW_LOCAL_OLLAMA"]="1"
+            os.environ.update(MOCHI_BRAIN="ollama",MOCHI_OLLAMA_MODEL=model)
+            process=_start_ollama()
+            selected,_=brain._choose(("local",model))
+            if not selected:
+                _stop_owned_process(process);process=None
+                os.environ.update(MOCHI_BRAIN="off")
+                os.environ.pop("MOCHI_OLLAMA_MODEL",None)
+                os.environ.pop("MOCHI_ALLOW_LOCAL_OLLAMA",None)
+                print("Previous local model is unavailable; continuing with native MOCHI.")
+        if background and locked and os.environ.get("MOCHI_BRAIN")=="off":
+            args.offline=True;args.skip_dependencies=True
+            return _background_prepared(args,port)
+        return subprocess.run([sys.executable,"-m","mochi_model.launch","--steps",str(args.steps)],
+                              cwd=ROOT,check=False).returncode
+    except (OSError,ValueError,RuntimeError,KeyError,TypeError,ImportError,subprocess.SubprocessError) as error:
+        print("Piper setup failed ("+type(error).__name__+"). Check connectivity, disk space and the existing Python/ONNX prerequisites, then retry. Native chat and the original synthesizer are still available via the normal shortcut.",flush=True)
+        return 2
+    finally:
+        _stop_owned_process(process)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--background",action="store_true",help="Native offline background worker; no console after ready.")
@@ -349,6 +504,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--skip-update", action="store_true")
     parser.add_argument("--update", action="store_true", help="Explicitly check for signed updates.")
     parser.add_argument("--offline", action="store_true", help="Native-only lock; no network setup, updates or cloud providers.")
+    parser.add_argument("--setup-piper-session",action="store_true",help="Explicit pinned Piper voice setup, then restart the current intended local mode.")
+    parser.add_argument("--setup-ollama",action="store_true",help="Explicit online setup of only the official Ollama package and fixed local starter; then launch locally.")
+    parser.add_argument("--allow-cloud-key",action="store_true",help="Only with --setup-ollama: permit optional cloud-key configuration in the new session; never enable it automatically.")
+    parser.add_argument("--setup-console",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--setup-all", action="store_true", help="Explicit one-time online setup: dependencies, Piper, Vosk, optional local Ollama and starter model; then launch locally.")
     parser.add_argument("--local-ollama", action="store_true", help="Run installed local Ollama without web, cloud, updates or downloads; native fallback stays available.")
     parser.add_argument("--skip-dependencies", action="store_true")
@@ -362,6 +521,34 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--retrain", action="store_true")
     parser.add_argument("--steps", type=int, default=3000)
     args = parser.parse_args(argv)
+
+    if args.allow_cloud_key and not args.setup_ollama:
+        print("--allow-cloud-key requires --setup-ollama.")
+        return 2
+    if args.setup_console and not (args.setup_ollama or args.setup_piper_session):
+        return 2
+    if args.setup_piper_session:
+        if (args.setup_ollama or args.background or args.setup_all or args.offline or args.local_ollama or args.offline_kit
+                or args.wheelhouse or args.no_ollama or args.update or args.retrain
+                or args.setup_piper or args.setup_openvoice or args.setup_speech
+                or os.environ.get("MOCHI_OFFLINE_LOCK","").strip()=="1"):
+            print("--setup-piper-session requires a separate explicit online setup session.")
+            return 2
+        if sys.platform=="android" or hasattr(sys,"getandroidapilevel") or not (sys.platform in {"win32","darwin"} or sys.platform.startswith("linux")):
+            print("Piper setup is unsupported on this platform.")
+            return 2
+        args.skip_update=True
+    if args.setup_ollama:
+        if sys.platform=="android" or hasattr(sys,"getandroidapilevel") or not (sys.platform in {"win32","darwin"} or sys.platform.startswith("linux")):
+            print("This operating system has no supported Ollama setup path here.")
+            return 2
+        if (args.background or args.setup_all or args.offline or args.local_ollama or args.offline_kit
+                or args.wheelhouse or args.no_ollama or args.update or args.retrain
+                or args.setup_piper or args.setup_openvoice or args.setup_speech
+                or os.environ.get("MOCHI_OFFLINE_LOCK","").strip()=="1"):
+            print("--setup-ollama requires a separate explicit online setup session.")
+            return 2
+        args.skip_update=True
 
     if args.stop_background:
         # This command is deliberately standalone and uses only stdlib.
@@ -445,7 +632,7 @@ def main(argv: list[str] | None = None) -> int:
         print("MOCHI_LOCAL_PORT must be between 1 and 65535.")
         return 2
     try:
-        if _existing_mochi(port):
+        if not (args.setup_ollama or args.setup_piper_session) and _existing_mochi(port):
             if args.setup_openvoice or args.setup_piper or args.setup_all or args.setup_speech:
                 print("Quit the existing MOCHI instance or use MOCHI.bat --stop-background before setup.")
                 return 2
@@ -500,6 +687,10 @@ def main(argv: list[str] | None = None) -> int:
         venv_result = _enter_venv(args)
         if venv_result is not None:
             return venv_result
+        if args.setup_ollama:
+            return _launch_prepared_ollama(args,port)
+        if args.setup_piper_session:
+            return _launch_prepared_piper(args,port)
         if args.setup_speech:
             return _prepare_speech(args,port)
         if args.background:
@@ -541,4 +732,8 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    code=main()
+    if code and "--setup-console" in sys.argv and sys.stdin is not None and sys.stdin.isatty():
+        try:input("Setup did not finish. Press Enter to close this window.")
+        except (EOFError, KeyboardInterrupt):pass
+    raise SystemExit(code)

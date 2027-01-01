@@ -324,24 +324,37 @@ trained in this configuration on the existing corpus. Shipped data and model
 weights are versioned separately from private memory. A lower held-out loss is
 not a claim of factual reasoning or general intelligence.
 
-### Italian display translation
+### Display translation in both directions
 
 The Translation tool in the miniature desktop supports English (the original
 reply), Italian, Latin, and Sumerian. Choosing Italian or Latin automatically
 previews supported ordinary chat replies; English restores the original and
 Sumerian remains a glossary-only reference, not a sentence translator.
-The default offline path verifies a limited Italian phrasebook and present-tense
-grammar, not general-purpose fluency. Choose English and enter Italian text
-in **Text to translate** for reverse translation (for example, *Ci siamo?* and
-*Buon anno!*). Typed translation is a read-only utility, not a chat command.
+The typed translator has independent **From (input language)** and **To (output
+language)** controls, each offering English, Italian, Latin and Sumerian.
+Italian → English is the default; changing the chat reply preview language
+does not change the typed language pair. Same-language pairs show the exact
+supplied original. The default offline path verifies a limited Italian
+phrasebook and present-tense grammar, not general-purpose fluency. Latin uses
+its bounded independently checked grammar and greetings. Italian ↔ Latin
+uses a verified English pivot only when both local grammar stages preserve
+the complete meaning. No generated text is used as a pivot.
+
+Any pair involving Sumerian is limited to an exact single-word glossary lookup.
+English guide meanings and all matching readings remain visible, along with
+selected Italian/Latin headword equivalents where available. Missing meanings
+and sentences are withheld. See [guide-word reference checks](MOCHI%202.0/notes/SUMERIAN_GUIDE_EQUIVALENTS.md).
+Typed translation is a read-only utility, not a chat command.
 
 For broader English/Italian translation, launch an installed local Ollama model
 with `MOCHI.bat --local-ollama` (or select the installed model in Settings →
 Connectors where allowed). Open **Translation**, select **Italian**, and check
-**Use selected local model for broader Italian**. Choose **Translate latest
-reply** or **Translate text**. Selecting Italian enables automatic reply previews;
+**Use selected local model for broader Italian** for reply previews, or
+choose the separate **Use selected local model for typed English/Italian
+only** checkbox in the typed translator for either English/Italian direction.
+Selecting Italian as the reply language enables automatic reply previews;
 you can turn them off while keeping manual translation. Known phrases still
-use the verified path first.
+use the verified path first. Latin and Sumerian never use this optional model.
 
 Broader responses up to 800 characters may produce an **unverified local model
 draft**, not a verified translation. Accuracy depends on the installed model;
@@ -356,6 +369,45 @@ Before sharing the translator as friend-ready, run from the `MOCHI 2.0` folder
 the tag with the installed model). A fluent speaker should review all eight
 drafts for preserved tense, negation, register, roles and quantities. Returning
 a draft alone does not establish fluency.
+
+### Install Ollama from Brain or Settings
+
+The **Install Ollama** button opens a platform confirmation. Windows can use
+the official user-scope WinGet package; allow at least roughly 4 GB of disk for
+Ollama and about 398 MB for the fixed Qwen2.5 0.5B starter. Linux and macOS can
+prepare that model if Ollama is already installed; otherwise use the official
+manual installer first. Android 16 is not supported by this installer.
+
+Confirming setup starts a separate trusted process, gracefully closes the old
+local session, skips existing installer/model data, and checks a synthetic
+local inference before starting the new interface. The new session defaults to
+local-only. An explicit optional cloud-controls checkbox permits configuring
+a cloud key afterward, but no key is copied or enabled automatically and every
+cloud consultation still requires its own preview and send code. The ordinary
+native shortcut remains available on any failure. Existing Ollama installations
+are not reconfigured globally; a server MOCHI starts itself uses local-only
+mode. The native model remains the fallback.
+
+For an explicitly locked foreground instance, close it first and launch
+`MOCHI.bat --setup-ollama` (or the prepared Python bootstrap with that flag).
+`--allow-cloud-key` explicitly permits optional key configuration in that
+new session. This mode never performs speech setup or dependency downloads.
+
+### Install the local Piper voice
+
+Use **Install Piper voice** in Brain or Settings to explicitly download only
+the pinned Amy Medium Piper model (about 63 MB) and required Piper package
+when missing. Setup runs separately, verifies model hashes and a short local
+speech WAV, then restarts the prior native or available local Ollama mode.
+No cloud key is needed or retained across this restart. The original
+synthesizer remains available if Piper is not ready. If you are in a diagnostic
+native-only locked foreground instance, close it and run
+`MOCHI.bat --setup-piper-session` from a prepared environment.
+
+Bundled Academy books and knowledge packs are verified and read directly from
+the source package; ordinary launches do not fetch unknown external books.
+If bundled files are missing, restore the complete verified source package or
+signed release, rather than downloading unverified replacements.
 
 ### Optional Ollama bridge
 

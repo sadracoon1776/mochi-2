@@ -94,8 +94,84 @@ class LocalTranslationTests(unittest.TestCase):
         self.calls.clear()
         self.assertEqual(self.ask(text="La mia chiave API è abc123.",target="english",source="it",enabled=True)["status"],"unavailable")
         self.assertEqual(self.calls,[])
+        self.assertEqual(self.ask(text="ciao",target="sumerian",source="it")["status"],"unavailable")
+        self.assertEqual(self.calls,[])
+
+    def test_latin_sumerian_reverse_and_english_original_no_provider(self):
+        before=self.app.runtime.memory.records_for_agent(self.owner)
+        reply=self.ask(text="Puellae libros legunt. Quid agis?",target="english",source="la",enabled=True)
+        self.assertEqual((reply["status"],reply["translation"]),("meaning_preserved","The girls read the books. How are you?"))
+        for text in ("Puella librum legit?","Quid agis.","Salve! Incognitum verbum."):
+            reply=self.ask(text=text,target="english",source="la",enabled=True)
+            self.assertEqual(reply["status"],"unavailable")
+            self.assertIsNone(reply["translation"])
+        reply=self.ask(text="e2",target="english",source="sux",enabled=True)
+        self.assertEqual(reply["status"],"lexical_reference")
+        self.assertIsNone(reply["translation"])
+        for reading in ("house","temple","water","leave","dry","ePSD2"):
+            self.assertIn(reading,reply["lexical_reference"])
+        self.assertEqual(reply,self.ask(text="e₂",target="english",source="sux",enabled=True))
+        for text in ("lugal ninda","unknownword","lugal\nninda"):
+            self.assertEqual(self.ask(text=text,target="english",source="sux",enabled=True)["status"],"unavailable")
+        forward=self.ask(text="bread",target="sumerian",enabled=True)
+        self.assertEqual(forward["status"],"lexical_reference")
+        self.assertIsNone(forward["translation"]);self.assertIn("ninda",forward["lexical_reference"])
+        original=self.ask(text="Hello.",target="english",source="en",enabled=True)
+        self.assertEqual((original["status"],original["translation"]),("original","Hello."))
+        self.assertEqual(self.ask(text="Salve",target="italian",source="la",enabled=True)["translation"],"Ciao.")
         with self.assertRaises(HTTPError):
-            self.ask(text="ciao",target="sumerian",source="it")
+            self.ask(text="Salve",target="english",source="auto",enabled=True)
+        self.assertEqual(self.calls,[])
+        self.assertEqual(self.app.runtime.memory.records_for_agent(self.owner),before)
+        self.assertEqual(self.adapter.history,[])
+
+    def test_all_sixteen_explicit_pairs_read_only(self):
+        cases=(
+            ("en","english","  Hello!  ","original","  Hello!  "),
+            ("it","italian"," Ciao! ","original"," Ciao! "),
+            ("la","latin"," Salve! ","original"," Salve! "),
+            ("sux","sumerian"," lugal ninda ","original"," lugal ninda "),
+            ("en","italian","The girl reads the book.","meaning_preserved","La ragazza legge il libro."),
+            ("it","english","La ragazza legge il libro.","meaning_preserved","The girl reads the book."),
+            ("en","latin","The girl reads the book.","meaning_preserved","Puella librum legit."),
+            ("la","english","Puella librum legit.","meaning_preserved","The girl reads the book."),
+            ("it","latin","La ragazza legge il libro. Come stai?","meaning_preserved","Puella librum legit. Quid agis?"),
+            ("la","italian","Puellae libros legunt. Quid agis?","meaning_preserved","Le ragazze leggono i libri. Come stai?"),
+            ("en","sumerian","bread","lexical_reference","ninda"),
+            ("sux","english","lugal","lexical_reference","king"),
+            ("it","sumerian","acqua","lexical_reference","water → acqua"),
+            ("sux","italian","lugal","lexical_reference","king → re"),
+            ("la","sumerian","panis","lexical_reference","bread → panis"),
+            ("sux","latin","lugal","lexical_reference","king → rex"),
+        )
+        for source,target,text,status,expected in cases:
+            with self.subTest(source=source,target=target):
+                reply=self.ask(text=text,target=target,source=source,enabled=True)
+                self.assertEqual(reply["status"],status)
+                if status=="lexical_reference":
+                    self.assertIsNone(reply["translation"])
+                    self.assertIn(expected,reply["lexical_reference"])
+                    self.assertIn("not a contextual translation",reply["lexical_reference"])
+                else:self.assertEqual(reply["translation"],expected)
+        self.assertEqual(self.calls,[])
+        # Unsupported grammar, mixed known/unknown clauses and sentences in
+        # any Sumerian pair never fall through to the optional Italian model.
+        for source,target,text in (
+            ("it","latin","La ragazza legge il libro. Ieri ho perso il treno."),
+            ("it","latin","La donna visita il tempio."), # Latin grammar lacks woman/visit
+            ("la","italian","Agricola librum legit."), # Italian gender not established
+            ("la","italian","Puella librum legit?"),
+            ("it","sumerian","L'acqua è fredda."),
+            ("la","sumerian","Puella aquam portat."),
+            ("sux","italian","lugal ninda"),
+            ("sux","latin","niŋ"), # no mapped target sense
+        ):
+            reply=self.ask(text=text,target=target,source=source,enabled=True)
+            self.assertEqual(reply["status"],"unavailable",text)
+            self.assertIsNone(reply["translation"])
+        ambiguous=self.ask(text="e2",target="latin",source="sux",enabled=True)
+        for reading in ("house → domus","temple → templum","water → aqua","leave (no mapped Latin guide word)","dry (no mapped Latin guide word)"):
+            self.assertIn(reading,ambiguous["lexical_reference"])
         self.assertEqual(self.calls,[])
 
     def test_boundaries_no_provider(self):

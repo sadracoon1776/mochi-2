@@ -6,6 +6,30 @@ MOCHI now looks for two assets attached to the latest stable GitHub release:
 release, a missing verifier, a bad signature, or a failed archive check, MOCHI keeps
 running the installed version. `--yes` only skips the install prompt; it never skips verification.
 
+## Experimental lab promotion gate
+
+Keep changes on the existing mochi-lab branch until the exact candidate commit
+passes the Windows and Linux Python suites, Chromium operator workflows, restricted
+rehabilitation, and the lab backend proof/chat regression job. The backend gate
+runs the pinned matched reasoning comparisons, frozen conversation scorecard,
+and 1,250 synthetic HTTP chat stress turns; it retains JSON evidence for review.
+Warm CPU timings are reported on matched inputs, not enforced as a brittle cloud
+runner timing threshold. Run it locally from MOCHI 2.0 using:
+
+    python tools/lab_release_gate.py --output lab-results
+
+The browser fixtures exercise navigation, tools, connection state, translator,
+mocked installers, safety confirmations, and responsive/resource behavior. They
+are not proof of real Windows installation, physical microphone or GPU behavior,
+or fluent multilingual output. Record those as separate acceptance checks;
+never call an unavailable or lexical-only language a fluent translator.
+
+If any check fails, retain the last stable main and inspect the failure before
+retrying. Promote only the exact reviewed candidate after all required checks
+pass, then follow the signed release procedure below. No test job promotes or
+publishes a release automatically. A main-branch update alone does not install
+software on a user's machine.
+
 ## Repository owner: establish the signing key once
 
 From the repository root, using a Python interpreter with the requirements installed:

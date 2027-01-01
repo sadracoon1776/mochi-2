@@ -365,7 +365,13 @@ class MochiHandler(BaseHTTPRequestHandler):
         if path == "/health":
             return self._send_json(200, {"status": "ready", "agent": AGENT_ID,
                 "model": self.application.model_info["model"], "provider": self.application.model_info["provider"], "protocol": "MOCHI/1.0", "offline_locked": brain._locked(), "local_ollama_allowed": brain._local_ollama_allowed(),
-                "background_shutdown_available": getattr(self.server,"local_stop_event",None) is not None})
+                "background_shutdown_available": getattr(self.server,"local_stop_event",None) is not None,
+                "ollama_setup_run": os.environ.get("MOCHI_OLLAMA_SETUP_RUN") if (
+                    os.environ.get("MOCHI_OLLAMA_SETUP_VERIFIED")=="1" and
+                    re.fullmatch(r"[0-9a-f]{24}",os.environ.get("MOCHI_OLLAMA_SETUP_RUN",""))) else None,
+                "piper_setup_run": os.environ.get("MOCHI_PIPER_SETUP_RUN") if (
+                    os.environ.get("MOCHI_PIPER_SETUP_VERIFIED")=="1" and
+                    re.fullmatch(r"[0-9a-f]{24}",os.environ.get("MOCHI_PIPER_SETUP_RUN",""))) else None})
         try:
             if path == "/status": return self._send_json(200, self.application.status())
             if path == "/plans": return self._send_json(200, {"plans": self.application.list_plans(AGENT_ID)})
@@ -419,7 +425,7 @@ class MochiHandler(BaseHTTPRequestHandler):
                 if (not {"text","target"}<=set(body) or not set(body)<={"text","target","local_model","source"}
                         or not isinstance(body["text"],str) or not isinstance(body["target"],str)
                         or type(body.get("local_model",False)) is not bool
-                        or body.get("source","en") not in ("en","it")):
+                        or body.get("source","en") not in ("en","it","la","sux")):
                     return self._send_json(400,{"error":"expected_text_target_optional_local_model"})
                 from .translation_display import preview_with_local_model
                 return self._send_json(200,preview_with_local_model(body["text"],body["target"],

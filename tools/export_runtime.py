@@ -69,7 +69,7 @@ REQUIRED_RUNTIME = frozenset({
     "Mochi-2 Interface.html",
     *(APP + name for name in APP_FILES),
     *(APP + "mochi_model/" + name for name in (
-        "bootstrap.py", "launch.py", "server.py", "interface.py", "background.py",
+        "bootstrap.py", "launch.py", "server.py", "interface.py", "background.py", "ollama_install.py",
         "background_launcher.py", "offline_bundle.py", "offline_install_manifest.json",
         "desktop.js", "bridge.js", "pats.js", "extras.js", "sakura.js", "layout.js",
         "speech.js", "portrait_poke.js", "translation_display.py",

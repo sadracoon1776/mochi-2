@@ -218,7 +218,9 @@ def handle(application, owner, text):
         try:
             answer = brain.ask_cloud_once(name, question, route=route, api_key=adapter._api_key if route == "direct" else None)
         except (OSError, ValueError, KeyError, TypeError) as exc:
+            if route=="direct":adapter._api_key_verified=False
             return f"Cloud consultation did not return an answer ({type(exc).__name__}). Ordinary chat remains local."
+        if route=="direct":adapter._api_key_verified=True
         message = f"External consultation — {name} (untrusted reference)\n{answer}\n\nNot added to memory or lessons."
         # The exact displayed question and answer are the only possible
         # retention payload. No model-authored instruction can approve itself.

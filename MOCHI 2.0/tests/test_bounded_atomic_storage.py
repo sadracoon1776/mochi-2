@@ -1,10 +1,13 @@
 """Regression checks for bounded, owner-safe staging and deduplicated intake."""
+import errno
 import hashlib
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -101,6 +104,148 @@ for n in range(10):
                     worker.wait()
         actual={row["content"] for row in core.MemoryStore(target).records_for_agent("synthetic")}
         self.assertEqual(actual,{f"writer-{i}-{n}" for i in range(4) for n in range(10)})
+
+    def test_windows_waiters_take_directory_turn_in_arrival_order(self):
+        parent = self.root.resolve()
+        acquired = []
+        failures = []
+        workers = []
+        def enter(number):
+            try:
+                with core._windows_atomic_turn(parent, time.monotonic()+5):
+                    acquired.append(number)
+            except BaseException as error:
+                failures.append(error)
+        def wait_for_queue(size):
+            deadline = time.monotonic()+2
+            while time.monotonic()<deadline:
+                with core._ATOMIC_WINDOWS_CONDITION:
+                    if len(core._ATOMIC_WINDOWS_QUEUE.get(parent, ())) == size:
+                        return
+                time.sleep(.001)
+            self.fail("Waiting writer did not enter the directory queue.")
+        with core._windows_atomic_turn(parent, time.monotonic()+5):
+            for number in range(3):
+                worker = threading.Thread(target=enter, args=(number,))
+                workers.append(worker)
+                worker.start()
+                wait_for_queue(number+2)
+            self.assertEqual(acquired, [])
+        for worker in workers:
+            worker.join(timeout=5)
+            self.assertFalse(worker.is_alive())
+        self.assertFalse(failures)
+        self.assertEqual(acquired, [0,1,2])
+        self.assertNotIn(parent, core._ATOMIC_WINDOWS_QUEUE)
+
+    def test_windows_contended_waiter_expires_and_does_not_block_next_turn(self):
+        parent=self.root.resolve()
+        failed=[]
+        def expire():
+            try:
+                with core._windows_atomic_turn(parent, time.monotonic()+.05):
+                    failed.append("unexpectedly admitted")
+            except OSError as error:
+                failed.append(str(error))
+        with core._windows_atomic_turn(parent,time.monotonic()+2):
+            worker=threading.Thread(target=expire)
+            worker.start()
+            worker.join(timeout=2)
+            self.assertFalse(worker.is_alive())
+            self.assertEqual(failed,["Atomic write directory is busy."])
+            self.assertEqual(len(core._ATOMIC_WINDOWS_QUEUE[parent]),1)
+        with core._windows_atomic_turn(parent,time.monotonic()+2):
+            self.assertEqual(len(core._ATOMIC_WINDOWS_QUEUE[parent]),1)
+        self.assertNotIn(parent,core._ATOMIC_WINDOWS_QUEUE)
+
+    def test_windows_os_contention_retries_with_one_deadline(self):
+        ticks=[0.0]
+        delays=[]
+        def sleep(seconds):
+            delays.append(seconds)
+            ticks[0]+=seconds
+        contention=PermissionError(errno.EACCES,"locked")
+        # Retry only genuine contention and do not extend the deadline.
+        with patch.object(core,"_try_windows_atomic_lock",side_effect=[contention,contention,None]) as lock, \
+                patch.object(core.time,"monotonic",side_effect=lambda:ticks[0]), \
+                patch.object(core.time,"sleep",side_effect=sleep), \
+                patch.object(core.random,"uniform",return_value=.015):
+            core._acquire_windows_atomic_lock(7,.05)
+            self.assertEqual(lock.call_count,3)
+            self.assertEqual(delays,[.015,.015])
+        ticks[0]=0; delays.clear()
+        with patch.object(core,"_try_windows_atomic_lock",side_effect=contention) as lock, \
+                patch.object(core.time,"monotonic",side_effect=lambda:ticks[0]), \
+                patch.object(core.time,"sleep",side_effect=sleep), \
+                patch.object(core.random,"uniform",return_value=.019):
+            with self.assertRaisesRegex(OSError,"Atomic write directory is busy"):
+                core._acquire_windows_atomic_lock(7,.05)
+            self.assertAlmostEqual(ticks[0],.05)
+            self.assertEqual(lock.call_count,3)
+            self.assertTrue(all(0<delay<=.025 for delay in delays))
+        with patch.object(core,"_try_windows_atomic_lock",side_effect=OSError(errno.EBADF,"bad descriptor")) as lock, \
+                patch.object(core.time,"sleep") as sleep_mock:
+            with self.assertRaisesRegex(OSError,"Atomic write lock unavailable"):
+                core._acquire_windows_atomic_lock(7,time.monotonic()+1)
+            self.assertEqual(lock.call_count,1)
+            sleep_mock.assert_not_called()
+
+    def test_windows_staggered_poll_can_avoid_fixed_period_lock_starvation(self):
+        # Synthetic schedule, not a claim about Windows timing. A 25ms
+        # polling clock misses every release window in this schedule.
+        ticks=[0]
+        def try_lock(_descriptor):
+            if 18<=ticks[0]%25<24:
+                return
+            raise PermissionError(errno.EACCES,"locked")
+        for index in range(80):
+            ticks[0]=index*25
+            with self.assertRaises(PermissionError):
+                try_lock(7)
+        ticks[0]=0
+        def sleep(seconds):
+            ticks[0]+=round(seconds*1000)
+        with patch.object(core,"_try_windows_atomic_lock",side_effect=try_lock) as lock, \
+                patch.object(core.time,"monotonic",side_effect=lambda:ticks[0]/1000), \
+                patch.object(core.time,"sleep",side_effect=sleep), \
+                patch.object(core.random,"uniform",return_value=.009):
+            core._acquire_windows_atomic_lock(7,2)
+            self.assertEqual(lock.call_count,3)
+            self.assertEqual(ticks[0],18)
+
+    def test_windows_turn_integration_keeps_nested_memory_writes_atomic(self):
+        from concurrent.futures import ThreadPoolExecutor
+        target=self.root/"memory.json"
+        parent=self.root.resolve()
+        def lock(descriptor):
+            if os.name=="nt":
+                import msvcrt
+                os.lseek(descriptor,0,os.SEEK_SET)
+                msvcrt.locking(descriptor,msvcrt.LK_NBLCK,1)
+            else:
+                import fcntl
+                fcntl.flock(descriptor,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        with patch.object(core,"_ATOMIC_WINDOWS",True), \
+                patch.object(core,"_try_windows_atomic_lock",side_effect=lock):
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                list(pool.map(lambda i:core.MemoryStore(target).remember(
+                    f"synthetic-{i}",agent_id="synthetic"),range(40)))
+        actual={row["content"] for row in core.MemoryStore(target).records_for_agent("synthetic")}
+        self.assertEqual(actual,{f"synthetic-{i}" for i in range(40)})
+        self.assertFalse((parent/core._ATOMIC_STAGE).exists())
+        self.assertNotIn(parent,core._ATOMIC_WINDOWS_QUEUE)
+
+    def test_windows_lease_failure_never_modifies_canonical_or_stage(self):
+        target=self.root/"memory.json"
+        core.atomic_json_write(target,{"old":True})
+        original=target.read_bytes()
+        with patch.object(core,"_ATOMIC_WINDOWS",True), \
+                patch.object(core,"_acquire_windows_atomic_lock",side_effect=OSError("busy")):
+            with self.assertRaises(OSError):
+                core.atomic_json_write(target,{"new":True})
+        self.assertEqual(target.read_bytes(),original)
+        self.assertFalse((self.root/core._ATOMIC_STAGE).exists())
+        self.assertNotIn(self.root.resolve(),core._ATOMIC_WINDOWS_QUEUE)
 
     def test_exclusive_asset_stage_after_link_does_not_erase_committed_asset(self):
         target=self.root/"asset.bin"

@@ -7,15 +7,18 @@ register a consenting adapter before the runtime can send it a task.
 
 from __future__ import annotations
 
+import errno
 import hashlib
 from functools import wraps
 import json
 import os
+import random
 import re
 import stat
 import time
-from contextlib import contextmanager
-from threading import local
+from collections import deque
+from contextlib import contextmanager, nullcontext
+from threading import Condition, local
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Protocol
@@ -70,6 +73,72 @@ def _json_state_cipher(path: Path) -> tuple[Fernet, Fernet | None] | None:
 _ATOMIC_LOCK = ".mochi-atomic.lock"
 _ATOMIC_STAGE = ".mochi-atomic.stage"
 _ATOMIC_HELD = local()
+_ATOMIC_WINDOWS = os.name == "nt"
+_ATOMIC_WAIT_SECONDS = 2.0
+# Windows byte-range locks are nonblocking and polling does not guarantee a
+# waiting thread gets a turn before the active writer's next transaction.
+# Queue only within this process; the lock file remains the cross-process
+# authority. Entries exist only while a thread owns or is waiting for a turn.
+_ATOMIC_WINDOWS_QUEUE = {}
+_ATOMIC_WINDOWS_CONDITION = Condition()
+
+
+@contextmanager
+def _windows_atomic_turn(parent: Path, deadline: float):
+    token = object()
+    condition = _ATOMIC_WINDOWS_CONDITION
+    with condition:
+        queue = _ATOMIC_WINDOWS_QUEUE.setdefault(parent, deque())
+        queue.append(token)
+        try:
+            while queue[0] is not token:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise OSError("Atomic write directory is busy.")
+                condition.wait(remaining)
+            if time.monotonic() >= deadline:
+                raise OSError("Atomic write directory is busy.")
+        except BaseException:
+            queue.remove(token)
+            if not queue:
+                del _ATOMIC_WINDOWS_QUEUE[parent]
+            condition.notify_all()
+            raise
+    try:
+        yield
+    finally:
+        with condition:
+            queue.popleft()
+            if not queue:
+                del _ATOMIC_WINDOWS_QUEUE[parent]
+            condition.notify_all()
+
+
+def _try_windows_atomic_lock(descriptor: int) -> None:
+    import msvcrt
+    os.lseek(descriptor, 0, os.SEEK_SET)
+    msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
+
+
+def _acquire_windows_atomic_lock(descriptor: int, deadline: float) -> None:
+    # Cross-process waiters still use the same one-byte exclusive lock. Short,
+    # staggered retries reduce the repeated fixed-period collisions between
+    # processes without increasing the acquisition deadline. Only lock
+    # contention is retryable; other OS failures remain fail-closed.
+    while True:
+        if time.monotonic() >= deadline:
+            raise OSError("Atomic write directory is busy.")
+        try:
+            _try_windows_atomic_lock(descriptor)
+            return
+        except OSError as error:
+            if (error.errno not in {errno.EACCES, errno.EAGAIN, errno.EDEADLK}
+                    and getattr(error, "winerror", None) not in {32, 33}):
+                raise OSError("Atomic write lock unavailable.") from None
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise OSError("Atomic write directory is busy.") from None
+            time.sleep(min(remaining, random.uniform(.005, .025)))
 
 
 def _safe_atomic_file(info):
@@ -89,34 +158,37 @@ def atomic_write_lease(parent: Path):
         yield
         return
     parent.mkdir(parents=True, exist_ok=True)
-    lock = parent / _ATOMIC_LOCK
-    if lock.is_symlink():
-        raise OSError("Unsafe atomic write lock.")
-    descriptor = os.open(lock, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
-    try:
-        if not _safe_atomic_file(os.fstat(descriptor)):
+    deadline = time.monotonic() + _ATOMIC_WAIT_SECONDS if _ATOMIC_WINDOWS else None
+    # The Windows local queue and OS polling share one deadline; nested writes
+    # already return through the thread-local lease above. The queue remains
+    # occupied until the actual OS descriptor has been closed.
+    with _windows_atomic_turn(parent, deadline) if _ATOMIC_WINDOWS else nullcontext():
+        lock = parent / _ATOMIC_LOCK
+        if lock.is_symlink():
             raise OSError("Unsafe atomic write lock.")
-        for attempt in range(80):
-            try:
-                if os.name == "nt":
-                    import msvcrt
-                    os.lseek(descriptor, 0, os.SEEK_SET)
-                    msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
-                else:
-                    import fcntl
-                    fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except OSError:
-                if attempt == 79:
-                    raise OSError("Atomic write directory is busy.") from None
-                time.sleep(.025)
-        held.add(parent)
+        descriptor = os.open(lock, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
         try:
-            yield
+            if not _safe_atomic_file(os.fstat(descriptor)):
+                raise OSError("Unsafe atomic write lock.")
+            if _ATOMIC_WINDOWS:
+                _acquire_windows_atomic_lock(descriptor, deadline)
+            else:
+                import fcntl
+                for attempt in range(80):
+                    try:
+                        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        break
+                    except OSError:
+                        if attempt == 79:
+                            raise OSError("Atomic write directory is busy.") from None
+                        time.sleep(.025)
+            held.add(parent)
+            try:
+                yield
+            finally:
+                held.remove(parent)
         finally:
-            held.remove(parent)
-    finally:
-        os.close(descriptor)
+            os.close(descriptor)
 
 
 def _atomic_write(path: Path, render, *, before=None, binary=False, exclusive=False):

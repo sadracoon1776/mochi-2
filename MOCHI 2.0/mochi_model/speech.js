@@ -243,7 +243,7 @@
     }
   }
 
-  function controls(parent, player, allowed, {expanded=false}={}) {
+  function controls(parent, player, allowed, {expanded=false,onStatus=()=>{}}={}) {
     const add = (label, fn) => {
       const button = document.createElement('button');
       button.type = 'button';
@@ -300,18 +300,20 @@
     const refreshEngineStatus = async () => {
       const version = ++statusGeneration;
       if (player.engine === 'formant') {
-        engineStatus.textContent = 'Original synthesizer: no setup required.';
+        engineStatus.textContent = 'Original synthesizer: no setup required.';onStatus('amber','Built-in synthesizer selected · preview to check audio');
         return;
       }
-      engineStatus.textContent = 'Checking local neural voice files…';
+      engineStatus.textContent = 'Checking local neural voice files…';onStatus('amber','Checking local speech files…');
       try {
         const response = await fetch('/voice/status', {cache: 'no-store'});
         const value = await response.json();
         if (!response.ok) throw new Error(value.error || 'Status unavailable');
         if (version !== statusGeneration || player.engine === 'formant') return;
+        const installed=player.engine==='piper'?value.piper_ready===true:value.ready===true;
+        onStatus(installed?'green':'red',installed?'Selected voice installed · preview to check audio':'Selected voice not installed');
         engineStatus.textContent = player.engine === 'piper' ? (value.piper_ready ? 'Piper is installed locally. No voice conversion.' : 'Piper is not set up. Close MOCHI and run MOCHI.bat --setup-speech once while online, or explicitly choose the original synthesizer.') : value.message + (value.ready ? ' Lower conversion noise or reference strength if vocals sound rough.' : '');
       } catch (_) {
-        if (version === statusGeneration) engineStatus.textContent = 'Could not check the local speech installation.';
+        if (version === statusGeneration){engineStatus.textContent = 'Could not check the local speech installation.';onStatus('red','Voice installation status unavailable');}
       }
     };
     const setEngine = (engine) => {

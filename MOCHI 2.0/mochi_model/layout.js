@@ -10,7 +10,7 @@
  const rail=document.createElement('aside');
  rail.className='mochi-control-rail';rail.setAttribute('aria-label','MOCHI tools and voice');
  const title=document.createElement('h2');title.textContent='MOCHI controls';
- const sub=document.createElement('p');sub.textContent='Local tools and voice';
+ const sub=document.createElement('p');sub.textContent='Local tools and voice · Green: local response or checked readiness. Amber: not checked, working or limited. Red: unavailable.';
  rail.append(title,sub);document.body.appendChild(rail);
  const mobile=document.createElement('details');mobile.className='mochi-mobile-tools';
  const summary=document.createElement('summary');summary.textContent='Tools & voice';
@@ -37,7 +37,7 @@
  const panel=document.createElement('section');panel.className='settings-panel mochi-gaming-panel';
  panel.id='gamingPanel';panel.hidden=true;panel.setAttribute('role','dialog');panel.setAttribute('aria-label','Gaming interface');
  const heading=document.createElement('h2');heading.textContent='Gaming';
- const status=document.createElement('p');status.className='mochi-game-status';status.textContent='Not connected';
+ const status=document.createElement('p');status.className='mochi-game-status';status.setAttribute('role','status');status.textContent='Not connected';const light=document.createElement('span');light.className='mochi-tool-light';light.dataset.signal='red';light.setAttribute('aria-hidden','true');status.prepend(light);
  const info=document.createElement('p');info.textContent='Reserved for your future game and MOCHI bot adapter. No game control is installed, enabled, or authorized.';
  const close=document.createElement('button');close.type='button';close.textContent='Close';
  panel.append(heading,status,info,close);game.after(panel);
@@ -56,7 +56,7 @@
  .mochi-control-rail .quick>button:hover{background:#ffffff18;color:#fff}.mochi-control-rail .quick>details{grid-column:1/-1;padding:8px;border:1px solid #b797d675;border-radius:10px;min-width:0}
  .mochi-control-rail .quick>details summary{cursor:pointer}.mochi-mobile-tools>summary{font-size:12px;color:#e9d9fa;cursor:pointer;margin:6px 0}
  .mochi-gaming-bubble{top:64px;font-size:21px}.mochi-gaming-panel{top:116px;max-height:calc(100% - 132px);overflow:auto;width:min(275px,calc(100% - 24px))}
- .mochi-gaming-panel p{line-height:1.45;margin:8px 0}.mochi-game-status{color:#71517f;font-weight:700}.mochi-gaming-panel button{padding:8px 14px;margin-top:8px}
+ .mochi-gaming-panel p{line-height:1.45;margin:8px 0}.mochi-game-status{color:#8a3040;font-weight:700}.mochi-gaming-panel button{padding:8px 14px;margin-top:8px}
  #settingsPanel{top:116px;max-height:calc(100% - 132px)}
  @media(min-width:1080px){#messages{min-height:122px;max-height:min(43vh,350px);font-size:14px;line-height:1.45}.chat .entry input{font-size:15px;padding:13px 12px}}
  `;document.head.appendChild(css);

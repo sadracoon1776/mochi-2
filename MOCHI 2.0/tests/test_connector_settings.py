@@ -68,6 +68,7 @@ class ConnectorSettingsTests(unittest.TestCase):
             status,data=self.settings({"action":"enable_api_key","key":key})
             self.assertEqual(status,200)
             self.assertTrue(data["api_enabled"])
+            self.assertFalse(data["api_verified"])
             self.assertFalse(data["api_credentials_persisted"])
             self.assertNotIn(key,json.dumps(data))
             self.assertEqual(brain.model(self.app),None)
@@ -101,6 +102,7 @@ class ConnectorSettingsTests(unittest.TestCase):
                 self.assertEqual(body["model"],"gemma4:31b")
                 self.assertNotIn(key,reply)
                 self.assertIn("untrusted reference",reply)
+                self.assertTrue(self.settings()[1]["api_verified"])
                 with self.assertRaises(PermissionError):
                     self.command("Brain cloud send "+token)
             self.assertIsNone(brain.model(self.app))
@@ -165,7 +167,12 @@ class ConnectorSettingsTests(unittest.TestCase):
             status,data=self.settings({"action":"select_local","model":"local-model:latest"})
             self.assertEqual(status,200)
             self.assertEqual(data["ordinary_mode"],"local")
+            self.assertEqual(data["local_connection"],"reachable")
             self.assertFalse(data["api_enabled"])
+        with patch.object(brain,"_call",side_effect=OSError("fixture Ollama not responding")):
+            status,data=self.settings({"action":"check_local"})
+            self.assertEqual(status,200)
+            self.assertEqual(data["local_connection"],"unreachable")
         with patch.object(brain,"_call",side_effect=AssertionError("no discovery")):
             status,data=self.settings({"action":"native"})
             self.assertEqual(status,200)

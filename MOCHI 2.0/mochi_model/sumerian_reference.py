@@ -31,6 +31,29 @@ ROWS=(
  ("niŋ",("niŋ","niŋ₂"),("thing",),"o0035543"),
  ("niŋ",("niŋ₂",),("container",),"o0035541"),
 )
+# Small authored guide-word bridges, not a Sumerian sentence grammar.
+# Standard Italian vocabulary checked against Cambridge Italian-English
+# Dictionary; Latin against Lewis & Short (1879), Perseus/CLD. Only basic
+# headwords with an explicit existing English guide label are mapped.
+# No dictionary article text is copied. Unknown senses remain in English.
+GUIDE_EQUIVALENTS=(
+    ("king","re","rex"),
+    ("bread","pane","panis"),
+    ("food","cibo","cibus"),
+    ("bull","toro","taurus"),
+    ("house","casa","domus"),
+    ("temple","tempio","templum"),
+    ("water","acqua","aqua"),
+    ("deity","divinità",None),
+    ("god","dio","deus"),
+    ("goddess","dea","dea"),
+    ("heart","cuore","cor"),
+    ("hand","mano","manus"),
+    ("head","testa","caput"),
+)
+GUIDE_DIGEST="4797ad2375179a031e1fe1fab8b0f389a5659eb2791958f74a70d784be4f97b1"
+GUIDE_SOURCES=("Italian/Latin guide-word equivalents: Cambridge Italian–English Dictionary and "
+               "Lewis & Short (1879), Perseus/CLD; selected basic headwords only.")
 DIGEST="977eb0c4250bf6e2f2778d919bff270e69d8d1d802dbe4ed48c9c33db413be62"
 SOURCE="ePSD2/ORACC lexical guide, selected entries only (CC BY-SA 3.0); Oracc Sign List CC0."
 
@@ -43,6 +66,61 @@ def _key(value):
     # Preserve consonants and sign numbers. Only normalize equivalent
     # Unicode forms and explicit ASCII digits to subscript digits.
     return unicodedata.normalize("NFC",value).strip().casefold().translate(str.maketrans("0123456789","₀₁₂₃₄₅₆₇₈₉"))
+
+
+def lookup(text,direction):
+    """Read-only exact one-word lookup; never a sentence translation."""
+    if direction not in {"sux-en","en-sux"}:
+        return "invalid",None
+    if _digest()!=DIGEST:
+        return "integrity_failed",None
+    if not isinstance(text,str) or not 0<len(text)<=100 or "\n" in text or "\r" in text:
+        return "invalid",None
+    key=_key(text.strip().rstrip(".?!"))
+    if not key or len(key)>50 or not re.fullmatch(r"[\wŋšḫĝ₂₃₄₅₆₇₈₉₀₁'-]+",key):
+        return "invalid",None
+    if direction=="sux-en":
+        matches=[row for row in ROWS if key in {_key(row[0]),*map(_key,row[1])}]
+    else:
+        matches=[row for row in ROWS if key in map(_key,row[2])]
+    if not matches:return "not_found",None
+    lines=[]
+    for lemma,forms,words,oid in matches:
+        lines.append(f"{lemma} (selected writings: {', '.join(forms)}): {', '.join(words)} [ePSD2 {oid}]")
+    return ("matched","Possible lexical matches (not a contextual translation):\n"+"\n".join(lines)+
+            "\n"+SOURCE+" Other readings or senses may exist; context and scholarly analysis are necessary.")
+
+
+def cross_lookup(text,source,target):
+    """Exact Italian/Latin ↔ Sumerian guide-word lookup with all senses visible."""
+    if (source,target) not in {("it","sux"),("la","sux"),("sux","it"),("sux","la")}:
+        return "invalid",None
+    if (_digest()!=DIGEST or hashlib.sha256(json.dumps(GUIDE_EQUIVALENTS,ensure_ascii=False,
+            separators=(",",":")).encode("utf-8")).hexdigest()!=GUIDE_DIGEST):
+        return "integrity_failed",None
+    if not isinstance(text,str) or not 0<len(text.strip())<=100 or "\n" in text or "\r" in text:
+        return "invalid",None
+    key=_key(text.strip().rstrip(".?!"))
+    if not key or len(key)>50 or not re.fullmatch(r"[\wŋšḫĝ₂₃₄₅₆₇₈₉₀₁'-]+",key):
+        return "invalid",None
+    index=1 if "it" in (source,target) else 2
+    language="Italian" if index==1 else "Latin"
+    mapping={row[0]:row[index] for row in GUIDE_EQUIVALENTS if row[index] is not None}
+    if source=="sux":
+        matches=[row for row in ROWS if key in {_key(row[0]),*map(_key,row[1])}]
+    else:
+        guides={english for english,word in mapping.items() if key==_key(word)}
+        matches=[row for row in ROWS if guides.intersection(row[2])]
+    if not matches:return "not_found",None
+    if source=="sux" and not any(guide in mapping for row in matches for guide in row[2]):
+        return "not_found",None
+    lines=[]
+    for lemma,forms,words,oid in matches:
+        equivalents=", ".join(f"{guide} → {mapping[guide]}" if guide in mapping else f"{guide} (no mapped {language} guide word)"
+                              for guide in words)
+        lines.append(f"{lemma} (selected writings: {', '.join(forms)}): {equivalents} [ePSD2 {oid}]")
+    return ("matched","Possible lexical matches (not a contextual translation):\n"+"\n".join(lines)+
+            "\n"+SOURCE+" "+GUIDE_SOURCES+" Other readings or senses may exist; context is necessary.")
 
 
 def handle(text):
@@ -59,18 +137,11 @@ def handle(text):
         found=re.fullmatch(r"(?:sumerian word for|translate (?:english )?to sumerian|translate from english to sumerian)\s*:\s*(.+)",q,re.I|re.S)
         if found:direction="en-sux"
     if not direction:return None
-    if _digest()!=DIGEST:
+    status,result=lookup(found[1],direction)
+    if status=="integrity_failed":
         return "The offline Sumerian reference failed its integrity check. I won't use it."
-    key=_key(found[1].rstrip(".?!"))
-    if not key or len(key)>50 or not re.fullmatch(r"[\wŋšḫĝ₂₃₄₅₆₇₈₉₀₁'-]+",key):
+    if status=="invalid":
         return "I can only look up a single known Sumerian transliteration or English guide word, not translate sentences."
-    if direction=="sux-en":
-        matches=[row for row in ROWS if key in {_key(row[0]),*map(_key,row[1])}]
-    else:
-        matches=[row for row in ROWS if key in map(_key,row[2])]
-    if not matches:return "I don't have that entry in my small offline Sumerian glossary. I won't guess."
-    lines=[]
-    for lemma,forms,words,oid in matches:
-        lines.append(f"{lemma} (selected writings: {', '.join(forms)}): {', '.join(words)} [ePSD2 {oid}]")
-    return ("Possible lexical matches (not a contextual translation):\n"+"\n".join(lines)+
-            "\n"+SOURCE+" Other readings or senses may exist; context and scholarly analysis are necessary.")
+    if status=="not_found":
+        return "I don't have that entry in my small offline Sumerian glossary. I won't guess."
+    return result

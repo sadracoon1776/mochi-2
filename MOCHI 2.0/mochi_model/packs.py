@@ -74,11 +74,12 @@ BOOK_TITLE_SHORTHANDS = {"paleozoic-diet": ("paleozoic",)}
 
 class PrivateReference(str):
     """Explicit named/held-reference display, never ordinary model history."""
-    def __new__(cls, text, *, display_text=None, source_text=None, presentation=None):
+    def __new__(cls, text, *, display_text=None, source_text=None, presentation=None, book_selection=None):
         item = super().__new__(cls, text)
         item.display_text = display_text
         item.source_text = source_text
         item.presentation = presentation
+        item.book_selection = book_selection
         return item
 
 
@@ -166,9 +167,9 @@ def reference_view(text, kind):
             sources.append(match[1]); display = "Closest matching passage:\n"+passage
     if sources and display and display != text:
         return PrivateReference(text, display_text=display, source_text="Source reference"+("s" if len(sources)>1 else "")+":\n"+"\n".join(dict.fromkeys(sources)),
-                                presentation=getattr(text,"presentation",None))
+                                presentation=getattr(text,"presentation",None),book_selection=getattr(text,"book_selection",None))
     if getattr(text,"presentation",None):
-        return PrivateReference(text,presentation=text.presentation)
+        return PrivateReference(text,presentation=text.presentation,book_selection=getattr(text,"book_selection",None))
     return text
 
 
@@ -179,6 +180,11 @@ def reference_payload(application, agent_id, session_id, reply):
         result["display_text"] = reply.display_text
     if reply.presentation is not None:
         result["presentation"] = reply.presentation
+    if reply.book_selection is not None:
+        context = application.session_references(agent_id, session_id)
+        if context is not None:
+            if reply.book_selection is False:context.pop("book_reader_selection",None)
+            else:context["book_reader_selection"] = reply.book_selection
     if reply.source_text is not None:
         context = application.session_references(agent_id, session_id)
         if context is not None:
@@ -650,6 +656,7 @@ def _academy_topic_reference(topic, context, *, exact_title_missing=False):
         if context is not None:
             context.pop("packs",None)
             context.pop("book_title_selection",None)
+            context.pop("book_reader_selection",None)
         prefix="I couldn't identify that as an exact title. " if exact_title_missing else ""
         if len(books)==1:
             ident,title=books[0]
@@ -664,6 +671,40 @@ def _academy_topic_reference(topic, context, *, exact_title_missing=False):
         return PrivateReference("I can't verify the local Academy topic index right now. I won't guess a book.")
 
 
+def selected_book_navigation(application, agent_id, session_id, prompt):
+    """Resolve a bounded chapter question against this conversation's actual reader."""
+    q=" ".join(prompt.strip().casefold().split()).rstrip(".?! ")
+    listing=re.fullmatch(r"(?:what chapters does (?:it|the book) have|what are (?:its|the) chapters|list (?:the )?chapters|chapters|what sections does it have|list (?:the )?sections)",q)
+    part=re.fullmatch(r"(?:(?:read|open|show(?: me)?) )?(chapter|section|page) ([1-9]\d{0,2})",q)
+    coverage=re.fullmatch(r"what does (chapter|section) ([1-9]\d{0,2}) cover",q)
+    if not (listing or part or coverage):return None
+    context=application.session_references(agent_id,session_id)
+    selection=context.get("book_reader_selection") if context else None
+    if not selection:
+        # Existing action-valency clarification still owns a bare read verb.
+        if q.startswith("read "):return None
+        return PrivateReference("Which local book do you mean? Open a reference in Academy or paste its exact title first.")
+    kind,ident=selection
+    if kind=="academy":
+        from . import academy
+        if listing:return academy.chapter_reference(ident)
+        unit,number=(part or coverage).groups()
+        if unit=="page":
+            try:return reference_view(academy.read(ident,int(number)),"academy")
+            except (OSError,ValueError,KeyError,TypeError):return PrivateReference("That reader page is unavailable. Check the current book and valid page number.")
+        if unit=="section":return PrivateReference("This reference uses verified chapter headings or reader pages; I won't equate a section number with a chapter.")
+        return academy.chapter_reference(ident,int(number))
+    if kind=="original":
+        section_kind="sections" if ORIGINAL_BOOKS[ident][4]=="TEXT" else "chapters"
+        if listing:return _full_book_reader(f"Book: {ident} {section_kind}")
+        unit,number=(part or coverage).groups()
+        if unit=="page":return PrivateReference("Choose a chapter or section first; original reader page numbers are local to that part.")
+        if (section_kind=="sections" and unit!="section") or (section_kind=="chapters" and unit!="chapter"):
+            return PrivateReference(f"This original uses {section_kind}; select a listed part rather than guessing an equivalent number.")
+        return _full_book_reader(f"Book: {ident} {unit} {number}")
+    return PrivateReference("The selected mounted pack provides named study and reading chunks, not a verified chapter index. Choose a specific topic or say 'next part'.")
+
+
 def _book_reference_request(application, command, context):
     """Resolve an explicit book title, never substitute a vaguely related book."""
     verb = r"(?:do you know|do you have|do you remember|have you got|have you heard of|know|what do you know about|(?:(?:can|could) you |please )?(?:tell me about|read(?: me)?|explain|open))"
@@ -676,6 +717,7 @@ def _book_reference_request(application, command, context):
         if context is not None:
             context.pop("pending_book_title",None)
             context.pop("book_title_selection",None)
+            context.pop("book_reader_selection",None)
         # An explicitly named original or bundled reference retains the
         # existing exact-title route. Otherwise consult subject metadata.
         if not _full_book_name(topical[1]):
@@ -685,6 +727,7 @@ def _book_reference_request(application, command, context):
     explicit = re.fullmatch(verb + r" (?:a |the |this |that |my )?book(?: called| titled| named)?\s+(.+)", command)
     if bare:
         if context is not None:
+            context.pop("book_reader_selection",None)
             context["pending_book_title"] = True
         return PrivateReference("What's the book's title?")
     chapters = re.fullmatch(r"(?:what chapters are in|what are the chapters (?:in|of)|list the chapters (?:in|of)) (?:the )?(.+)", command)
@@ -697,6 +740,7 @@ def _book_reference_request(application, command, context):
             title = re.sub(r"^(?:the title is|title:)\s*", "", command)
     if title is None:
         return None
+    if context is not None:context.pop("book_reader_selection",None)
     if (original_id := _full_book_name(title)) in ORIGINAL_BOOKS:
         try:
             _full_book_bytes(original_id)
@@ -1041,7 +1085,7 @@ def _full_book_reader(prompt):
         if key.startswith("verse "):
             return PrivateReference("This edition has chapters and sections, not numbered verses. I won't make up verse numbers.")
         if key in {"chapters","sections"}:
-            return PrivateReference(title+" — pinned original edition\n"+"\n".join(f"{k}: {t}" for k,t,_ in sections))
+            return PrivateReference(title+" — pinned original edition\n"+"\n".join(f"{k}: {t}" for k,t,_ in sections),book_selection=("original",ident),presentation={"kind":"book"})
         if key=="find":
             needle=" ".join(phrase.strip('"').split())
             if not needle:
@@ -1076,9 +1120,9 @@ def _full_book_reader(prompt):
         header=f"{title} — {item[1]}\nReader page {number}/{len(pages)}\n\n"
         tail=f"\n\nNext: Book: {ident} {key} page {number+1}" if number<len(pages) else "\n\nEnd of section."
         source=f"{ORIGINAL_BOOKS[ident][0]}; pinned original edition; {key}, page {number}/{len(pages)}; SHA-256 {ORIGINAL_BOOKS[ident][2]}"
-        return PrivateReference(header+pages[number-1]+tail,source_text=source)
+        return PrivateReference(header+pages[number-1]+tail,source_text=source,book_selection=("original",ident),presentation={"kind":"book"})
     except (OSError, ValueError, TypeError, KeyError, zipfile.BadZipFile, RuntimeError, RecursionError):
-        return PrivateReference("I can't verify the complete original edition locally. I won't substitute a summary or another book.")
+        return PrivateReference("I can't verify the complete original edition locally. I won't substitute a summary or another book.",book_selection=False)
 
 
 # This small closed index is intentionally separate from the general pack
@@ -1423,6 +1467,31 @@ def handle(application, agent_id, prompt, *, session_id=None):
     """Return a reply if this is a pack command or a request to hear a pack, otherwise None."""
     command = " ".join(prompt.strip().lower().split()).rstrip(".?! ")
     context = application.session_references(agent_id, session_id)
+    # Exact explicit recall of a published mounted title uses the existing
+    # reader; arbitrary recall terms retain personal-memory behavior.
+    if 2<=len(command.split()) and len(command)<=240:
+        key = re.sub(r"^recall:\s*","",command)
+        originals = [ident for ident, title in ORIGINAL_TITLES.items()
+                     if key in (ident, title.casefold())]
+        bundled = [ident for ident, (title, _, _) in BUNDLED_PACKS.items()
+                   if key in (ident, title.casefold()) and ident not in originals]
+        if len(originals) + len(bundled) == 1:
+            if originals:
+                ident = originals[0]
+                section_kind = "sections" if ORIGINAL_BOOKS[ident][4] == "TEXT" else "chapters"
+                return _full_book_reader(f"Book: {ident} {section_kind}")
+            ident = bundled[0]
+            if _present_target(application, ident):
+                copies = [pack for _, pack in saved(application) if pack["id"] == ident]
+                original = copies[0] if len(copies) == 1 else None
+            else:
+                original = _mounted_pack(application, ident)
+            if original is None or not original["speech"]:
+                return PrivateReference("The selected reference pack is unavailable or disabled. Open Academy to check it; I won't guess.",book_selection=False)
+            if context is not None:context["book_reader_selection"]=("pack",ident)
+            return _speak(context, original, 0)
+        if len(originals) + len(bundled) > 1:
+            return PrivateReference("More than one reference matches. Select its exact ID in Academy.",book_selection=False)
     if (book_reply := _book_reference_request(application, command, context)) is not None:
         return book_reply
     if agent_id == "mochi-local" and command in ("bundled packs", "show bundled packs"):
@@ -1438,7 +1507,7 @@ def handle(application, agent_id, prompt, *, session_id=None):
             marker = folder(application) / f".{ident}.disabled"
             if _mount_disabled(application, ident):
                 marker.unlink()
-                application.clear_session_references("packs", "pack_narration", "viewer_reference_source", "book_title_selection")
+                application.clear_session_references("packs", "pack_narration", "viewer_reference_source", "book_title_selection", "book_reader_selection")
         return f"{BUNDLED_PACKS[ident][0]} is available directly from its verified original. No copy installed."
     if bundled := re.fullmatch(r"install bundled pack ([^:]{1,80})", command):
         from . import collective
@@ -1528,11 +1597,11 @@ def handle(application, agent_id, prompt, *, session_id=None):
                 if pack["id"] in BUNDLED_PACKS:
                     _detach_mount(application, pack["id"])
                 path.unlink()
-                application.clear_session_references("packs", "pack_narration", "viewer_reference_source", "book_title_selection")
+                application.clear_session_references("packs", "pack_narration", "viewer_reference_source", "book_title_selection", "book_reader_selection")
                 return f"Removed {pack['title']}."
         if (ident := _bundled_id(found.group(1))) and _mounted_pack(application, ident) is not None:
             _detach_mount(application, ident)
-            application.clear_session_references("packs", "pack_narration", "viewer_reference_source", "book_title_selection")
+            application.clear_session_references("packs", "pack_narration", "viewer_reference_source", "book_title_selection", "book_reader_selection")
             return f"Removed {BUNDLED_PACKS[ident][0]} from active references; original retained."
         return "There's no pack with that name. Type 'packs'."
     if found := reviewing:
@@ -1583,12 +1652,15 @@ def handle(application, agent_id, prompt, *, session_id=None):
             for position, chunk in enumerate(pack["speech"]):
                 if asked in [plain(n) for n in [chunk["title"]] + chunk["keywords"]]:
                     return _speak(context, pack, position)
+        if ident:
+            return PrivateReference("The selected local reference is unavailable or disabled. Open Academy to check it; I won't guess.",book_selection=False)
     return None
 
 
 def _speak(context, pack, position):
     if context is not None:
         context["pack_narration"] = (pack["id"], position)
+        context["book_reader_selection"] = ("pack",pack["id"])
     more = "\n(Say 'next part' to go on.)" if context is not None and position + 1 < len(pack["speech"]) else ""
     text = pack["speech"][position]["text"] + more
     return PrivateReference(text) if pack["retrieval_scope"] == "named" else text

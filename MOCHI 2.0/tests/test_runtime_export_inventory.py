@@ -15,7 +15,7 @@ class RuntimeExportInventory(unittest.TestCase):
     def test_launcher_modules_are_required_and_update_allowed(self):
         names=("desktop.js","translation_display.py","translation_provenance.py",
                "bilingual.py","latin_reference.py","italian.py","sumerian_reference.py",
-               "background.py","background_launcher.py","offline_bundle.py","compositional_reference.py",
+               "background.py","background_launcher.py","offline_bundle.py","compositional_reference.py","ollama_install.py",
                "offline_install_manifest.json")
         for name in names:
             path=f"mochi_model/{name}"

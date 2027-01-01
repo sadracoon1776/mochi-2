@@ -184,18 +184,108 @@ def preview_italian_to_english(text):
     return {**result,"status":"meaning_preserved","translation":"\n".join(output)}
 
 
+def preview_latin_to_english(text):
+    """Reverse existing bounded Latin grammar with independent role checking."""
+    result={"source_language":"la","target_language":"en","status":"unavailable",
+            "translation":None,"limitations":[*_LIMITS["la"],
+                "Macron-free Latin only; no inference of vowel quantities or unstated context."]}
+    if not isinstance(text,str) or not 0<len(text.strip())<=200:
+        return result
+    text=text.strip()
+    if consent.sensitive(text) or consent.protected_memory_text(text):
+        return result
+    lines=text.splitlines()
+    if not 1<=len(lines)<=4 or any(not line.strip() for line in lines):
+        return result
+    output=[];count=0
+    for line in lines:
+        parts=_segments(line.strip())
+        if not parts:return result
+        count+=len(parts)
+        if count>4:return result
+        answers=[]
+        for part in parts:
+            check=translation_provenance.evaluate(part,"la-en")
+            if check["status"]!="meaning_preserved":return result
+            key=tuple(check["semantic_signature"])
+            question=_question_expected(key)
+            if (part.endswith("?") and not question) or (part.endswith((".","!")) and question):
+                return result
+            end="?" if question else "!" if part.endswith("!") else "."
+            answers.append(check["translation"].rstrip(".?!")+end)
+        output.append(" ".join(answers))
+    return {**result,"status":"meaning_preserved","translation":"\n".join(output)}
+
+
+def preview_sumerian_lexical(text,source,target=None):
+    """Return attributed glossary matches separately, never as a translation."""
+    if target is None:target="en" if source=="sux" else "sux"
+    result={"source_language":source,"target_language":target,
+            "status":"unavailable","translation":None,"limitations":list(_LIMITS["sux"])}
+    if (not isinstance(text,str) or not 0<len(text.strip())<=100 or
+            consent.sensitive(text) or consent.protected_memory_text(text)):
+        return result
+    from . import sumerian_reference
+    if (source,target) in {("sux","en"),("en","sux")}:
+        direction="sux-en" if source=="sux" else "en-sux"
+        state,display=sumerian_reference.lookup(text,direction)
+    else:
+        state,display=sumerian_reference.cross_lookup(text,source,target)
+    if state=="integrity_failed":
+        return {**result,"limitations":[*result["limitations"],"The local glossary failed its integrity check."]}
+    if state!="matched":return result
+    return {**result,"status":"lexical_reference","lexical_reference":display}
+
+
+def preview_italian_latin(text,source,target):
+    """An exact verified English pivot, never a chain of generated drafts."""
+    result={"source_language":source,"target_language":target,"status":"unavailable",
+            "translation":None,"limitations":[
+                "Bounded Italian and Latin grammar only. Both local stages must preserve the explicit meaning.",
+                "The English article is an exercise convention; Latin has no definite article."]}
+    first=preview_italian_to_english(text) if source=="it" else preview_latin_to_english(text)
+    if first["status"]!="meaning_preserved":return result
+    target_name="latin" if target=="la" else "italian"
+    translated=[]
+    for line in first["translation"].splitlines():
+        second=preview(line,target_name)
+        if second["status"]!="meaning_preserved":return result
+        translated.append(second["translation"])
+    return {**result,"status":"meaning_preserved","translation":"\n".join(translated),
+            "method":"verified_english_pivot"}
+
+
+def _original_preview(text,code):
+    result={"source_language":code,"target_language":code,"status":"unavailable",
+            "translation":None,"limitations":[]}
+    if (not isinstance(text,str) or not 0<len(text)<=800 or not text.strip()
+            or consent.sensitive(text) or consent.protected_memory_text(text)):
+        return result
+    return {**result,"status":"original","translation":text}
+
+
 def preview_with_local_model(text, target, application, owner, *, enabled=False, source="en"):
     """Keep verified translations first; optionally request an unverified draft.
 
     This is a separate explicitly enabled display operation, not a fallback in
     ordinary chat or a new kind of source verification.
     """
-    if source=="it" and isinstance(target,str) and target.casefold()=="english":
+    target_name=target.casefold() if isinstance(target,str) else None
+    if target_name not in TARGETS or source not in tuple(TARGETS.values()):
+        raise ValueError("Choose English, Italian, Latin or Sumerian as source and target.")
+    target_code=TARGETS[target_name]
+    if source==target_code:
+        result=_original_preview(text,source)
+    elif "sux" in (source,target_code):
+        result=preview_sumerian_lexical(text,source,target_code)
+    elif (source,target_code) in {("it","la"),("la","it")}:
+        result=preview_italian_latin(text,source,target_code)
+    elif source=="it" and target_code=="en":
         result=preview_italian_to_english(text)
-    elif source=="en":
-        result=preview(text,target)
+    elif source=="la" and target_code=="en":
+        result=preview_latin_to_english(text)
     else:
-        raise ValueError("Choose English source, or Italian source with English target.")
+        result=preview(text,target)
     if (not enabled or (result["source_language"],result["target_language"]) not in {("en","it"),("it","en")} or result["status"]!="unavailable"
             or not isinstance(text,str) or not 0<len(text.strip())<=800
             or consent.sensitive(text) or consent.protected_memory_text(text)):

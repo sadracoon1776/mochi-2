@@ -202,6 +202,59 @@ def main():
                     expect(board.get_by_label("Displayed material",exact=True)).to_contain_text("Are we all set? Happy New Year!")
                     assert calls()[-1]=={"text":"Ci siamo ? Buon anno !","target":"english","source":"it"}
                     assert len(local_calls)==4
+                    source_language=board.get_by_label("Text source language")
+                    target_language=board.get_by_label("Text target language")
+                    expect(source_language).to_have_value("it")
+                    expect(target_language).to_have_value("english")
+                    assert source_language.locator("option").all_text_contents()==["Italian","Latin","Sumerian","English"]
+                    assert target_language.locator("option").all_text_contents()==["English","Italian","Latin","Sumerian"]
+                    typed_model=board.get_by_label("Use selected local model for typed English/Italian")
+                    typed_model.check()
+                    source_language.select_option("la")
+                    expect(typed_model).to_be_disabled()
+                    board.get_by_label("Text to translate").fill("Puella librum legit. Quid agis?")
+                    board.get_by_role("button",name="Translate text").click()
+                    expect(board.get_by_label("Displayed material",exact=True)).to_contain_text("The girl reads the book. How are you?")
+                    assert calls()[-1]=={"text":"Puella librum legit. Quid agis?","target":"english","source":"la"}
+                    target_language.select_option("italian")
+                    board.get_by_label("Text to translate").fill("Puellae libros legunt.")
+                    board.get_by_role("button",name="Translate text").click()
+                    expect(board.get_by_label("Displayed material",exact=True)).to_contain_text("Le ragazze leggono i libri.")
+                    assert calls()[-1]=={"text":"Puellae libros legunt.","target":"italian","source":"la"}
+                    source_language.select_option("it");target_language.select_option("latin")
+                    board.get_by_label("Text to translate").fill("La ragazza legge il libro.")
+                    board.get_by_role("button",name="Translate text").click()
+                    expect(board.get_by_label("Displayed material",exact=True)).to_contain_text("Puella librum legit.")
+                    assert calls()[-1]=={"text":"La ragazza legge il libro.","target":"latin","source":"it"}
+                    target_language.select_option("sumerian")
+                    board.get_by_label("Text to translate").fill("acqua")
+                    board.get_by_role("button",name="Translate text").click()
+                    expect(board.get_by_label("Displayed material",exact=True)).to_contain_text("water → acqua")
+                    expect(board).to_contain_text("lexical reference only")
+                    source_language.select_option("sux");target_language.select_option("latin")
+                    board.get_by_label("Text to translate").fill("e2")
+                    board.get_by_role("button",name="Translate text").click()
+                    expect(board.get_by_label("Displayed material",exact=True)).to_contain_text("Possible lexical matches (not a contextual translation)")
+                    expect(board).to_contain_text("lexical reference only")
+                    for reading in ("house → domus","water → aqua","leave (no mapped Latin guide word)","dry (no mapped Latin guide word)"):
+                        expect(board.get_by_label("Displayed material",exact=True)).to_contain_text(reading)
+                    assert calls()[-1]=={"text":"e2","target":"latin","source":"sux"}
+                    board.get_by_label("Text to translate").fill("lugal ninda")
+                    board.get_by_role("button",name="Translate text").click()
+                    expect(board.get_by_label("Tool controls")).to_contain_text("Translation unavailable for this text")
+                    source_language.select_option("en");target_language.select_option("english")
+                    board.get_by_label("Text to translate").fill("Hello.")
+                    board.get_by_role("button",name="Translate text").click()
+                    expect(board.get_by_label("Displayed material",exact=True)).to_have_text("Hello.")
+                    select.select_option("sumerian")
+                    expect(source_language).to_have_value("en")
+                    expect(target_language).to_have_value("english")
+                    target_language.select_option("sumerian")
+                    board.get_by_label("Text to translate").fill("bread")
+                    board.get_by_role("button",name="Translate text").click()
+                    expect(board.get_by_label("Displayed material",exact=True)).to_contain_text("ninda")
+                    expect(board).to_contain_text("lexical reference only")
+                    assert len(local_calls)==4
                     app._adapters["mochi-local"].choice=None
                 assert app.runtime.memory.records_for_agent("mochi-local")==before
                 assert adapter.calls==0
