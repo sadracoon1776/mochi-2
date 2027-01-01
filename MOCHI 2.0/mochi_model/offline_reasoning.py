@@ -349,6 +349,8 @@ class Deduction:
             "nucleon_count": "I subtracted the supplied proton count from mass number. This does not establish that the hypothetical isotope exists.",
             "map_scale": "I multiplied the map distance by the stated scale factor and converted centimetres to kilometres.",
             "ingredient_scaling": "I multiplied the ingredient quantity by the ratio of requested to original portions. Cooking time and safety temperatures remain separate.",
+            "conjunctive_logic": "I checked every possible truth assignment against the supplied facts and conditional rules. A conclusion holds only when every consistent assignment agrees.",
+            "declared_transitive_relation": "I followed only the explicitly declared transitive relation and checked whether the implied edges conflict with a stated negative edge.",
             "propositional_logic": "I followed the stated logical implications and their contrapositives until no further literals could be derived. I checked for both a statement and its negation; an unsupported converse is not a valid inference.",
         }
         # Count words and punctuation locally; this is a display token budget,
@@ -799,6 +801,120 @@ def _propositional(text):
     if target in known:return _supported(op,"Yes.",statements)
     if opposite(target) in known:return _supported(op,"No.",statements)
     return _unknown(op,statements)
+
+
+# Explicit, finite propositional entailment with conjunctive antecedents.
+# Enumerating all valuations (at most 12 atoms) avoids treating an unknown
+# antecedent as false, and detects even contradictions with no forward roots.
+def _conjunctive_logic(text):
+    if len(text)>1600 or " and " not in text.casefold() or " then " not in text.casefold():
+        return None
+    parts=tuple(p.strip() for p in re.split(r"[.;]+",text) if p.strip())
+    if not 2<=len(parts)<=25:
+        return None
+    query=re.fullmatch(r"Is ("+_ENTITY+r") (true|false)\?",parts[-1],re.I)
+    if not query:
+        return None
+    literal_pattern=re.compile(r"(not )?("+_ENTITY+r")",re.I)
+    rule_pattern=re.compile(r"if (.+?),? then (.+)",re.I)
+    fact_pattern=re.compile(r"("+_ENTITY+r") is (true|false)",re.I)
+    banned={"if","then","and","or","not","true","false","is","it","he","she","they","we","you","i"}
+    def atom(name):
+        name=name.casefold()
+        return name if name not in banned else None
+    def literal(raw):
+        m=literal_pattern.fullmatch(raw)
+        return (atom(m[2]),not bool(m[1])) if m and atom(m[2]) else None
+    rules=[];facts=[];has_conjunction=False
+    for clause in parts[:-1]:
+        if m:=rule_pattern.fullmatch(clause):
+            left=tuple(literal(x) for x in re.split(r" and ",m[1],flags=re.I))
+            right=literal(m[2])
+            if not 1<=len(left)<=4 or not all(left) or not right:
+                return None
+            has_conjunction |= len(left)>1
+            rules.append((left,right))
+        elif (m:=fact_pattern.fullmatch(clause)) and atom(m[1]):
+            facts.append((atom(m[1]),m[2].casefold()=="true"))
+        else:
+            return None
+    target=(atom(query[1]),query[2].casefold()=="true")
+    if not has_conjunction or not target[0]:
+        return None
+    names=sorted({target[0]}|{lit[0] for lit in facts}|{lit[0] for left,right in rules for lit in (*left,right)})
+    if len(names)>12:
+        return _unknown("conjunctive_logic",parts)
+    n=1<<len(names)
+    universe=(1<<n)-1
+    masks={}
+    for i,name in enumerate(names):
+        # Alternating blocks of 2**i valuations; integer bitsets evaluate
+        # every assignment simultaneously, rather than Python-level loops
+        # over each model. No model invocation or durable side effects.
+        block=1<<i
+        masks[name]=universe//((1<<block)+1)<<block
+    def mask(lit):
+        val=masks[lit[0]]
+        return val if lit[1] else universe^val
+    models=universe
+    for fact in facts:
+        models &= mask(fact)
+    for left,right in rules:
+        antecedent=universe
+        for lit in left:
+            antecedent &= mask(lit)
+        models &= (universe^antecedent)|mask(right)
+    op="conjunctive_logic"
+    if not models:
+        return _unknown(op,parts,conflict=True)
+    yes=models & mask(target)
+    if yes==models:return _supported(op,"Yes.",parts)
+    if not yes:return _supported(op,"No.",parts)
+    return _unknown(op,parts)
+
+
+def _declared_transitive_relation(text):
+    """Follow only an explicitly declared transitive relation; no implicit
+    transitivity, symmetry, reflexivity or equivalence between predicates."""
+    if not text.casefold().startswith("relation ") or len(text)>1600:
+        return None
+    parts=tuple(p.strip() for p in re.split(r"[.;]+",text) if p.strip())
+    if not 3<=len(parts)<=25:
+        return None
+    declaration=re.fullmatch(r"relation ("+_ENTITY+r") is transitive",parts[0],re.I)
+    query=re.fullmatch(r"does ("+_ENTITY+r") have relation ("+_ENTITY+r") to ("+_ENTITY+r")\?",parts[-1],re.I)
+    if not declaration or not query or declaration[1].casefold()!=query[2].casefold():
+        return None
+    relation=declaration[1].casefold()
+    reserved={"it","they","he","she","we","you","i","and","or","not","none","any","all","some","relation","if","then"}
+    if any(value.casefold() in reserved for value in (relation,query[1],query[3])):
+        return None
+    pattern=re.compile(r"("+_ENTITY+r") (has|does not have) relation ("+_ENTITY+r") to ("+_ENTITY+r")",re.I)
+    edges={}; negatives=set(); names=set()
+    for clause in parts[1:-1]:
+        m=pattern.fullmatch(clause)
+        if not m or m[3].casefold()!=relation:
+            return None
+        a,b=m[1].casefold(),m[4].casefold()
+        if a in reserved or b in reserved:
+            return None
+        names.update((a,b))
+        if m[2].casefold()=="has":edges.setdefault(a,set()).add(b)
+        else:negatives.add((a,b))
+    closure={a:_reachable(edges,a) for a in names}
+    op="declared_transitive_relation"
+    if any(b in closure.get(a,()) for a,b in negatives):
+        return _unknown(op,parts,conflict=True)
+    a,b=query[1].casefold(),query[3].casefold()
+    if b in closure.get(a,()):return _supported(op,"Yes.",parts)
+    # A counterexample to the requested edge can also follow: if adding
+    # that edge would force a forbidden edge, it cannot hold. No inference
+    # from absent edges alone.
+    augmented={k:set(v) for k,v in edges.items()}
+    augmented.setdefault(a,set()).add(b)
+    if any(y in _reachable(augmented,x) for x,y in negatives):
+        return _supported(op,"No.",parts)
+    return _unknown(op,parts)
 
 
 def _requirement_match(text):
@@ -1632,6 +1748,14 @@ def solve(question, preferred_routes=(), *, _allow_embedded=True):
             candidates.append(Deduction(result.operation,result.status,result.answer,frame.original))
     for verifier in (_temporal_order, _categorical_logic, _named_property, _relative_list_position):
         if (result := verifier(text)) is not None:
+            candidates.append(result)
+    # The new proofs activate only in their explicit grammar families.
+    folded=text.casefold()
+    if " then " in folded and " and " in folded:
+        if (result := _conjunctive_logic(text)) is not None:
+            candidates.append(result)
+    if folded.startswith("relation "):
+        if (result := _declared_transitive_relation(text)) is not None:
             candidates.append(result)
     contextual = _contextual_paths(text, preferred_routes)
     candidates.extend(contextual)
