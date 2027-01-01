@@ -236,6 +236,58 @@ def owner_recall_surface(text):
     return None
 
 
+# A qualified residence report may be a weekend home, temporary stay,
+# earlier statement, conditional, or uncertain report. It stays a note,
+# but is not replacement evidence for the single unqualified home slot.
+# Use the same boundary both when comparing incoming claims and recalling
+# a broad residence; do not infer the relevant time or situation.
+_RESIDENCE_QUALIFIER = re.compile(
+    r"\b(?:weekdays?|weekends?|during|temporarily|formerly|previously|"
+    r"pretend|fiction|story|imaginary|perhaps|reportedly|allegedly|"
+    r"used to|at present|today|yesterday|tomorrow|currently|now|maybe|"
+    r"probably|possibly|might|could|always|sometimes|usually|normally|"
+    r"when|while|before|after|until|unless|if|only|since|"
+    r"for (?:the|a|an|\d+|one|two|three|four|five|six|several|some|a few)|"
+    r"(?:on|every) (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)s?|"
+    r"(?:in the|this|last|next) (?:spring|summer|autumn|fall|winter)|"
+    r"(?:from|through) (?:january|february|march|april|may|june|july|august|september|october|november|december))\b",
+    re.I,
+)
+
+
+def _qualified_residence(value):
+    # A capitalized simple name may happen to be an ordinary adverb.
+    # Never disregard an explicit multi-word qualifier such as "on weekends".
+    matches=list(_RESIDENCE_QUALIFIER.finditer(value))
+    if len(matches)==1 and re.fullmatch(_PROPER,value) and matches[0].group()==value:
+        return False
+    return bool(matches)
+
+
+def _self_residence(text):
+    """Explicit self-report, including current-tense prefix/suffix modifiers.
+
+    A terminal lower-case "now" or "currently" following a nonempty place
+    modifies the present report; it is not part of the place name. Keep
+    the original note wording, and do not strip a lone/capitalized name.
+    """
+    raw=text.strip().rstrip(".! ")
+    if "?" in raw or "\n" in raw:
+        return None
+    match=re.fullmatch(r"i (?:(?:currently|now) )?live (in|at|on|near) (.{1,100})",raw,re.I)
+    if not match:
+        return None
+    relation,place=match.groups()
+    place=re.sub(r"\s+(?:now|currently)$","",place).strip()
+    return relation.casefold(),place
+
+
+def _home_plain(place):
+    # Reuse the ordinary object grammar, but preserve a possible proper
+    # name such as "Now"; the raw report is not geographic verification.
+    return consolidation._plain_object(consolidation.statement_normalized(place)) and not _qualified_residence(place)
+
+
 _CURRENT_WHEREABOUTS=re.compile(r"(?:do you know )?(?:where am i|where i am|what(?: is|'s) my (?:current |present )?location|which (?:city|town|place) (?:am i|i am) in)(?: (?:right now|now|currently|at the moment))?")
 _PAST_WHEREABOUTS=re.compile(r"(?:do you know )?(?:where was i|where i was)(?: (?:yesterday|last night|this morning|earlier|last week))")
 
@@ -254,7 +306,7 @@ def owner_fact_question(text):
         return ("owner_whereabouts","","current")
     if where_query.startswith(("where was i","where i was")) and _PAST_WHEREABOUTS.fullmatch(q):
         return ("owner_whereabouts","","past")
-    if re.fullmatch(r"(?:do you know )?(?:where(?: is|'s|s) my home(?: located)?|where my home is|where is home for me)",q):
+    if re.fullmatch(r"(?:do you know )?(?:where(?: is|'s|s) my home(?: located)?|where my home is|where is home for me|where (?:do i live|i live))",q):
         return ("owner_home","","reported")
     if m:=re.fullmatch(r"(?:do i (?:currently |still )?own|did i (?:say i )?(?:used to )?own) (.+)",q):
         if subject:=_owned_object(m[1]):
@@ -295,18 +347,20 @@ def owner_fact_answer(application,agent_id,question):
         address_like=False
         for record in active:
             original=record["content"].strip().rstrip(".! ")
-            match=re.fullmatch(r"(?:i live|my home is) (in|at|on|near) (.{1,80})",original,re.I)
-            if not match:
-                continue
-            relation,place=match.groups()
+            report=_self_residence(original)
+            if not report:
+                match=re.fullmatch(r"my home is (in|at|on|near) (.{1,80})",original,re.I)
+                if not match:continue
+                report=match.groups()
+            relation,place=report
+            if len(place)>80:continue
             # Never derive a user's address from metadata, and don't echo
             # an address-like saved value on this broad home question.
             if re.search(r"\d|\b(?:street|road|avenue|lane|boulevard|drive|unit|suite|apt|apartment|postal code|zip code)\b",place,re.I):
                 address_like=True
                 continue
             value=consolidation.statement_normalized(place)
-            if not consolidation._storage_plain(value) or re.search(
-                    r"\b(?:weekdays?|weekends?|during|temporarily|formerly|previously|pretend|fiction|story|imaginary|perhaps|reportedly|allegedly|used to|at present)\b",value):
+            if not _home_plain(place):
                 continue
             if value in {"home","the moment","a house","an apartment","the present","a dream"}:
                 continue
@@ -634,6 +688,13 @@ def slot_value(content):
         if re.search(r"\b(?:not|never|no longer|maybe|probably|possibly|might)\b", signature[2]):
             return None
         return ("my favorite " + signature[1], signature[2])
+    if residence := _self_residence(content):
+        relation,place=residence
+        value=consolidation.statement_normalized(place)
+        if (not value or _qualified_residence(place)
+                or re.search(r"\b(?:not|never|no longer)\b",value)):
+            return None
+        return ("i live",relation+" "+value)
     found = ONE_ONLY.match(content.strip())
     if not found:
         return None
@@ -649,6 +710,8 @@ def slot_value(content):
     value = consolidation.statement_normalized(value)
     if not value or value.endswith("?") or re.search(r"\b(?:not|never|no longer|maybe|probably|possibly|might)\b", value):
         return None  # negative or uncertain statements are not replacement values
+    if key=="i live":
+        return None  # only the full residence grammar can revise this slot
     return (key, value)
 
 
@@ -803,6 +866,8 @@ def natural_note(text):
     if (alias and re.fullmatch(_PROPER,alias[3]) and alias[3].casefold() not in
             {"he","she","it","they","we","i","you","someone","anyone","nobody","everyone","this","that","maybe","perhaps","probably","apparently","unknown"}):
         return f"my {alias[1].casefold()} is called {alias[3]}" if alias[2].casefold()=="goes by" else clean
+    if (residence := _self_residence(clean)) and len(residence[1])<=60:
+        return clean
     if ownership_fact(clean) or work_note(clean) or family_residence(clean) or family_name(clean) or family_occupation(clean) or pet_group(clean) or pet_color(clean):
         return clean
     signature = consolidation.note_signature(clean)

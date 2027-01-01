@@ -68,60 +68,123 @@ def _key(value):
     return unicodedata.normalize("NFC",value).strip().casefold().translate(str.maketrans("0123456789","₀₁₂₃₄₅₆₇₈₉"))
 
 
-def lookup(text,direction):
-    """Read-only exact one-word lookup; never a sentence translation."""
-    if direction not in {"sux-en","en-sux"}:
+# Pinned citation identifiers, not runtime downloads. The sign list also
+# confirms that these exact written forms can have multiple lexical readings.
+SIGN_EVIDENCE={
+    "e₂":"https://oracc.museum.upenn.edu/osl/signlist/l0069/o0000180/",
+    "ninda₂":"https://oracc.museum.upenn.edu/osl/signlist/l0078/o0000483/",
+}
+ARTICLE_BASE="https://oracc.museum.upenn.edu/epsd2/sux/"
+PROJECT_SOURCE={
+    "edition":"ePSD2/ORACC, selected lexical guide entries",
+    "attribution":"Steve Tinney, project director; Philip Jones, Niek Veldhuis and contributors",
+    "project_url":"https://oracc.museum.upenn.edu/projectlist.html",
+    "license":"CC BY-SA 3.0",
+    "license_url":"https://oracc.museum.upenn.edu/doc/about/licensing/",
+    "convention_url":"https://oracc.museum.upenn.edu/doc/help/languages/sumerian/sumerianprimer/index.html",
+}
+
+
+def interpretation(text,source,target):
+    """Return selected lexical candidates, never a ranked contextual translation.
+
+    Match citation forms and attested selected writings separately. In reverse,
+    retain only matching guide-word evidence; other senses of that entry do not
+    become alternative meanings of the original input. No inferred ranking.
+    """
+    if (not isinstance(source,str) or not isinstance(target,str) or source==target
+            or "sux" not in (source,target) or not {source,target}<={"en","it","la","sux"}):
         return "invalid",None
     if _digest()!=DIGEST:
+        return "integrity_failed",None
+    cross="en" not in (source,target)
+    if cross and hashlib.sha256(json.dumps(GUIDE_EQUIVALENTS,ensure_ascii=False,
+            separators=(",",":")).encode("utf-8")).hexdigest()!=GUIDE_DIGEST:
         return "integrity_failed",None
     if not isinstance(text,str) or not 0<len(text)<=100 or "\n" in text or "\r" in text:
         return "invalid",None
     key=_key(text.strip().rstrip(".?!"))
     if not key or len(key)>50 or not re.fullmatch(r"[\wŋšḫĝ₂₃₄₅₆₇₈₉₀₁'-]+",key):
         return "invalid",None
-    if direction=="sux-en":
-        matches=[row for row in ROWS if key in {_key(row[0]),*map(_key,row[1])}]
-    else:
-        matches=[row for row in ROWS if key in map(_key,row[2])]
-    if not matches:return "not_found",None
+    index=1 if "it" in (source,target) else 2
+    language="Italian" if index==1 else "Latin"
+    mapping={row[0]:row[index] for row in GUIDE_EQUIVALENTS if row[index] is not None} if cross else {}
+    result=[]
+    for lemma,forms,words,oid in ROWS:
+        if source=="sux":
+            bases=[]
+            if key==_key(lemma):bases.append("citation_form")
+            if key in map(_key,forms):bases.append("selected_writing")
+            if not bases:continue
+            matched_guides=[]
+        else:
+            matched_guides=[guide for guide in words if key==_key(mapping.get(guide,"") if cross else guide)]
+            if not matched_guides:continue
+            bases=["guide_word"]
+        result.append({
+            "lemma":lemma,"selected_writings":list(forms),"english_guide_words":list(words),
+            "match_basis":bases,"matched_english_guides":matched_guides,
+            "entry_id":oid,"source_url":ARTICLE_BASE+oid,
+            "mapped_guides":[{"english":guide,"equivalent":mapping.get(guide)} for guide in words] if cross else [],
+        })
+    if not result:return "not_found",None
+    if source=="sux" and cross and not any(guide["equivalent"] is not None
+            for row in result for guide in row["mapped_guides"]):
+        return "not_found",None
+    return "matched",{
+        "source_language":source,"target_language":target,"normalized_input":key,
+        "candidates":result,"candidate_count":len(result),
+        "multiple_entries":len(result)>1,
+        "multiple_selected_senses":any(len(row["english_guide_words"])>1 for row in result),
+        "context_resolved":False,"complete_sense_inventory":False,
+        "provenance":dict(PROJECT_SOURCE),
+        "sign_evidence":{"url":SIGN_EVIDENCE[key],"license":"CC0"} if source=="sux" and key in SIGN_EVIDENCE else None,
+        "guide_equivalent_source":GUIDE_SOURCES if cross else None,
+        "guide_language":language if cross else None,
+    }
+
+
+def render_interpretation(data):
     lines=[]
-    for lemma,forms,words,oid in matches:
-        lines.append(f"{lemma} (selected writings: {', '.join(forms)}): {', '.join(words)} [ePSD2 {oid}]")
-    return ("matched","Possible lexical matches (not a contextual translation):\n"+"\n".join(lines)+
-            "\n"+SOURCE+" Other readings or senses may exist; context and scholarly analysis are necessary.")
+    for entry in data["candidates"]:
+        words=entry["english_guide_words"]
+        if data["guide_language"]:
+            language=data["guide_language"]
+            words=[f'{g["english"]} → {g["equivalent"]}' if g["equivalent"] is not None
+                   else f'{g["english"]} (no mapped {language} guide word)' for g in entry["mapped_guides"]]
+        if data["source_language"]!="sux":
+            match="; input matches guide: "+", ".join(entry["matched_english_guides"])
+        else:
+            match=""
+            if entry["match_basis"]==["citation_form"]:match="; citation form, not a selected writing"
+        lines.append(f'{entry["lemma"]} (selected writings: {", ".join(entry["selected_writings"])}): {", ".join(words)} [ePSD2 {entry["entry_id"]}{match}]')
+    notice=""
+    if data["multiple_entries"]:
+        notice=" Multiple distinct dictionary entries match; no preferred reading is inferred."
+    if data["multiple_selected_senses"]:
+        notice+=" Several selected guide senses occur within at least one entry."
+    if data["source_language"]!="sux":
+        notice+=" Other listed senses are entry information, not equivalents of the input."
+    if data["sign_evidence"]:
+        notice+=" The Oracc Sign List also attests distinct readings for this writing."
+    guide=" "+GUIDE_SOURCES if data["guide_language"] else ""
+    return ("Possible lexical matches (not a contextual translation):\n"+"\n".join(lines)+
+            "\n"+SOURCE+guide+notice+" Other readings or senses may exist; context and scholarly analysis are necessary.")
+
+
+def lookup(text,direction):
+    """Compatibility entry point: read-only exact one-word reference."""
+    if direction not in {"sux-en","en-sux"}:return "invalid",None
+    state,data=interpretation(text,*direction.split("-"))
+    return state,render_interpretation(data) if data else None
 
 
 def cross_lookup(text,source,target):
-    """Exact Italian/Latin ↔ Sumerian guide-word lookup with all senses visible."""
+    """Compatibility entry point: exact Italian/Latin ↔ Sumerian lookup."""
     if (source,target) not in {("it","sux"),("la","sux"),("sux","it"),("sux","la")}:
         return "invalid",None
-    if (_digest()!=DIGEST or hashlib.sha256(json.dumps(GUIDE_EQUIVALENTS,ensure_ascii=False,
-            separators=(",",":")).encode("utf-8")).hexdigest()!=GUIDE_DIGEST):
-        return "integrity_failed",None
-    if not isinstance(text,str) or not 0<len(text.strip())<=100 or "\n" in text or "\r" in text:
-        return "invalid",None
-    key=_key(text.strip().rstrip(".?!"))
-    if not key or len(key)>50 or not re.fullmatch(r"[\wŋšḫĝ₂₃₄₅₆₇₈₉₀₁'-]+",key):
-        return "invalid",None
-    index=1 if "it" in (source,target) else 2
-    language="Italian" if index==1 else "Latin"
-    mapping={row[0]:row[index] for row in GUIDE_EQUIVALENTS if row[index] is not None}
-    if source=="sux":
-        matches=[row for row in ROWS if key in {_key(row[0]),*map(_key,row[1])}]
-    else:
-        guides={english for english,word in mapping.items() if key==_key(word)}
-        matches=[row for row in ROWS if guides.intersection(row[2])]
-    if not matches:return "not_found",None
-    if source=="sux" and not any(guide in mapping for row in matches for guide in row[2]):
-        return "not_found",None
-    lines=[]
-    for lemma,forms,words,oid in matches:
-        equivalents=", ".join(f"{guide} → {mapping[guide]}" if guide in mapping else f"{guide} (no mapped {language} guide word)"
-                              for guide in words)
-        lines.append(f"{lemma} (selected writings: {', '.join(forms)}): {equivalents} [ePSD2 {oid}]")
-    return ("matched","Possible lexical matches (not a contextual translation):\n"+"\n".join(lines)+
-            "\n"+SOURCE+" "+GUIDE_SOURCES+" Other readings or senses may exist; context is necessary.")
-
+    state,data=interpretation(text,source,target)
+    return state,render_interpretation(data) if data else None
 
 def handle(text):
     if not isinstance(text,str) or len(text)>400:return None

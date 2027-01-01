@@ -37,6 +37,12 @@ def main():
     require(not proof["differences"],"existing deduction projections changed")
     require(proof["candidate"].get("exact")==proof["new_cases"] and not proof["candidate"].get("wrong_supported"),
             "new proof or abstention results changed")
+    run("unary_proof_benchmark.py",log="unary.json")
+    unary=read("unary.json")
+    require(unary["candidate"].get("exact")==unary["cases"] and
+            not unary["candidate"].get("wrong_supported") and
+            not unary["candidate"].get("missing_witness"),
+            "unary implication holdout or proof witness regressed")
     run("static_grammar_benchmark.py",log="grammar.json")
     grammar=read("grammar.json")
     require(not grammar["differences"],"fixed grammar optimization changed results")
@@ -54,7 +60,7 @@ def main():
             all(row["outcomes"]=={"pass":row["turns"]} for row in stress["rounds"]),
             "local HTTP chat stress regressed")
     summary={"result":"pass","proof_cases":proof["new_cases"],"proof_regression_cases":proof["regression_cases"],
-             "grammar_cases":grammar["cases"],"solver_cpu_reduction_percent":grammar["reduction_percent"],
+             "unary_proof_cases":unary["cases"],"grammar_cases":grammar["cases"],"solver_cpu_reduction_percent":grammar["reduction_percent"],
              "conversation_score":score["score"],"conversation_max":score["maximum"],"stress_turns":stress["total_chat_turns"],
              "scope":"Synthetic solver and actual offline HTTP chat; separate UI, OS, live model and human translation gates remain."}
     (output/"summary.json").write_text(json.dumps(summary,indent=2),encoding="utf-8")

@@ -1,7 +1,6 @@
 """Matched solver comparison against a pinned baseline; synthetic tests only."""
 import ast
 import collections
-import dataclasses
 import importlib.util
 import json
 import random
@@ -36,7 +35,7 @@ def evaluate(mod):
     return dict(counts)
 regression={q for bank in (pathway_routing.EXAMPLES,pathway_routing.HOLDOUT) for qs in bank.values() for q in qs}
 for p in (ROOT/"tests").glob("test_*.py"):
-    if p.name=="test_chained_proofs.py":continue
+    if p.name in {"test_chained_proofs.py","test_propositional_entailment.py"}:continue
     tree=ast.parse(p.read_text(encoding="utf-8"))
     regression.update(n.value for n in ast.walk(tree) if isinstance(n,ast.Constant) and isinstance(n.value,str) and "?" in n.value and 1<=len(n.value)<=2000)
 rng=random.Random(938412)
@@ -48,7 +47,10 @@ for i in range(500):
                        f"If {a} then {b}. If {b} then {c}. {a} is true. Is {c} true?",
                        f"There are {i+1} red tokens and {i+2} blue tokens. How many tokens?"))
 regression=sorted(regression)
-def project(r):return dataclasses.asdict(r) if r else None
+def project(r):
+    # Compare every field of the original public deduction projection.
+    # The additive unary witness is independently evaluated in the new gate.
+    return {name:getattr(r,name) for name in ("operation","status","answer","evidence","pattern_path")} if r else None
 diff=[]
 for q in regression:
     a,b=project(baseline.solve(q)),project(candidate.solve(q))

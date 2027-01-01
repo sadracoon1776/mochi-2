@@ -315,6 +315,7 @@ class Deduction:
     answer: str
     evidence: tuple[str, ...]
     pattern_path: str | None = None
+    certificate: tuple[str, ...] = ()
 
     def detail(self):
         """Useful bounded natural-language elaboration, not a learned-token claim."""
@@ -351,13 +352,14 @@ class Deduction:
             "ingredient_scaling": "I multiplied the ingredient quantity by the ratio of requested to original portions. Cooking time and safety temperatures remain separate.",
             "conjunctive_logic": "I checked every possible truth assignment against the supplied facts and conditional rules. A conclusion holds only when every consistent assignment agrees.",
             "declared_transitive_relation": "I followed only the explicitly declared transitive relation and checked whether the implied edges conflict with a stated negative edge.",
-            "propositional_logic": "I followed the stated logical implications and their contrapositives until no further literals could be derived. I checked for both a statement and its negation; an unsupported converse is not a valid inference.",
+            "propositional_logic": "I represented the stated implications, contrapositives and facts as a directed graph. A claim is entailed if assuming its opposite leads to a contradiction; contradictory premises establish no conclusion.",
         }
         # Count words and punctuation locally; this is a display token budget,
         # distinct from the native byte tokenizer's training/generation budget.
         sentences = [methods.get(self.operation, "I applied a bounded deterministic rule to the supplied premises.")]
         if self.pattern_path:
             sentences.insert(0,"I segmented the stated clauses and matched their exact directed roles before running the existing verifier.")
+        sentences.extend(self.certificate)
         if self.status == "supported":
             sentences.append("The conclusion follows from the supplied premises, assuming they are true.")
         elif self.status == "contradictory":
@@ -790,31 +792,59 @@ def _propositional(text):
     prefix=text[:q.start()].strip(" .;!?")
     statements=[x.strip() for x in re.split(r"[.;]+",prefix) if x.strip()]
     if not statements or not any(x.lower().startswith("if ") for x in statements):return None
-    rules=[];known=set()
+    graph={}
     rule=re.compile(r"if (not )?("+_ENTITY+r"),? then (not )?("+_ENTITY+r")",re.I)
     fact=re.compile(r"("+_ENTITY+r") is (true|false)",re.I)
     def opposite(lit):return (lit[0],not lit[1])
+    def edge(a,b):
+        graph.setdefault(a,[]).append(b)
+        graph.setdefault(b,[])
     for statement in statements:
         m=rule.fullmatch(statement)
         if m:
             a=(m[2].casefold(),not bool(m[1])); b=(m[4].casefold(),not bool(m[3]))
-            rules.extend(((a,b),(opposite(b),opposite(a))))
+            edge(a,b)
+            edge(opposite(b),opposite(a))
         elif (m:=fact.fullmatch(statement)):
-            known.add((m[1].casefold(),m[2].lower()=="true"))
+            lit=(m[1].casefold(),m[2].lower()=="true")
+            edge(opposite(lit),lit)
         else:return None
-    # Finite fixed point; each rule can add at most a single literal.
-    while True:
-        derived=known | {b for a,b in rules if a in known}
-        if derived==known:break
-        known=derived
+    # 2-SAT implication graph. A variable and its negation in the same
+    # strongly connected component make the premises inconsistent, even
+    # without explicit starting facts. Reachability is bounded by the
+    # existing 34-clause/2000-character gate and keeps a shortest witness.
+    def path(start,end):
+        parents={start:None}
+        queue=[start]
+        for a in queue:
+            if a==end:
+                chain=[]
+                while a is not None:
+                    chain.append(a)
+                    a=parents[a]
+                return chain[::-1]
+            for b in graph.get(a,()):
+                if b not in parents:
+                    parents[b]=a
+                    queue.append(b)
+        return None
+    def render_path(chain):
+        return " -> ".join(name+"="+str(value).lower() for name,value in chain)+"."
     op="propositional_logic"
-    if any(opposite(lit) in known for lit in known):
-        return _unknown(op,statements,conflict=True)
+    for name in sorted({name for name,_ in graph}):
+        pos=(name,True);neg=opposite(pos)
+        forward=path(pos,neg)
+        if forward and (reverse:=path(neg,pos)):
+            return Deduction(op,"contradictory","",tuple(statements),
+                certificate=("Conflicting implication paths: "+render_path(forward),render_path(reverse)))
     target=(q[1].casefold(),q[2].lower()=="true")
-    if target in known:return _supported(op,"Yes.",statements)
-    if opposite(target) in known:return _supported(op,"No.",statements)
+    if proof:=path(opposite(target),target):
+        return Deduction(op,"supported","Yes.",tuple(statements),
+            certificate=("Assuming the opposite leads back to the required claim: "+render_path(proof),))
+    if proof:=path(target,opposite(target)):
+        return Deduction(op,"supported","No.",tuple(statements),
+            certificate=("Assuming the queried claim leads to its negation: "+render_path(proof),))
     return _unknown(op,statements)
-
 
 # Explicit, finite propositional entailment with conjunctive antecedents.
 # Enumerating all valuations (at most 12 atoms) avoids treating an unknown

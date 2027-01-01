@@ -192,19 +192,33 @@ def main():
                 denied=page.request.post(url+"/translate-display",data={"text":"Thank you.","target":"italian"})
                 assert denied.status==403
                 page.get_by_role("button",name="Close tool").click()
+                readiness_requests=[]
+                def readiness_request(req):
+                    if req.url in [url+"/capabilities",url+"/health",url+"/voice/status"]:
+                        readiness_requests.append(req.url)
+                page.on("request",readiness_request)
                 page.get_by_role("button",name="Readiness",exact=True).click()
                 expect(page.get_by_label("Tool controls")).to_contain_text("Foreground runtime:")
                 readiness=board.get_by_label("Readiness connection status")
                 expect(readiness).to_have_attribute("data-signal","green")
                 expect(readiness).to_contain_text("Command runner responded")
+                expect(board.get_by_label("Native brain readiness")).to_have_attribute("data-capability-state","available")
+                expect(board.get_by_label("Local Ollama readiness")).to_have_attribute("data-capability-state","disabled")
+                expect(board.get_by_label("Cloud key readiness")).to_have_attribute("data-capability-state","disabled")
+                expect(board.get_by_label("Native brain readiness")).to_contain_text("inference was not tested")
                 refresh=board.get_by_role("button",name="Refresh readiness",exact=True)
-                page.route("**/health",unavailable)
+                page.route("**/capabilities",unavailable)
                 refresh.click()
                 expect(readiness).to_have_attribute("data-signal","red")
                 expect(readiness).to_contain_text("Local command runner unavailable")
-                page.unroute("**/health",unavailable)
+                expect(board.get_by_label("Piper voice readiness",exact=True)).to_have_attribute("data-capability-state","unknown")
+                page.unroute("**/capabilities",unavailable)
                 refresh.click()
                 expect(readiness).to_have_attribute("data-signal","green")
+                assert readiness_requests==[url+"/capabilities"]*3,readiness_requests
+                page.remove_listener("request",readiness_request)
+                if screenshot:=os.environ.get("MOCHI_READINESS_SCREENSHOT"):
+                    page.screenshot(path=screenshot)
                 expect(page.get_by_role("button",name="Quit Mochi",exact=True)).to_have_count(0)
                 page.get_by_role("button",name="Close tool").click()
                 # Every left-side navigation uses the desktop, and tool

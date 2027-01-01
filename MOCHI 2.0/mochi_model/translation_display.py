@@ -226,15 +226,13 @@ def preview_sumerian_lexical(text,source,target=None):
             consent.sensitive(text) or consent.protected_memory_text(text)):
         return result
     from . import sumerian_reference
-    if (source,target) in {("sux","en"),("en","sux")}:
-        direction="sux-en" if source=="sux" else "en-sux"
-        state,display=sumerian_reference.lookup(text,direction)
-    else:
-        state,display=sumerian_reference.cross_lookup(text,source,target)
+    state,interpretation=sumerian_reference.interpretation(text,source,target)
     if state=="integrity_failed":
         return {**result,"limitations":[*result["limitations"],"The local glossary failed its integrity check."]}
     if state!="matched":return result
-    return {**result,"status":"lexical_reference","lexical_reference":display}
+    return {**result,"status":"lexical_reference",
+            "lexical_reference":sumerian_reference.render_interpretation(interpretation),
+            "lexical_interpretation":interpretation}
 
 
 def preview_italian_latin(text,source,target):

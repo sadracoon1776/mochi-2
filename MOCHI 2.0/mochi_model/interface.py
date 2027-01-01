@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 import threading
 
-from . import backup, brain, consent, ollama_install, consolidation_panel, face, local_clock, packs, panel, pats, portrait, rehab_panel, server, talk, wardrobe
+from . import backup, brain, capabilities, consent, ollama_install, consolidation_panel, face, local_clock, packs, panel, pats, portrait, rehab_panel, server, talk, wardrobe
 
 PACKAGE = Path(__file__).resolve().parent
 NAME = "Mochi-2 Interface.html"
@@ -126,8 +126,10 @@ class InterfaceHandler(Base):
         return self._send_json(200, {"emotion": emotion})
 
     def _connector_status(self):
-        return {**brain.connector_status(self.application,server.AGENT_ID),
-                "ollama_setup":ollama_install.setup_status(self.server)}
+        config=brain.connector_status(self.application,server.AGENT_ID)
+        setup=ollama_install.setup_status(self.server)
+        return {**config,"ollama_setup":setup,"capability_schema":capabilities.SCHEMA,
+                "capabilities":capabilities.connector_rows(self.application,server.AGENT_ID,config,setup)}
 
     def _launch_ollama_setup(self,body):
         if set(body)!={"action","platform","cloud_key","confirm","session_id"}:

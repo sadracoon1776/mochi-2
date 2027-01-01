@@ -357,6 +357,11 @@ class MochiHandler(BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "no-store")
             self.end_headers(); self.wfile.write(script)
             return
+        if path == "/capabilities":
+            if self._origin():
+                return self._send_json(403, {"error": "origin_not_allowed"})
+            from . import capabilities
+            return self._send_json(200, capabilities.snapshot(self.application,self.server,AGENT_ID))
         if path == "/voice/status":
             if self._origin():
                 return self._send_json(403, {"error": "origin_not_allowed"})

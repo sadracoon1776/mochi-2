@@ -121,6 +121,7 @@
     '#messages .msg{white-space:pre-wrap;overflow-wrap:anywhere}' +
     '.quick{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}' +
     '.quick button:disabled{opacity:.4;cursor:default}' +
+    '.mochi-capability-map p{margin:0 0 9px;font-size:12px;line-height:1.4;font-weight:400}.mochi-capability-map summary{cursor:pointer;font-size:13px;margin:0 0 8px}.mochi-capability-map strong{font-weight:600}' +
     '.mochi-tool-light{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px;vertical-align:middle;background:#ffd36a;box-shadow:0 0 0 1px #0004}.mochi-tool-light[data-signal=green]{background:#85e5a5}.mochi-tool-light[data-signal=red]{background:#ff8f95}.mochi-tool-signal{display:block;font-weight:600}.mochi-tool-summary{color:#e5d2ef}.mochi-tool-signal[data-signal=green]{color:#b2f3c6}.mochi-tool-signal[data-signal=red]{color:#ffb5b9}.mochi-tool-signal[data-signal=amber]{color:#ffda83}' +
     '#chatForm .tool{flex:none;width:auto;padding:0 9px}' +
     '.mochi-tool-box{grid-column:1/-1;flex-basis:100%;padding:9px;border:1px solid #a99abe55;border-radius:10px;min-width:0}.mochi-tool-box[hidden]{display:none!important}.mochi-tool-box div{display:grid;gap:6px}.mochi-tool-box h3{font-size:14px;margin:0 0 8px}.mochi-tool-box label{display:grid;gap:2px;font-size:12px}.mochi-tool-box input,.mochi-tool-box select{width:100%;min-width:0;box-sizing:border-box;padding:5px;background:#30263b;color:#fff;border:1px solid #a99abe;border-radius:6px}.mochi-tool-box p{white-space:pre-wrap;font-size:12px;margin:4px 0}' +
@@ -194,6 +195,12 @@
   }
   function finishToolJob(){
     busy=toolRunning=false;form.setAttribute('aria-busy','false');
+  }
+  function capabilitySignal(entry){
+    return entry?.state==='ready'?'green':['disabled','unavailable'].includes(entry?.state)?'red':'amber';
+  }
+  function capabilityLabel(entry){
+    return ({ready:'Ready',available:'Available',disabled:'Disabled',limited:'Limited',unavailable:'Unavailable',unknown:'Unknown'})[entry?.state]||'Unknown';
   }
   // Extend the existing appearance settings with local connector controls.
   // Secrets never go through /chat, into localStorage, or into reply text.
@@ -461,16 +468,13 @@
     });
     function render(value) {
       config = value;
-      light(nativeLamp,'green','ready (local status received)');
-      if(value.local_connection==='reachable')light(localLamp,'green','installed model reachable at last check');
-      else if(value.local_connection==='setup_verified')light(localLamp,'green','starter answered setup smoke check');
-      else if(value.local_connection==='unreachable')light(localLamp,'red','selected model unavailable at last check');
-      else if(value.local_connection==='not_selected')light(localLamp,'red','not selected');
-      else light(localLamp,'amber','selected, not checked');
-      if(value.api_enabled)light(cloudLamp,value.api_verified?'green':'amber',value.api_verified?'last authorized direct response succeeded':'configured, not verified');
-      else light(cloudLamp,'red','disabled');
+      const caps=value.capabilities||{};
+      for(const [lamp,entry] of [[nativeLamp,caps.command_runner],[localLamp,caps.local_ollama],[cloudLamp,caps.cloud_api]]){
+        const reason=typeof entry?.reason==='string'?entry.reason:'Status not confirmed.';
+        light(lamp,capabilitySignal(entry),capabilityLabel(entry)+' · '+reason);
+      }
       status.textContent = 'Ordinary chat: ' + (value.ordinary_mode === 'local' ? 'local Ollama' + (value.local_model ? ' · ' + value.local_model : '') : 'native MOCHI') +
-        '. Direct cloud API: ' + (value.api_enabled ? 'enabled (key configured, not verified)' : 'disabled') +
+        '. Direct cloud API: ' + (value.api_enabled ? (value.api_verified?'enabled (last authorized direct response succeeded)':'enabled (key configured, not verified)') : 'disabled') +
         (value.offline_locked ? (value.local_ollama_allowed ? '. Offline local Ollama mode; web and cloud disabled.' : '. Offline lock active. Native brain only.') : '.');
       cloudModeNote.textContent = value.offline_locked ?
         'Cloud key controls are disabled by this launch mode. Quit the current MOCHI instance (or run MOCHI.bat --stop-background), then explicitly launch MOCHI.bat --skip-update --skip-dependencies --no-ollama from a fresh command window. Enter the key here; ordinary chat stays native and each cloud request still requires a preview and send code.' :
@@ -1212,30 +1216,62 @@
   });
   group('Readiness',record=>{
     const status=element('p','Checking local runtime…'),controlsParent=toolBody;controlsParent.appendChild(status);
-    const voiceReady=element('p');voiceReady.className='mochi-tool-signal';voiceReady.setAttribute('role','status');hud.attr(voiceReady,'aria-label','Piper voice readiness');
-    controlsParent.appendChild(voiceReady);
-    function paintVoice(level,message){
-      voiceReady.dataset.signal=level;const light=element('span');light.className='mochi-tool-light';light.dataset.signal=level;light.setAttribute('aria-hidden','true');
-      voiceReady.replaceChildren(light);hud.text(voiceReady,message);
+    const rows=element('div');rows.className='mochi-capability-map';
+    const extra=element('details'),extraSummary=element('summary','Other capability details');extra.appendChild(extraSummary);rows.appendChild(extra);
+    const signals=new Map();
+    // Keep the command runner, provider and most-used speech prerequisites
+    // visible, with secondary routes grouped under an optional detail list.
+    for(const [key,label,secondary] of [
+      ['native_brain','Native brain readiness',false],['local_ollama','Local Ollama readiness',false],
+      ['cloud_api','Cloud key readiness',false],['piper_en','Piper voice readiness',false],
+      ['piper_it','Italian Piper voice readiness',false],['microphone','Microphone readiness',false],
+      ['openvoice','OpenVoice readiness',true],['original_voice','Original synthesizer readiness',true],
+      ['ollama_setup','Ollama setup readiness',true],['piper_setup','Piper setup readiness',true],
+      ['translation','Translation readiness',true],['reference_library','Reference library readiness',true],
+      ['dictionary','Dictionary readiness',true],['memory_tools','Memory tools readiness',true]
+    ]){
+      const item=element('p');item.className='mochi-tool-signal';item.setAttribute('role','status');hud.attr(item,'aria-label',label);
+      if(secondary)extra.appendChild(item);else rows.insertBefore(item,extra);
+      signals.set(key,{item,label});
+    }
+    function paint(row,entry){
+      const {item,label}=row;
+      const state=capabilitySignal(entry);
+      item.dataset.signal=state;item.dataset.capabilityState=entry?.state||'unknown';
+      const light=element('span');light.className='mochi-tool-light';light.dataset.signal=state;light.setAttribute('aria-hidden','true');
+      item.replaceChildren(light);
+      const heading=element('strong');hud.text(heading,label+' · '+capabilityLabel(entry));item.appendChild(heading);
+      const detail=element('span');hud.text(detail,typeof entry?.reason==='string'?entry.reason:'Status not confirmed.');
+      item.append(document.createElement('br'),detail);
+      if(typeof entry?.action==='string'){
+        const next=element('span');hud.text(next,'Next: '+entry.action);item.append(document.createElement('br'),next);
+      }
     }
     let checking=false;
     const refresh=action('Refresh readiness',async()=>{
       if(checking)return;
       checking=true;refresh.disabled=true;setToolSignal(record,'amber','Checking local readiness…');
-      hud.text(status,'Checking local command runner and voice…');paintVoice('amber','Checking Piper installation…');quit.remove();
-      const check=async path=>{
-        const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),3000);
-        try{const r=await fetch(path,{cache:'no-store',signal:controller.signal});return r.ok?await r.json():null;}
-        catch(_){return null;}finally{clearTimeout(timeout);}
-      };
-      const [a,b]=await Promise.all([check('/health'),check('/voice/status')]);
+      hud.text(status,'Checking local command runner and capability map…');quit.remove();
+      for(const row of signals.values())paint(row,{state:'unknown',reason:'Checking local readiness…'});
+      window.MochiDesktop?.toolView(record.id,'Capability map',rows);
+      const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),3000);
+      let a=null;
+      try{
+        const r=await fetch('/capabilities',{cache:'no-store',signal:controller.signal}),value=await r.json();
+        if(r.ok&&value.schema==='mochi.capabilities/1'&&value.capabilities&&typeof value.capabilities==='object')a=value;
+      }catch(_){}finally{clearTimeout(timeout);}
       if(!status.isConnected)return;
-      const ready=a?.status==='ready';
-      status.textContent='Command runner: '+(ready?'local runtime responded. Individual commands are checked when used.':'not ready or did not respond.')+(a?' · '+(a.offline_locked?'offline locked':'configured mode'):'')+
-        '\nPiper: '+(b?(b.piper_ready?'installed locally':'not set up; use the prepared offline kit or explicitly run MOCHI.bat --setup-speech while online.'):'status unavailable.')+
-        (a?.background_shutdown_available?'':'\nForeground runtime: close its launcher or press Ctrl+C there.');
-      setToolSignal(record,ready?'green':'red',ready?'Command runner responded · voice check shown below':'Local command runner unavailable');
-      paintVoice(b?.piper_ready===true?'green':'red',b?(b.piper_ready?'Piper installed locally · preview to verify speech':'Piper not set up'):'Piper status unavailable');
+      const caps=a?.capabilities||{},ready=caps.command_runner?.state==='ready';
+      status.replaceChildren();
+      const runner=element('span');hud.text(runner,caps.command_runner?.reason||'Local command runner unavailable');status.appendChild(runner);
+      if(a){
+        const mode=element('span');hud.text(mode,a.offline_locked?'Offline lock active.':'Configured launch mode.');status.append(document.createElement('br'),mode);
+        if(!a.background_shutdown_available){
+          const foreground=element('span');hud.text(foreground,'Foreground runtime: close its launcher or press Ctrl+C there.');status.append(document.createElement('br'),foreground);
+        }
+      }
+      setToolSignal(record,ready?'green':'red',ready?'Command runner responded · capability details below':'Local command runner unavailable');
+      for(const [key,row] of signals)paint(row,caps[key]);
       if(a?.background_shutdown_available)controlsParent.appendChild(quit);checking=false;refresh.disabled=false;
     });
     const quit=action('Quit Mochi',async()=>{

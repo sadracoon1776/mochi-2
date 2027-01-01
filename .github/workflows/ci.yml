@@ -54,19 +54,27 @@ jobs:
         run: python -m playwright install --with-deps --only-shell chromium
       - if: runner.os == 'Windows'
         run: python -m playwright install --only-shell chromium
-      - run: python tests/browser_smoke.py
-      - run: python tests/browser_mini_desktop.py
-      - run: python tests/browser_hud_language.py
-      - run: python tests/browser_pose_settings.py
-      - run: python tests/browser_weather_settings.py
-      - run: python tests/browser_auto_translation.py
-      - run: python tests/browser_cloud_key.py
-      - run: python tests/browser_ollama_install.py
-      - run: python tests/browser_piper_setup.py
-      - run: python tests/browser_button_edges.py
-      - run: python tests/browser_italian_voice.py
-      - run: python tests/browser_ui_resources.py
-      - run: python tests/browser_document_drop.py
+      - run: python tools/browser_button_audit.py --script browser_smoke.py --output browser-audit
+      - run: python tools/browser_button_audit.py --script browser_mini_desktop.py --output browser-audit
+      - run: python tools/browser_button_audit.py --script browser_hud_language.py --output browser-audit
+      - run: python tools/browser_button_audit.py --script browser_pose_settings.py --output browser-audit
+      - run: python tools/browser_button_audit.py --script browser_weather_settings.py --output browser-audit
+      - run: python tools/browser_button_audit.py --script browser_auto_translation.py --output browser-audit
+      - run: python tools/browser_button_audit.py --script browser_cloud_key.py --output browser-audit
+      - run: python tools/browser_button_audit.py --script browser_ollama_install.py --output browser-audit
+      - run: python tools/browser_button_audit.py --script browser_piper_setup.py --output browser-audit
+      - run: python tools/browser_button_audit.py --script browser_button_edges.py --output browser-audit
+      - run: python tools/browser_button_audit.py --script browser_italian_voice.py --output browser-audit
+      - run: python tools/browser_button_audit.py --script browser_ui_resources.py --output browser-audit
+      - run: python tools/browser_button_audit.py --script browser_document_drop.py --output browser-audit
+      - if: always()
+        run: python tools/browser_button_audit.py --output browser-audit
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: browser-button-audit-${{ matrix.os }}
+          path: MOCHI 2.0/browser-audit/
+          if-no-files-found: warn
 
   rehabilitation:
     name: Ubuntu restricted rehabilitation fixture

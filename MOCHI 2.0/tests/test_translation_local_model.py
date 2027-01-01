@@ -152,6 +152,12 @@ class LocalTranslationTests(unittest.TestCase):
                     self.assertIsNone(reply["translation"])
                     self.assertIn(expected,reply["lexical_reference"])
                     self.assertIn("not a contextual translation",reply["lexical_reference"])
+                    evidence=reply["lexical_interpretation"]
+                    self.assertEqual(evidence["source_language"],source)
+                    self.assertFalse(evidence["context_resolved"])
+                    self.assertTrue(evidence["candidates"])
+                    self.assertTrue(all(row["source_url"].startswith("https://oracc.museum.upenn.edu/epsd2/sux/")
+                                        for row in evidence["candidates"]))
                 else:self.assertEqual(reply["translation"],expected)
         self.assertEqual(self.calls,[])
         # Unsupported grammar, mixed known/unknown clauses and sentences in
@@ -165,6 +171,9 @@ class LocalTranslationTests(unittest.TestCase):
             ("la","sumerian","Puella aquam portat."),
             ("sux","italian","lugal ninda"),
             ("sux","latin","niŋ"), # no mapped target sense
+            ("en","sumerian","not bread"),("it","sumerian","non pane"),("la","sumerian","non panis"),
+            ("sux","english","nu-lugal"),("sux","italian","e₉"),
+            ("sux","latin","My password is e₂"),
         ):
             reply=self.ask(text=text,target=target,source=source,enabled=True)
             self.assertEqual(reply["status"],"unavailable",text)
@@ -172,6 +181,8 @@ class LocalTranslationTests(unittest.TestCase):
         ambiguous=self.ask(text="e2",target="latin",source="sux",enabled=True)
         for reading in ("house → domus","temple → templum","water → aqua","leave (no mapped Latin guide word)","dry (no mapped Latin guide word)"):
             self.assertIn(reading,ambiguous["lexical_reference"])
+        self.assertEqual(ambiguous["lexical_interpretation"]["candidate_count"],4)
+        self.assertFalse(ambiguous["lexical_interpretation"]["context_resolved"])
         self.assertEqual(self.calls,[])
 
     def test_boundaries_no_provider(self):
