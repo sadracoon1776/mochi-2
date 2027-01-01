@@ -79,9 +79,9 @@ class AcademyDefinitionDemandTests(unittest.TestCase):
                 self.assertNotIn("Interoception concerns signals",reply)
             (academy_dir/"senses.txt").write_bytes((academy.ROOT/"senses.txt").read_bytes())
             path=academy_dir/"lessons.json"
-            rows=json.loads(path.read_text())
+            rows=json.loads(path.read_text(encoding="utf-8"))
             rows[0]["answer"]="A forged definition. https://example.invalid"
-            path.write_text(json.dumps(rows))
+            path.write_text(json.dumps(rows),encoding="utf-8")
             with patch.object(academy,"ROOT",academy_dir):
                 self.assertIn("couldn't verify",academy.direct_question("What is meant by rhetoric?"))
 
