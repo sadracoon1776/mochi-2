@@ -46,6 +46,28 @@ class AutoMountTests(unittest.TestCase):
         self.assertIn("I added",self.ask("Install bundled pack paleozoic-diet"))
         self.assertIn("Paleozoic Diet",self.ask("Study paleozoic-diet: food list"))
         self.calls.assert_not_called()
+    def test_scoped_next_never_advances_another_pack_or_session(self):
+        fixed="bundled-packs-test"
+        self.ask("Read me world-home-cooking")
+        reader=self.app.session_references("mochi-local",fixed)
+        self.assertEqual(reader["pack_narration"],("world-home-cooking",0))
+        with patch.object(packs,"saved",side_effect=AssertionError("wrong selected pack should not open references")):
+            blocked=self.ask("Next part of practical-home-trail")
+        self.assertIn("Open selected first",blocked)
+        self.assertEqual(reader["pack_narration"],("world-home-cooking",0))
+        other=self.ask_payload("Next part of world-home-cooking",session="different-reader")
+        self.assertIn("Open selected first",other["text"])
+        self.assertNotIn("pack_narration",self.app.session_references("mochi-local","different-reader"))
+        self.ask("Next part of world-home-cooking")
+        self.assertEqual(reader["pack_narration"],("world-home-cooking",1))
+        self.ask("Next part")  # ordinary established chat follow-up unchanged
+        self.assertEqual(reader["pack_narration"],("world-home-cooking",2))
+        self.ask("Read me practical-home-trail")
+        self.assertEqual(reader["pack_narration"],("practical-home-trail",0))
+        self.assertIn("Open selected first",self.ask("Next part of world-home-cooking"))
+        self.assertEqual(reader["pack_narration"],("practical-home-trail",0))
+        self.calls.assert_not_called()
+
     def test_corrupt_local_copy_does_not_bypass(self):
         f=packs.folder(self.app);f.mkdir(parents=True)
         (f/"musical-glossary.json").write_text("corrupt")

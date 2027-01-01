@@ -820,7 +820,8 @@
       if(!result){tool.status.textContent='Result exceeds the local display limit.';setToolSignal(tool,'amber','Local runner replied · display limit exceeded');return false;}
       const dictionaryMissing=tool.label==='Dictionary'&&reply.text==='Bundled dictionary is missing or damaged. No network request was made.';
       const academyUnavailable=tool.label==='Academy'&&reply.text.startsWith('Academy could not open that resource:');
-      setToolSignal(tool,dictionaryMissing||academyUnavailable?'red':'green',dictionaryMissing?'Bundled dictionary missing or damaged':academyUnavailable?'Local reference could not be opened':'Local runner replied · read the result');
+      const wrongReader=tool.label==='Academy'&&reply.text.startsWith('The selected pack is not being read in this conversation.');
+      setToolSignal(tool,dictionaryMissing||academyUnavailable?'red':wrongReader?'amber':'green',dictionaryMissing?'Bundled dictionary missing or damaged':academyUnavailable?'Local reference could not be opened':wrongReader?'Selected pack is not the active reader':'Local runner replied · read the result');
       hud.text(tool.status,tool.label==='Skills'&&/^skills[.!?]*$/i.test(prompt)?'Skill list loaded below. Refresh to check for changes.':'Ready. You can continue chatting.');
       const dispatch=(command,label)=>sayTool(command,label,undefined,id);
       if(reply.command&&/^review( queue)?[.!?]*$/i.test(prompt))addDecisions(result,reply.text,dispatch);
@@ -1055,34 +1056,40 @@
   group('Workspace',()=>{action('List drafts',()=>sayTool('workspace list'));action('List journal',()=>sayTool('workspace journal list'));const name=input('Draft name',80);action('Read draft',()=>{if(name.value.trim())sayTool('workspace read '+name.value.trim());});action('Workspace guide',()=>sayTool('workspace help'));});
   group('Brain',record=>{if(connectorSettings){connectorSettings.mount(toolBody);record.cleanup=()=>connectorSettings.restore();}action('Brain status',()=>sayTool('brain status'));action('Brain help',()=>sayTool('brain help'));});
   simple('Dictionary','Define ','Word or term');
-  group('Academy',async record=>{
-    setToolSignal(record,'amber','Checking local catalog…');
+  group('Academy',record=>{
     const select=element('select');hud.attr(select,'aria-label','Local library reference');const info=element('p','Loading verified local catalog…');
     const page=input('Reader page or chapter',40);page.value='1';const query=input('Find a topic or passage',100);
-    toolBody.prepend(select,info);let items=[];
+    toolBody.prepend(select,info);let items=[],loading=false,lastSelection=null,catalogController=null;
+    const catalogActions=[];
     const selected=()=>items[Number(select.value)];
+    const selectedKey=item=>item?item.kind+':'+item.id:null;
     function selectedCommand(){
       const item=selected();if(!item)return null;
       let command;
-      if(item.kind==='academy'){const number=/^[1-9]\d{0,4}$/.test(page.value.trim())?page.value.trim():'1';command='Book: '+item.id+' '+number;}
+      if(item.kind==='academy'){
+        const number=page.value.trim();
+        if(!/^[1-9]\d{0,4}$/.test(number)){hud.text(record.status,'Enter a positive reader page number.');return null;}
+        command='Book: '+item.id+' '+number;
+      }
       else if(item.kind==='original'){const section=/^(?:chapter|section) [1-9]\d{0,2}$/.test(page.value.trim())?page.value.trim():item.sections?'sections':'chapters';command='Book: '+item.id+' '+section;}
-      else {if(item.state==='disabled'){info.textContent='This pack was disabled. Enable the selected pack first.';return null;}command='Read me '+item.id;}
+      else {if(item.state==='disabled'){hud.text(info,'This pack was disabled. Enable the selected pack first.');return null;}command='Read me '+item.id;}
       return {item,command};
     }
-    action('Open selected',()=>{const pick=selectedCommand();if(pick)sayTool(pick.command,'Open '+pick.item.title,'reference');});
-    action('Recall selected in chat',()=>{
+    catalogActions.push(action('Open selected',()=>{const pick=selectedCommand();if(pick)sayTool(pick.command,'Open '+pick.item.title,'reference');}));
+    catalogActions.push(action('Recall selected in chat',()=>{
       const pick=selectedCommand();
       if(!pick)return;
       // The chat receives the exact validated book or pack command, never a
-      // bare display title. User chooses whether to send and may edit it.
+      // bare display title. Preserve a different unsent draft.
       if(busy||recorder||micPending){hud.text(record.status,'Finish the current chat or recording first.');return;}
+      if(box.value.trim()&&box.value!==pick.command){hud.text(record.status,'Your chat draft is still present. Send or clear it before recalling a reference.');return;}
       box.value=pick.command;box.focus();
       hud.text(record.status,'The selected reference command is in chat. Press Send or Enter to read it.');
-    });
-    action('Find or study',()=>{const item=selected(),q=query.value.trim();if(!item||!q)return;
-      if(item.kind==='pack'&&item.state==='disabled'){info.textContent='Enable the selected pack first.';return;}
+    }));
+    catalogActions.push(action('Find or study',()=>{const item=selected(),q=query.value.trim();if(!item||!q){hud.text(record.status,'Enter a literal search phrase first.');return;}
+      if(item.kind==='pack'&&item.state==='disabled'){hud.text(info,'Enable the selected pack first.');return;}
       const command=item.kind==='pack'?'Study '+item.id+': '+q:'Find in book: '+item.id+' | '+q;
-      sayTool(command,'Find '+q,'reference');});
+      sayTool(command,'Find '+q,'reference');}));
     const searchShelf=(scope)=>{
       const q=query.value.trim();
       if(!q){hud.text(record.status,'Enter a literal search phrase first.');return;}
@@ -1091,17 +1098,71 @@
     action('Search all references',()=>searchShelf('library'));
     action('Search all books',()=>searchShelf('books'));
     action('Search training sources',()=>searchShelf('training'));
-    action('Next part / page',()=>{const item=selected();if(!item)return;if(item.kind==='pack'){sayTool('next part','Next part','reference');return;}
-      if(item.kind==='academy'){const n=/^[1-9]\d{0,4}$/.test(page.value.trim())?Number(page.value)+1:2;page.value=String(n);sayTool('Book: '+item.id+' '+n,'Next page','reference');}
-      else {info.textContent='Choose a chapter or section to open; original editions keep their own numbering.';}});
-    action('Enable selected bundled pack',()=>{const item=selected();if(item?.kind==='pack'&&item.state==='disabled')sayTool('Enable bundled pack '+item.id);else info.textContent='Choose a disabled bundled pack. Reopen Academy after enabling.';});
+    catalogActions.push(action('Next part / page',async()=>{
+      const item=selected();if(!item)return;
+      if(item.kind==='pack'){
+        if(item.state==='disabled'){hud.text(info,'Enable the selected pack first.');return;}
+        // The backend verifies this exact pack against the current session,
+        // even if an ordinary chat turn changed its active reader.
+        await sayTool('Next part of '+item.id,'Next part','reference');return;
+      }
+      if(item.kind==='academy'){
+        const previous=page.value.trim();
+        if(!/^[1-9]\d{0,4}$/.test(previous)){hud.text(record.status,'Enter a positive reader page number.');return;}
+        const n=Number(previous)+1;
+        if(n>99999){hud.text(record.status,'Enter a positive reader page number.');return;}
+        if(await sayTool('Book: '+item.id+' '+n,'Next page','reference')&&record.signal.dataset.signal!=='red'&&
+            selectedKey(selected())===selectedKey(item)&&page.value.trim()===previous)page.value=String(n);
+      }
+      else {hud.text(info,'Choose a chapter or section to open; original editions keep their own numbering.');}
+    }));
+    catalogActions.push(action('Enable selected bundled pack',async()=>{
+      const item=selected();
+      if(item?.kind!=='pack'||item.state!=='disabled'){hud.text(info,'Choose a disabled bundled pack.');return;}
+      if(await sayTool('Enable bundled pack '+item.id)&&info.isConnected){
+        const refreshed=await loadCatalog(selectedKey(selected())||selectedKey(item));
+        if(refreshed&&info.isConnected&&selectedKey(selected())===selectedKey(item)){
+          if(selected().state==='disabled'){
+            hud.text(info,'The selected pack is still disabled. Read the command result.');
+            setToolSignal(record,'amber','Selected pack is still disabled');
+          }
+        }
+      }
+    }));
+    const refresh=action('Refresh library list',()=>{void loadCatalog();});
     action('Show reference catalog',()=>sayTool('academy'));
-    try{const r=await fetch('/library',{cache:'no-store'});if(!r.ok)throw Error('Local library unavailable');const data=await r.json();
-      items=[...data.books,...data.packs].filter(x=>typeof x.title==='string'&&/^[a-z0-9-]{1,80}$/.test(x.id)&&['academy','original','pack'].includes(x.kind));
-      items.forEach((item,index)=>{const option=document.createElement('option');option.textContent=item.title+(item.kind==='pack'?' · '+(item.state==='disabled'?'disabled':item.state==='local-copy'?'local copy':'bundled pack'):'');option.value=String(index);select.appendChild(option);});
-      info.textContent=items.length+' local references · open in place. No extra pack copy needed.';
-      setToolSignal(record,items.length?'green':'amber',items.length?'Local catalog returned · references verified when opened':'No local references listed');
-    }catch(error){info.textContent=error.message;setToolSignal(record,'red','Local catalog unavailable');}
+    function toggleCatalogControls(disabled){
+      select.disabled=disabled;for(const button of catalogActions)button.disabled=disabled;
+    }
+    record.cleanup=()=>catalogController?.abort();
+    select.addEventListener('change',()=>{lastSelection=selectedKey(selected());});
+    async function loadCatalog(preferred=selectedKey(selected())||lastSelection){
+      if(loading||!info.isConnected)return false;
+      loading=true;refresh.disabled=true;toggleCatalogControls(true);
+      setToolSignal(record,'amber','Checking local catalog…');hud.text(info,'Loading verified local catalog…');
+      const controller=new AbortController();catalogController=controller;
+      const timeout=setTimeout(()=>controller.abort(),5000);
+      try{
+        const r=await fetch('/library',{cache:'no-store',signal:controller.signal});if(!r.ok)throw Error('Local library unavailable');
+        const data=await r.json();if(!info.isConnected)return false;
+        items=[...data.books,...data.packs].filter(x=>typeof x.title==='string'&&/^[a-z0-9-]{1,80}$/.test(x.id)&&['academy','original','pack'].includes(x.kind));
+        select.replaceChildren();
+        items.forEach((item,index)=>{const option=document.createElement('option');option.textContent=item.title+(item.kind==='pack'?' · '+(item.state==='disabled'?'disabled':item.state==='local-copy'?'local copy':'bundled pack'):'');option.value=String(index);select.appendChild(option);});
+        const retained=items.findIndex(item=>selectedKey(item)===preferred);
+        if(retained>=0)select.value=String(retained);
+        lastSelection=selectedKey(selected())||preferred;
+        info.textContent=items.length+' local references · open in place. No extra pack copy needed.';
+        setToolSignal(record,items.length?'green':'amber',items.length?'Local catalog returned · references verified when opened':'No local references listed');
+        return true;
+      }catch(error){
+        if(info.isConnected){items=[];select.replaceChildren();hud.text(info,'Local library unavailable. Refresh the list to retry.');setToolSignal(record,'red','Local catalog unavailable');}
+        return false;
+      }finally{
+        clearTimeout(timeout);catalogController=null;loading=false;
+        if(info.isConnected){refresh.disabled=false;toggleCatalogControls(!items.length);}
+      }
+    }
+    void loadCatalog();
   });
   simple('Convert','Convert: ','Conversion');
   group('Memory Compiler',()=>{action('Memory lifecycle',()=>sayTool('memory lifecycle'));action('Review candidates',()=>sayTool('memory candidates'));action('Compiler overview',()=>sayTool('memory compiler'));});

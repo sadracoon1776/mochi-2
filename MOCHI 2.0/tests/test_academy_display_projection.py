@@ -1,9 +1,12 @@
 """A URL-free Academy display, not a change to reading source evidence."""
 import hashlib
+import io
+import json
 import re
+import zipfile
 import unittest
 from unittest.mock import patch
-from mochi_model import academy, brain
+from mochi_model import academy, brain, reference_preflight as refs
 from mochi_model.model.corpus import web_url_count
 from test_reviewed_chat_reasoning import ReviewedChatTests
 
@@ -22,10 +25,29 @@ class AcademyDisplayProjectionTests(unittest.TestCase):
         host=ReviewedChatTests("test_actual_chat_rephrasing_and_no_memory_write")
         host.setUp();self.addCleanup(host.doCleanups)
         books=academy.catalog()
-        files={academy.ROOT/row["file"]:row["sha256"] for row in books.values()}
+        files={academy.ROOT/row["file"]:row["sha256"] for row in books.values() if not row.get("archive")}
+        classics={ident:row for ident,row in books.items() if row.get("archive")}
+        self.assertEqual(set(classics),{"gilgamesh","latin-beginners","latin-grammar"})
+        # Verify the authoritative companion as a whole and the exact member
+        # bytes directly, not through a fake loose copy or reader cache.
+        archive=academy.ROOT.parent.parent/refs.CLASSICS_PATH
+        archive_bytes=archive.read_bytes()
+        self.assertEqual((len(archive_bytes),hashlib.sha256(archive_bytes).hexdigest()),refs.CLASSICS_ROW)
+        with zipfile.ZipFile(io.BytesIO(archive_bytes)) as z:
+            self.assertEqual(set(z.namelist()),refs.CLASSICS_MEMBERS)
+            self.assertEqual(len(z.namelist()),len(refs.CLASSICS_MEMBERS))
+            member_catalog=json.loads(z.read("catalog.json"))
+            self.assertEqual({row["id"]:row for row in member_catalog["books"]},
+                             {ident:{k:v for k,v in row.items() if k!="archive"} for ident,row in classics.items()})
+            for row in classics.values():
+                member=z.read(row["file"])
+                self.assertEqual((len(member),hashlib.sha256(member).hexdigest()),(row["bytes"],row["sha256"]))
+                self.assertFalse((academy.ROOT/row["file"]).exists(),"No loose classics duplicate")
+
         files[academy.ROOT/"catalog.json"]=hashlib.sha256((academy.ROOT/"catalog.json").read_bytes()).hexdigest()
         before=host.app.runtime.memory.records_for_agent("mochi-local")
         affected_count=0;untouched_count=0;projected_count=0
+        classics_affected=0;classics_untouched=0;classics_projected=0
         with patch.object(brain,"_call",side_effect=AssertionError("No provider allowed")),patch.object(brain,"_direct_cloud_call",side_effect=AssertionError("No provider allowed")):
             for ident,info in books.items():
                 raw_pages=academy._pages(ident)
@@ -34,9 +56,11 @@ class AcademyDisplayProjectionTests(unittest.TestCase):
                     self.assertEqual(web_url_count(page),0)
                     if not web_url_count(raw_page):
                         self.assertEqual(page,raw_page)
-                        untouched_count+=1
+                        if ident in classics:classics_untouched+=1
+                        else:untouched_count+=1
                     else:
-                        affected_count+=1
+                        if ident in classics:classics_affected+=1
+                        else:affected_count+=1
                     # All pages that contain an address are checked through
                     # real panel-first HTTP, plus the first page of each title.
                     if web_url_count(raw_page) or i==1:
@@ -47,7 +71,8 @@ class AcademyDisplayProjectionTests(unittest.TestCase):
                         self.assertIn(page,r["text"])
                         self.assertTrue(r.get("reference_only"))
                         self.assertTrue(r.get("private_turn"))
-                        projected_count+=1
+                        if ident in classics:classics_projected+=1
+                        else:projected_count+=1
             for q,signal in (
                   ("Find in book: senses | Proprioception","Book: senses"),
                   ("Find in book: language-reasoning | quantum 101 glossary","Book: language-reasoning"),
@@ -63,6 +88,18 @@ class AcademyDisplayProjectionTests(unittest.TestCase):
         self.assertEqual(affected_count,12)
         self.assertGreater(untouched_count,2000)
         self.assertGreaterEqual(projected_count,25)
+        self.assertGreater(classics_untouched,900)
+        # All affected classics pages (if any), plus each actual first page,
+        # must have been tested through HTTP. Keep legacy counters separate.
+        classics_expected=sum(sum(i==1 or bool(web_url_count(page))
+                                  for i,page in enumerate(academy._pages(ident),1))
+                              for ident in classics)
+        self.assertEqual(classics_projected,classics_expected)
+        self.assertEqual(classics_affected+classics_untouched,
+                         sum(len(academy._pages(ident)) for ident in classics))
+        self.assertEqual(archive.read_bytes(),archive_bytes)
+        for row in classics.values():
+            self.assertFalse((academy.ROOT/row["file"]).exists(),"No loose classics duplicate")
         for path,wanted in files.items():
             self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(),wanted,path)
         self.assertIn("Project Gutenberg eBook",academy.read("rhetoric"))

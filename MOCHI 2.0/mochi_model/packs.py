@@ -1534,7 +1534,14 @@ def handle(application, agent_id, prompt, *, session_id=None):
     # Ordinary conversation need not deserialize every installed book before
     # the real routing decision. Keep exactly the existing pack grammar.
     listing = command in ("packs", "knowledge packs", "show packs")
-    continuing = command in ("next part", "keep reading", "continue reading")
+    scoped_next = re.fullmatch(r"next part of ([a-z0-9-]{1,80})", command)
+    continuing = command in ("next part", "keep reading", "continue reading") or scoped_next is not None
+    # The Academy's selection is not necessarily this session's active
+    # narration. Never advance a different reference, implicitly open a new
+    # one, or reset a reader merely because a different item is selected.
+    if scoped_next and (context is None or "pack_narration" not in context
+                        or context["pack_narration"][0] != scoped_next[1]):
+        return PrivateReference("The selected pack is not being read in this conversation. Open selected first.")
     info = re.fullmatch(r"pack info (.+)", command)
     removal = re.fullmatch(r"remove pack (.+)", command)
     reviewing = re.fullmatch(r"(?:pack review|review pack)(?: (.+))?", command)

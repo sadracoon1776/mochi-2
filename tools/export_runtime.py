@@ -78,7 +78,7 @@ REQUIRED_RUNTIME = frozenset({
         "speech.js", "portrait_poke.js", "translation_display.py", "passage_translation.py",
         "translation_provenance.py", "bilingual.py", "latin_reference.py",
         "italian.py", "sumerian_reference.py", "reference_preflight.py", "compositional_reference.py", "library_search.py",
-        "build/mochi_tiny_v1.pt", "build/corpus.txt", "build/corpus_manifest.json",
+        "build/mochi_tiny_v1.pt", "build/mochi_tiny_v1.json", "build/corpus.txt", "build/corpus_manifest.json",
         "input.txt", "grammar.txt", "mochi_chat.txt", "mochi_qa.txt",
     )),
 })
@@ -120,6 +120,78 @@ def full_book_archive(commit):
     return original_book_archive(commit,packs.FULL_BOOK_ARCHIVE)
 
 
+TRAINING_SOURCES=("input.txt","grammar.txt","mochi_chat.txt","mochi_qa.txt")
+TRAINING_PREFIX=APP+"mochi_model/"
+
+
+def training_inventory(read):
+    """Validate the shipped prepared corpus and identify actual source editions.
+
+    This checks byte provenance, not evidence that a model saw this material.
+    A current source file can intentionally differ from the historical source
+    manifest; export it with an explicit mismatch label rather than claiming
+    that it is the recorded edition or rewriting the corpus.
+    """
+    raw=read(TRAINING_PREFIX+"build/corpus_manifest.json")
+    if not 0<len(raw)<=2_000_000:
+        raise ValueError("Training corpus manifest size is invalid.")
+    def unique(pairs):
+        result={}
+        for key,value in pairs:
+            if key in result:raise ValueError("Duplicate training manifest member.")
+            result[key]=value
+        return result
+    manifest=json.loads(raw,object_pairs_hook=unique)
+    if (not isinstance(manifest,dict) or type(manifest.get("schema_version")) is not int
+            or manifest["schema_version"] not in (1,2) or manifest.get("corpus_file")!="corpus.txt"
+            or not isinstance(manifest.get("sources"),list) or manifest.get("missing_sources")!=[]):
+        raise ValueError("Invalid or incomplete training corpus manifest.")
+    corpus=read(TRAINING_PREFIX+"build/corpus.txt")
+    canonical=corpus.replace(b"\r\n",b"\n")
+    text=canonical.decode("utf-8")
+    digest=hashlib.sha256(canonical).hexdigest()
+    if (not corpus or len(corpus)>MAX_FILE or "\x00" in text or "\r" in text
+            or manifest.get("corpus_sha256")!=digest or manifest.get("corpus_characters")!=len(text)
+            or type(manifest.get("unique_paragraphs")) is not int or manifest["unique_paragraphs"]<=0):
+        raise ValueError("Prepared training corpus differs from its manifest.")
+    metadata_raw=read(TRAINING_PREFIX+"build/mochi_tiny_v1.json")
+    if not 0<len(metadata_raw)<=100_000:
+        raise ValueError("Bundled checkpoint metadata exceeds its limit.")
+    metadata=json.loads(metadata_raw,object_pairs_hook=unique)
+    # Mirrors the native startup check: the historical v1 checkpoint
+    # recorded Windows CRLF bytes, the corpus manifest canonical LF.
+    if (not isinstance(metadata,dict) or metadata.get("checkpoint")!="mochi_tiny_v1.pt"
+            or metadata.get("corpus_sha256") not in
+            {digest,hashlib.sha256(canonical.replace(b"\n",b"\r\n")).hexdigest()}):
+        raise ValueError("Bundled checkpoint metadata differs from prepared corpus.")
+    recorded={}
+    for row in manifest["sources"]:
+        if (not isinstance(row,dict) or row.get("name") not in TRAINING_SOURCES or row["name"] in recorded
+                or type(row.get("bytes")) is not int or not 0<row["bytes"]<=MAX_FILE
+                or not isinstance(row.get("sha256"),str) or not re.fullmatch(r"[0-9a-f]{64}",row["sha256"])):
+            raise ValueError("Invalid or duplicate training source manifest entry.")
+        recorded[row["name"]]=row
+    if set(recorded)!=set(TRAINING_SOURCES):
+        raise ValueError("Training source manifest omits a required source.")
+    sources=[]
+    for name in TRAINING_SOURCES:
+        current=read(TRAINING_PREFIX+name)
+        if not current or len(current)>MAX_FILE or b"\x00" in current:
+            raise ValueError("Invalid required training source: "+name)
+        current.decode("utf-8-sig")
+        current_sha=hashlib.sha256(current).hexdigest()
+        row=recorded[name]
+        sources.append({"name":name,"bytes":len(current),"sha256":current_sha,
+                        "recorded_bytes":row["bytes"],"recorded_sha256":row["sha256"],
+                        "status":"manifest_matched" if (len(current),current_sha)==(row["bytes"],row["sha256"])
+                                  else "current_edition_not_matched"})
+    return {"corpus_sha256":digest,"corpus_characters":len(text),
+            "corpus_newline_normalization":"CRLF to LF",
+            "checkpoint_recorded_corpus_sha256":metadata["corpus_sha256"],"sources":sources,
+            "matched_sources":sum(row["status"]=="manifest_matched" for row in sources),
+            "weight_exposure_verified":False}
+
+
 def export(ref: str, output: Path, source_sha: str | None) -> dict:
     commit = git("rev-parse", "--verify", ref + "^{commit}").decode().strip()
     tree = git("rev-parse", commit + "^{tree}").decode().strip()
@@ -147,6 +219,7 @@ def export(ref: str, output: Path, source_sha: str | None) -> dict:
     missing = required_paths() - set(by_path)
     if missing:
         raise ValueError("Selected commit lacks required runtime assets: " + ", ".join(sorted(missing)))
+    training=training_inventory(lambda path:git("cat-file","blob",by_path[path][0]))
     rows = references.parse(git("cat-file", "blob", by_path[APP + references.MANIFEST][0]))
     for name, row in rows.items():
         references.verify_bytes(name, git("cat-file", "blob", by_path[APP + name][0]), row)
@@ -242,6 +315,7 @@ No signed release or clean Windows installation is implied by this ZIP.
             manifest = {"format":"mochi-runtime-source-export/1", "source_commit":source_sha or commit,
                         "git_tree":tree, "signed_update":False, "contains_owner_data":False,
                         "requires_prepared_dependencies":True, "optional_piper_assets_bundled":False,
+                        "training_source_integrity":training,
                         "files":records}
             add(archive, "EXPORT-MANIFEST.json", (json.dumps(manifest,indent=2)+"\n").encode())
         with zipfile.ZipFile(temporary) as check:

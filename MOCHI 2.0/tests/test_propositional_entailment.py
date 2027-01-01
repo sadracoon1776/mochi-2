@@ -4,6 +4,7 @@ Evaluation only; no data training, live claims or external provider.
 """
 import itertools
 import random
+import re
 import unittest
 
 from mochi_model import offline_reasoning
@@ -31,6 +32,41 @@ def oracle_cases(seed,count):
         yield prompt,expected
 
 
+def certificate_valid(question,result):
+    """Independently reconstruct allowed implications from synthetic oracle text.
+
+    Validate each exact edge and the conclusion/contradiction witness endpoints;
+    this checks the explanation as well as the truth-table verdict.
+    """
+    clauses=question.split(". ")
+    def lit(raw):return (raw.removeprefix("not ").lower(),not raw.startswith("not "))
+    def neg(pair):return pair[0],not pair[1]
+    allowed=set()
+    for clause in clauses[:-1]:
+        if clause.startswith("If "):
+            a,b=map(lit,clause[3:].split(" then "))
+            allowed.update(((a,b),(neg(b),neg(a))))
+        else:
+            a,v=clause.split(" is ")
+            fact=(a.lower(),v=="true")
+            allowed.add((neg(fact),fact))
+    match=re.fullmatch(r"Is ([A-Z]) (true|false)\?",clauses[-1])
+    target=(match[1].lower(),match[2]=="true")
+    if result.status=="insufficient":
+        return not result.certificate
+    chains=[]
+    for statement in result.certificate:
+        chain=[(a,b=="true") for a,b in re.findall(r"([a-z0-9_-]+)=(true|false)",statement)]
+        if len(chain)<2 or any(edge not in allowed for edge in zip(chain,chain[1:])):
+            return False
+        chains.append(chain)
+    if result.status=="supported":
+        return (len(chains)==1 and
+                (chains[0][0],chains[0][-1])==((neg(target),target) if result.answer=="Yes." else (target,neg(target))))
+    return (len(chains)==2 and chains[0][0]==chains[1][-1] and
+            chains[0][-1]==chains[1][0] and chains[0][0]==neg(chains[0][-1]))
+
+
 class UnaryProofTests(unittest.TestCase):
     def test_truth_table_oracle(self):
         for prompt,expected in oracle_cases(9321701,1500):
@@ -38,6 +74,7 @@ class UnaryProofTests(unittest.TestCase):
                 result=offline_reasoning.solve(prompt)
                 self.assertIsNotNone(result)
                 self.assertEqual((result.status,result.answer),expected)
+                self.assertTrue(certificate_valid(prompt,result),result.certificate)
 
     def test_unrooted_obligations_and_conflicts(self):
         examples=(

@@ -1,6 +1,7 @@
 """Read-only contract for the committed-tree runtime exporter and updater."""
 import importlib.util
 import io
+import json
 import hashlib
 import zipfile
 import tempfile
@@ -42,6 +43,40 @@ class RuntimeExportInventory(unittest.TestCase):
                 local.parent.mkdir(parents=True,exist_ok=True)
                 local.write_text("user version",encoding="utf-8")
                 self.assertFalse(update.wanted(path))
+
+    def test_prepared_corpus_integrity_and_current_source_edition_receipt(self):
+        prefix=exporter.TRAINING_PREFIX
+        names=("build/corpus.txt","build/corpus_manifest.json","build/mochi_tiny_v1.json",*exporter.TRAINING_SOURCES)
+        files={prefix+name:(ROOT/prefix/name).read_bytes() for name in names}
+        result=exporter.training_inventory(files.__getitem__)
+        self.assertEqual(result["matched_sources"],4)
+        self.assertFalse(result["weight_exposure_verified"])
+        metadata_path=prefix+"build/mochi_tiny_v1.json"
+        self.assertIn(metadata_path,exporter.required_paths())
+        metadata=json.loads(files[metadata_path])
+        with self.assertRaisesRegex(ValueError,"checkpoint metadata differs"):
+            exporter.training_inventory({**files,metadata_path:json.dumps({**metadata,"corpus_sha256":"a"*64}).encode()}.__getitem__)
+        self.assertEqual(result["corpus_sha256"],"c15ad35a5517795a33abe5cbb1ce41d21fb0a0181bd2a07e96ff86aec208a23a")
+        corpus=prefix+"build/corpus.txt"
+        # A Windows checkout may have CRLF, while the original corpus
+        # manifest hashes the canonical LF generated text.
+        self.assertEqual(exporter.training_inventory({**files,corpus:files[corpus].replace(b"\r\n",b"\n")}.__getitem__),result)
+        with self.assertRaisesRegex(ValueError,"corpus differs"):
+            exporter.training_inventory({**files,corpus:files[corpus]+b"tampered"}.__getitem__)
+        manifest_path=prefix+"build/corpus_manifest.json"
+        manifest=json.loads(files[manifest_path])
+        bad={**manifest,"sources":manifest["sources"][:-1]}
+        with self.assertRaisesRegex(ValueError,"omits"):
+            exporter.training_inventory({**files,manifest_path:json.dumps(bad).encode()}.__getitem__)
+        bad={**manifest,"sources":manifest["sources"]+[manifest["sources"][0]]}
+        with self.assertRaisesRegex(ValueError,"duplicate"):
+            exporter.training_inventory({**files,manifest_path:json.dumps(bad).encode()}.__getitem__)
+        changed=exporter.training_inventory({**files,prefix+"input.txt":files[prefix+"input.txt"]+b"new source edition"}.__getitem__)
+        self.assertEqual(changed["matched_sources"],3)
+        item=next(r for r in changed["sources"] if r["name"]=="input.txt")
+        self.assertEqual(item["status"],"current_edition_not_matched")
+        self.assertNotEqual(item["sha256"],item["recorded_sha256"])
+        self.assertEqual(changed["corpus_sha256"],result["corpus_sha256"])
 
     def test_only_curated_shortcut_icons_export_and_update(self):
         expected={"icons/mochi.ico","icons/run.ico","icons/updater.ico"}

@@ -117,7 +117,7 @@ class PassageHTTP(unittest.TestCase):
                     headers={"Content-Type":"application/json"}
                     if origin:headers["Origin"]=origin
                     if host:headers["Host"]=host
-                    request=Request(url+path,data=json.dumps(body).encode(),headers=headers)
+                    request=Request(url+path,data=body if isinstance(body,bytes) else json.dumps(body).encode(),headers=headers)
                     try:
                         with urlopen(request,timeout=5) as response:return response.status,json.load(response)
                     except HTTPError as error:return error.code,json.load(error)
@@ -132,11 +132,29 @@ class PassageHTTP(unittest.TestCase):
                     for bad in ({**payload,"local_model":True},{**payload,"source":"auto"},
                                 {**payload,"text":"x"*2401},{**payload,"target":"invalid"},{"text":"Hello!","target":"italian"}):
                         self.assertEqual(post(bad)[0],400,bad)
+                    # Duplicate keys, invalid Unicode and deeply nested JSON
+                    # must be rejected before any translator or model call.
+                    with patch.object(passage,"preview",side_effect=AssertionError("Malformed request reached translator")):
+                        for malformed in (b'{"text":"fixture","text":"Hello!","source":"en","target":"italian"}',
+                                          b'{"text":"\\ud800","source":"en","target":"italian"}',
+                                          b'{"text":'+b'['*32+b'"x"'+b']'*32+b',"source":"en","target":"italian"}',
+                                          b'{"text":NaN,"source":"en","target":"italian"}'):
+                            status,response=post(malformed)
+                            self.assertEqual(status,400)
+                            self.assertNotIn("fixture",json.dumps(response))
+                        self.assertEqual(post(b'x'*24001)[0],413)
                     code,blocked=post({**payload,"text":"Hello! API\nkey = fixture-secret."})
                     self.assertEqual(code,200);self.assertEqual(blocked["status"],"withheld")
                     self.assertNotIn("fixture-secret",json.dumps(blocked))
                     # Existing manual endpoint is unchanged.
                     self.assertEqual(post({"text":"Hello!","target":"italian"},path="/translate-display")[1]["translation"],"Ciao!")
+                    # The native server remains responsive after rejecting
+                    # malformed/oversize inputs; the translator did not
+                    # alter identity, model state or any local data.
+                    with urlopen(url+"/health",timeout=5) as response:
+                        health=json.load(response)
+                    self.assertEqual(health["status"],"ready")
+                    self.assertEqual(health["agent"],"mochi-local")
                 self.assertEqual(before,files())
             finally:server.shutdown();server.server_close()
 

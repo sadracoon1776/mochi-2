@@ -29,6 +29,8 @@ jobs:
         python-version: ["3.13"]
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
@@ -46,6 +48,8 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
@@ -64,6 +68,7 @@ jobs:
       - run: python tools/browser_button_audit.py --script browser_ollama_install.py --output browser-audit
       - run: python tools/browser_button_audit.py --script browser_piper_setup.py --output browser-audit
       - run: python tools/browser_button_audit.py --script browser_button_edges.py --output browser-audit
+      - run: python tools/browser_button_audit.py --script browser_hud_final_edges.py --output browser-audit
       - run: python tools/browser_button_audit.py --script browser_italian_voice.py --output browser-audit
       - run: python tools/browser_button_audit.py --script browser_ui_resources.py --output browser-audit
       - run: python tools/browser_button_audit.py --script browser_document_drop.py --output browser-audit
@@ -83,6 +88,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
@@ -98,6 +105,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
@@ -105,6 +113,8 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - run: python -m pip install --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple "torch>=2.6,<3.0"
       - run: python tools/lab_release_gate.py --output lab-results
+      - run: python ../tools/export_runtime.py --ref HEAD --output lab-results/runtime.zip
+      - run: python ../tools/verify_runtime_delivery.py lab-results/runtime.zip --ref HEAD
       - uses: actions/upload-artifact@v4
         if: always()
         with:

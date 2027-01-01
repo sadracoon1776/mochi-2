@@ -1,5 +1,6 @@
 """Fresh explicit cross-shelf search test deck, using real native chat."""
 import hashlib
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -131,6 +132,58 @@ class OfflineLibrarySearchTests(unittest.TestCase):
         folder=packs.folder(self.app);folder.mkdir()
         (folder/"broken.json").write_text('{"id":"broken","about":null}')
         self.expect("Search library: Japanese miso tofu soup","Study world-home-cooking","source(s) unavailable")
+    def test_untrusted_match_metadata_cannot_echo_credential_or_broken_unicode(self):
+        folder=packs.folder(self.app);folder.mkdir()
+        rows=[]
+        for topic,source in (("Boron fixture password = audit-secret","fixture"),
+                             ("Broken title \ud800","fixture"),
+                             ("Password guide","fixture")):
+            rows.append({"topic":topic,"status":"hypothesis","text":"unique peacock sentinel",
+                         "source":source,"keywords":[],"review":False})
+        (folder/"fixture.json").write_text(json.dumps({"id":"fixture","title":"Test fixture",
+            "about":{"version":"1"},"knowledge":rows,"speech":[]}),encoding="utf-8")
+        before=(folder/"fixture.json").read_bytes()
+        with patch.object(brain.BrainAdapter,"generate",side_effect=AssertionError("No model")):
+            result=self.expect("Search library: unique peacock sentinel","Password guide","protected metadata",
+                               "unavailable","1 matching locations")
+        self.assertNotIn("audit-secret",result)
+        self.assertNotIn("Broken title",result)
+        self.assertEqual(before,(folder/"fixture.json").read_bytes())
+        # Credential-like data in source receipts is also withheld, even if
+        # the matching topic and text are ordinary.
+        rows[0]["topic"]="Ordinary topic";rows[0]["source"]="API key = second-fixture-secret"
+        (folder/"fixture.json").write_text(json.dumps({"id":"fixture","title":"Test fixture",
+            "about":{"version":"1"},"knowledge":rows[:1],"speech":[]}),encoding="utf-8")
+        result=self.expect("Search library: unique peacock sentinel","protected metadata")
+        self.assertNotIn("second-fixture-secret",result)
+        self.assertNotIn("Ordinary topic",result)
+
+    def test_malformed_explicit_pagination_never_reads_sources(self):
+        from mochi_model import library_search
+        for query in ("chapter | page 0","chapter | page 011","chapter | page -1",
+                      "chapter | page 11","chapter | page x","chapter | page 1 | page 2"):
+            with self.subTest(query=query),patch.object(library_search.Search,"entries",
+                    side_effect=AssertionError("Rejected syntax must not search")):
+                self.expect("Search books: "+query,"No search was run")
+
+    def test_protected_phrase_direct_handler_before_material_access(self):
+        from mochi_model import library_search
+        with patch.object(library_search.Search,"entries",side_effect=AssertionError("Do not search")):
+            out=library_search.handle(self.app,self.owner,"Search library: password = local-fixture")
+        self.assertIn("withheld",str(out))
+        self.assertNotIn("local-fixture",str(out))
+
+    def test_malformed_late_pack_entry_cannot_admit_partial_source_locations(self):
+        folder=packs.folder(self.app);folder.mkdir()
+        entry={"topic":"Unique topic","text":"unverified synthetic sentinel","source":"fixture",
+               "status":"project_statement","keywords":[],"review":False}
+        (folder/"malformed.json").write_text(json.dumps({"id":"malformed","title":"Malformed test",
+            "about":{},"knowledge":[entry,{**entry,"topic":"Broken","source":None}],"speech":[]}))
+        result=self.expect("Search library: unverified synthetic sentinel","No literal matching","unavailable")
+        self.assertNotIn("Unique topic",result)
+        self.assertNotIn("Malformed test",result)
+        self.expect("Search library: Japanese miso tofu soup","Study world-home-cooking")
+
     def test_literal_cross_page_and_number_boundary(self):
         from mochi_model import library_search
         search=library_search.Search(self.app,"azure fern")

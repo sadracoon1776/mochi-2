@@ -32,12 +32,12 @@ for label,module in (("baseline",baseline),("candidate",candidate)):
         results=[module.solve(prompt) for prompt,_ in rows]
         timings.append((time.process_time_ns()-start)/len(rows)/1000)
     counter=collections.Counter()
-    for (_,expected),result in zip(rows,results):
+    for (prompt,expected),result in zip(rows,results):
         got=(result.status,result.answer) if result else None
         counter["exact" if got==expected else "incorrect"]+=1
         if got!=expected and result and result.status=="supported":counter["wrong_supported"]+=1
         if label=="candidate" and result and result.status in {"supported","contradictory"}:
-            if not result.certificate:counter["missing_witness"]+=1
+            if not deck.certificate_valid(prompt,result):counter["missing_witness"]+=1
     counts[label]=dict(counter)
     times[label]=round(statistics.median(timings),3)
 print(json.dumps({"baseline_ref":ref,"cases":len(rows),**counts,"cpu_us_per_query":times,
