@@ -283,6 +283,22 @@ def scoped_storage_question(text):
             _storage_scope(scope),subject)
 
 
+
+def explicit_interest_target(text):
+    """A bounded enthusiastic preference, not a claimed habitual activity."""
+    if not isinstance(text,str) or len(text)>140 or "?" in text or "\n" in text:
+        return None
+    s=statement_normalized(text)
+    m=re.fullmatch(r"i(?:'m| am) (?:really into|really fond of|a big fan of) ([a-z][a-z ' -]{1,39})",s)
+    if not m or not _plain_object(m[1]):
+        return None
+    value=m[1].strip()
+    if re.match(r"^(?:my|your|our|the (?:building|office|house|account|room)|you|it|this|that|him|her|them)\b",value):
+        return None
+    if re.search(r"\b(?:debt|trouble|weeks?|months?|years?|hours?|minutes?|today|tomorrow|yesterday|currently|right now|pretend|suppose|maybe|probably|formerly|used to|story|fiction|said|told|wish|would|could|should|only|instead|at|from|until|since|ago)\b",value):
+        return None
+    return value
+
 def note_signature(text):
     s = statement_normalized(text)
     if scoped:=scoped_storage_note(text):return scoped
@@ -290,6 +306,8 @@ def note_signature(text):
     if changed:=work_transition_note(text):return changed
     if s.endswith("?"):
         return ("literal", s)  # an open question is not an asserted fact
+    if target:=explicit_interest_target(text):
+        return ("liking",target)
     for pattern in (r"i (?:like|enjoy) (.+)", r"(.+) is something i (?:like|enjoy)"):
         found = re.fullmatch(pattern, s)
         if found and _plain_object(found[1]):

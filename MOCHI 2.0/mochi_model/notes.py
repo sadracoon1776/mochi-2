@@ -1083,12 +1083,15 @@ def _from_notes(store, agent_id, question):
             return "I have multiple relevant residence notes: " + "; ".join(
                 describe(resident) for resident in selected[:8]) + ". Which one is current?"
         # Fall through to existing retrieval for exact other owner notes.
-    family_question = re.fullmatch(rf"(?:what is my ({memory._FAMILY_ROLE})'s name|what is the name of my ({memory._FAMILY_ROLE})|what is my ({memory._FAMILY_ROLE}) called)", q)
+    family_question = re.fullmatch(rf"(?:what is my ({memory._FAMILY_ROLE})'s name|what is the name of my ({memory._FAMILY_ROLE})|what is my ({memory._FAMILY_ROLE}) called|who is my ({memory._FAMILY_ROLE})(?: again)?|what (?:name )?does my ({memory._FAMILY_ROLE}) go by)(?: again)?", personal_q)
     if family_question:
         role_name = next(v for v in family_question.groups() if v)
         names = list(dict.fromkeys(row[1] for fact in facts if (row := memory.family_name(fact)) and row[0] == role_name))
         names += [row[1] for fact in facts if (row := memory.family_residence(fact)) and row[0] == role_name and row[1] not in names]
         if names:
+            alias = any((row:=memory.family_name(fact)) and row[0]==role_name and re.search(r"\bgoes by\b",fact,re.I) for fact in facts)
+            if alias and len(names)==1:
+                return "You told me your " + role_name + " goes by " + names[0] + "."
             return "You told me your " + role_name + (" is named " if len(names) == 1 else " names include ") + " and ".join(names[:8]) + "."
     pet_names = re.fullmatch(rf"(?:what are my ({memory._PET_KIND})s(?:' names| names| called)|what my ({memory._PET_KIND})s are called|what are the names of my ({memory._PET_KIND})s|what did i name my ({memory._PET_KIND})s)", personal_q)
     if not pet_names:
@@ -1164,7 +1167,8 @@ def _from_notes(store, agent_id, question):
             lines.append("You have conflicting saved preferences about " + ", ".join(contested)
                          + ". Which is current?")
         return "\n".join(lines) or None
-    asked = _asked(question)
+    named_pet_question=re.fullmatch(rf"(?:what (?:name )?does my ({memory._PET_KIND}) go by|what is the name of my ({memory._PET_KIND}) again|what is my ({memory._PET_KIND}) called again)",personal_q)
+    asked = (next(v for v in named_pet_question.groups() if v),True) if named_pet_question else _asked(question)
     if not asked:
         return None
     thing, wants_name = asked

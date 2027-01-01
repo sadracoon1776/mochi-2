@@ -75,12 +75,23 @@ def occupation_question(text):
     return "", subject, bool(past)
 
 
+
+def owner_report_surface(text):
+    """Remove one explicit conversational preface, never an embedded claim.
+
+    The caller still must validate the entire remaining assertion against
+    the existing owner-fact grammar. Do not strip conditional, quoted,
+    negated, third-party, future or hypothetical wording.
+    """
+    if not isinstance(text,str):return text
+    return re.sub(r"^\s*(?:(?:hi(?: there)?|hey(?: mochi)?|hello(?: mochi)?),\s*|(?:for the record|by the way|just so you know),\s+)", "",text, count=1, flags=re.I)
+
 def family_name(text):
     if not isinstance(text,str) or len(text)>140 or "?" in text or "\n" in text:
         return None
-    clean = text.strip().replace("’", "'").rstrip(".! ")
+    clean = owner_report_surface(text).strip().replace("’", "'").rstrip(".! ")
     name = r"[A-Za-z'-]{1,30}"
-    direct = re.fullmatch(rf"my ({_FAMILY_ROLE})(?:'s name is| is (?:called|named)) ({name})",clean,re.I)
+    direct = re.fullmatch(rf"my ({_FAMILY_ROLE})(?:'s name is| is (?:called|named)| goes by) ({name})",clean,re.I)
     declared = re.fullmatch(rf"i have (?:a|an) ({_FAMILY_ROLE}) (?:named|called) ({name})",clean,re.I)
     reversed_role = re.fullmatch(rf"({name}) is my ({_FAMILY_ROLE})",clean,re.I)
     match = direct or declared or reversed_role
@@ -585,11 +596,24 @@ def natural_note(text):
     """
     if not isinstance(text, str) or len(text) > 140 or "?" in text or "\n" in text:
         return None
+    surface=owner_report_surface(text)
+    if surface!=text:
+        clean_surface=surface.strip().rstrip(".! ")
+        if family_name(clean_surface):
+            return clean_surface
+        named_pet=re.fullmatch(rf"my ({_PET_KIND}) (is (?:called|named)|goes by) ({_PROPER})",clean_surface,re.I)
+        if (named_pet and re.fullmatch(_PROPER,named_pet[3]) and named_pet[3].casefold() not in
+                {"he","she","it","they","we","i","you","someone","anyone","nobody","everyone","this","that","maybe","perhaps","probably","apparently","unknown"}):
+            return f"my {named_pet[1].casefold()} is called {named_pet[3]}" if named_pet[2].casefold()=="goes by" else clean_surface
     if name := natural_name(text):
         return f"my name is {name}"
     clean = re.sub(r"^actually,? ", "", text.strip(), flags=re.I).rstrip(".! ")
     if not clean or re.search(r"\b(is not|is no longer|isn't|are not|are no longer|aren't)\b", clean, re.I):
         return None
+    alias=re.fullmatch(rf"my ({_PET_KIND}) (is (?:named|called)|goes by) ({_PROPER})",clean,re.I)
+    if (alias and re.fullmatch(_PROPER,alias[3]) and alias[3].casefold() not in
+            {"he","she","it","they","we","i","you","someone","anyone","nobody","everyone","this","that","maybe","perhaps","probably","apparently","unknown"}):
+        return f"my {alias[1].casefold()} is called {alias[3]}" if alias[2].casefold()=="goes by" else clean
     if ownership_fact(clean) or work_note(clean) or family_residence(clean) or family_name(clean) or family_occupation(clean) or pet_group(clean) or pet_color(clean):
         return clean
     signature = consolidation.note_signature(clean)
@@ -634,6 +658,13 @@ def _save_note(application, agent_id, content, *, revision_locked):
     if not duplicate and (position := consolidation.reported_location_note(content)):
         duplicate = next((item for item in reversed(saved)
                           if consolidation.reported_location_note(item["content"]) == position), None)
+    new_interest=consolidation.explicit_interest_target(content)
+    signature=consolidation.note_signature(content)
+    if signature[0]=="liking" and any(
+            consolidation.note_signature(item["content"])==signature
+            and (new_interest or consolidation.explicit_interest_target(item["content"]))
+            for item in saved):
+        return None  # same explicit positive preference, not a new independent fact
     if (occupation := family_occupation(content)) and any(
             parsed and parsed[0] == occupation[0] and parsed[1].casefold() == occupation[1].casefold()
             and parsed[2] == occupation[2]
@@ -1046,7 +1077,11 @@ def pastimes(application, agent_id, text):
     """
     q = consolidation.normalized(text)
     if not re.fullmatch(r"(?:what|which) (?:hobby|hobbies|pastime|pastimes|activities|activity) do i (?:like|enjoy)"
-                        r"|what (?:is|are) my (?:hobby|hobbies|pastime|pastimes)", q):
+                        r"|what (?:is|are) my (?:hobby|hobbies|pastime|pastimes)"
+                        r"|any (?:hobbies|pastimes|interests) of mine (?:you know about|you remember)"
+                        r"|do you (?:know|remember) (?:any of )?my (?:hobbies|pastimes|interests)"
+                        r"|which (?:hobbies|pastimes|interests) have i told you about"
+                        r"|what (?:activities|hobbies|pastimes|interests) did i say i (?:like|enjoy)", q):
         return None
     if agent_id != "mochi-local" or application.runtime.consent_ledger is not None:
         return "Pastime recall requires authorized local owner memory access."
