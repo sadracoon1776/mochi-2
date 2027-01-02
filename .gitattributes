@@ -21,3 +21,11 @@ evaluation/doctrines/** -text
 "MOCHI 2.0/mochi_model/build/corpus.txt" -text
 "MOCHI 2.0/mochi_model/build/corpus_manifest.json" -text
 "MOCHI 2.0/mochi_model/build/mochi_tiny_v1.json" -text
+
+# Preserve the exact pinned cuneiform assets, including original font license
+# and source records, on Windows checkout as well as in signed exports.
+"MOCHI 2.0/mochi_model/palette.json.zlib" binary
+"MOCHI 2.0/mochi_model/NotoSansCuneiform-Regular.otf" binary
+"MOCHI 2.0/mochi_model/NotoSansCuneiform-OFL.txt" -text
+"MOCHI 2.0/mochi_model/cuneiform-font-source.json" -text
+"MOCHI 2.0/mochi_model/cuneiform-source.md" -text
