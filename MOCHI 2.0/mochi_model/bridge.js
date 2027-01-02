@@ -130,9 +130,10 @@
     'border:1px solid currentColor;border-radius:999px;padding:3px 10px;cursor:pointer;text-decoration:none}';
   document.head.appendChild(style);
 
-  function show(text, who) {
+  function show(text, who, retention) {
     const bubble = document.createElement('div');
     bubble.className = who ? 'msg ' + who : 'msg';
+    if (retention) bubble.dataset.screenRetention = retention;
     bubble.textContent = text;
     log.appendChild(bubble);
     log.scrollTop = log.scrollHeight;
@@ -708,7 +709,7 @@
     if (typeof code === 'string' && /^[a-f0-9]{16}$/.test(code)) pendingConflict = code;
     const visible = reply.reference_only === true && typeof reply.display_text === 'string' ? reply.display_text : reply.text;
     return {text: (visible || '(empty reply)') + extra, command: false, conflictCode: pendingConflict, reasoning: reply.reasoning, decision: reply.decision,
-      presentation: reply.presentation, writing: reply.writing, referenceOnly: reply.reference_only === true,privateTurn:reply.private_turn===true};
+      presentation: reply.presentation, writing: reply.writing, referenceOnly: reply.reference_only === true,privateTurn:reply.private_turn!==false};
   }
   // Approve and Reject buttons, so nobody has to type a review code
   function addDecisions(bubble, text, dispatch=say) {
@@ -888,8 +889,9 @@
     busy = true;
     form.setAttribute('aria-busy', 'true');
     log.querySelectorAll('.lab-actions button, .memory-conflict-actions button').forEach(button => { button.disabled = true; });
-    show(displayText || prompt, 'user');
-    const waiting = show('Thinking…');
+    // Do not persist either half until the server returns its privacy decision.
+    const userBubble = show(displayText || prompt, 'user', 'private');
+    const waiting = show('Thinking…', null, 'private');
     mood('thinking');
     try {
       const reply = await ask(prompt);
@@ -897,6 +899,12 @@
         toolConflict=null;
         if(currentTool){currentTool.status.textContent='Memory choice resolved or cancelled in chat.';}
         document.querySelectorAll('#mochi-mini-desktop .memory-conflict-actions button').forEach(b=>b.disabled=true);
+      }
+      // Ordinary panel commands retain their existing refresh behavior.
+      // For chat, only an explicit nonprivate reply may release the pair.
+      if (reply.privateTurn === false || (reply.command && reply.privateTurn !== true)) {
+        delete userBubble.dataset.screenRetention;
+        delete waiting.dataset.screenRetention;
       }
       waiting.textContent = reply.text;
       // Keep the existing manual verified preview for all short chat replies

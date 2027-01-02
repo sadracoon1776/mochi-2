@@ -69,8 +69,45 @@ def main():
                 expect(page.locator("#messages")).to_contain_text("I added picker.html")
                 assert (documents.folder(app)/"picker.html.txt").read_text()=="Picker document text."
                 assert len(uploads)==2 and not unwanted and not errors,(uploads,unwanted,errors)
+                # The import above is durable; pasted one-turn native text
+                # work must respect the actual backend privacy receipt.
+                box.fill("Thank you");box.press("Enter")
+                expect(page.locator("#messages")).to_contain_text("You're welcome.")
+                expect(page.locator("#chatForm")).to_have_attribute("aria-busy","false")
+                marker="deskcanary-9f72"
+                box.fill("Number these items: "+marker+", pencil")
+                with page.expect_response(lambda r:r.url.endswith("/chat")) as receipt:
+                    box.press("Enter")
+                result=receipt.value.json()
+                assert result["private_turn"] is True and result["history_retained"] is False
+                expect(page.locator("#messages")).to_contain_text("1. "+marker)
+                expect(page.locator("#chatForm")).to_have_attribute("aria-busy","false")
+                snapshot=page.evaluate("JSON.stringify({local:{...localStorage},session:{...sessionStorage}})")
+                assert marker not in snapshot and "You're welcome." in snapshot
+                assert not any(marker.encode() in path.read_bytes() for path in Path(tmp).rglob("*.json"))
+                # A failed request must not release the pending payload into
+                # the refresh cache either. Only this request uses a mock.
+                failure_marker="failedcanary-81ea"
+                def fail_chat(route):
+                    if failure_marker in (route.request.post_data or ""):
+                        route.fulfill(status=503,content_type="application/json",body='{"error":"synthetic failure"}')
+                    else:
+                        route.continue_()
+                page.route("**/chat",fail_chat)
+                box.fill("Number these items: "+failure_marker+", pencil");box.press("Enter")
+                expect(page.locator("#messages")).to_contain_text("synthetic failure")
+                expect(page.locator("#chatForm")).to_have_attribute("aria-busy","false")
+                snapshot=page.evaluate("JSON.stringify({local:{...localStorage},session:{...sessionStorage}})")
+                assert failure_marker not in snapshot and marker not in snapshot and "You're welcome." in snapshot
+                page.unroute("**/chat",fail_chat)
+                page.reload()
+                expect(page.locator('button[aria-label="Add or drop a document into chat"]')).to_be_visible()
+                expect(page.locator("#messages")).to_contain_text("You're welcome.")
+                expect(page.locator("#messages")).not_to_contain_text(marker)
+                expect(page.locator("#messages")).not_to_contain_text(failure_marker)
+                assert not unwanted and not errors,(unwanted,errors)
                 browser.close()
-                print("PASS: real Chromium drop, HTML sanitized, offline recall, picker preserved, external URL refused, no external requests or JS errors.")
+                print("PASS: private pasted work not retained by browser refresh or backend memory. PASS: real Chromium drop, HTML sanitized, offline recall, picker preserved, external URL refused, no external requests or JS errors.")
         finally:
             server.shutdown();server.server_close()
 

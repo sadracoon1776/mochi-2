@@ -14,6 +14,11 @@ class DocumentDropTests(unittest.TestCase):
         root=Path(__file__).resolve().parents[1]
         subprocess.run(["node",str(root/"tests/document_drop_events.js")],cwd=root,check=True,capture_output=True,timeout=20)
 
+    @unittest.skipUnless(shutil.which("node"),"Node is required for screen persistence simulation")
+    def test_pending_and_private_screen_bubbles_never_persist(self):
+        root=Path(__file__).resolve().parents[1]
+        subprocess.run(["node",str(root/"tests/screen_retention_events.js")],cwd=root,check=True,capture_output=True,timeout=20)
+
     def test_local_html_parse_store_and_recall_without_provider(self):
         class NoModel:
             def generate(self,**kwargs):raise AssertionError("HTML intake should never call a provider")
