@@ -58,7 +58,12 @@ class BackupAndUpdateTests(unittest.TestCase):
                  patch.object(backup.shutil, "rmtree", side_effect=OSError("simulated cleanup failure")):
                 response = backup.handle(app, "back up")
             stage, = backups.iterdir()
-            self.assertIn(str(stage), response)
+            # Windows may spell the same temp directory with an 8.3 alias
+            # or a resolved long name. Verify the reported directory identity,
+            # not its platform-dependent spelling.
+            marker = "An incomplete staging copy remains outside the backup catalogue: "
+            self.assertIn(marker, response)
+            self.assertTrue(Path(response.split(marker, 1)[1]).samefile(stage))
             self.assertTrue(stage.name.startswith(".mochi-incomplete-backup-"))
             self.assertEqual((stage / "memory.json").read_bytes(), memories)
             self.assertFalse((stage / "identity.json").exists())
