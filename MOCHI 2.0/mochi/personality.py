@@ -49,6 +49,14 @@ class AffectRegulator:
             "warm_enthusiasm": ("recognize reported progress","keep praise proportionate","separate effort from verified outcomes"),
             "calm_curiosity": ("listen to the user's stated intent","keep facts and interpretations distinct","invite correction without pressure"),
         }[emotion]
+        if context["urgent"] and emotion!="focused_urgency":
+            # Preserve the existing calming/supportive expression, but an
+            # explicit urgent signal must not be lost behind another signal.
+            # This changes guidance only; urgency never grants authority.
+            guidance=("Prioritize immediate safe, relevant next steps without bypassing verification or authority. "
+                      +guidance)
+            protocol=("identify the immediate concern","prioritize safe relevant facts",
+                      "do not bypass verification or authority",*protocol)
         return {"expressive_state": emotion, "tone": tone, "guidance": guidance, "protocol": list(protocol),
                 "reasoning_mode": "evidence_first", "reasoning_policy_changed": False,
                 "permissions_changed": False, "identity_changed": False,
@@ -176,17 +184,43 @@ def explicit_self_report(prompt):
     return label, _SELF_REPORT_LABELS[label], tail
 
 
+def _second_self_report(tail):
+    """Recognize explicit contrasting/additive feelings, not another speaker.
+
+    The immediate form extends the existing "and" grammar. A delayed
+    contrast requires a repeated first-person subject in the same sentence;
+    quoted, negated or conditional continuations do not establish a feeling.
+    """
+    import re
+    labels="|".join(sorted(_SELF_REPORT_LABELS,key=len,reverse=True))
+    degree=r"(?:(?:really|very|quite|somewhat|pretty|deeply|so|extremely|a bit|a little)\s+){0,2}"
+    person=r"(?:i feel|i am|i'm|im)\s+"
+    link=r"(?:and|but|yet|however)\s*,?\s+"
+    immediate=re.match(r"^,?\s*"+link+r"(?:"+person+r")?"+degree+r"("+labels+r")\b(.*)$",tail,re.I)
+    if immediate:
+        match=immediate
+    else:
+        delayed=re.match(r"^([^.!?;]{1,180}?),\s*"+link+person+degree+r"("+labels+r")\b(.*)$",tail,re.I)
+        if (not delayed or _SPEECH_QUOTE.search(delayed[1])
+                or re.search(r'["“”]',delayed[1])
+                or any(q.start()<=delayed.start(2)<q.end() for q in _SPEECH_QUOTE.finditer(tail))):
+            return None
+        label,rest=delayed[2].casefold(),delayed[3].strip()
+        return None if rest.startswith("?") or re.match(r"^(?:if|when)\b",rest,re.I) else label
+    label,rest=match[1].casefold(),match[2].strip()
+    return None if rest.startswith("?") or re.match(r"^(?:if|when)\b",rest,re.I) else label
+
+
 def guidance_signals(prompt):
     """Project an explicit self-report into host guidance, never diagnosis."""
     report=explicit_self_report(prompt)
     if report is None:
         return None
-    import re
     _,group,tail=report
     groups={group}
-    mixed=re.match(r"^,?\s*and\s+(?:(?:i feel|i am|i'm) )?("+ "|".join(sorted(_SELF_REPORT_LABELS,key=len,reverse=True))+r")\b",tail,re.I)
-    if mixed:
-        groups.add(_SELF_REPORT_LABELS[mixed[1].casefold()])
+    second=_second_self_report(tail)
+    if second:
+        groups.add(_SELF_REPORT_LABELS[second])
     return {"conflict_present":False,"user_needs_support":bool(groups & {"difficulty","anxiety","sadness","anger"}),
             "urgent":False,"uncertainty_high":bool(groups & {"certainty","uncertainty","anxiety"}),
             "positive_milestone":False}
@@ -233,9 +267,7 @@ def respond_to_self_report(prompt, *, redact_context=False):
         "positive_milestone": group == "positive" and completion,
     })
     expression=regulation["expressive_state"]
-    mixed=re.match(r"^,?\s*and\s+(?:(?:i feel|i am|i'm) )?("+ "|".join(sorted(_SELF_REPORT_LABELS,key=len,reverse=True))+r")\b",
-                  tail,re.I)
-    second=mixed[1].casefold() if mixed else None
+    second=_second_self_report(tail)
     if second and _SELF_REPORT_LABELS[second]!=group:
         # Both labels were stated by the user, not inferred from sentiment.
         # Mixed affect never changes what counts as evidence.
