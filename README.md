@@ -529,6 +529,17 @@ selection; no durable plan, skill, lesson or personal memory is added.
 These are bounded built-in read-only routes, not arbitrary executable code,
 general autonomous planning or automatic skill learning.
 
+The second experimental slice chains two to four explicitly approved
+read-only list skills: `Chain skills FIRST > SECOND: pear, apple, pear`.
+It validates every named skill before execution, uses the existing DAG
+scheduler for its bounded in-memory plan, independently checks each step,
+and on a rejected pure text result tries one typed alternate implementation.
+Completed steps are not repeated. Intermediate formats are verified
+but only the final skill's output format is displayed; literal items, not
+formatting markers, pass between steps. A stale approval, ambiguous input,
+or failed alternate blocks the result. No persistent workflow/checkpoint,
+arbitrary command, external action, or automatic skill approval is created.
+
 ### Reuse an approved list procedure offline
 
 In the primary chat, propose a short procedure with the existing skill command:

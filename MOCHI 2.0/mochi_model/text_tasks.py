@@ -178,6 +178,30 @@ def skill_invocation(prompt):
     return request.casefold()=="use skill" or bool(re.match(r"(?i)^use skill[ \t]+[^:\r\n]+:",request))
 
 
+def resolve_approved_list_skill(application, owner, name):
+    """Resolve only existing approved text-list procedures, never grant authority."""
+    from .collective import local_owner
+    from mochi import skills
+    if not local_owner(application, owner):
+        return None, (), "Approved local skill use is unavailable in this session."
+    records = [record for record in skills.versions(application.runtime.memory, owner, name)
+               if record.get("status") == "approved"]
+    if len(records) != 1:
+        return None, (), "There is no single current approved skill with that exact name."
+    item, = records
+    data = item["data"]
+    permitted, _ = skills.support_status(application, owner, item)
+    if not permitted:
+        return None, (), "The current skill's reference support needs review."
+    steps = data["steps"]
+    if not isinstance(steps, list) or not 2<=len(steps)<=4 or any(not isinstance(step,str) or len(step)>200 for step in steps):
+        return None, (), "This skill is not a bounded list procedure."
+    operations = tuple(_header_match(step) for step in steps)
+    if operations[-1] not in _COMPOSE_OUTPUT or any(op not in _COMPOSE_LIST for op in operations[:-1]):
+        return None, (), "This skill is guidance only. Only exact list transformations followed by an explicit output format can run here."
+    return item, operations, None
+
+
 def approved_list_skill(application, owner, prompt):
     """Dispatch an exact, currently approved 2–4 step list skill on this input.
 
@@ -189,7 +213,6 @@ def approved_list_skill(application, owner, prompt):
     if not skill_invocation(prompt):
         return None
     from . import collective, consent
-    from mochi import skills
     def reject(text):
         return {"text": text + " Nothing ran.", "status": "clarify"}
     if not collective.local_owner(application, owner):
@@ -202,21 +225,10 @@ def approved_list_skill(application, owner, prompt):
             or consent.protected_memory_text(payload)):
         return reject("Use a bounded, non-protected list of text items.")
     try:
-        records = [record for record in skills.versions(application.runtime.memory, owner, name)
-                   if record.get("status") == "approved"]
-        if len(records) != 1:
-            return reject("There is no single current approved skill with that exact name.")
-        item, = records
+        item, operations, error = resolve_approved_list_skill(application, owner, name)
+        if error:
+            return reject(error)
         data = item["data"]
-        permitted, _ = skills.support_status(application, owner, item)
-        if not permitted:
-            return reject("The current skill's reference support needs review.")
-        steps = data["steps"]
-        if not isinstance(steps, list) or not 2<=len(steps)<=4 or any(not isinstance(step,str) or len(step)>200 for step in steps):
-            return reject("This skill is not a bounded list procedure.")
-        operations = tuple(_header_match(step) for step in steps)
-        if operations[-1] not in _COMPOSE_OUTPUT or any(op not in _COMPOSE_LIST for op in operations[:-1]):
-            return reject("This skill is guidance only. Only exact list transformations followed by an explicit output format can run here.")
         for op in operations:
             result = transform(_COMPOSE_OPS[op] + ": " + payload)
             if result is None or result[2] != "completed":

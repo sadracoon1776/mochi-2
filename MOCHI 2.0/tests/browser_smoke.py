@@ -573,6 +573,23 @@ def main():
                     review.get_by_role("button", name=re.compile("^Approve ")).first.click()
                     reply("Approved.")
                     say("skills", "repo fix v1")
+                    # Actual chat chain invokes only named, owner-approved
+                    # deterministic skills; original review/executor stays intact.
+                    from mochi.governance import Registry
+                    for name, steps in (
+                        ("audit roster clean", "remove exact duplicates from this list; sort this list alphabetically; format this list as a numbered list"),
+                        ("audit roster reverse", "reverse the order; format this list as bullet points"),
+                    ):
+                        say("Skill: "+name+": "+steps, "proposal")
+                        pending=[i for i in Registry(app.runtime.memory).items("mochi-local","skill","proposed")
+                                 if i["data"]["name"]==name]
+                        assert len(pending)==1
+                        say("approve review "+pending[0]["id"],"Approved.")
+                    chain=say("Chain skills audit roster clean > audit roster reverse: Zebra, Apple, Zebra, apple",
+                              "5 verified steps, 0 recovered")
+                    expect(chain).to_contain_text("- Zebra")
+                    expect(chain).to_contain_text("- apple")
+                    expect(chain).to_contain_text("- Apple")
                     say("Change style: concise.", "Proposed, not applied yet")
                     say("Accept identity change", "Changed.")
                     page.get_by_role("button", name="Workspace", exact=True).click()

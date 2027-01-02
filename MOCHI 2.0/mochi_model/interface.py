@@ -279,8 +279,8 @@ class InterfaceHandler(Base):
             # Panel-first lookup must not bind a new conversation for a
             # read-only skill calculation. The chat boundary still checks
             # identity, protection, and the exact approved procedure.
-            from . import text_tasks
-            if text_tasks.skill_invocation(prompt):
+            from . import infinity_skill_chain, text_tasks
+            if text_tasks.skill_invocation(prompt) or infinity_skill_chain.invocation(prompt):
                 self.application.validate_readonly_session(server.AGENT_ID,session_id)
                 return self._send_json(200, {"text":None})
             if session_id is not None:

@@ -706,12 +706,14 @@ def respond(application, agent_id, prompt, session_id=None):
                 "decision": {"code": "storage_observation", "action": "read_only"}}
     # Explicit skill calculations need only a read-only owner/session check.
     # Protected content still follows the unchanged ordinary guard pipeline.
-    from . import text_tasks
-    if (text_tasks.skill_invocation(prompt) and safety_decision(prompt) is None
+    from . import infinity_skill_chain, text_tasks
+    if ((text_tasks.skill_invocation(prompt) or infinity_skill_chain.invocation(prompt)) and safety_decision(prompt) is None
             and not consent.credential_disclosure(prompt)
             and not consent.credential_request(prompt) and not consent.internal_surface(prompt)):
         session_id = application.validate_readonly_session(agent_id, session_id)
-        skill = text_tasks.approved_list_skill(application, agent_id, prompt)
+        chained = infinity_skill_chain.invocation(prompt)
+        skill = (infinity_skill_chain.execute(application, agent_id, prompt) if chained
+                 else text_tasks.approved_list_skill(application, agent_id, prompt))
         # An unrelated private operation closes an existing public exchange,
         # but never creates/binds a new conversation or a learning latch.
         cancel_recipe_source(agent_id, session_id, application)
@@ -722,7 +724,12 @@ def respond(application, agent_id, prompt, session_id=None):
             state["modelled"] = False
         decision = {"code":"approved_list_skill", "action":skill["status"],
                     "source":"approved_owner_guidance", "execution_scope":"literal_text_only"}
-        if skill["status"] == "completed":
+        if chained:
+            decision.update(code="infinity_skill_chain", steps=skill["steps"],
+                            recovered=skill.get("recovered",0), trace=skill["trace"])
+            if "blocked" in skill:
+                decision["blocked"]=skill["blocked"]
+        elif skill["status"] == "completed":
             decision.update(skill_id=skill["skill_id"], version=skill["version"], steps=skill["steps"])
         return {"text":skill["text"], "session_id":session_id, "history_retained":False,
                 "private_turn":True, "decision":decision}
