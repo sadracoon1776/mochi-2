@@ -14,6 +14,7 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from mochi_model import offline_reasoning as candidate
 from mochi_model.model import pathway_routing
+from intentional_proof_changes import verify_differences
 baseline=types.ModuleType("mochi_model._static_grammar_baseline")
 baseline.__package__="mochi_model"
 sys.modules[baseline.__name__]=baseline
@@ -53,6 +54,7 @@ diff=[]
 for q in deck:
     a,b=project(baseline.solve(q)),project(candidate.solve(q))
     if a!=b:diff.append({"prompt":q,"baseline":a,"candidate":b})
+diff,verified_changes=verify_differences(diff)
 times={"baseline":[],"candidate":[]}
 for n in range(9):
     rng.shuffle(deck)
@@ -63,6 +65,6 @@ for n in range(9):
         for q in deck:mod.solve(q)
         times[name].append((time.process_time_ns()-start)/len(deck)/1000)
 med={k:statistics.median(v) for k,v in times.items()}
-print(json.dumps({"cases":len(deck),"differences":diff,"cpu_us_per_query":med,
+print(json.dumps({"cases":len(deck),"differences":diff,"verified_intentional_changes":verified_changes,"cpu_us_per_query":med,
                   "sample_cpu_us":times,"reduction_percent":100*(med["baseline"]-med["candidate"])/med["baseline"],
                   "scope":"warm solver, not whole application or GPU"},indent=2))

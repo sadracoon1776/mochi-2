@@ -15,6 +15,7 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from mochi_model import offline_reasoning as candidate
 from mochi_model.model import pathway_routing
+from intentional_proof_changes import verify_differences
 baseline=types.ModuleType("mochi_model._chained_baseline")
 baseline.__package__="mochi_model"
 sys.modules[baseline.__name__]=baseline
@@ -55,6 +56,7 @@ diff=[]
 for q in regression:
     a,b=project(baseline.solve(q)),project(candidate.solve(q))
     if a!=b:diff.append({"prompt":q,"baseline":a,"candidate":b})
+diff,verified_changes=verify_differences(diff)
 def timing(questions):
     out={"baseline":[],"candidate":[]}
     for i in range(5):
@@ -66,6 +68,6 @@ def timing(questions):
             out[name].append((time.process_time_ns()-start)/len(questions)/1000)
     return {k:round(statistics.median(v),3) for k,v in out.items()}
 print(json.dumps({"baseline":evaluate(baseline),"candidate":evaluate(candidate),"new_cases":len(rows),
-                   "regression_cases":len(regression),"differences":diff,
+                   "regression_cases":len(regression),"differences":diff,"verified_intentional_changes":verified_changes,
                    "old_cpu_us_per_query":timing(regression),"new_cpu_us_per_query":timing([q for q,_ in rows]),
                    "scope":"synthetic finite proofs, matched solver only; not general language or whole-app intelligence"}, indent=2))

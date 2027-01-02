@@ -46,3 +46,17 @@ A compact word-sense disambiguator is worth benchmarking against local
 Qwen and specialized models; [EMNLP 2025](https://aclanthology.org/2025.emnlp-main.45/)
 reports a compact distilled model matching or beating its larger teacher
 under specific conditions. This patch has not yet run those benchmarks.
+
+## Historical gate reconciliation
+
+Exact PR CI discovered six changes in historical projections when the newly
+authored test fixtures entered the automatic AST-extracted comparison deck.
+Each is intentional: one recognized additional literal color, two correct
+new typed conclusions, two new local insufficient outcomes, and one old
+unsupported color answer now withheld. Both baseline revisions and full
+five-field candidate projections are pinned for all six. No prompt is
+excluded; any changed or missing expected delta and every other difference
+continues to fail the gate. Local historical decks: 2,879 and 4,468 cases,
+exactly six verified intentional deltas each, zero unexpected; chained
+1,014/1,014 and unary 2,200/2,200. The local full chat gate could not launch
+because PyTorch is not installed in this workspace; hosted CI remains required.

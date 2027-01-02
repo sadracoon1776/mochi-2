@@ -60,7 +60,8 @@ def main():
             all(row["outcomes"]=={"pass":row["turns"]} for row in stress["rounds"]),
             "local HTTP chat stress regressed")
     summary={"result":"pass","proof_cases":proof["new_cases"],"proof_regression_cases":proof["regression_cases"],
-             "unary_proof_cases":unary["cases"],"grammar_cases":grammar["cases"],"solver_cpu_reduction_percent":grammar["reduction_percent"],
+             "unary_proof_cases":unary["cases"],"grammar_cases":grammar["cases"],
+             "verified_intentional_proof_changes":len(proof.get("verified_intentional_changes",[])),"solver_cpu_reduction_percent":grammar["reduction_percent"],
              "conversation_score":score["score"],"conversation_max":score["maximum"],"stress_turns":stress["total_chat_turns"],
              "scope":"Synthetic solver and actual offline HTTP chat; separate UI, OS, live model and human translation gates remain."}
     (output/"summary.json").write_text(json.dumps(summary,indent=2),encoding="utf-8")
