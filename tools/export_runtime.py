@@ -77,7 +77,7 @@ REQUIRED_RUNTIME = frozenset({
         "hud_i18n.js", "desktop.js", "bridge.js", "pats.js", "extras.js", "sakura.js", "layout.js",
         "speech.js", "portrait_poke.js", "translation_display.py", "passage_translation.py",
         "translation_provenance.py", "bilingual.py", "latin_reference.py",
-        "italian.py", "italian_everyday.py", "italian_mt.py", "sumerian_reference.py", "reference_preflight.py", "compositional_reference.py", "library_search.py",
+        "italian.py", "italian_everyday.py", "italian_mt.py", "sumerian_reference.py", "reference_preflight.py", "compositional_reference.py", "library_search.py", "infinity_execution.py",
         "build/mochi_tiny_v1.pt", "build/mochi_tiny_v1.json", "build/corpus.txt", "build/corpus_manifest.json",
         "input.txt", "grammar.txt", "mochi_chat.txt", "mochi_qa.txt",
     )),

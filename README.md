@@ -515,6 +515,20 @@ your objective, mood, unfinished plan and anything waiting for a decision.
 Say `help me plan a vegetable garden` and MOCHI drafts a local scaffold (or uses an approved skill). With explicitly selected local Ollama the draft can be more domain-specific. Nothing is kept until
 you say `save plan`. Then `done 1`, `blocked 2: reason`, `next step`, `drop plan` and `resume plan` keep track. Commands act on the newest plan; add `in` and part of its name to pick another, as in `done 1 in herb`, or `drop plan herb`.
 
+### Infinity Chess read-only execution loop (Lab)
+
+Try `Find chapter 4 of Ancient rhetoric & poetic` or
+`Find chapter 4 of master textbook`. This experimental native task interprets
+the requested part, tries at most three distinct title strategies (exact
+title/ID, normalized punctuation, declared original archive aliases), then
+verifies the selected edition's headings using the existing reader. A short
+receipt shows which strategies actually ran. A failed source check never
+triggers substitution of another edition, a provider call or a fabricated
+chapter. The reader preserves source attribution and conversation-local
+selection; no durable plan, skill, lesson or personal memory is added.
+These are bounded built-in read-only routes, not arbitrary executable code,
+general autonomous planning or automatic skill learning.
+
 ### Reuse an approved list procedure offline
 
 In the primary chat, propose a short procedure with the existing skill command:

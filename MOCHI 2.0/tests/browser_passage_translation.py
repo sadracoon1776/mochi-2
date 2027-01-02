@@ -123,6 +123,21 @@ def main():
                 after={str(p.relative_to(data)):p.read_bytes() for p in data.rglob("*") if p.is_file()}
                 assert before==after
                 assert requests[-1]=={"text":doc_selection,"source":"en","target":"latin"}
+                # Native Infinity Chess execution from the ordinary chat
+                # entry: an exact title miss reroutes, then a verified
+                # document heading is shown without provider or new memory.
+                page.get_by_role("button",name="Close tool").click()
+                for query, expected in (
+                    ("Find chapter 4 of Ancient rhetoric & poetic", "THE TEACHING OF RHETORIC"),
+                    ("Find chapter 4 of Ancient rhetoric and poetic — Charles Sears Baldwin (1924)", "THE TEACHING OF RHETORIC"),
+                    ("Find chapter 4 of master textbook", "Communication, collaboration and teaching others"),
+                    ("Find chapter 999 of rhetoric", "unavailable"),
+                ):
+                    box.fill(query);box.press("Enter")
+                    expect(page.locator("#chatForm")).to_have_attribute("aria-busy","false",timeout=12000)
+                    latest=page.locator("#messages > .msg:not(.user)").last
+                    expect(latest).to_contain_text(expected)
+                    expect(latest).to_contain_text("Infinity Chess:")
                 assert not errors,errors
                 assert not external,external
                 assert adapter.calls==0

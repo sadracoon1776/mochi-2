@@ -152,7 +152,11 @@ def handle(application, owner, text):
     """Return None when the message isn't one of these commands."""
     # Let the guarded chat clarify incomplete imperative roles before
     # the panel consults any source bank. No action is selected here.
-    from . import intentions
+    from . import infinity_execution, intentions
+    # Named chapter discovery must pass through normal chat guards first;
+    # otherwise the Academy's pasted-title branch can intercept the goal.
+    if infinity_execution.matches_request(text):
+        return None
     if intentions.action_demand(text) is not None:
         return None
     for reference in (kitchen.handle, academy.handle, dictionary.handle):

@@ -947,8 +947,13 @@ def _respond_turn(application, agent_id, prompt, session_id=None):
                 "history_retained":False,"communication":speech,
                 "decision":{"code":"communication_context","action":speech["kind"],
                             "reason":"The response follows the apparent speech target and context; it does not infer motive or change evidence, permissions, or memory."}}
-    from . import library_search
-    if (library_reply:=library_search.handle(application,agent_id,prompt)) is not None:
+    from . import infinity_execution, library_search
+    # Read-only native execution loop: keep existing private-reference and
+    # permission boundaries; a failed lookup never enters model dispatch.
+    library_reply = infinity_execution.handle(application,agent_id,prompt)
+    if library_reply is None:
+        library_reply = library_search.handle(application,agent_id,prompt)
+    if library_reply is not None:
         STATE["private"]=True
         STATE["modelled"]=False
         STATE["asked"]=STATE["missed"]=None
