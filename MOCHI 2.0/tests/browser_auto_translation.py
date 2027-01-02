@@ -174,12 +174,23 @@ def main():
                     # An ordinary chat fixture exercises the automatic UI
                     # projection independently of the conversation model.
                     auto.check()
-                    with patch("mochi_model.talk.respond",return_value={"text":english,"session_id":session}):
+                    # Real talk.respond always attaches the boolean receipt.
+                    # This mock now represents an explicitly ordinary reply.
+                    with patch("mochi_model.talk.respond",return_value={"text":english,"session_id":session,"private_turn":False}):
                         expect(say("Please provide an ordinary reply.")).to_have_text(english)
                         expect(board.get_by_label("Automatic translation preview")).to_contain_text(italian)
                         expect(board.get_by_label("Automatic translation preview")).to_contain_text("unverified local model draft")
                     assert calls()[-1]=={"text":english,"target":"italian","local_model":True}
                     assert [item[0] for item in local_calls]==["/api/tags","/api/chat"]*2
+                    # Missing privacy metadata is not an ordinary receipt:
+                    # show the source, never forward to a provider or cache.
+                    before_unknown=len(calls())
+                    marker="unconfirmed-receipt-canary"
+                    with patch("mochi_model.talk.respond",return_value={"text":english,"session_id":session}):
+                        expect(say(marker)).to_have_text(english)
+                        expect(board.get_by_label("Automatic translation preview")).to_be_hidden()
+                    assert len(calls())==before_unknown and len(local_calls)==4
+                    assert marker not in page.evaluate("JSON.stringify({session:{...sessionStorage},local:{...localStorage}})")
                     # All four languages are explicit. Selecting English
                     # restores the exact source and never calls translation.
                     before_english=len(calls())
