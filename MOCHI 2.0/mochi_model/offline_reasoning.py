@@ -662,19 +662,43 @@ def _state(text):
 
 
 def _deduce(text):
-    q=re.fullmatch(r"if (?:every|each) ("+_ENTITY+r") is ("+_ENTITY+r") and this is (?:a|an) ("+_ENTITY+r"),\s*what (?:color|colour) is it\s*\??",text,re.I)
+    q=re.fullmatch(r"if (?:every|each) ("+_ENTITY+r") is (?:(a|an) )?("+_ENTITY+r") and this is (?:a|an) ("+_ENTITY+r"),\s*what (color|colour|shape|fruit) is it\s*\??",text,re.I)
     if not q:return None
-    evidence=[f"Every {q[1]} is {q[2]}",f"This is a {q[3]}"]
-    return _supported("deduction",q[2],evidence) if q[1].casefold()==q[3].casefold() else _unknown("deduction",evidence)
+    cls,article,value,member,category=q.groups()
+    category=category.casefold().replace("colour","color")
+    evidence=[f"Every {cls} is "+(article+" " if article else "")+value,f"This is a {member}"]
+    # This grammar asks for a typed property, not any adjective or noun.
+    # "Orange" predication may establish a color, but "an orange" is an
+    # object-class premise and does not establish its color. Fruit requires
+    # explicit membership, not a conveniently spelled color adjective.
+    if category=="fruit":
+        valid=bool(article) and value.casefold() in _LITERAL_FRUIT_VALUES
+    else:
+        valid=not article and value.casefold() in _NAMED_PROPERTY_VALUES[category]
+    if not valid or cls.casefold()!=member.casefold():
+        return _unknown("deduction",evidence)
+    return _supported("deduction",value,evidence)
 
 
 # Named membership with an explicitly stated universal property. The class
 # grammar and property categories are literal; no world knowledge, synonym
 # inference, or inverse rule is allowed.
 _NAMED_PROPERTY_VALUES = {
-    "color": frozenset("red orange yellow green blue purple violet black white gray grey brown pink teal cyan magenta gold silver".split()),
+    "color": frozenset((
+        "red orange yellow green blue purple violet black white gray grey brown pink teal cyan magenta gold silver "
+        "turquoise beige indigo lavender crimson amber navy olive lime coral maroon ivory tan cream peach salmon "
+        "burgundy khaki ochre mauve aqua fuchsia chartreuse plum taupe cerulean vermilion ultramarine sepia "
+        "aquamarine azure chocolate orchid periwinkle saffron scarlet sienna"
+    ).split()),
     "shape": frozenset("round circular square rectangular triangular oval spherical cubic hexagonal pentagonal octagonal cylindrical conical".split()),
 }
+
+# Literal common fruit names, only when the premise explicitly uses a noun.
+# Not a botanical or culinary taxonomy or a claim about a fruit's properties.
+_LITERAL_FRUIT_VALUES = frozenset(
+    "apple orange peach plum lime olive pear banana grape lemon grapefruit mango apricot cherry strawberry "
+    "blueberry raspberry blackberry pineapple kiwi papaya watermelon melon pomegranate fig date coconut avocado".split()
+)
 
 def _regular_plural(singular):
     if singular.endswith(("s","x","z","ch","sh")):
