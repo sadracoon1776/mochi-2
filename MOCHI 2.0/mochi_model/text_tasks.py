@@ -193,13 +193,19 @@ def resolve_approved_list_skill(application, owner, name):
     permitted, _ = skills.support_status(application, owner, item)
     if not permitted:
         return None, (), "The current skill's reference support needs review."
-    steps = data["steps"]
+    operations, error = list_skill_operations(item)
+    return (item, operations, None) if error is None else (None, (), error)
+
+
+def list_skill_operations(item):
+    """Pure structural check; not an approval, reference or permission check."""
+    steps = item["data"]["steps"]
     if not isinstance(steps, list) or not 2<=len(steps)<=4 or any(not isinstance(step,str) or len(step)>200 for step in steps):
-        return None, (), "This skill is not a bounded list procedure."
+        return (), "This skill is not a bounded list procedure."
     operations = tuple(_header_match(step) for step in steps)
     if operations[-1] not in _COMPOSE_OUTPUT or any(op not in _COMPOSE_LIST for op in operations[:-1]):
-        return None, (), "This skill is guidance only. Only exact list transformations followed by an explicit output format can run here."
-    return item, operations, None
+        return (), "This skill is guidance only. Only exact list transformations followed by an explicit output format can run here."
+    return operations, None
 
 
 def approved_list_skill(application, owner, prompt):

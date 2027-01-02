@@ -136,7 +136,7 @@ def _plan(procedures):
     return {"status":"active","dependency_controlled":True,"steps":rows}
 
 
-def execute(application, owner, prompt):
+def execute(application, owner, prompt, *, expected_procedures=None):
     """Return a private current-turn execution receipt; never persist it."""
     if not invocation(prompt):
         return None
@@ -163,6 +163,8 @@ def execute(application, owner, prompt):
     try:
         items=_split(payload)
         procedures=tuple(_resolve(application,owner,name) for name in names)
+        if expected_procedures is not None and procedures!=expected_procedures:
+            return reject("The selected approved skill versions changed before execution.")
         plan=_plan(procedures)
         rendered=None
         for _ in range(len(plan["steps"])):

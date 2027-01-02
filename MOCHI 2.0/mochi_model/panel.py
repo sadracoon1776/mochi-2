@@ -90,6 +90,12 @@ def _review(application, owner):
                         for claim in application.list_curated_knowledge():
                             if claim["claim_id"] in ids:
                                 detail += f"\n   Reference {claim['claim_id']}: {' '.join(claim['statement'].split())} ({claim['source_url']})"
+            elif item["kind"] == "pathway":
+                from mochi.pathways import valid_record
+                if valid_record(item):
+                    detail = data["name"] + "\n   Abstract effects only; four synthetic checks passed. Approval does not authorize execution."
+                else:
+                    detail = "Invalid pathway record; reject it."
             elif item["kind"] == "link":
                 detail = (f"Link: {_memory(store, owner, data['a'])} [{data['type']}] "
                           f"{_memory(store, owner, data['b'])}")

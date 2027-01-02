@@ -540,6 +540,22 @@ formatting markers, pass between steps. A stale approval, ambiguous input,
 or failed alternate blocks the result. No persistent workflow/checkpoint,
 arbitrary command, external action, or automatic skill approval is created.
 
+The third Lab slice selects a temporary route from requested list effects:
+`Remix skills: deduplicate; alphabetize; numbered | pear, apple, pear`.
+Only exact whole approved list procedures may compose; the cheapest
+matching route (even one sufficient skill) is preferred. To retain an
+abstract strategy, explicitly request
+`Retain pathway: deduplicate; alphabetize; numbered`. MOCHI verifies the
+currently selected route on four synthetic lists and submits a proposal
+to the existing Review queue. Only the semantic effect ordering and
+verification scope are recorded, never task inputs, outputs, skill
+identifiers, stored execution code or permissions. Approve the proposal,
+then use `Pathways` and `Use pathway ID: new list`. Reuse reconstructs from
+current approved procedures, checks the new result, and blocks if no
+matching route remains. `Retire pathway ID` retires the abstract memory
+without altering any skill. These are bounded list routes, not general
+natural language task synthesis or automatic durable learning.
+
 ### Reuse an approved list procedure offline
 
 In the primary chat, propose a short procedure with the existing skill command:

@@ -706,13 +706,15 @@ def respond(application, agent_id, prompt, session_id=None):
                 "decision": {"code": "storage_observation", "action": "read_only"}}
     # Explicit skill calculations need only a read-only owner/session check.
     # Protected content still follows the unchanged ordinary guard pipeline.
-    from . import infinity_skill_chain, text_tasks
-    if ((text_tasks.skill_invocation(prompt) or infinity_skill_chain.invocation(prompt)) and safety_decision(prompt) is None
+    from . import infinity_pathways, infinity_skill_chain, text_tasks
+    if ((text_tasks.skill_invocation(prompt) or infinity_skill_chain.invocation(prompt) or infinity_pathways.invocation(prompt)) and safety_decision(prompt) is None
             and not consent.credential_disclosure(prompt)
             and not consent.credential_request(prompt) and not consent.internal_surface(prompt)):
         session_id = application.validate_readonly_session(agent_id, session_id)
+        pathway = infinity_pathways.invocation(prompt)
         chained = infinity_skill_chain.invocation(prompt)
-        skill = (infinity_skill_chain.execute(application, agent_id, prompt) if chained
+        skill = (infinity_pathways.handle(application, agent_id, prompt) if pathway
+                 else infinity_skill_chain.execute(application, agent_id, prompt) if chained
                  else text_tasks.approved_list_skill(application, agent_id, prompt))
         # An unrelated private operation closes an existing public exchange,
         # but never creates/binds a new conversation or a learning latch.
@@ -724,7 +726,10 @@ def respond(application, agent_id, prompt, session_id=None):
             state["modelled"] = False
         decision = {"code":"approved_list_skill", "action":skill["status"],
                     "source":"approved_owner_guidance", "execution_scope":"literal_text_only"}
-        if chained:
+        if pathway:
+            decision.update(code="infinity_pathway", steps=skill.get("steps",0),
+                            selected=skill.get("selected",0), recovered=skill.get("recovered",0))
+        elif chained:
             decision.update(code="infinity_skill_chain", steps=skill["steps"],
                             recovered=skill.get("recovered",0), trace=skill["trace"])
             if "blocked" in skill:

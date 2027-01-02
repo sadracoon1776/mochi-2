@@ -184,6 +184,11 @@ class UnifiedReviewQueue:
                 from . import skills
                 result = skills.approve(app.runtime.memory, owner, identifier, application=app, reason=reason)
             else:
+                if decision == "approve" and target.get("kind") == "pathway":
+                    from . import pathways
+                    if (owner!="mochi-local" or app.runtime.require_operator_sessions
+                            or app.runtime.consent_ledger is not None or not pathways.valid_record(target)):
+                        raise PermissionError("Pathway approval requires a valid abstract local-owner record.")
                 result = Registry(app.runtime.memory).set_status(
                     owner, identifier, statuses[decision], reason=reason
                 )

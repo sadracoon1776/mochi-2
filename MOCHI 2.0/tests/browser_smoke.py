@@ -590,6 +590,19 @@ def main():
                     expect(chain).to_contain_text("- Zebra")
                     expect(chain).to_contain_text("- apple")
                     expect(chain).to_contain_text("- Apple")
+                    # A temporary goal-driven remix is selected from the
+                    # two already approved skills, then explicitly reviewed
+                    # as abstract pathway memory. No previous input is saved.
+                    goal="deduplicate; alphabetize; reverse order; bullets"
+                    say("Remix skills: "+goal+" | pear, apple, pear","Temporary pathway")
+                    say("Retain pathway: "+goal,"Pathway saved as a review proposal")
+                    routes=Registry(app.runtime.memory).items("mochi-local","pathway","proposed")
+                    assert len(routes)==1
+                    say("review","Abstract effects only")
+                    say("approve review "+routes[0]["id"],"Approved.")
+                    result=say("Use pathway "+routes[0]["id"]+": violet, amber, violet","Reviewed pathway rebuilt")
+                    expect(result).to_contain_text("- violet")
+                    expect(result).to_contain_text("- amber")
                     say("Change style: concise.", "Proposed, not applied yet")
                     say("Accept identity change", "Changed.")
                     page.get_by_role("button", name="Workspace", exact=True).click()
