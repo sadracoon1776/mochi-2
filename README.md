@@ -192,6 +192,13 @@ hash; type your reason and submit it yourself.
   the exact pending cleanup. Audit compaction retains the former chain head
   and re-chains the remaining unchanged event payloads.
 
+The Lab's diagnostic views also compose a bounded recovery pathway from current
+fault markers and the existing case repair budget. Related checks are deduplicated;
+uncertain writes, incomplete captures, integrity changes and suspended attempts
+cannot authorize a retry. With one attempt remaining, the diagnostic view asks for
+a different checked approach before explicit review. This is advice only; no
+new runner, permissions, or automatic repair or learning are added.
+
 Original source, visitor identity and attributed memories are never overwritten by
 this workflow. The original and candidate are ordinary local source files; use
 encrypted host storage when appropriate.

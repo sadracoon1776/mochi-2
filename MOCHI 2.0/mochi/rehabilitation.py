@@ -46,6 +46,110 @@ RISK_PATTERNS = {
 }
 
 
+# Fixed recovery effects, not executable instructions. This extends the
+# existing rehabilitation planner; it grants no new capability or authority.
+_RECOVERY_TEXT = {
+    "check_saved_outcome": "Read back the original saved record first; if its state is still unknown, stop. Do not create a duplicate.",
+    "check_storage": "Inspect approved local storage availability and free space without changing permissions.",
+    "verify_write": "Only after the original absence and restored storage are independently confirmed, request one authorized retry and read back the result.",
+    "reproduce_control": "Reproduce the exact control-format fault in a disposable profile. Keep the credential guard unchanged.",
+    "verify_guard": "Verify both the intended control and credential suppression before accepting a repair.",
+    "preserve_candidate": "Preserve the original source, current candidate hash and existing validation evidence.",
+    "check_syntax": "Inspect syntax and indentation on the exact isolated candidate.",
+    "check_dependency": "Compare missing imports with the approved dependency manifest and local prerequisites; do not fetch an unapproved dependency.",
+    "check_boundary": "Review the recorded workspace path and access boundary; do not relax isolation or permissions.",
+    "check_budget": "Isolate a bounded reproduction of the resource or timing issue; do not automatically raise the limits.",
+    "check_assertion": "Reproduce the smallest failing behavior using independently expected results; do not rewrite the test merely to pass.",
+    "check_capture": "The capture is incomplete or its result is unknown. Obtain a bounded independent observation before proposing any repair.",
+    "review_change": "Review the changed prerequisite or candidate and its exact scope before approving a new attempt.",
+    "last_attempt_review": "Only one attempt remains. Reassess the failed approach using a different independent diagnostic and require explicit review of the changed candidate; do not repeat the failed hash.",
+    "verify_candidate": "Use the existing restricted validation gate on a different, explicitly approved candidate; require independent checks, confirmed cleanup and matching hashes.",
+    "stop_isolation": "Stop recovery here. Verify the existing case's integrity, isolation and repair budget with the operator; do not run or retry a candidate.",
+}
+_CODE_RECOVERY_GROUPS = (
+    (frozenset({"syntax_or_indentation"}), "check_syntax"),
+    (frozenset({"missing_import"}), "check_dependency"),
+    (frozenset({"permissions_or_path"}), "check_boundary"),
+    (frozenset({"timeout", "resource_limit"}), "check_budget"),
+    (frozenset({"test_failure", "test_error", "assertion", "traceback"}), "check_assertion"),
+)
+
+
+def _recovery_effects(*effects):
+    """Stable, deduplicated, bounded semantic path; no raw observations."""
+    return tuple(dict.fromkeys(effects))
+
+
+def host_recovery_path(counts, calibration):
+    """Compose current host checks from fixed telemetry and calibration."""
+    keys = {"memory_control_guard_collision", "memory_write_not_saved", "memory_write_unverified"}
+    if (not isinstance(counts, dict) or set(counts)!=keys or type(calibration) is not bool
+            or any(type(v) is not int or v<0 for v in counts.values())):
+        return ("stop_isolation",)
+    effects=[]
+    if counts["memory_write_unverified"] or counts["memory_write_not_saved"]:
+        effects.extend(("check_saved_outcome", "check_storage"))
+        # An unknown outcome takes priority over any observed absent write:
+        # neither retries nor live mutations are inferred from counts.
+        if counts["memory_write_not_saved"] and not counts["memory_write_unverified"]:
+            effects.append("verify_write")
+    if counts["memory_control_guard_collision"] or not calibration:
+        effects.extend(("reproduce_control", "verify_guard"))
+    return _recovery_effects(*effects)
+
+
+def validation_recovery_path(view, status, validation):
+    """Compose candidate review guidance, never authority to execute.
+
+    The bounded diagnostic projection is advisory; audit/cleanup/repair
+    budget are independent prerequisites. Unknown or suspended state
+    cannot produce a retry route, even if output contains success text.
+    """
+    if (not isinstance(status,dict) or type(status.get("suspended")) is not bool
+            or type(status.get("remaining")) is not int or not 0<=status["remaining"]<=MAX_FAILED_REPAIR_RUNS
+            or status["suspended"] or status["remaining"]==0
+            or not isinstance(validation,dict)
+            or validation.get("cleanup_status")!="confirmed_absent"
+            or validation.get("client_stopped") is not True
+            or validation.get("error")=="candidate_changed_during_test"):
+        return ("stop_isolation",)
+    expected = "passed" if validation.get("passed") is True else "not_passed" if validation.get("passed") is False else "unknown"
+    if (not isinstance(view,dict) or view.get("recorded_outcome")!=expected
+            or not isinstance(view.get("candidate_sha256"),str)
+            or re.fullmatch(r"[a-f0-9]{64}",view["candidate_sha256"]) is None
+            or view["candidate_sha256"]!=validation.get("candidate_tree_sha256")):
+        return ("stop_isolation",)
+    if view["recorded_outcome"]=="passed":
+        return () if not view.get("capture_overflow") and validation.get("error") is None else ("stop_isolation",)
+    if (view["recorded_outcome"]=="unknown" or view.get("capture_overflow")
+            or validation.get("error") in {"output_capture_failed","output_limit_exceeded"}):
+        return ("preserve_candidate","check_capture")
+    markers=view.get("markers")
+    if not isinstance(markers,dict):
+        return ("preserve_candidate","check_capture")
+    known=set().union(*(keys for keys,_ in _CODE_RECOVERY_GROUPS))
+    if set(markers)-known:
+        return ("preserve_candidate","check_capture")
+    present=set(markers)
+    # A runner failure is itself an observation; printed output is not
+    # needed to invent a test failure or give permission to repeat it.
+    if validation.get("error") in {"timeout","timeout_expired","output_limit_exceeded"}:
+        present.add("timeout")
+    effects=["preserve_candidate"]
+    effects.extend(effect for keys,effect in _CODE_RECOVERY_GROUPS if present&keys)
+    if len(effects)==1:
+        return ("preserve_candidate","check_capture")
+    effects.extend(("last_attempt_review" if status["remaining"]==1 else "review_change","verify_candidate"))
+    return _recovery_effects(*effects)
+
+
+def describe_recovery_path(effects):
+    if not effects:
+        return "No new recovery route indicated by this observation."
+    return "Recovery pathway (advisory; not executed):\n" + "\n".join(
+        f"{index}. {_RECOVERY_TEXT[effect]}" for index,effect in enumerate(effects,1))
+
+
 def now() -> str:
     return datetime.now(timezone.utc).isoformat()
 

@@ -147,10 +147,10 @@ def self_check(application, owner):
         f"Last dictionary cache observation: {balance['cache']}; Latin: {balance.get('latin_cache','unchecked')}; storage pressure: {balance['pressure']}.",
         "Synthetic memory-control/credential calibration: " + ("PASS" if calibration else "FAIL") + ".",
     ]
-    if counts["memory_control_guard_collision"] or not calibration:
-        lines.append("Investigate the exact control format in a disposable profile. Keep the credential guard unchanged.")
-    if counts["memory_write_not_saved"] or counts["memory_write_unverified"]:
-        lines.append("Inspect storage and confirm the saved note before retrying; do not assume a write succeeded.")
+    from mochi.rehabilitation import host_recovery_path, describe_recovery_path
+    effects=host_recovery_path(counts,calibration)
+    if effects:
+        lines.append(describe_recovery_path(effects))
     lines.append("Counts are observations, not independent proof of a cause. No prompts, IDs or memory contents retained. "
                  "No changes applied; no model, network, or file writes.")
     return LabReply("\n".join(lines), [_action("Show cases", "Lab cases")])
@@ -263,6 +263,18 @@ def handle_result(application, text):
                 lines.append("No recognized failure markers; this does not establish success.")
             if view["capture_overflow"]:
                 lines.append("Capture overflow: output was bounded; do not assume it is complete.")
+            from mochi.rehabilitation import validation_recovery_path, describe_recovery_path
+            try:
+                status=pipeline.manager.repair_attempt_status(manifest["case_id"])
+            except (KeyError,ValueError,TypeError,PermissionError,OSError):
+                status=None
+            effects=validation_recovery_path(view,status,validation)
+            # Surface the existing case-wide repair budget. The recovery
+            # projection neither resets it nor authorizes another attempt.
+            if (isinstance(status,dict) and type(status.get("failed_runs")) is int
+                    and type(status.get("limit")) is int and 0<=status["failed_runs"]<=status["limit"]):
+                lines.append(f"Case failure pressure: {status['failed_runs']}/{status['limit']} recorded failures; existing stop gate applies.")
+            lines.append(describe_recovery_path(effects))
             lines.append("Untrusted output markers only. Original capture remains in its existing local workspace until disposal. No raw lines, execution, approval, or learning.")
             return LabReply("\n".join(lines), _workspace_actions(wid))
         if verb == "identity":
