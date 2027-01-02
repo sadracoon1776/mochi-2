@@ -141,7 +141,7 @@ class TemperamentProfile:
 # Explicit self-report vocabulary only. Neither surrounding emotional words
 # nor another person's reported feelings are a mood classification.
 _SELF_REPORT_GROUPS = {
-    "positive": ("excited", "proud", "happy", "glad", "thrilled", "relieved", "pleased"),
+    "positive": ("excited", "proud", "happy", "glad", "thrilled", "relieved", "pleased", "grateful", "thankful"),
     "difficulty": ("frustrated", "disappointed", "upset", "discouraged", "overwhelmed", "annoyed"),
     "anxiety": ("nervous", "anxious", "worried", "stressed", "scared", "afraid"),
     "sadness": ("sad", "lonely", "unhappy"),
@@ -245,6 +245,8 @@ def respond_to_self_report(prompt, *, redact_context=False):
         r"(?:\b(?:because|that)\s+i\s+(?:(?:just|finally|successfully)\s+)?"
         r"(?:finished|completed|passed|solved|submitted)\b"
         r"|\b(?:of|after)\s+(?:finishing|completing|solving|passing|building|submitting)\b)", circumstance))
+    if label in {"grateful", "thankful"}:
+        completion = completion or bool(re.search(r"\bfor\s+(?:finishing|completing|solving|passing|building|submitting)\b", circumstance))
     completion = completion and not re.search(r"\b(?:if|when|might|will|hope to|plan to|going to|tomorrow|next week|next month)\b", circumstance)
     uncertainty = bool(re.search(r"\b(?:might be wrong|may be wrong|could be wrong|not sure|unsure|"
                                  r"whether (?:it|that|the answer) is correct|check (?:my|the) answer)\b", words))
