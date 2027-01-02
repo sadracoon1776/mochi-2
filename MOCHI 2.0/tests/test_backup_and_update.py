@@ -1,4 +1,6 @@
+import errno
 import io
+import shutil
 import tempfile
 import unittest
 import zipfile
@@ -23,6 +25,57 @@ class BackupAndUpdateTests(unittest.TestCase):
             copy, = (Path(folder) / "backups").iterdir()
             self.assertEqual((copy / "learning.json").read_text(encoding="utf-8"), "mine")
             self.assertFalse((copy / "voice").exists())
+
+    def test_interrupted_backup_is_not_selectable_and_retry_preserves_identity(self):
+        with tempfile.TemporaryDirectory() as folder:
+            data = Path(folder) / "data"
+            data.mkdir()
+            memories = b"owner memory " * 5000
+            identity = b"approved identity " * 5000
+            (data / "memory.json").write_bytes(memories)
+            (data / "identity.json").write_bytes(identity)
+            app = SimpleNamespace(runtime=SimpleNamespace(registry_path=data / "agents.json"))
+            copytree = shutil.copytree
+
+            def interrupted_copy(src, dst, *args, **kwargs):
+                def fault(source, destination):
+                    if Path(source).name == "identity.json":
+                        raise OSError(errno.ENOSPC, "simulated disk full")
+                    return shutil.copy2(source, destination)
+                kwargs["copy_function"] = fault
+                return copytree(src, dst, *args, **kwargs)
+
+            backups = data.parent / "backups"
+            with patch.object(backup.shutil, "copytree", side_effect=interrupted_copy):
+                response = backup.handle(app, "back up")
+            self.assertIn("No new dated backup was published", response)
+            self.assertEqual(list(backups.iterdir()), [])
+            self.assertEqual(backup.handle(app, "list cold backups"), "No dated backups yet.")
+
+            # If the failed stage cannot be cleaned up, it stays invisible to
+            # dated-copy selection; the response identifies the leftover.
+            with patch.object(backup.shutil, "copytree", side_effect=interrupted_copy), \
+                 patch.object(backup.shutil, "rmtree", side_effect=OSError("simulated cleanup failure")):
+                response = backup.handle(app, "back up")
+            stage, = backups.iterdir()
+            self.assertIn(str(stage), response)
+            self.assertTrue(stage.name.startswith(".mochi-incomplete-backup-"))
+            self.assertEqual((stage / "memory.json").read_bytes(), memories)
+            self.assertFalse((stage / "identity.json").exists())
+            self.assertEqual(backup.handle(app, "list cold backups"), "No dated backups yet.")
+            self.assertIn("could not be verified or completed",
+                          backup.handle(app, "compress backup " + "a" * 12))
+            self.assertFalse(any(backups.glob("*.zip")))
+
+            self.assertIn("Saved a copy", backup.handle(app, "back up"))
+            dated, = [path for path in backups.iterdir() if path != stage]
+            self.assertEqual((dated / "memory.json").read_bytes(), memories)
+            self.assertEqual((dated / "identity.json").read_bytes(), identity)
+            code = backup.backup_code(dated.name)
+            self.assertIn("Saved a compact verified backup", backup.handle(app, "compress backup " + code))
+            self.assertIn("2 exact file hashes", backup.handle(app, "verify compressed backup " + code))
+            self.assertEqual((data / "memory.json").read_bytes(), memories)
+            self.assertEqual((data / "identity.json").read_bytes(), identity)
 
     def test_update_fetches_the_interface_and_nothing_else_outside_the_folder(self):
         buffer = io.BytesIO()

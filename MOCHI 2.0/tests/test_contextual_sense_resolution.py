@@ -99,6 +99,7 @@ class ContextualSenseTests(unittest.TestCase):
             adapter.choice=None
             with patch.object(brain,"_call",side_effect=AssertionError("Sensitive, disabled or incomplete sense must not contact provider")):
                 self.assertIsNone(brain.suggest_dictionary_sense(app,"mochi-local","example","My password",candidates))
+                self.assertIsNone(brain.suggest_dictionary_sense(app,"mochi-local","example","La mia chiave API è SYNTH-ITALIAN-SENSE.",candidates))
                 self.assertIsNone(brain.suggest_dictionary_sense(app,"mochi-local","example","Example text.",[]))
                 with patch.dict("os.environ",{"MOCHI_ALLOW_LOCAL_OLLAMA":"0"}):
                     self.assertIsNone(brain.suggest_dictionary_sense(app,"mochi-local","example","Example text.",candidates))

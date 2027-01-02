@@ -12,6 +12,7 @@ import re
 import shutil
 import stat
 import struct
+import tempfile
 import zipfile
 import zlib
 from datetime import datetime
@@ -300,7 +301,27 @@ def handle(application, text):
     backups=data.parent/"backups"
     if normalized in ("back up","backup"):
         target=backups/datetime.now().strftime("data-%Y%m%d-%H%M%S-%f")
-        shutil.copytree(data,target,ignore=shutil.ignore_patterns("voice",".mochi-atomic.lock",".mochi-atomic.stage"))
+        stage=None
+        try:
+            backups.mkdir(parents=True,exist_ok=True)
+            _check_directory(backups)
+            # A failed or interrupted copy must never have a selectable dated
+            # name. Publish only after copytree has completed successfully.
+            stage=Path(tempfile.mkdtemp(prefix=".mochi-incomplete-backup-",dir=backups))
+            shutil.copytree(data,stage,dirs_exist_ok=True,
+                            ignore=shutil.ignore_patterns("voice",".mochi-atomic.lock",".mochi-atomic.stage"))
+            if target.exists() or target.is_symlink():
+                raise FileExistsError("The dated backup destination already exists.")
+            stage.rename(target)
+        except (OSError,ValueError):
+            warning=""
+            if stage is not None:
+                try:
+                    shutil.rmtree(stage)
+                except OSError:
+                    warning=f" An incomplete staging copy remains outside the backup catalogue: {stage}"
+            return ("Backup could not be completed. No new dated backup was published. "
+                    "MOCHI did not modify the live data or any older backup."+warning)
         return (f"Saved a copy of my data to: {target}\n"
                 f"To create a compact archive of this copy: Compress backup {backup_code(target.name)}\n"
                 "To restore it, close MOCHI and put its contents back in the data folder.\n"

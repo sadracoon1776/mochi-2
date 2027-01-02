@@ -68,6 +68,36 @@ class PathwayTests(unittest.TestCase):
         self.assertEqual(r["decision"]["action"],"blocked")
         self.assertEqual(self.snapshot(),before)
 
+    def test_large_valid_input_preserves_result_when_one_skill_is_sufficient(self):
+        items=[f"item-{i:02d}-"+"x"*31 for i in range(39,-1,-1)]
+        payload=",".join(items)
+        self.assertEqual((len(payload),len(items)),(1599,40))
+        expected="\n".join(f"{i}. {item}" for i,item in enumerate(sorted(items),1))
+        prompt="Remix skills: "+self.goal+" | "+payload
+        before=self.snapshot()
+        two=self.ask(prompt)
+        self.assertEqual((two["decision"]["action"],two["decision"]["selected"]),("completed",2))
+        self.assertEqual(two["text"].split("\n\n")[-1],expected)
+        self.assertEqual(self.snapshot(),before)
+        self.h.approve("one sufficient",["remove exact duplicates from this list","sort this list alphabetically","format this list as a numbered list"])
+        before=self.snapshot()
+        direct=self.ask("Use skill one sufficient: "+payload)
+        self.assertEqual(direct["decision"]["action"],"completed")
+        self.assertEqual(direct["text"],expected)
+        one=self.ask(prompt)
+        self.assertEqual((one["decision"]["action"],one["decision"]["selected"]),("completed",1))
+        self.assertEqual(one["text"].split("\n\n")[-1],expected)
+        # Exact 1600-character payload without command separator whitespace.
+        at_limit=payload+"x"
+        expected_at_limit="\n".join(f"{i}. {item}" for i,item in enumerate(sorted(at_limit.split(",")),1))
+        self.assertEqual(self.ask("Use skill one sufficient:"+at_limit)["text"],expected_at_limit)
+        self.assertEqual(self.ask("Remix skills: "+self.goal+" |"+at_limit)["text"].split("\n\n")[-1],expected_at_limit)
+        # Still block oversized literals/items, excessive count, mixed delimiters.
+        for bad in (payload+"xx",",".join(str(i) for i in range(41)),"a"*161,payload.replace(",",";",1)):
+            for request in ("Use skill one sufficient:"+bad,"Remix skills: "+self.goal+" |"+bad):
+                self.assertNotEqual(self.ask(request)["decision"]["action"],"completed")
+        self.assertEqual(self.snapshot(),before)
+
     def test_pathway_review_only_abstract_data_restart_and_rebuild(self):
         self.ask("Remix skills: "+self.goal+" | unique-owner-sample, apple, unique-owner-sample")
         record=self.retain()

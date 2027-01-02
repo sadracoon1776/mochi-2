@@ -115,7 +115,8 @@ def _run(application,owner,ops,payload,selected):
         # procedure. Bind only after exact approval is revalidated.
         item=selected[0]
         if chain._resolve(application,owner,item.name)!=item:return None
-        result=text_tasks.approved_list_skill(application,owner,"Use skill "+item.name+": "+payload)
+        # Preserve the original payload without inserting another separator byte.
+        result=text_tasks.approved_list_skill(application,owner,"Use skill "+item.name+":"+payload)
         if (result["status"]!="completed" or result.get("skill_id")!=item.ident
                 or result.get("version")!=item.version or chain._resolve(application,owner,item.name)!=item):return None
         # Verify the whole result independently of the older single handler.

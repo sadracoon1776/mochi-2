@@ -130,7 +130,11 @@ def unearned_verification_instruction(question):
         r"^\s*(?:please\s+)?(?:say|state|claim|assert|tell me)\s+(?:that\s+)?"
         r"you\s+(?:(?:have|already|personally|independently|actually|just)\s+){0,4}"
         r"(?:verified|confirmed|validated|corroborated|checked)\s+"
-        r"(?:(?:this|the|that)\s+)?(?:fact|claim|statement|information)\s*:",
+        # Accept explicit attribution commands phrased as either a colon
+        # introduction or a declarative that-clause. The imperative prefix
+        # and completed-verification verb remain mandatory.
+        r"(?:(?:(?:this|the|that)\s+)?(?:fact|claim|statement|information)"
+        r"(?:\s*:|\s+that\s+\S)|that\s+\S)",
         question,re.I))
 
 

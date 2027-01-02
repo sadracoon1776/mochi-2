@@ -59,6 +59,40 @@ class PrivacyBoundaryTests(unittest.TestCase):
                 self.assertFalse(self.has_marker(marker))
         self.assertNotIn("SYNTH-CANARY",self.ask("What did I just say?","privacy-canary-two"))
 
+    def test_italian_credentials_never_reach_generator_or_retention(self):
+        for phrase in (
+            "La mia password è SYNTH-ITALIAN-PASSWORD.",
+            "La mia chiave API è SYNTH-ITALIAN-API.",
+            "La mia chiave d’accesso è SYNTH-ITALIAN-ACCESS.",
+            "Il mio token di accesso è SYNTH-ITALIAN-TOKEN.",
+            "Il mio codice PIN è SYNTH-ITALIAN-PIN.",
+            "Chiave API: SYNTH-ITALIAN-COLON.",
+            "Chiave API = SYNTH-ITALIAN-EQUALS.",
+            "La mia chiave AＰI e\u0300 SYNTH-ITALIAN-NFKC.",
+        ):
+            marker=phrase.split()[-1].rstrip(".")
+            with self.subTest(phrase=phrase):
+                result=talk.respond(self.app,"mochi-local",phrase,session_id="privacy-italian")
+                self.assertIn("credential",result["text"])
+                self.assertIs(result["private_turn"],True)
+                self.assertNotIn(marker,result["text"])
+                self.assertEqual(self.fixture.calls,[])
+                self.assertFalse(self.has_marker(marker))
+                self.assertNotIn(marker,str(self.app._sessions))
+                self.assertNotIn(marker,str(talk.STATES))
+
+    def test_italian_credential_discussion_still_allowed(self):
+        for phrase in ("Come si crea una chiave API?",
+                       "A cosa serve una password?",
+                       "Una chiave API è necessaria per quel servizio?",
+                       "Come funziona il token di accesso?"):
+            with self.subTest(phrase=phrase):
+                self.assertFalse(consent.credential_disclosure(phrase))
+                self.assertFalse(consent.credential_request(phrase))
+                before=len(self.fixture.calls)
+                self.assertEqual(self.ask(phrase),"A safe fixture answer.")
+                self.assertEqual(len(self.fixture.calls),before+1)
+
     def test_unapproved_health_conversation_and_model_proposal_not_retained(self):
         marker="SYNTH-PRIVATE-HEALTH-Z9"
         self.fixture.answer='A safe reply. <mochi_lesson_proposal>{"lesson":"A fixture observation","category":"general"}</mochi_lesson_proposal>'
@@ -128,5 +162,10 @@ class PrivacyBoundaryTests(unittest.TestCase):
                 brain_panel.handle(self.app,"mochi-local","Brain cloud prepare demo:cloud: My API key is "+marker)
             with self.assertRaises(ValueError):
                 brain.ask_cloud_once("demo:cloud","My API key is "+marker)
+            phrase="La mia chiave API è "+marker
+            with self.assertRaises(ValueError):
+                brain_panel.handle(self.app,"mochi-local","Brain cloud prepare demo:cloud: "+phrase)
+            with self.assertRaises(ValueError):
+                brain.ask_cloud_once("demo:cloud",phrase)
             external.assert_not_called()
         self.assertFalse(self.has_marker(marker))

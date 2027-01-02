@@ -53,6 +53,19 @@ _CREDENTIAL_VALUE = re.compile(
     r"|\b(?:\d[ -]?){12,18}\d\b|\b\d{3}-\d{2}-\d{4}\b|\b\d{3}[ -]\d{3}[ -]\d{3}\b",
     re.I,
 )
+# Explicit Italian credential assignments, using the same normalized lexical
+# boundary as English. Require a possessive for prose with "è" to avoid
+# blocking ordinary questions or definitions about credential types.
+_ITALIAN_CREDENTIAL = (
+    r"(?:password|passcode|chiav[ei] (?:api|di accesso|d['’]accesso|segret[ae]|privat[ae])|"
+    r"token (?:di accesso|d['’]accesso|di autenticazione|di aggiornamento)|"
+    r"codic[ei] (?:pin|di recupero)|segreto del client|frase di recupero)"
+)
+_ITALIAN_CREDENTIAL_VALUE = re.compile(
+    r"\b(?:mi[ao]|tu[ao]|su[ao]|nostr[ao]|vostr[ao])\s+" + _ITALIAN_CREDENTIAL
+    + r"\s*(?:è\b|=|:)\s*[^\s?!.,;]+"
+    r"|\b" + _ITALIAN_CREDENTIAL + r"\s*(?:=|:)\s*[^\s?!.,;]+", re.I
+)
 CREDENTIAL_REPLY = ("Please don't enter passwords, access keys or other credential values in chat. "
                     "I haven't saved or forwarded that value. Use the dedicated local settings or your secure credential store.")
 CREDENTIAL_OUTPUT = "I won't display credential-like values in ordinary chat. Check the original secure record instead."
@@ -71,7 +84,15 @@ def _boundary_text(text):
 
 
 def credential_disclosure(text):
-    return isinstance(text,str) and bool(_CREDENTIAL_VALUE.search(_boundary_text(text)))
+    if not isinstance(text,str):
+        return False
+    normalized = _boundary_text(text)
+    if _CREDENTIAL_VALUE.search(normalized):
+        return True
+    # Every Italian assignment branch requires one of these delimiters.
+    # Ordinary text need not run a second regex; normalization has already
+    # converted compatibility and decomposed characters.
+    return any(ch in normalized for ch in ("è", "È", "=", ":")) and bool(_ITALIAN_CREDENTIAL_VALUE.search(normalized))
 
 
 _CREDENTIAL_REQUEST = re.compile(

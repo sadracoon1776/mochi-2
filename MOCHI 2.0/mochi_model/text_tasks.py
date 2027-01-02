@@ -239,7 +239,11 @@ def approved_list_skill(application, owner, prompt):
             result = transform(_COMPOSE_OPS[op] + ": " + payload)
             if result is None or result[2] != "completed":
                 return reject("The list does not meet this procedure's input requirements.")
-            payload = result[1]
+            # Nonfinal list transforms render normalized comma-space separators.
+            # Keep those separators compact internally so a valid input cannot
+            # exceed MAX_PAYLOAD merely because of intermediate presentation.
+            # transform already rejected mixed delimiters and validated each item.
+            payload = result[1].replace(", ", ",") if op in _COMPOSE_LIST else result[1]
         return {"text":payload, "status":"completed", "skill_id":item["id"],
                 "version":data["version"], "steps":len(operations)}
     except (KeyError, ValueError, TypeError, PermissionError, OSError):
