@@ -33,6 +33,18 @@ OPENVOICE_RUNTIME = frozenset({"OpenVoice-main/LICENSE", *(
     f"OpenVoice-main/openvoice/{name}" for name in
     ("__init__.py", "models.py", "commons.py", "attentions.py", "modules.py", "transforms.py")
 )})
+# Exact immutable cuneiform assets; do not authorize arbitrary binary,
+# compressed or documentation files under mochi_model.
+CUNEIFORM_ASSETS = {
+    "mochi_model/palette.json.zlib": (48630,"84d18a5ffc145cdb7c99060ae8f19379080debf3e942db1f07ad5a026282a902"),
+    "mochi_model/NotoSansCuneiform-Regular.otf": (433748,"ac997e70013545b311a1703eacd3d8dea080b7b9e17924a69391a6f568b9c023"),
+    "mochi_model/NotoSansCuneiform-OFL.txt": (4385,"83e16aed35737ea80911a82938ad4bfe762fde24928010c2c80d21ece07bec14"),
+    "mochi_model/cuneiform-font-source.json": (1091,"4c0d05c54df46db89687b880ecb7a3a14d346e45be7dc7b51fd297915e77ef04"),
+    "mochi_model/cuneiform-source.md": (1499,"716a2e806b1c5f0cc573ba0c8f3d0696931284c15a37cefdabe43650f2f93692"),
+}
+CUNEIFORM_LOOKUP = "mochi_model/cuneiform_lookup.py"
+CUNEIFORM_PATHS = frozenset(CUNEIFORM_ASSETS) | {CUNEIFORM_LOOKUP}
+CUNEIFORM_FOLDED_PATHS = frozenset(name.casefold() for name in CUNEIFORM_PATHS)
 MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
 MAX_TOTAL_UNPACKED = 768 * 1024 * 1024
 MAX_ARCHIVE_ENTRIES = 20_000
@@ -115,7 +127,7 @@ def wanted(name: str) -> bool:
     # Only the six reviewed vendor modules and their license. Never install
     # arbitrary vendor demos, executable dependencies, checkpoints or media.
     if (name in OPENVOICE_RUNTIME or name in VOICE_REFERENCES or name in SHORTCUT_ICONS
-            or name in references.PATHS or name == references.MANIFEST):
+            or name in CUNEIFORM_ASSETS or name in references.PATHS or name == references.MANIFEST):
         return True
     if path.parts[0] == "packs":
         return len(path.parts) == 2 and path.suffix == ".zip"
@@ -181,6 +193,8 @@ def newer_files(data: bytes) -> dict[str, bytes]:
     incoming_history_civics = None
     incoming_geography = None
     incoming_classics = None
+    incoming_cuneiform = set()
+    incoming_cuneiform_lookup = False
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         entries = archive.infolist()
         if len(entries) > MAX_ARCHIVE_ENTRIES:
@@ -214,6 +228,10 @@ def newer_files(data: bytes) -> dict[str, bytes]:
             if entry.is_dir():
                 continue
             parts = entry.filename.split("/", 2)
+            if (len(parts)==3 and parts[1]==FOLDER
+                    and parts[2].casefold() in CUNEIFORM_FOLDED_PATHS
+                    and parts[2] not in CUNEIFORM_PATHS):
+                raise ValueError("Refusing a noncanonical case variant of a pinned cuneiform path.")
             if (len(parts) == 3 and parts[1] == FOLDER
                     and parts[2].casefold() in {p.casefold() for p in (references.COOKBOOK_PACK_PATH, references.PRACTICAL_PACK_PATH, references.HISTORY_CIVICS_PATH, references.CLASSICS_PATH)}
                     and parts[2] not in {references.COOKBOOK_PACK_PATH, references.PRACTICAL_PACK_PATH, references.HISTORY_CIVICS_PATH, references.CLASSICS_PATH}):
@@ -294,6 +312,17 @@ def newer_files(data: bytes) -> dict[str, bytes]:
                 if old is not None and old != new:
                     if (len(old), hashlib.sha256(old).hexdigest()) != references.HISTORY_CIVICS_ROW:
                         raise ValueError("Existing history and civics archive differs from the shipped version; back it up before restoring.")
+            if name==CUNEIFORM_LOOKUP:
+                incoming_cuneiform_lookup=True
+            if name in CUNEIFORM_ASSETS:
+                incoming_cuneiform.add(name)
+                references.verify_bytes(name,new,CUNEIFORM_ASSETS[name])
+                if old is not None and old!=new:
+                    # Preserve modified local copies instead of silently
+                    # replacing them. Git CRLF is permitted for text only.
+                    canonical=old.replace(b"\r\n",b"\n") if name.endswith((".txt",".json",".md")) else old
+                    if canonical!=new:
+                        raise ValueError("Existing cuneiform asset differs from the shipped original; back up before restoring.")
             if name == references.CLASSICS_PATH:
                 incoming_classics=new
                 references.verify_bytes(name,new,references.CLASSICS_ROW)
@@ -318,6 +347,8 @@ def newer_files(data: bytes) -> dict[str, bytes]:
                 same = old == new
             if not same:
                 changed[name] = new
+    if (incoming_cuneiform or incoming_cuneiform_lookup) and incoming_cuneiform!=set(CUNEIFORM_ASSETS):
+        raise ValueError("Signed release is missing pinned cuneiform assets.")
     if opening_manifest:
         if incoming_manifest is None or set(incoming_references) != references.PATHS:
             raise ValueError("Signed release is missing opening reference assets.")
