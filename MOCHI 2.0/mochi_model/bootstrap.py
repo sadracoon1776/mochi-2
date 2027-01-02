@@ -852,6 +852,7 @@ def main(argv: list[str] | None = None) -> int:
         from mochi_model import reference_preflight
         reference_preflight.report(ROOT)
         print(f"Opening Academy classics verified: {reference_preflight.verify_classics(ROOT):,} bytes.")
+        print(f"Opening Italian Academy sources verified: {reference_preflight.verify_italian(ROOT):,} bytes.")
         size = reference_preflight.verify_foundations(ROOT)
         print(f"Opening foundational Academy cards verified: {size:,} bytes.")
         size=reference_preflight.verify_geography(ROOT)

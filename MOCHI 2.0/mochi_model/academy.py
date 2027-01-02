@@ -49,7 +49,44 @@ def catalog():
         if set(result).intersection(extra):
             raise ValueError("Duplicate Academy companion identifiers.")
         result.update({key:dict(row) for key,row in extra.items()})
+    companion=_italian_path()
+    if companion.exists() or companion.is_symlink():
+        stamp=companion.stat()
+        extra=_italian_catalog(str(companion),stamp.st_size,stamp.st_mtime_ns,stamp.st_ctime_ns)
+        if set(result).intersection(extra):
+            raise ValueError("Duplicate Academy companion identifiers.")
+        result.update({key:dict(row) for key,row in extra.items()})
     return result
+
+
+def _italian_path():
+    from . import reference_preflight as refs
+    return ROOT.parent.parent/refs.ITALIAN_PATH
+
+
+def _italian_read(name):
+    from . import reference_preflight as refs
+    raw=refs.local_bytes(ROOT.parent.parent,refs.ITALIAN_PATH)
+    refs.verify_bytes(refs.ITALIAN_PATH,raw,refs.ITALIAN_ROW)
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        names=archive.namelist()
+        if len(names)!=len(refs.ITALIAN_MEMBERS) or set(names)!=refs.ITALIAN_MEMBERS or name not in refs.ITALIAN_MEMBERS:
+            raise ValueError("Unexpected Italian Academy archive members.")
+        info=archive.getinfo(name)
+        if info.is_dir() or not 0<info.file_size<=MAX_BOOK_BYTES:
+            raise ValueError("Invalid Italian Academy companion entry size.")
+        return archive.read(info)
+
+
+@functools.lru_cache(maxsize=1)
+def _italian_catalog(path,size,mtime_ns,ctime_ns):
+    info=json.loads(_italian_read("catalog.json"))
+    if info.get("format")!="mochi-academy-books/1" or len(info["books"])!=2:
+        raise ValueError("Invalid Italian Academy catalog.")
+    rows={row["id"]:{**row,"archive":"academy-italian.zip"} for row in info["books"]}
+    if set(rows)!={"liberty-it","storia-scienze-it"}:
+        raise ValueError("Unexpected Italian Academy book IDs.")
+    return rows
 
 
 def _classics_path():
@@ -120,6 +157,9 @@ def _text(book_id):
     if item.get("archive")=="academy-classics.zip":
         data=_classics_read(name)
         path=_classics_path()
+    elif item.get("archive")=="academy-italian.zip":
+        data=_italian_read(name)
+        path=_italian_path()
     else:
         if path.stat().st_size!=item["bytes"]:
             raise ValueError("Book size differs from the catalog.")
@@ -323,10 +363,51 @@ def read(book_id, page=1):
 _ROMAN=("I","II","III","IV","V","VI","VII","VIII","IX","X","XI","XII","XIII","XIV","XV","XVI","XVII","XVIII","XIX","XX")
 _CHAPTER_HEADER=re.compile(r"^CHAPTER ([IVXLCDM]+|[1-9]\d{0,2})\.?\n\n([^\n]{1,140})\n\n", re.M)
 
+def italian_sections(book_id, raw):
+    index=json.loads(_italian_read("section-index.json"))[book_id]
+    if _sha(raw.encode("utf-8"))!=index["normalized_body_sha256"]:
+        raise ValueError("Italian edition and section index differ.")
+    expected_kind="chapter" if book_id=="liberty-it" else "section"
+    rows=index["sections"]
+    if len(rows)!=(5 if expected_kind=="chapter" else 8):
+        raise ValueError("Unexpected section count.")
+    previous_end=None
+    for number,row in enumerate(rows,1):
+        start,body,end=(row[k] for k in ("start","body","end"))
+        if (row["kind"]!=expected_kind or row["number"]!=number or not 0<=start<body<end<=len(raw)
+                or (previous_end is not None and start!=previous_end)
+                or raw[start:body]!=row["heading"] or _sha(raw[start:end].encode("utf-8"))!=row["section_sha256"]):
+            raise ValueError("Invalid Italian section locator.")
+        previous_end=end
+    return rows
+
+
+def italian_section_reference(book_id, number=None, unit=None):
+    from . import packs
+    info=catalog()[book_id];raw=_text(book_id)
+    rows=italian_sections(book_id,raw)
+    kind=rows[0]["kind"]
+    if unit is not None and unit!=kind:
+        return packs.PrivateReference(f"This edition exposes {kind}s, not {unit}s. Use Book: {book_id} sections; I won't substitute a different numbering.")
+    receipt=f"{info['title']} — {info['author']}; edition {info['edition']}; source: {_display_source(info)}"
+    if number is None:
+        listing="\n".join(f"{kind.title()} {r['number']}: {_display_prose(r['display_heading'])} (printed page {r['printed_page']})" for r in rows)
+        return packs.PrivateReference(f"{info['title']} — verified {kind} headings\n{listing}",source_text=receipt,book_selection=("academy",book_id))
+    if not 1<=number<=len(rows):
+        return packs.PrivateReference(f"That {kind} does not appear in this edition. Choose {kind} 1–{len(rows)}.")
+    r=rows[number-1];pages=_pages_for_text(raw[r["body"]:r["end"]])
+    if not pages:raise ValueError("Section has no readable passage.")
+    label=f"{kind.title()} {number}: {_display_prose(r['display_heading'])}"
+    return packs.PrivateReference(f"{info['title']} — {label}\nPrinted edition page {r['printed_page']} (not the local reader page).\nVerified opening passage:\n\n{_display_prose(pages[0])}",
+        source_text=f"{receipt}; {kind} {number}, printed page {r['printed_page']}.",presentation={"kind":"book"},book_selection=("academy",book_id))
+
+
 def chapter_reference(book_id, number=None):
     """Navigate only source-verified, uniquely numbered chapter headings."""
     from . import packs
     try:
+        if book_id in {"liberty-it","storia-scienze-it"}:
+            return italian_section_reference(book_id,number,"chapter" if number is not None else None)
         if book_id in {"gilgamesh","latin-beginners","latin-grammar"}:
             if number is None:return classics_section(book_id,"sections")
             return packs.PrivateReference("This edition does not have a unique chapter number. Use its named tablet translations, Latin lessons, or local reader pages; I won't invent chapters.")
@@ -428,7 +509,7 @@ def find(book_id, query):
             if len(hits) >= 5:
                 break
     output=f"Passages in {info['title']} ({info['kind']}):\n" + ("\n".join(hits) if hits else "No matching passage.")
-    if info.get("archive")=="academy-classics.zip":
+    if info.get("archive") in {"academy-classics.zip","academy-italian.zip"}:
         from . import packs
         return packs.PrivateReference(output,source_text=f"{info['title']} — {info['author']}; selected exact local reader matches.",
                                       book_selection=("academy",book_id))
@@ -971,7 +1052,9 @@ def handle(prompt):
             stamp=(ROOT/"catalog.json").stat()
             companion=_classics_path()
             c=companion.stat() if companion.exists() else None
-            cstamp=(c.st_size,c.st_mtime_ns,c.st_ctime_ns) if c else None
+            i=_italian_path().stat() if _italian_path().exists() else None
+            cstamp=((c.st_size,c.st_mtime_ns,c.st_ctime_ns) if c else None,
+                    (i.st_size,i.st_mtime_ns,i.st_ctime_ns) if i else None)
             matches=_title_index(str(ROOT/"catalog.json"),stamp.st_size,stamp.st_mtime_ns,stamp.st_ctime_ns,cstamp).get(requested,())
             if len(matches)==1:
                 return read(matches[0],1)
@@ -979,6 +1062,11 @@ def handle(prompt):
                 return AcademyPresentation("More than one local Academy edition matches: "+", ".join(matches)+". Select its exact book ID in Academy.","book",False)
             if re.fullmatch(r".{1,140} — .{1,100} \(\d{4}\)",p):
                 return AcademyPresentation("I cannot identify that exact title and author in the verified local Academy catalog. Select a reference in Academy; I won't guess.","book",False)
+        if match := re.fullmatch(r"book\s*:\s*(liberty-it|storia-scienze-it)\s+(sections|chapters|(?:chapter|section) [1-9]\d{0,2})",p,re.I):
+            ident,selection=match[1].lower(),match[2].lower()
+            if selection in {"sections","chapters"}:return italian_section_reference(ident)
+            unit,number=selection.split()
+            return italian_section_reference(ident,int(number),unit)
         if match := re.fullmatch(r"book\s*:\s*(gilgamesh|latin-beginners|latin-grammar)\s+(sections|pennsylvania translation|yale translation|lesson [1-9][0-9]?)",p,re.I):
             return classics_section(match[1].lower(),match[2].lower())
         if match := re.fullmatch(r"book\s*:\s*([a-z0-9-]+)(?:\s+(\d{1,5}))?", p, re.I):
@@ -1042,7 +1130,9 @@ def export_reading(book_id, output):
     if any(path.exists() or path.is_symlink() for path in (output, sidecar, metadata)):
         raise FileExistsError("Choose a new output file; original and provenance sidecars must also be unused.")
     body = _text(book_id)  # validate full source; do not rewrite the book
-    original = _classics_read(item["file"]) if item.get("archive")=="academy-classics.zip" else (ROOT / item["file"]).read_bytes()
+    original = (_classics_read(item["file"]) if item.get("archive")=="academy-classics.zip"
+                else _italian_read(item["file"]) if item.get("archive")=="academy-italian.zip"
+                else (ROOT / item["file"]).read_bytes())
     if len(original) != item["bytes"] or _sha(original) != item["sha256"]:
         raise ValueError("Book source integrity changed.")
     included, omitted = [], []

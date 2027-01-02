@@ -188,6 +188,8 @@ class RuntimeExportInventory(unittest.TestCase):
                 with zipfile.ZipFile(source,"w") as z:
                     z.writestr(kit_builder.MANIFEST,kit_builder.offline_bundle.MANIFEST.read_bytes())
                     z.writestr(preflight,pin)
+                    italian=kit_builder.PREFIX+exporter.references.ITALIAN_PATH
+                    z.writestr(italian,(ROOT/exporter.APP/exporter.references.ITALIAN_PATH).read_bytes())
                     if payload is not None:z.writestr(classic,payload)
                 if error:
                     with self.assertRaisesRegex(ValueError,error):kit_builder.build(source,root,out)

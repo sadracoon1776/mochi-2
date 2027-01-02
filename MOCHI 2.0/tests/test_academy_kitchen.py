@@ -91,8 +91,8 @@ class RecipeWordingTests(unittest.TestCase):
 class AcademyTests(unittest.TestCase):
     def test_every_bundled_reference_verified_readable_and_bounded(self):
         books = academy.catalog()
-        self.assertEqual(len(books), 18)
-        self.assertEqual(sum(b["gutenberg"] for b in books.values()), 8)
+        self.assertEqual(len(books), 20)
+        self.assertEqual(sum(b["gutenberg"] for b in books.values()), 10)
         for key, book in books.items():
             with self.subTest(book=key):
                 content = academy._text(key)

@@ -698,6 +698,9 @@ def selected_book_navigation(application, agent_id, session_id, prompt):
         if unit=="page":
             try:return reference_view(academy.read(ident,int(number)),"academy")
             except (OSError,ValueError,KeyError,TypeError):return PrivateReference("That reader page is unavailable. Check the current book and valid page number.")
+        if ident in {"liberty-it","storia-scienze-it"}:
+            try:return academy.italian_section_reference(ident,int(number),unit)
+            except (OSError,ValueError,TypeError,KeyError,EOFError):return PrivateReference("This edition's section cannot be verified.")
         if unit=="section":return PrivateReference("This reference uses verified chapter headings or reader pages; I won't equate a section number with a chapter.")
         return academy.chapter_reference(ident,int(number))
     if kind=="original":
