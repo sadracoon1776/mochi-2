@@ -305,3 +305,26 @@ def classics_code_pin(raw):
             or any(c not in "0123456789abcdef" for c in digest)):
         raise ValueError("Invalid Academy classics companion digest.")
     return size, digest
+
+# Immutable Italian source companion. Keep the legacy reference manifest intact.
+ITALIAN_PATH = "packs/academy-italian.zip"
+ITALIAN_ROW = (262935, "9cd87a1c9e1d5db07444952a79335c9b20c5cd0ad1a721ab31f834cae07c5117")
+ITALIAN_MEMBERS = frozenset({"catalog.json","section-index.json","liberty-it.txt.gz","storia-scienze-it.txt.gz"})
+
+
+def verify_italian(root=ROOT):
+    verify_bytes(ITALIAN_PATH, local_bytes(root, ITALIAN_PATH), ITALIAN_ROW)
+    return ITALIAN_ROW[0]
+
+
+def italian_code_pin(raw):
+    """Legacy signed releases predate this optional declaration."""
+    import ast
+    tree=ast.parse(raw.decode("utf-8"))
+    if not any(isinstance(node,ast.Name) and node.id=="ITALIAN_ROW" and isinstance(node.ctx,ast.Store) for node in ast.walk(tree)):
+        return None
+    size,digest=_literal_code_pin(raw,"ITALIAN_ROW")
+    if (type(size) is not int or not 0<size<=MAX_FILE or not isinstance(digest,str)
+            or len(digest)!=64 or any(c not in "0123456789abcdef" for c in digest)):
+        raise ValueError("Invalid Italian Academy companion pin.")
+    return size,digest

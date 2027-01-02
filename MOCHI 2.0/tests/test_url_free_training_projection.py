@@ -48,7 +48,7 @@ class URLFreeProjection(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory)
             books=academy.catalog()
-            classics={ident:item for ident,item in books.items() if item.get("archive")}
+            classics={ident:item for ident,item in books.items() if item.get("archive")=="academy-classics.zip"}
             self.assertEqual(set(classics),{"gilgamesh","latin-beginners","latin-grammar"})
             archive=academy.ROOT.parent.parent/refs.CLASSICS_PATH
             archive_bytes=archive.read_bytes()
@@ -62,9 +62,17 @@ class URLFreeProjection(unittest.TestCase):
                 self.assertEqual({row["id"]:row for row in member_catalog["books"]},
                                  {ident:{k:v for k,v in item.items() if k!="archive"} for ident,item in classics.items()})
                 originals={ident:z.read(item["file"]) for ident,item in classics.items()}
+            italian={ident:item for ident,item in books.items() if item.get("archive")=="academy-italian.zip"}
+            self.assertEqual(set(italian),{"liberty-it","storia-scienze-it"})
+            italian_archive=academy.ROOT.parent.parent/refs.ITALIAN_PATH
+            italian_bytes=italian_archive.read_bytes()
+            self.assertEqual((len(italian_bytes),hashlib.sha256(italian_bytes).hexdigest()),refs.ITALIAN_ROW)
+            with zipfile.ZipFile(io.BytesIO(italian_bytes)) as z:
+                self.assertEqual(set(z.namelist()),refs.ITALIAN_MEMBERS)
+                originals.update({ident:z.read(item["file"]) for ident,item in italian.items()})
             for ident,item in books.items():
                 source=academy.ROOT/item["file"]
-                member=ident in classics
+                member=ident in originals
                 if member:
                     self.assertFalse(source.exists(),"No loose classics duplicate")
                     original=originals[ident]
@@ -81,6 +89,7 @@ class URLFreeProjection(unittest.TestCase):
                 if member:self.assertFalse(source.exists(),"No loose classics duplicate")
                 else:self.assertEqual(source.read_bytes(),original)
             self.assertEqual(archive.read_bytes(),archive_bytes)
+            self.assertEqual(italian_archive.read_bytes(),italian_bytes)
             out=root/"collision.txt"
             sidecar=out.with_suffix(".txt.source.txt");sidecar.write_text("owner original",encoding="utf-8")
             with self.assertRaises(FileExistsError):

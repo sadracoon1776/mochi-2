@@ -61,11 +61,14 @@ class BundledPackTests(unittest.TestCase):
         count = 0
         present = {p.stem for p in packs.BUNDLED_DIR.glob("*.zip")}
         classics=Path(refs.CLASSICS_PATH).stem
-        self.assertEqual(present, set(packs.BUNDLED_PACKS)|{classics})
+        self.assertEqual(present, set(packs.BUNDLED_PACKS)|{classics,Path(refs.ITALIAN_PATH).stem})
         self.assertNotIn(classics,packs.BUNDLED_PACKS)
         self.assertEqual(refs.verify_classics(packs.BUNDLED_DIR.parent),refs.CLASSICS_ROW[0])
         with zipfile.ZipFile(packs.BUNDLED_DIR/Path(refs.CLASSICS_PATH).name) as archive:
             self.assertEqual(set(archive.namelist()),refs.CLASSICS_MEMBERS)
+        self.assertEqual(refs.verify_italian(packs.BUNDLED_DIR.parent),refs.ITALIAN_ROW[0])
+        with zipfile.ZipFile(packs.BUNDLED_DIR/Path(refs.ITALIAN_PATH).name) as archive:
+            self.assertEqual(set(archive.namelist()),refs.ITALIAN_MEMBERS)
         for pack_id, (title, aliases, digest) in packs.BUNDLED_PACKS.items():
             with self.subTest(pack_id=pack_id):
                 source = packs.BUNDLED_DIR / (pack_id + ".zip")

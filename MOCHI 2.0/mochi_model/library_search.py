@@ -144,6 +144,13 @@ class Search:
                 receipt=f"{info['kind']}; edition SHA-256 {info['sha256']}; source: {info.get('source','local catalog, no external source recorded')}"
                 if any(self.match(v) for v in (title,ident,*info.get("title_aliases",()))):
                     yield self.row(0,"Academy book",title,f"Book: {ident} 1",receipt)
+                if info.get("archive")=="academy-italian.zip":
+                    for section in academy.italian_sections(ident,raw):
+                        kind,number=section["kind"],section["number"]
+                        heading=section["display_heading"]
+                        if self.match(f"{kind.title()} {number}: {heading}"):
+                            yield self.row(1,f"Academy {kind}",title,
+                                f"{heading} — Book: {ident} {kind} {number}; printed page {section['printed_page']}",receipt)
                 # Same chapter grammar as academy.chapter_reference. If a
                 # sequential index is not verified, use actual reader pages.
                 matches=[m for m in academy._CHAPTER_HEADER.finditer(raw) if not re.search(r" {2,}\d+$",m.group(2))]

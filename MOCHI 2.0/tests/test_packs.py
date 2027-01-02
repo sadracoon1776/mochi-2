@@ -99,6 +99,14 @@ class PackTests(unittest.TestCase):
         for zipped in folder.glob("*.zip"):
             with self.subTest(zipped.name):
                 with zipfile.ZipFile(zipped) as bundle:
+                    if zipped.stem=="academy-italian":
+                        from mochi_model import reference_preflight as refs
+                        self.assertFalse((folder/zipped.stem).exists())
+                        self.assertNotIn(zipped.stem,packs.BUNDLED_PACKS)
+                        self.assertEqual(refs.verify_italian(),zipped.stat().st_size)
+                        self.assertEqual(set(bundle.namelist()),refs.ITALIAN_MEMBERS)
+                        self.assertIsNone(bundle.testzip())
+                        continue
                     if zipped.stem=="academy-classics":
                         # The companion is read directly by the Academy, not
                         # imported as a knowledge-card pack or unpacked twice.

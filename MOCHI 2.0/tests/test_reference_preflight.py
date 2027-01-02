@@ -45,6 +45,8 @@ class OpeningReferencesTests(unittest.TestCase):
         self.assertTrue(update.wanted(references.HISTORY_CIVICS_PATH))
         self.assertEqual(references.verify_classics(root),references.CLASSICS_ROW[0])
         self.assertTrue(update.wanted(references.CLASSICS_PATH))
+        self.assertEqual(references.verify_italian(root),references.ITALIAN_ROW[0])
+        self.assertTrue(update.wanted(references.ITALIAN_PATH))
         for name in references.PATHS:
             self.assertTrue(update.wanted(name), name)
 
@@ -87,7 +89,7 @@ class OpeningReferencesTests(unittest.TestCase):
                 if tamper == references.COOKBOOK_PACK_PATH:
                     raw += b"tampering"
                 z.writestr("repo/MOCHI 2.0/" + references.COOKBOOK_PACK_PATH, raw)
-            for companion in (references.FOUNDATIONS_FILES | {references.GEOGRAPHY_PATH, references.PRACTICAL_PACK_PATH, references.HISTORY_CIVICS_PATH, references.CLASSICS_PATH}) - {omit}:
+            for companion in (references.FOUNDATIONS_FILES | {references.GEOGRAPHY_PATH, references.PRACTICAL_PACK_PATH, references.HISTORY_CIVICS_PATH, references.CLASSICS_PATH, references.ITALIAN_PATH}) - {omit}:
                 raw = (root / companion).read_bytes()
                 if tamper == companion:
                     raw += b"tampering"
@@ -106,7 +108,7 @@ class OpeningReferencesTests(unittest.TestCase):
             (root / "data/memory.json").write_bytes(b"owner memory")
             archive = self.archive()
             changed = update.newer_files(archive)
-            self.assertEqual(set(changed), references.PATHS | {references.MANIFEST, references.TAXONOMY_PATH, references.DATA_PACK_PATH, references.COOKBOOK_PACK_PATH, references.GEOGRAPHY_PATH, references.PRACTICAL_PACK_PATH, references.HISTORY_CIVICS_PATH, references.CLASSICS_PATH} | references.FOUNDATIONS_FILES | {"packs/"+name for name in packs.ORIGINAL_ARCHIVES})
+            self.assertEqual(set(changed), references.PATHS | {references.MANIFEST, references.TAXONOMY_PATH, references.DATA_PACK_PATH, references.COOKBOOK_PACK_PATH, references.GEOGRAPHY_PATH, references.PRACTICAL_PACK_PATH, references.HISTORY_CIVICS_PATH, references.CLASSICS_PATH, references.ITALIAN_PATH} | references.FOUNDATIONS_FILES | {"packs/"+name for name in packs.ORIGINAL_ARCHIVES})
             update.install_files(changed)
             self.assertEqual(references.verify(root)[0], 45)
             self.assertEqual(references.verify_geography(root), references.GEOGRAPHY_ROW[0])
@@ -138,6 +140,8 @@ class OpeningReferencesTests(unittest.TestCase):
                             self.archive(tamper=references.HISTORY_CIVICS_PATH),
                             self.archive(omit=references.CLASSICS_PATH),
                             self.archive(tamper=references.CLASSICS_PATH),
+                            self.archive(omit=references.ITALIAN_PATH),
+                            self.archive(tamper=references.ITALIAN_PATH),
                             self.archive(omit=references.FOUNDATIONS_PATH),
                             self.archive(tamper=references.FOUNDATIONS_PATH),
                             self.archive(omit=references.FOUNDATIONS_MANIFEST),

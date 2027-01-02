@@ -89,7 +89,7 @@ REQUIRED_RUNTIME = frozenset({
 def required_paths():
     return REQUIRED_RUNTIME | {APP + name for name in
         references.PATHS | {references.MANIFEST, references.TAXONOMY_PATH,
-                            references.DATA_PACK_PATH, references.COOKBOOK_PACK_PATH, references.PRACTICAL_PACK_PATH, references.HISTORY_CIVICS_PATH, references.GEOGRAPHY_PATH, references.CLASSICS_PATH} | references.FOUNDATIONS_FILES}
+                            references.DATA_PACK_PATH, references.COOKBOOK_PACK_PATH, references.PRACTICAL_PACK_PATH, references.HISTORY_CIVICS_PATH, references.GEOGRAPHY_PATH, references.CLASSICS_PATH, references.ITALIAN_PATH} | references.FOUNDATIONS_FILES}
 
 
 def add(archive: zipfile.ZipFile, path: str, content: bytes) -> None:
@@ -231,6 +231,10 @@ def export(ref: str, output: Path, source_sha: str | None) -> dict:
     references.verify_bytes(references.PRACTICAL_PACK_PATH, git("cat-file", "blob", by_path[APP + references.PRACTICAL_PACK_PATH][0]), references.PRACTICAL_PACK_ROW)
     references.verify_bytes(references.HISTORY_CIVICS_PATH, git("cat-file", "blob", by_path[APP + references.HISTORY_CIVICS_PATH][0]), references.HISTORY_CIVICS_ROW)
     preflight_raw = git("cat-file", "blob", by_path[APP + references.PREFLIGHT_PATH][0])
+    if references.italian_code_pin(preflight_raw)!=references.ITALIAN_ROW:
+        raise ValueError("Export Italian Academy code pin differs.")
+    references.verify_bytes(references.ITALIAN_PATH,
+                            git("cat-file","blob",by_path[APP+references.ITALIAN_PATH][0]),references.ITALIAN_ROW)
     if references.classics_code_pin(preflight_raw) != references.CLASSICS_ROW:
         raise ValueError("Export Academy classics code pin differs.")
     references.verify_bytes(references.CLASSICS_PATH,
