@@ -30,6 +30,11 @@ ROWS=(
  ("saŋ",("saŋ",),("head",),"o0037222"),
  ("niŋ",("niŋ","niŋ₂"),("thing",),"o0035543"),
  ("niŋ",("niŋ₂",),("container",),"o0035541"),
+ # These entries overlap in actual attestations; the ETCSL sign-number
+ # examples are conventions, not a rule that a writing fixes a lexical sense.
+ ("gu",("gu","gu₂"),("cord","thread"),"o0028484"),
+ ("gu",("gu₂","gu","gu₃"),("neck",),"o0028495"),
+ ("gu",("gu₃","gu₂","gu"),("voice",),"o0028503"),
 )
 # Small authored guide-word bridges, not a Sumerian sentence grammar.
 # Standard Italian vocabulary checked against Cambridge Italian-English
@@ -50,11 +55,14 @@ GUIDE_EQUIVALENTS=(
     ("heart","cuore","cor"),
     ("hand","mano","manus"),
     ("head","testa","caput"),
+    ("thread","filo","filum"),
+    ("neck","collo","collum"),
+    ("voice","voce","vox"),
 )
-GUIDE_DIGEST="4797ad2375179a031e1fe1fab8b0f389a5659eb2791958f74a70d784be4f97b1"
+GUIDE_DIGEST="26df6b5ced8ede83724083d011f63194f219cfd0f2d75881f7ce939d66160514"
 GUIDE_SOURCES=("Italian/Latin guide-word equivalents: Cambridge Italian–English Dictionary and "
                "Lewis & Short (1879), Perseus/CLD; selected basic headwords only.")
-DIGEST="977eb0c4250bf6e2f2778d919bff270e69d8d1d802dbe4ed48c9c33db413be62"
+DIGEST="a8e407a284517cd0b0c3f91823924a6b97aad41b0eb5cb045713a6bae0f8185b"
 SOURCE="ePSD2/ORACC lexical guide, selected entries only (CC BY-SA 3.0); Oracc Sign List CC0."
 
 
@@ -104,6 +112,10 @@ def interpretation(text,source,target):
     if not isinstance(text,str) or not 0<len(text)<=100 or "\n" in text or "\r" in text:
         return "invalid",None
     key=_key(text.strip().rstrip(".?!"))
+    # Older transliteration convention explicitly documented in ETCSL §2.2.
+    # Never strip accents generally, or reinterpret Italian/Latin inputs.
+    if source=="sux":
+        key={"gú":"gu₂","gù":"gu₃"}.get(key,key)
     if not key or len(key)>50 or not re.fullmatch(r"[\wŋšḫĝ₂₃₄₅₆₇₈₉₀₁'-]+",key):
         return "invalid",None
     index=1 if "it" in (source,target) else 2
@@ -168,6 +180,10 @@ def render_interpretation(data):
     if data["sign_evidence"]:
         notice+=" The Oracc Sign List also attests distinct readings for this writing."
     guide=" "+GUIDE_SOURCES if data["guide_language"] else ""
+    if data["source_language"]=="sux" and data["normalized_input"] in {"gu","gu₂","gu₃"}:
+        notice+=(" ETCSL convention examples distinguish gu (thread), gu₂ (neck), "
+                 "and gu₃ (voice); ePSD2 also attests overlapping spellings, so the sign number "
+                 "alone cannot settle the meaning. See https://etcsl.orinst.ox.ac.uk/edition2/etcslmanual.php (section 2.2).")
     return ("Possible lexical matches (not a contextual translation):\n"+"\n".join(lines)+
             "\n"+SOURCE+guide+notice+" Other readings or senses may exist; context and scholarly analysis are necessary.")
 
@@ -190,7 +206,7 @@ def handle(text):
     if not isinstance(text,str) or len(text)>400:return None
     q=text.strip()
     if q.casefold().rstrip(".?!") in {"sumerian help","sumerian dictionary","sumerian language help"}:
-        return ("I have a small offline Sumerian scholarly glossary (14 selected lexical entries), not Sumerian fluency. "
+        return ("I have a small offline Sumerian scholarly glossary (17 selected lexical entries), not Sumerian fluency. "
                 "Try Sumerian lookup: lugal or Sumerian word for: bread. "
                 "Transliteration can have multiple meanings; I cannot translate sentences, reconstruct pronunciation or decipher tablets. "+SOURCE)
     direction=None
