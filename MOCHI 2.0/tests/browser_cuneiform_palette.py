@@ -93,7 +93,7 @@ def main():
                 board.get_by_label("Text target language").select_option("english")
                 board.get_by_label("Text to translate").fill("Buon anno!")
                 board.get_by_role("button",name="Translate text",exact=True).click()
-                expect(board.get_by_label("Displayed material")).to_contain_text("Happy New Year!")
+                expect(board.get_by_label("Displayed material",exact=True)).to_contain_text("Happy New Year!")
                 assert not external and not errors and adapter.calls==0
                 browser.close()
                 print("PASS: exact cuneiform sign lookup, local font, ordered compound glyph insert/copy/paste, no query persistence or provider calls, existing translator unchanged.")
