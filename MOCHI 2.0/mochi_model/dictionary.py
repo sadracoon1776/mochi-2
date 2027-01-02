@@ -31,6 +31,7 @@ ROOT = Path(__file__).with_name("lexicon")
 MAX_DB = 64 * 1024 * 1024
 MAX_COMPRESSED = 16 * 1024 * 1024
 MAX_SENSES = 8
+_CONTEXT_SENSE_LIMIT = 32
 SOURCE = "Princeton WordNet 3.0"
 # A historical lexical gloss is not independent evidence about current facts.
 REFERENCE_LIMIT = ("Dictionary entries describe word usage in this older edition; factual details may be dated. "
@@ -277,7 +278,7 @@ def _lookup_locked(term, limit):
         raise DictionaryError("Bundled dictionary is unavailable. Repair or update MOCHI; nothing was downloaded.") from exc
 
 
-def contextual_senses(term: str, sentence: str) -> dict:
+def contextual_senses(term: str, sentence: str, *, include_candidates=False) -> dict:
     """Rank the bundled senses by supplied context, without silently choosing.
 
     Definitions/synonyms are stronger cues than usage examples. This bounded
@@ -307,8 +308,18 @@ def contextual_senses(term: str, sentence: str) -> dict:
     top = plausible[0][0]
     resolved = (top >= 3 or (top >= 2 and len(plausible[0][1]) >= 2)) and (
         len(plausible) == 1 or top - plausible[1][0] >= 2)
-    return {"status": "likely" if resolved else "uncertain",
-            "senses": [{"score": score, "cues": cues, **row} for score, cues, row in plausible]}
+    result={"status":"likely" if resolved else "uncertain",
+            "senses":[{"score":score,"cues":cues,**row} for score,cues,row in plausible]}
+    # The expanded inventory is an optional proposal input, never a native
+    # confidence score. Keep the established native output byte-for-byte
+    # identical and do not read extra records unless assistance is selected
+    # and the native answer is unresolved.
+    if include_candidates and not resolved:
+        with LOCK:
+            candidates=_lookup_locked(term,_CONTEXT_SENSE_LIMIT+1)
+        if len(candidates)<=_CONTEXT_SENSE_LIMIT:
+            result["candidates"]=candidates
+    return result
 
 
 # Natural lexical intent is a full speech act, not keyword overlap.
@@ -363,14 +374,26 @@ def lexical_intent(prompt):
     return None
 
 
-def handle(prompt):
+_SENSE_REQUEST=re.compile(r"(?:sense|meaning)\s*:\s*([^|]{1,100})\s*\|\s*(.{1,500})",re.I)
+
+
+def context_request(prompt):
+    return _SENSE_REQUEST.fullmatch(prompt.strip()) if isinstance(prompt,str) else None
+
+
+def handle(prompt, *, application=None, owner=None):
     if not isinstance(prompt, str):
         return None
-    sense = re.fullmatch(r"(?:sense|meaning)\s*:\s*([^|]{1,100})\s*\|\s*(.{1,500})", prompt.strip(), re.I)
+    sense = context_request(prompt)
     if sense:
         term, sentence = sense.groups()
         try:
-            result = contextual_senses(term, sentence)
+            # The optional model only receives this explicit sense command,
+            # not past conversation or memory. No provider is probed on a
+            # likely local answer, or when local assistance isn't selected.
+            from . import brain
+            assist=application is not None and brain.local_sense_assistance_selected(application,owner)
+            result = contextual_senses(term,sentence,include_candidates=assist)
         except (ValueError, DictionaryError) as exc:
             return str(exc)
         if not result["senses"]:
@@ -387,6 +410,13 @@ def handle(prompt):
             cues = ", ".join(row["cues"])
             lines.append(f"- {row['lemma']} ({row['part_of_speech']}): {definition}" +
                          (f" [context clues: {cues}]" if cues else ""))
+        if assist and result["status"]=="uncertain":
+            candidates=result.get("candidates",[])
+            suggestion=brain.suggest_dictionary_sense(application,owner,normalize(term),sentence.strip(),candidates)
+            if suggestion is not None:
+                row=candidates[suggestion]
+                lines.append("Local Ollama suggestion (not verified): "
+                    +f"{row['lemma']} ({row['part_of_speech']}): "+row["definition"].split('; "',1)[0])
         return "\n".join(lines) + f"\nLocal reference: {SOURCE}. {REFERENCE_LIMIT} No memory was changed."
     if re.match(r"(?:sense|meaning)\s*:", prompt.strip(), re.I):
         return "Use Sense: word | context sentence (up to 500 characters)."

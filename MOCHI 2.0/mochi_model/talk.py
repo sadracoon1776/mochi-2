@@ -1887,7 +1887,9 @@ def chat(application, agent_id, prompt, session_id=None):
         STATE["private"] = True
         return {**packs.reference_payload(application,agent_id,session_id,project_source), "session_id":session_id}
     for reference in (kitchen.handle, academy.handle, dictionary.handle):
-        if (answer := reference(text)) is not None:
+        answer=(dictionary.handle(text,application=application,owner=agent_id)
+                if reference is dictionary.handle else reference(text))
+        if answer is not None:
             STATE["asked"] = STATE["missed"] = None
             STATE["private"] = True  # reference/calculation, not an automatically learned lesson
             kind = "academy" if reference is academy.handle else "dictionary" if reference is dictionary.handle else "kitchen"

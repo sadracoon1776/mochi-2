@@ -165,6 +165,13 @@ def handle(application, owner, text):
         return None
     if intentions.action_demand(text) is not None:
         return None
+    # With an explicitly selected local model, send a Sense request
+    # through the normal guarded chat turn rather than invoking it inside
+    # the short deterministic panel route. Native likely results still win.
+    if dictionary.context_request(text):
+        from . import brain
+        if brain.local_sense_assistance_selected(application,owner):
+            return None
     for reference in (kitchen.handle, academy.handle, dictionary.handle):
         # The primary HTML checks /panel before /chat. A definition the
         # owner explicitly taught must use the normal chat lesson lookup;

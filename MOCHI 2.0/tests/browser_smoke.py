@@ -443,6 +443,7 @@ def main():
                     say("Define: zzyyzziqqqq", "I found no entry")
                     say("Sense: distinction | she earned high status and eminence.", "Likely sense")
                     say("Sense: distinction | they made a distinction.", "Possible meanings")
+                    say("Sense: seal | The seal swam beneath the ice.", "Possible meanings")
                     say("I am pleased but anxious.", "pleased and anxious")
                     say("I'm relieved but not anxious.", "nice to hear")
                     page.get_by_role("button", name="Academy", exact=True).click()
