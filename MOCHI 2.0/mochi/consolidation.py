@@ -122,8 +122,11 @@ def _storage_plain(value):
         r"\b(?:today|yesterday|tomorrow|currently|now|maybe|probably|possibly|might|could|always|sometimes|usually|normally|when|while|before|after)\b",value)
 
 def scoped_storage_note(text):
-    s=statement_normalized(text)
-    if s.endswith("?"):return None
+    return _scoped_storage_normalized(statement_normalized(text))
+
+
+def _scoped_storage_normalized(s):
+    if not s.startswith(("at ", "on ", "in ")) or s.endswith("?"):return None
     m=re.fullmatch(r"("+_STORAGE_SCOPE+r"), i (?:keep|store) ((?:my|the) .+?) (in|on|at) (.+)",s)
     if not m or not all(_storage_plain(v) for v in (m[2],m[4])):return None
     # Do not concatenate independent situational conditions into one value.
@@ -132,9 +135,11 @@ def scoped_storage_note(text):
 
 def work_transition_note(text):
     """Exact owner-reported old-to-current job change; preserve date precision."""
-    from datetime import date
-    q=statement_normalized(text)
-    if q.endswith("?") or len(q)>220:
+    return _work_transition_normalized(statement_normalized(text))
+
+
+def _work_transition_normalized(q):
+    if not q.startswith(("i worked ", "i used to work ")) or q.endswith("?") or len(q)>220:
         return None
     old=r"i (?:worked|used to work) (at|in|for) (.+?)"
     when=r"(\d{4}(?:-\d{2}-\d{2})?)"
@@ -148,6 +153,7 @@ def work_transition_note(text):
             op,old_name,at,np,new_name=match.groups()
             if not all(_storage_plain(v) for v in (old_name,new_name)) or (op,old_name)==(np,new_name):
                 return None
+            from datetime import date
             try:
                 date.fromisoformat(at if len(at)==10 else at+"-01-01")
             except ValueError:
@@ -202,7 +208,12 @@ def _reported_location_normalized(q):
 
 def placement_note(text):
     """An explicit reported past placement, distinct from a standing habit."""
-    q = statement_normalized(text)
+    return _placement_normalized(statement_normalized(text))
+
+
+def _placement_normalized(q):
+    if not q.startswith(("i left ", "i put ", "i placed ", "at ", "on ", "in ")):
+        return None
     if q.endswith("?") or re.search(r"\b(?:then|later|because|said|asked|thought|would|should|could|might|imagine|suppose)\b", q):
         return None
     phrase = r"i (?:left|put|placed) ((?:my|the) .+?) (inside|in|under|on|by|near|at) (.+?)"
@@ -288,7 +299,12 @@ def explicit_interest_target(text):
     """A bounded enthusiastic preference, not a claimed habitual activity."""
     if not isinstance(text,str) or len(text)>140 or "?" in text or "\n" in text:
         return None
-    s=statement_normalized(text)
+    return _interest_normalized(statement_normalized(text))
+
+
+def _interest_normalized(s):
+    if not s.startswith(("i ", "i'm ")):
+        return None
     m=re.fullmatch(r"(?:i(?:'m| am) (?:really into|(?:really )?fond of|a big fan of)|i (?:really|particularly|quite) (?:like|enjoy)) ([a-z][a-z ' -]{1,39})",s)
     if not m or not _storage_plain(m[1]):
         return None
@@ -301,13 +317,16 @@ def explicit_interest_target(text):
 
 def note_signature(text):
     s = statement_normalized(text)
-    if scoped:=scoped_storage_note(text):return scoped
-    if placed:=placement_note(text):return placed
-    if changed:=work_transition_note(text):return changed
+    # All three frames use the same normalized statement. Cheap exact
+    # prefix checks skip only grammars whose anchored patterns cannot match.
+    if scoped:=_scoped_storage_normalized(s):return scoped
+    if placed:=_placement_normalized(s):return placed
+    if changed:=_work_transition_normalized(s):return changed
     if s.endswith("?"):
         return ("literal", s)  # an open question is not an asserted fact
-    if target:=explicit_interest_target(text):
-        return ("liking",target)
+    if isinstance(text,str) and len(text)<=140 and "?" not in text and "\n" not in text:
+        if target:=_interest_normalized(s):
+            return ("liking",target)
     for pattern in (r"i (?:like|enjoy) (.+)", r"(.+) is something i (?:like|enjoy)"):
         found = re.fullmatch(pattern, s)
         if found and _plain_object(found[1]):
