@@ -1201,6 +1201,7 @@
   });
   simple('Convert','Convert: ','Conversion');
   group('Memory Compiler',()=>{action('Memory lifecycle',()=>sayTool('memory lifecycle'));action('Review candidates',()=>sayTool('memory candidates'));action('Compiler overview',()=>sayTool('memory compiler'));});
+  let cuneiformFontPromise=null; // one immutable local font per page, loaded only on demand
   const translationTool=group('Translation',record=>{
     const signalForLanguage=()=>{
       if(translationTarget==='sumerian')setToolSignal(record,'amber','Sumerian glossary only · sentence translation unavailable');
@@ -1350,6 +1351,70 @@
         }else{status.textContent='Translation unavailable for this text. Original remains unchanged.';setToolSignal(record,'amber','No supported translation for this text');}
       }catch(e){if(status.isConnected&&sourceRevision===typedRevision){status.textContent='Translation unavailable. Original remains unchanged.';setToolSignal(record,'red','Local translation request failed');}}
       finally{clearTimeout(timeout);finishToolJob();}
+    });
+    // Cuneiform is a script, not a sentence translator. The palette is
+    // an explicit temporary draft: no chat, provider, or memory writes.
+    const signBox=element('details'), signSummary=element('summary','Cuneiform sign palette');
+    const signNote=element('p','Look up an exact sign, reading, glyph or Oracc ID. This script is shared by several languages; a sign is not a translation.');
+    const signQuery=element('input');signQuery.type='text';signQuery.maxLength=64;signQuery.autocomplete='off';
+    hud.attr(signQuery,'aria-label','Cuneiform sign query');
+    const queryLabel=element('label','Cuneiform sign query');queryLabel.appendChild(signQuery);
+    const findSign=element('button','Find sign');findSign.type='button';
+    const signStatus=element('p','Enter a sign or reading, for example gu2.');signStatus.setAttribute('role','status');hud.attr(signStatus,'aria-label','Cuneiform lookup status');
+    const fontStatus=element('p');fontStatus.setAttribute('role','status');hud.attr(fontStatus,'aria-label','Cuneiform font status');
+    const signResults=element('div');hud.attr(signResults,'aria-label','Cuneiform matches');signResults.setAttribute('role','group');
+    const signDraft=element('textarea');signDraft.rows=2;signDraft.readOnly=true;signDraft.autocomplete='off';
+    signDraft.style.fontFamily='"Mochi Cuneiform", serif';signDraft.style.fontSize='1.6em';
+    hud.attr(signDraft,'aria-label','Cuneiform draft');
+    const draftLabel=element('label','Cuneiform draft');draftLabel.appendChild(signDraft);
+    const selectDraft=element('button','Select draft for copying');selectDraft.type='button';selectDraft.disabled=true;
+    const clearDraft=element('button','Clear cuneiform draft');clearDraft.type='button';clearDraft.disabled=true;
+    signBox.append(signSummary,signNote,queryLabel,findSign,signStatus,fontStatus,signResults,draftLabel,selectDraft,clearDraft);toolBody.appendChild(signBox);
+    let signRevision=0;
+    function updateDraftButtons(){selectDraft.disabled=clearDraft.disabled=!signDraft.value;}
+    function clearSignResults(){signRevision++;signResults.replaceChildren();hud.text(signStatus,'Enter a sign or reading, for example gu2.');}
+    signQuery.addEventListener('input',clearSignResults);
+    selectDraft.addEventListener('click',()=>{signDraft.focus();signDraft.select();});
+    clearDraft.addEventListener('click',()=>{signDraft.value='';updateDraftButtons();});
+    function loadSignFont(){
+      if(!cuneiformFontPromise){
+        cuneiformFontPromise=Promise.resolve().then(()=>new FontFace('Mochi Cuneiform','url(/cuneiform/font) format("opentype")').load()).then(font=>{document.fonts.add(font);return true;}).catch(()=>{cuneiformFontPromise=null;return false;});
+      }
+      return cuneiformFontPromise;
+    }
+    findSign.addEventListener('click',async()=>{
+      const query=signQuery.value,revision=++signRevision;
+      signResults.replaceChildren();
+      if(!query.trim()){hud.text(signStatus,'Enter a sign or reading, for example gu2.');return;}
+      if(!startToolJob()){hud.text(signStatus,'Finish the current chat or tool request first.');return;}
+      hud.text(signStatus,'Checking the local sign list…');
+      const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),3000);
+      try{
+        const r=await post('/cuneiform/sign',{query},controller.signal);
+        if(!signStatus.isConnected||revision!==signRevision||signQuery.value!==query)return;
+        if(r.status!=='sign_reference'||!Array.isArray(r.matches)||!r.matches.length){
+          hud.text(signStatus,'No exact sign reference found. No reading was guessed.');setToolSignal(record,'amber','No exact sign reference found');return;
+        }
+        for(const match of r.matches){
+          const row=element('div'),glyph=element('span');
+          glyph.className='mochi-sign-glyph';glyph.style.fontFamily='"Mochi Cuneiform", serif';glyph.style.fontSize='1.8em';
+          glyph.textContent=match.glyph;
+          const label=element('p');label.textContent=match.name+' · '+match.id+' · '+match.unicode+' · '+match.readings.join(', ');
+          const insert=element('button','Insert '+match.name);insert.type='button';
+          insert.addEventListener('click',()=>{
+            if(signDraft.value.length+match.glyph.length>800){hud.text(signStatus,'Draft limit reached. Copy or clear the draft first.');return;}
+            signDraft.value+=match.glyph;updateDraftButtons();
+          });
+          row.append(glyph,label,insert);signResults.appendChild(row);
+        }
+        const citation=element('p','Source: Oracc Sign List (CC0).'), sourceRef=element('p');sourceRef.textContent=r.source;sourceRef.style.overflowWrap='anywhere';signResults.append(citation,sourceRef);
+        hud.text(signStatus,r.match_route==='exact'?'Exact sign reference returned. Not a translation.':'Explicit spelling alias matched. Not a translation.');
+        setToolSignal(record,'green','Exact local sign reference returned');
+        const fontReady=await loadSignFont();
+        if(signStatus.isConnected&&revision===signRevision)hud.text(fontStatus,fontReady?'Local cuneiform font loaded.':'Font unavailable; use the Unicode code points shown.');
+      }catch(e){
+        if(signStatus.isConnected&&revision===signRevision){hud.text(signStatus,'Local sign reference unavailable. No reading was guessed.');setToolSignal(record,'red','Local sign reference unavailable');}
+      }finally{clearTimeout(timer);finishToolJob();}
     });
     // Passage mode requires explicit independent source and target choices.
     // It has no model checkbox and never auto-translates reference text.

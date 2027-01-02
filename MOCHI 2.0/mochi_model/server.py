@@ -362,6 +362,25 @@ class MochiHandler(BaseHTTPRequestHandler):
                 return self._send_json(403, {"error": "origin_not_allowed"})
             from . import capabilities
             return self._send_json(200, capabilities.snapshot(self.application,self.server,AGENT_ID))
+        if path == "/cuneiform/font":
+            if self._origin():
+                return self._send_json(403, {"error":"origin_not_allowed"})
+            from .cuneiform_lookup import font_bytes
+            try:
+                font = font_bytes()
+            except (OSError, ValueError):
+                return self._send_json(503, {"error":"cuneiform_font_unavailable"})
+            self.send_response(200)
+            self.send_header("Content-Type", "font/otf")
+            self.send_header("Content-Length", str(len(font)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            try:
+                self.end_headers(); self.wfile.write(font)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                pass
+            return
         if path == "/translation-specialist/status":
             if self._origin():
                 return self._send_json(403,{"error":"origin_not_allowed"})
@@ -427,15 +446,23 @@ class MochiHandler(BaseHTTPRequestHandler):
             stop.set()
             return
         if path in {"/listen", "/document"}: return self._receive_file(path)
-        if path not in {"/chat", "/memory", "/plans", "/objectives", "/actions", "/speak", "/translate-display", "/translate-passage"}: return self._reject_unread(404, {"error": "not_found"})
+        if path not in {"/chat", "/memory", "/plans", "/objectives", "/actions", "/speak", "/translate-display", "/translate-passage", "/cuneiform/sign"}: return self._reject_unread(404, {"error": "not_found"})
         if not self._has_content_type("application/json"):
             return self._reject_unread(415, {"error": "content_type_must_be_application_json"})
-        if path in {"/translate-display","/translate-passage"} and (len(self.headers.get_all("Origin", [])) != 1
+        if path in {"/translate-display","/translate-passage","/cuneiform/sign"} and (len(self.headers.get_all("Origin", [])) != 1
                         or self.headers.get("Origin") != f"http://{self.headers.get('Host', '')}"):
             return self._reject_unread(403,{"error":"same_origin_translation_required"})
-        try: body = self._read_json(8192 if path == "/translate-display" else MAX_BODY_BYTES)
+        try: body = self._read_json(1024 if path == "/cuneiform/sign" else 8192 if path == "/translate-display" else MAX_BODY_BYTES)
         except RequestBodyError as exc: return self._body_error(exc)
         try:
+            if path == "/cuneiform/sign":
+                if set(body) != {"query"} or not isinstance(body["query"], str):
+                    return self._send_json(400, {"error":"expected_sign_query"})
+                from .cuneiform_lookup import lookup
+                try:
+                    return self._send_json(200, lookup(body["query"]))
+                except (OSError, ValueError, KeyError, TypeError):
+                    return self._send_json(503, {"error":"cuneiform_sign_list_unavailable"})
             if path == "/translate-passage":
                 if set(body)!={"text","source","target"} or not all(isinstance(body[k],str) for k in body):
                     return self._send_json(400,{"error":"expected_passage_text_source_target"})
